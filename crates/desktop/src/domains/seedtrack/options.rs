@@ -49,7 +49,7 @@ impl State {
         let forced = toggle_row(force.on || force.native, text("Force 100% Uber Rare"), editable.then_some(Message::Force));
         let forced = if force.native { hover_hint(forced, NATIVE_NOTE) } else { forced };
 
-        column![entry_row("Track Length", hint, length, Message::Length), forced, entry_row("Add Future Ubers", FUTURE_HINT, future, Message::Future)]
+        column![entry_row("Track Length", hint, length, Message::Length), entry_row("Add Future Ubers", FUTURE_HINT, future, Message::Future), forced]
             .spacing(14)
             .padding(16)
             .width(Length::Fill)

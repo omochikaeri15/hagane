@@ -31,9 +31,9 @@ use crate::common::item_icon;
 use crate::domains::settings::account::digits;
 use crate::widget::{darkened, dropdown, hover_hint, picker as sizing, popup, smooth_scroll};
 
-const DEFAULT_ROWS: usize = 100;
+const DEFAULT_ROWS: usize = 500;
 const MAX_ROWS: usize = 9999;
-const DEFAULT_ROWS_HINT: &str = "100";
+const DEFAULT_ROWS_HINT: &str = "500";
 const TRACK_ID: &str = "seedtrack-track";
 const TAB_WIDTH: f32 = 140.0;
 const TAB_HEIGHT: f32 = 34.0;
