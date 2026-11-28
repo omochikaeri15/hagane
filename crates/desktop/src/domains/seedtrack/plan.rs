@@ -343,10 +343,6 @@ fn good(theme: &Theme) -> iced::widget::text::Style {
     iced::widget::text::Style { color: Some(theme.palette().success) }
 }
 
-fn tier_of(rarities: &[Vec<u32>; 4], id: u32) -> usize {
-    rarities.iter().position(|list| list.binary_search(&id).is_ok()).map_or(1, |slot| slot + 1)
-}
-
 impl Planner {
     fn plan(&self) -> Option<&SeedPlan> {
         self.plans.get(self.current?)
@@ -771,8 +767,8 @@ impl Planner {
         Overlay { view, wanted, segments }
     }
 
-    pub(super) fn view<'a>(&'a self, window: Size, units: &'a HashMap<u32, Unit>, rarities: &'a [Vec<u32>; 4]) -> Element<'a, Message> {
-        self.popup.view("Seedtrack Plan", POPUP, window, Message::Popup, move || self.content(units, rarities), None)
+    pub(super) fn view<'a>(&'a self, window: Size, units: &'a HashMap<u32, Unit>) -> Element<'a, Message> {
+        self.popup.view("Seedtrack Plan", POPUP, window, Message::Popup, move || self.content(units), None)
     }
 
     pub(super) fn requests_view<'a>(&'a self, window: Size, units: &'a HashMap<u32, Unit>) -> Option<Element<'a, Message>> {
@@ -807,7 +803,7 @@ impl Planner {
         dropdown(closed, menu).into()
     }
 
-    fn requested<'a>(plan: &'a SeedPlan, units: &'a HashMap<u32, Unit>, rarities: &'a [Vec<u32>; 4]) -> Element<'a, Message> {
+    fn requested<'a>(plan: &'a SeedPlan, units: &'a HashMap<u32, Unit>) -> Element<'a, Message> {
         let (width, height) = (Length::Fixed(ICON_WIDTH), Length::Fixed(ICON_HEIGHT));
 
         let tiles = plan.requests.iter().map(|(id, count)| {
@@ -817,7 +813,7 @@ impl Planner {
                 None => container(text(unit.map_or_else(|| format!("{id:03}"), |unit| unit.label.clone())).size(COUNT_SIZE).center()).center_x(width).center_y(height).into(),
             };
 
-            let color = grid::tier_color(tier_of(rarities, *id));
+            let color = grid::tier_color(unit.map_or(0, |unit| unit.tier));
             let outline = container(Space::new()).width(width).height(height).style(move |_: &Theme| container::Style { border: Border { color, width: 2.0, radius: 4.0.into() }, ..container::Style::default() });
             let framed = stack![face, outline].width(width).height(height);
 
@@ -922,7 +918,7 @@ impl Planner {
         lines.into()
     }
 
-    fn body<'a>(&'a self, plan: &'a SeedPlan, units: &'a HashMap<u32, Unit>, rarities: &'a [Vec<u32>; 4]) -> Element<'a, Message> {
+    fn body<'a>(&'a self, plan: &'a SeedPlan, units: &'a HashMap<u32, Unit>) -> Element<'a, Message> {
         let field = |label: &'a str, value: &'a str, kind: Field| entry_row(label, NUMBER_HINT, value, move |typed| Message::Field(kind, typed));
 
         let budget = column![
@@ -963,7 +959,7 @@ impl Planner {
             row![text("Requests").width(Length::Fixed(LABEL_WIDTH)), theme::sized_button("Edit Requests", theme::POPUP_ACTION_BUTTON_WIDTH, theme::primary_button).on_press(Message::OpenRequests)]
                 .spacing(10)
                 .align_y(Alignment::Center),
-            Self::requested(plan, units, rarities),
+            Self::requested(plan, units),
         ]
         .spacing(8);
 
@@ -984,7 +980,7 @@ impl Planner {
         .into()
     }
 
-    fn content<'a>(&'a self, units: &'a HashMap<u32, Unit>, rarities: &'a [Vec<u32>; 4]) -> Element<'a, Message> {
+    fn content<'a>(&'a self, units: &'a HashMap<u32, Unit>) -> Element<'a, Message> {
         let wide = |label: &'a str| button(theme::centered_text(label).size(13).width(Length::Fill)).width(Length::Fill).padding([8, 10]);
         let delete = wide(if self.armed.is_set() { "Continue?" } else { "Delete Plan" }).style(theme::danger_button);
 
@@ -995,7 +991,7 @@ impl Planner {
         let name = text_input("Plan Name...", self.plan().map_or("", |plan| plan.name.as_str())).on_input_maybe(self.current.map(|_| Message::Name)).style(theme::rounded_input);
 
         let body: Element<'a, Message> = match self.plan() {
-            Some(plan) => self.body(plan, units, rarities),
+            Some(plan) => self.body(plan, units),
             None => container(text(EMPTY_NOTE).size(NAME_SIZE).style(weak)).center_x(Length::Fill).padding(24).into(),
         };
 

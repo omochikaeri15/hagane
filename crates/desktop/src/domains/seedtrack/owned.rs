@@ -28,7 +28,7 @@ const SEARCH_WIDTH: f32 = 480.0;
 const SCROLL_ROOM: f32 = 16.0;
 const SPACING: f32 = 10.0;
 const CARD_RADIUS: f32 = 6.0;
-const FIRST_TIER: usize = 1;
+pub(super) const FIRST_TIER: usize = 1;
 const EMPTY_NOTE: &str = "No units here";
 
 #[derive(Debug, Clone)]

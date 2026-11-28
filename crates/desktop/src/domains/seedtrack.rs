@@ -159,6 +159,7 @@ pub(super) struct Unit {
     shaded: Option<Handle>,
     cap: u32,
     np: u32,
+    tier: usize,
 }
 
 enum Entry {
@@ -518,6 +519,7 @@ impl State {
                     shaded,
                     cap: cat.unitbuy.level_caps().map_or(0, |(_, plus)| plus) + 1,
                     np: u32::try_from(cat.unitbuy.sell_np_yield).unwrap_or(0),
+                    tier: cat.unitbuy.rarity.checked_sub(FIRST_RARITY).and_then(|slot| usize::try_from(slot).ok()).map_or(0, |slot| slot + owned::FIRST_TIER),
                 };
 
                 (cat.id, unit)
@@ -525,7 +527,7 @@ impl State {
             .collect();
 
         for count in 1..=MAX_FUTURE {
-            let unit = Unit { label: format!("{count}?"), id_text: String::new(), names: Vec::new(), path: None, icon: None, shaded: None, cap: 1, np: 0 };
+            let unit = Unit { label: format!("{count}?"), id_text: String::new(), names: Vec::new(), path: None, icon: None, shaded: None, cap: 1, np: 0, tier: UBER };
 
             self.units.insert(FUTURE_BASE + count, unit);
         }
@@ -1038,7 +1040,7 @@ impl State {
     }
 
     pub fn plan_popup_view(&self, window: Size) -> Option<Element<'_, Message>> {
-        self.planner.is_open.then(|| self.planner.view(window, &self.units, &self.rarities).map(Message::Plan))
+        self.planner.is_open.then(|| self.planner.view(window, &self.units).map(Message::Plan))
     }
 
     pub fn requests_popup_view(&self, window: Size) -> Option<Element<'_, Message>> {
