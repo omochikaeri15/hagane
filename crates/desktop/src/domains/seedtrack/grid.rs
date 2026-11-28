@@ -65,7 +65,7 @@ const ORANGE: Color = Color::from_rgb(0.98, 0.60, 0.22);
 const YELLOW: Color = Color::from_rgb(0.98, 0.82, 0.25);
 const PINK: Color = Color::from_rgb(0.96, 0.52, 0.78);
 const RED: Color = Color::from_rgb(0.93, 0.30, 0.28);
-const BLUE: Color = Color::from_rgb(0.35, 0.62, 0.98);
+const CYAN: Color = Color::from_rgb(0.20, 0.88, 0.90);
 const PURPLE: Color = Color::from_rgb(0.70, 0.42, 0.95);
 const WIRE_COLOR: Color = Color::from_rgb(0.30, 0.86, 0.52);
 pub(super) const PLAN_COLOR: Color = Color::from_rgb(0.32, 0.58, 1.0);
@@ -216,7 +216,7 @@ fn promise_color(promise: Promise) -> Color {
         Promise::Super => YELLOW,
         Promise::FestUber => PINK,
         Promise::Uber => RED,
-        Promise::DoubleLegend => BLUE,
+        Promise::DoubleLegend => CYAN,
         Promise::Legend => PURPLE,
     }
 }
@@ -228,7 +228,7 @@ const fn promise_note(promise: Promise) -> &'static str {
         Promise::Super => "This cell is Yellow, which means it is a Super Rare slot",
         Promise::FestUber => "This cell is Pink, which means it is a Fest Uber Rare slot",
         Promise::Uber => "This cell is Red, which means it is an Uber Rare slot",
-        Promise::DoubleLegend => "This cell is Blue, which means it is a 2x Legend Rare slot",
+        Promise::DoubleLegend => "This cell is Cyan, which means it is a 2\u{00d7} Legend Rare slot",
         Promise::Legend => "This cell is Purple, which means it is a Legend Rare slot",
     }
 }
