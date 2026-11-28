@@ -214,7 +214,7 @@ The following open-source crates are utilized under their respective
 permissive licenses (MIT, Apache-2.0, BSD-3-Clause, ISC, Zlib, Unlicense,
 CC0-1.0):
 
-ab_glyph, aes, android-activity, arboard, base64, block-padding, block2, byteorder, bytemuck, cbc,
+ab_glyph, aes, android-activity, arboard, base64, block-padding, block2, byteorder, bytemuck, cbc, chrono,
 cipher, console_error_panic_hook, dioxus, directories, ecb, fdeflate, flate2, futures-channel,
 futures-util, glow, hex, iced, iced_renderer, image, image-webp, imageproc, indexmap, jni, js-sys,
 md-5, muxide, notify, objc2, objc2-core-haptics, objc2-foundation, objc2-ui-kit,

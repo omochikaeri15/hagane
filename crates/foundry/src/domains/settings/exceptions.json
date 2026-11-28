@@ -130,6 +130,22 @@
       }
     },
     {
+      "pattern": "GatyaDataSet[RNE][1-3]|GatyaData_Option_(Set[RNE]|ChanceAnimation)",
+      "extension": "csv|tsv",
+      "handling": "Only",
+      "languages": {
+        "en": true,
+        "ja": true,
+        "tw": true,
+        "ko": true,
+        "es": false,
+        "de": false,
+        "fr": false,
+        "it": false,
+        "th": false
+      }
+    },
+    {
       "pattern": "itemPack_bnr_[0-9]+",
       "extension": "png",
       "handling": "Only",

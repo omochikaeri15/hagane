@@ -25,6 +25,7 @@ use foundry::domains::cat::scanner as cat_scanner;
 use foundry::domains::enemy::scanner as enemy_scanner;
 use foundry::domains::mods as foundry_mods;
 use foundry::common::architecture;
+use foundry::domains::seedtrack::{has_game_data, region_of};
 use foundry::domains::settings::{GraphicsBackend, Settings, UpdateMode};
 use foundry::domains::stage::lottery::Lottery;
 use foundry::domains::stage::scanner::{self as stage_scanner, Touch};
@@ -35,7 +36,7 @@ use foundry::{ContentStore, Evicted, StageStore, Vault};
 use crate::common::feedback::Slot;
 use crate::common::fonts;
 use crate::common::watcher::{self, Asset, Change};
-use crate::domains::{cat, enemy, files, help, home, import, mining, mods, prototype, sandbox, settings as gui_settings, stage, studio, utilities};
+use crate::domains::{cat, enemy, files, help, home, import, mining, mods, prototype, sandbox, seedtrack, settings as gui_settings, stage, studio, utilities};
 use crate::systems::host;
 use crate::editor;
 use crate::widget::{fade, nightly_label, popup, slide, smooth_scroll, Slide};
@@ -61,6 +62,7 @@ pub enum Page {
     Cats,
     Enemies,
     Stages,
+    Seedtrack,
     Mods,
     Files,
     Import,
@@ -80,6 +82,7 @@ impl Page {
             Self::Cats => "Cats",
             Self::Enemies => "Enemies",
             Self::Stages => "Stages",
+            Self::Seedtrack => "Seedtrack",
             Self::Mods => "Mods",
             Self::Files => "Files",
             Self::Import => "Import",
@@ -206,6 +209,7 @@ const ALL_PAGES: &[Page] = &[
     Page::Cats,
     Page::Enemies,
     Page::Stages,
+    Page::Seedtrack,
     Page::Mods,
     Page::Files,
     Page::Import,
@@ -282,6 +286,7 @@ enum ActivePopup {
     SettingsPem,
     SettingsSource,
     SettingsProvider,
+    SettingsAccount,
     UtilityExport,
     UtilitySettings,
     StudioManage,
@@ -306,11 +311,12 @@ enum ActivePopup {
     SandboxLineupMore,
     SandboxReplayMore,
     SandboxJailbreakMore,
+    SeedtrackUnit,
 }
 
 impl ActivePopup {
     #[cfg(test)]
-    const ALL: [Self; 43] = [
+    const ALL: [Self; 45] = [
         Self::InitErrors,
         Self::Updater,
         Self::VersionNotice,
@@ -330,6 +336,7 @@ impl ActivePopup {
         Self::SettingsPem,
         Self::SettingsSource,
         Self::SettingsProvider,
+        Self::SettingsAccount,
         Self::UtilityExport,
         Self::UtilitySettings,
         Self::StudioManage,
@@ -354,6 +361,7 @@ impl ActivePopup {
         Self::SandboxLineupMore,
         Self::SandboxReplayMore,
         Self::SandboxJailbreakMore,
+        Self::SeedtrackUnit,
     ];
 
     fn kind(self) -> popup::Kind {
@@ -380,6 +388,8 @@ impl ActivePopup {
             Self::SettingsPem => popup::Kind::Pem,
             Self::SettingsSource => popup::Kind::Source,
             Self::SettingsProvider => popup::Kind::Provider,
+            Self::SettingsAccount => popup::Kind::Account,
+            Self::SeedtrackUnit => popup::Kind::SeedtrackUnit,
             Self::UtilityExport => popup::Kind::UtilityAnimationExport,
             Self::UtilitySettings => popup::Kind::UtilityAnimationSettings,
             Self::StudioManage => popup::Kind::StudioManage,
@@ -443,6 +453,7 @@ pub enum Message {
     Files(files::Message),
     Import(import::Message),
     Mining(mining::Message),
+    Seedtrack(seedtrack::Message),
     Studio(studio::Message),
     Sandbox(sandbox::Message),
     Help(help::Message),
@@ -485,6 +496,7 @@ pub struct HaganeApp {
     pub files_state: files::State,
     pub import_state: import::State,
     pub mining_state: mining::State,
+    pub seedtrack_state: seedtrack::State,
     pub studio_state: studio::State,
     pub sandbox_state: sandbox::State,
     pub help_state: help::State,
@@ -554,6 +566,7 @@ impl Default for HaganeApp {
             files_state: files::State::default(),
             import_state: import::State::default(),
             mining_state: mining::State::default(),
+            seedtrack_state: seedtrack::State::default(),
             studio_state: studio::State::default(),
             sandbox_state: sandbox::State::default(),
             help_state: help::State::default(),
@@ -614,6 +627,10 @@ impl HaganeApp {
 
         if self.current_page == Page::Sandbox {
             subs.push(self.sandbox_state.subscription().map(Message::Sandbox));
+        }
+
+        if self.current_page == Page::Seedtrack {
+            subs.push(self.seedtrack_state.subscription().map(Message::Seedtrack));
         }
 
         if self.current_page == Page::Prototype {
@@ -746,6 +763,14 @@ impl HaganeApp {
 
                 self.mining_state.enter(scope, self.window_size).map(Message::Mining)
             }
+            Page::Seedtrack => self
+                .seedtrack_state
+                .enter(seedtrack::Sources {
+                    cats: &self.cat_state.data.cats,
+                    vfs: &self.vault.vfs,
+                    priority: &self.settings.general.language_priority,
+                })
+                .map(Message::Seedtrack),
             Page::Import => self.import_state.enter().map(Message::Import),
             Page::Help => operation::scroll_to(
                 help::State::content_scrollable_id(),
@@ -1063,6 +1088,20 @@ impl HaganeApp {
 
         self.validated_key = Some(key);
         self.reconcile_caches()
+    }
+
+    fn restock_seedtrack(&mut self) -> Task<Message> {
+        if self.current_page != Page::Seedtrack {
+            return Task::none();
+        }
+
+        self.seedtrack_state
+            .enter(seedtrack::Sources {
+                cats: &self.cat_state.data.cats,
+                vfs: &self.vault.vfs,
+                priority: &self.settings.general.language_priority,
+            })
+            .map(Message::Seedtrack)
     }
 
     fn restock_mining(&mut self) -> Task<Message> {
@@ -1709,6 +1748,7 @@ impl HaganeApp {
 
                 if loaded {
                     let started = Instant::now();
+                    let tracked = self.restock_seedtrack();
                     let mined = self.restock_mining();
                     let mined_ms = started.elapsed().as_millis();
                     let adopted = self.adopt_sandbox_cats();
@@ -1720,7 +1760,7 @@ impl HaganeApp {
 
                     debug!(mined_ms, adopted_ms, total_ms = started.elapsed().as_millis(), "Cat list handed to mining and sandbox");
 
-                    return Task::batch([task, mined, adopted, ruled, reconciled]);
+                    return Task::batch([task, tracked, mined, adopted, ruled, reconciled]);
                 }
 
                 if retabbed {
@@ -2129,6 +2169,28 @@ impl HaganeApp {
 
                 Task::batch([task, self.navigate(page)].into_iter().chain(rescan).chain(dropped))
             }
+            Message::Settings(gui_settings::Message::OpenAccount) => {
+                let region = region_of(&self.settings.general.language_priority);
+                let creatable = has_game_data(&self.vault.vfs);
+
+                self.settings_state.open_account(creatable, region);
+                self.sync_popup(ActivePopup::SettingsAccount, true);
+
+                Task::none()
+            }
+            Message::Seedtrack(msg) => {
+                let sources = seedtrack::Sources {
+                    cats: &self.cat_state.data.cats,
+                    vfs: &self.vault.vfs,
+                    priority: &self.settings.general.language_priority,
+                };
+                let task = self.seedtrack_state.update(msg, sources).map(Message::Seedtrack);
+
+                self.seedtrack_state.sync_state(&mut self.app_state.seedtrack);
+                self.sync_popup(ActivePopup::SeedtrackUnit, self.seedtrack_state.unit_open());
+
+                task
+            }
             Message::Settings(msg) => {
                 if matches!(msg, gui_settings::Message::General(gui_settings::general::Message::ManualUpdateCheck)) {
                     info!("Manual update check requested from Settings");
@@ -2181,6 +2243,7 @@ impl HaganeApp {
                 self.sync_popup(ActivePopup::SettingsPem, self.settings_state.pem_popup_open());
                 self.sync_popup(ActivePopup::SettingsSource, self.settings_state.source_popup_open());
                 self.sync_popup(ActivePopup::SettingsProvider, self.settings_state.provider_popup_open());
+                self.sync_popup(ActivePopup::SettingsAccount, self.settings_state.account_popup_open());
 
                 let reloaded = self.settings_state.take_source_refresh().then(|| {
                     info!("Game data was replaced from its source, reloading everything");
@@ -2217,6 +2280,7 @@ impl HaganeApp {
             Page::Mods => self.mods_state.view().map(Message::Mod),
             Page::Files => self.files_state.view().map(Message::Files),
             Page::Import => self.import_state.view(&self.app_state).map(Message::Import),
+            Page::Seedtrack => self.seedtrack_state.view().map(Message::Seedtrack),
             Page::Mining => self.mining_state.view(&self.cat_state.data.cats, &self.enemy_state.data.enemies, &self.stage_state.data.registry, GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names }, &self.settings, self.window_size).map(Message::Mining),
             Page::Studio => self
                 .studio_state
@@ -2655,6 +2719,20 @@ impl HaganeApp {
                         }
 
                         self.settings_state.exceptions_popup_view(self.window_size).map(|view| view.map(Message::Settings))
+                    }
+                    ActivePopup::SettingsAccount => {
+                        if !matches!(self.current_page, Page::Settings) {
+                            return None;
+                        }
+
+                        self.settings_state.account_popup_view(self.window_size).map(|view| view.map(Message::Settings))
+                    }
+                    ActivePopup::SeedtrackUnit => {
+                        if !matches!(self.current_page, Page::Seedtrack) {
+                            return None;
+                        }
+
+                        self.seedtrack_state.unit_popup_view(self.window_size).map(|view| view.map(Message::Seedtrack))
                     }
                     ActivePopup::UtilityExport => {
                         if !matches!(self.current_page, Page::Utilities) || !self.utilities_state.export_popup_visible() {

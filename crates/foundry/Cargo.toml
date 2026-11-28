@@ -8,7 +8,7 @@ repository.workspace = true
 publish = false
 
 [features]
-default = ["disk", "source", "import", "mods", "addons", "export", "studio", "sandbox", "editor"]
+default = ["disk", "source", "import", "mods", "addons", "export", "studio", "sandbox", "editor", "seedtrack"]
 disk = ["dep:directories", "dep:serde_ignored"]
 source = ["disk", "dep:reqwest", "dep:rustls", "dep:webpki-roots", "dep:zstd", "dep:zip"]
 import = ["disk", "addons", "studio", "codex/pack", "dep:zip", "dep:tar", "dep:zstd", "dep:regex", "dep:rsa", "dep:rasn", "dep:rasn-pkix", "dep:base64", "dep:sha2", "dep:byteorder", "dep:resand"]
@@ -20,9 +20,11 @@ studio = ["disk", "dep:zip", "dep:sha2"]
 sandbox = ["dep:tar", "dep:structured-zstd"]
 editor = ["disk", "import", "mods", "sandbox", "studio"]
 bcm = ["dep:tar", "dep:structured-zstd"]
+seedtrack = ["disk", "dep:reqwest", "dep:rustls", "dep:webpki-roots", "dep:sha2", "dep:chrono"]
 
 [dependencies]
 codex = { workspace = true, features = ["graphics"] }
+chrono = { version = "0.4.45", default-features = false, features = ["clock"], optional = true }
 image = { version = "0.25.10", default-features = false, features = ["png", "ico", "rayon"] }
 imageproc = { version = "0.27.0", default-features = false, features = ["rayon", "text"] }
 ab_glyph = "0.2.32"

@@ -15,7 +15,7 @@ pub mod gfx;
 pub mod glyphs;
 #[cfg(feature = "source")]
 pub mod github;
-#[cfg(any(feature = "source", feature = "addons"))]
+#[cfg(any(feature = "source", feature = "addons", feature = "seedtrack"))]
 pub(crate) mod http;
 pub mod io;
 pub mod job;

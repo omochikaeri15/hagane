@@ -252,9 +252,11 @@ pub enum Kind {
     SandboxJailbreakUnit,
     JailbreakAnimationExport,
     JailbreakFilter,
+    Account,
+    SeedtrackUnit,
 }
 
-pub(crate) const KIND_COUNT: usize = 177;
+pub(crate) const KIND_COUNT: usize = 179;
 
 const KINDS: [Kind; KIND_COUNT] = [
     Kind::CatFilter,
@@ -434,6 +436,8 @@ const KINDS: [Kind; KIND_COUNT] = [
     Kind::SandboxJailbreakUnit,
     Kind::JailbreakAnimationExport,
     Kind::JailbreakFilter,
+    Kind::Account,
+    Kind::SeedtrackUnit,
 ];
 
 impl Kind {
@@ -616,6 +620,8 @@ impl Kind {
             Self::SandboxJailbreakUnit => "sandbox_jailbreak_unit",
             Self::JailbreakAnimationExport => "jailbreak_animation_export",
             Self::JailbreakFilter => "jailbreak_filter",
+            Self::Account => "account",
+            Self::SeedtrackUnit => "seedtrack_unit",
         }
     }
 

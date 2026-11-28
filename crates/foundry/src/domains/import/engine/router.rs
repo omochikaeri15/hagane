@@ -197,6 +197,8 @@ struct GlobalPatternsSet {
     gatya_item_d: Regex,
     gatya_item_buy: Regex,
     gatya_item_name: Regex,
+    gatya_data: Regex,
+    gatya_banner: Regex,
     img015: Regex,
     img015_cut: Regex,
     img022: Regex,
@@ -213,6 +215,8 @@ impl GlobalPatternsSet {
             gatya_item_d: Regex::new(global_patterns::GATYA_ITEM_D_PATTERN)?,
             gatya_item_buy: Regex::new(global_patterns::GATYA_ITEM_BUY_PATTERN)?,
             gatya_item_name: Regex::new(global_patterns::GATYA_ITEM_NAME_PATTERN)?,
+            gatya_data: Regex::new(global_patterns::GATYA_DATA_PATTERN)?,
+            gatya_banner: Regex::new(global_patterns::GATYA_BANNER_PATTERN)?,
             img015: Regex::new(global_patterns::ASSET_IMG015_PATTERN)?,
             img015_cut: Regex::new(global_patterns::ASSET_015CUT_PATTERN)?,
             img022: Regex::new(global_patterns::ASSET_IMG022_PATTERN)?,
@@ -224,7 +228,9 @@ impl GlobalPatternsSet {
         })
     }
 
-    fn get_dest(&self, name: &str, sheets_dir: &Path, ui_dir: &Path, tables_dir: &Path, audio_dir: &Path) -> Option<PathBuf> {
+    fn get_dest(&self, name: &str, dirs: &GlobalDirs) -> Option<PathBuf> {
+        let GlobalDirs { sheets_dir, ui_dir, tables_dir, audio_dir, gacha_dir } = dirs;
+
         if self.param.is_match(name) || self.gatya_item_buy.is_match(name) {
             return Some(tables_dir.to_path_buf());
         }
@@ -237,6 +243,13 @@ impl GlobalPatternsSet {
 
         if self.gatya_item_d.is_match(name) {
             return Some(ui_dir.join("gatyaitemD"));
+        }
+
+        if self.gatya_data.is_match(name) {
+            return Some(gacha_dir.join("data"));
+        }
+        if self.gatya_banner.is_match(name) {
+            return Some(gacha_dir.join("banners"));
         }
 
         if self.img015.is_match(name) || self.img015_cut.is_match(name) {
@@ -255,6 +268,14 @@ impl GlobalPatternsSet {
 
         None
     }
+}
+
+struct GlobalDirs {
+    sheets_dir: PathBuf,
+    ui_dir: PathBuf,
+    tables_dir: PathBuf,
+    audio_dir: PathBuf,
+    gacha_dir: PathBuf,
 }
 
 struct StagePatternsSet {
@@ -535,13 +556,10 @@ pub(crate) struct AssetRouter {
 
     game_dir: PathBuf,
     cats_dir: PathBuf,
-    sheets_dir: PathBuf,
-    ui_dir: PathBuf,
-    tables_dir: PathBuf,
+    global_dirs: GlobalDirs,
     enemy_dir: PathBuf,
     stages_dir: PathBuf,
     raw_dir: PathBuf,
-    audio_dir: PathBuf,
 }
 
 impl AssetRouter {
@@ -556,13 +574,16 @@ impl AssetRouter {
 
             game_dir: game_root.to_path_buf(),
             cats_dir: game_root.join("cats"),
-            sheets_dir: game_root.join("sheets"),
-            ui_dir: game_root.join("ui"),
-            tables_dir: game_root.join("tables"),
+            global_dirs: GlobalDirs {
+                sheets_dir: game_root.join("sheets"),
+                ui_dir: game_root.join("ui"),
+                tables_dir: game_root.join("tables"),
+                audio_dir: game_root.join("audio"),
+                gacha_dir: game_root.join("gacha"),
+            },
             enemy_dir: game_root.join("enemies"),
             stages_dir: game_root.join("stages"),
             raw_dir: game_root.join("raw"),
-            audio_dir: game_root.join("audio"),
         })
     }
 
@@ -622,10 +643,7 @@ impl AssetRouter {
             return None;
         }
 
-        if self
-            .global_matcher
-            .get_dest(&base_name, &self.sheets_dir, &self.ui_dir, &self.tables_dir, &self.audio_dir)
-            .is_some()
+        if self.global_matcher.get_dest(&base_name, &self.global_dirs).is_some()
         {
             return None;
         }
@@ -660,7 +678,7 @@ impl AssetRouter {
         }
 
         let routed_folder = self.global_matcher
-            .get_dest(&base_name, &self.sheets_dir, &self.ui_dir, &self.tables_dir, &self.audio_dir)
+            .get_dest(&base_name, &self.global_dirs)
             .or_else(|| self.cat_matcher.get_dest(&base_name, &self.cats_dir))
             .or_else(|| self.enemy_matcher.get_dest(&base_name, &self.enemy_dir))
             .or_else(|| self.stage_matcher.get_dest(&base_name, &self.stages_dir));
@@ -723,6 +741,25 @@ mod tests {
             for shared in ["unitbuy.csv", "006_m.png", "NyancomboData.csv", "img015.png"] {
                 assert!(router.slot(shared).is_none(), "{shared}");
             }
+        }
+    }
+
+    #[test]
+    fn gacha_tables_and_banners_get_their_own_folders() {
+        let router = router();
+        let gacha = Path::new("game").join("gacha");
+
+        for name in ["GatyaDataSetR1_ja.csv", "GatyaDataSetE3.csv", "GatyaData_Option_SetR_en.tsv", "GatyaData_Option_ChanceAnimation_ko.tsv"] {
+            assert_eq!(router.resolve_destination(name, name), gacha.join("data").join(name), "{name}");
+        }
+
+        for name in ["gatya_bnr1081_en.png", "gatya_e_bnr50_tw.png"] {
+            assert_eq!(router.resolve_destination(name, name), gacha.join("banners").join(name), "{name}");
+        }
+
+        // Buttons and the capsule animations are not banners.
+        for name in ["gatya_btn71_ja.png", "gatya_003_spin_10ren.mamodel"] {
+            assert!(!router.resolve_destination(name, name).starts_with(&gacha), "{name}");
         }
     }
 

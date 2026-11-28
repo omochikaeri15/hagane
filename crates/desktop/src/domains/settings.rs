@@ -1,3 +1,4 @@
+pub(crate) mod account;
 mod addons;
 mod disk;
 mod snapshot;
@@ -13,6 +14,7 @@ use iced::widget::{
 };
 use iced::{Alignment, Element, Length, Size, Task, Theme};
 
+use foundry::common::region::Region;
 use foundry::domains::cat::files as cat_files;
 use foundry::systems::treasure::Catalog;
 use foundry::domains::sandbox::keybind::Bind;
@@ -45,6 +47,7 @@ pub enum Tab {
     Cats,
     Enemies,
     Stages,
+    Seedtrack,
     Mods,
     Files,
     Import,
@@ -87,6 +90,8 @@ pub enum Message {
     StudioFrameCountSelected(FrameCount),
     Keys(keys::Message),
     OpenKeysPopup,
+    Account(account::Message),
+    OpenAccount,
     Exceptions(exceptions::Message),
     Disk(disk::Message),
     Snapshot(snapshot::Message),
@@ -124,6 +129,7 @@ pub struct State {
     capturing: Option<Bind>,
     general: general::State,
     keys: keys::State,
+    account: account::State,
     exceptions: exceptions::State,
     pem: pem::State,
     addons: addons::State,
@@ -174,6 +180,7 @@ impl Default for State {
             capturing: None,
             general: general::State::default(),
             keys: keys::State::default(),
+            account: account::State::default(),
             exceptions: exceptions::State::default(),
             pem: pem::State::default(),
             addons: addons::State::default(),
@@ -336,6 +343,8 @@ impl State {
             }
             Message::Keys(msg) => self.keys.update(msg).map(Message::Keys),
             Message::OpenKeysPopup => self.keys.update(keys::Message::Open).map(Message::Keys),
+            Message::Account(msg) => self.account.update(msg).map(Message::Account),
+            Message::OpenAccount => Task::none(),
             Message::Exceptions(msg) => self.exceptions.update(msg).map(Message::Exceptions),
             Message::Disk(msg) => {
                 if matches!(msg, disk::Message::DeleteFinished(disk::Target::Game)) {
@@ -444,6 +453,18 @@ impl State {
         self.keys.is_open
     }
 
+    pub fn open_account(&mut self, creatable: bool, region: Region) {
+        self.account.open(creatable, region);
+    }
+
+    pub fn account_popup_open(&self) -> bool {
+        self.account.is_open
+    }
+
+    pub fn account_popup_view(&self, window: Size) -> Option<Element<'_, Message>> {
+        self.account.is_open.then(|| self.account.view(window).map(Message::Account))
+    }
+
     pub fn exceptions_popup_open(&self) -> bool {
         self.exceptions.is_open
     }
@@ -523,6 +544,7 @@ impl State {
             (Tab::Cats, "Cats"),
             (Tab::Enemies, "Enemies"),
             (Tab::Stages, "Stages"),
+            (Tab::Seedtrack, "Seedtrack"),
             (Tab::Mods, "Mods"),
             (Tab::Files, "Files"),
             (Tab::Import, "Import"),
@@ -561,6 +583,7 @@ impl State {
             Tab::Cats => self.view_cats(core_settings),
             Tab::Enemies => self.view_enemies(core_settings),
             Tab::Stages => self.view_stages(core_settings),
+            Tab::Seedtrack => Self::view_seedtrack(),
             Tab::Mods => self.view_mods(core_settings),
             Tab::Files => self.view_files(core_settings),
             Tab::Import => self.view_import(core_settings),
@@ -726,6 +749,17 @@ impl State {
         column![
             header_section(text("Stage List").size(24), list_content),
         ].spacing(SECTION_SPACING).into()
+    }
+
+    fn view_seedtrack<'a>() -> Element<'a, Message> {
+        let account_content = column![
+            hover_hint(
+                theme::sized_button("Manage Account", theme::MANAGE_BUTTON_WIDTH, theme::primary_button).on_press(Message::OpenAccount),
+                "The game account Seedtrack signs in with to read banner rates and dates\nStored only on this device",
+            ),
+        ].spacing(10);
+
+        column![header_section(text("Account").size(24), account_content)].spacing(SECTION_SPACING).into()
     }
 
     fn view_mods<'a>(&'a self, core_settings: &'a CoreSettings) -> Element<'a, Message> {

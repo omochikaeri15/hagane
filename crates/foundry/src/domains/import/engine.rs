@@ -25,6 +25,8 @@ use crate::common::io;
 use crate::common::job::{JobEvent, ProgressCounter};
 use crate::domains::mining;
 use crate::domains::sandbox::vintage;
+#[cfg(feature = "seedtrack")]
+use crate::domains::seedtrack::versions;
 use crate::domains::settings::ImportStructure;
 use crate::domains::settings::RuleHandling;
 use crate::domains::settings::UserKeys;
@@ -528,6 +530,8 @@ pub(crate) fn run_universal_import(
         emit(JobEvent::Log("Workspace is completely up to date.".to_string()));
 
         vintage::note(detected_builds.iter().map(|build| build.name.as_str()));
+        #[cfg(feature = "seedtrack")]
+        versions::note(detected_builds.iter().map(|build| (build.label.as_str(), build.name.as_str())));
         mining::commit(Vec::new(), Vec::new(), detected_builds);
 
         if absorb_pack_hashes(&mut ledger, current_pack_hashes) {
@@ -781,6 +785,8 @@ pub(crate) fn run_universal_import(
     }
 
     vintage::note(detected_builds.iter().map(|build| build.name.as_str()));
+    #[cfg(feature = "seedtrack")]
+    versions::note(detected_builds.iter().map(|build| (build.label.as_str(), build.name.as_str())));
 
     if mining::commit(found, touched, detected_builds) {
         emit(JobEvent::Log("Changes in previous database content detected.".to_string()));

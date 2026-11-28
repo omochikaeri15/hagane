@@ -111,6 +111,7 @@ impl HaganeApp {
         app.mods_state.restore_state(&app.app_state.mods);
         app.files_state.restore_state(&app.app_state.files);
         app.help_state.restore_state(&app.app_state.help);
+        app.seedtrack_state.restore_state(&app.app_state.seedtrack);
         let mounted = app.mods_state.active_mod();
         app.studio_state.restore_state(&app.app_state.studio, mounted.as_deref());
         popup::restore(&app.app_state.popups);

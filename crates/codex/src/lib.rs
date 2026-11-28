@@ -9,6 +9,7 @@ pub mod enemy;
 pub mod chapter;
 pub mod common;
 pub mod files;
+pub mod gacha;
 
 pub use error::Error;
 

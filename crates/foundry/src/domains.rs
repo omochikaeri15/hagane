@@ -9,6 +9,8 @@ pub mod mods;
 #[cfg(feature = "studio")]
 pub mod prototype;
 pub mod sandbox;
+#[cfg(feature = "seedtrack")]
+pub mod seedtrack;
 pub mod settings;
 pub mod stage;
 #[cfg(feature = "studio")]

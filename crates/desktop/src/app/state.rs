@@ -29,6 +29,7 @@ pub struct AppState {
     pub(crate) notice: NoticeState,
     pub(crate) help: HelpState,
     pub(crate) sandbox: SandboxState,
+    pub(crate) seedtrack: SeedtrackState,
     pub(crate) source: SourceState,
     pub(crate) popups: BTreeMap<String, StoredSize>,
 }
@@ -255,6 +256,12 @@ impl SandboxState {
 
         self.image_quality = Some(QUALITY_PRESETS.into_iter().find(|preset| *preset > current).unwrap_or(*QUALITY_RANGE.start()));
     }
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(default)]
+pub(crate) struct SeedtrackState {
+    pub seed: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]

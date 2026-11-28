@@ -119,6 +119,10 @@ pub(crate) const GATYA_ITEM_D_PATTERN: &str = r"^gatyaitemD_(\d{2,3})_([fz])\.pn
 pub(crate) const GATYA_ITEM_BUY_PATTERN: &str = r"^Gatyaitembuy\.csv$";
 #[cfg(feature = "import")]
 pub(crate) const GATYA_ITEM_NAME_PATTERN: &str = r"^GatyaitemName(?:_([a-z]{2}))?\.csv$";
+#[cfg(feature = "import")]
+pub(crate) const GATYA_DATA_PATTERN: &str = r"^GatyaData(?:Set[RNE][1-3]\.csv|_Option_(?:Set[RNE]|ChanceAnimation)\.tsv)$";
+#[cfg(feature = "import")]
+pub(crate) const GATYA_BANNER_PATTERN: &str = r"^gatya_(?:e_)?bnr\d+\.png$";
 
 
 pub const APP_LANGUAGES: &[(&str, &str)] = &[

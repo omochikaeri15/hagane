@@ -21,15 +21,19 @@ impl Rng {
             return 0;
         }
 
-        let mut x = self.state;
+        self.state = Self::advance(self.state);
+
+        (self.state % bound as u32) as i32
+    }
+
+    pub const fn advance(state: u32) -> u32 {
+        let mut x = state;
 
         x ^= x << 13;
         x ^= x >> 17;
         x ^= x << 15;
 
-        self.state = x;
-
-        (x % bound as u32) as i32
+        x
     }
 }
 
