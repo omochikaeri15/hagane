@@ -312,11 +312,13 @@ enum ActivePopup {
     SandboxReplayMore,
     SandboxJailbreakMore,
     SeedtrackUnit,
+    SeedtrackOptions,
+    SeedtrackHistory,
 }
 
 impl ActivePopup {
     #[cfg(test)]
-    const ALL: [Self; 45] = [
+    const ALL: [Self; 47] = [
         Self::InitErrors,
         Self::Updater,
         Self::VersionNotice,
@@ -362,6 +364,8 @@ impl ActivePopup {
         Self::SandboxReplayMore,
         Self::SandboxJailbreakMore,
         Self::SeedtrackUnit,
+        Self::SeedtrackOptions,
+        Self::SeedtrackHistory,
     ];
 
     fn kind(self) -> popup::Kind {
@@ -390,6 +394,8 @@ impl ActivePopup {
             Self::SettingsProvider => popup::Kind::Provider,
             Self::SettingsAccount => popup::Kind::Account,
             Self::SeedtrackUnit => popup::Kind::SeedtrackUnit,
+            Self::SeedtrackOptions => popup::Kind::SeedtrackOptions,
+            Self::SeedtrackHistory => popup::Kind::SeedtrackHistory,
             Self::UtilityExport => popup::Kind::UtilityAnimationExport,
             Self::UtilitySettings => popup::Kind::UtilityAnimationSettings,
             Self::StudioManage => popup::Kind::StudioManage,
@@ -2178,6 +2184,11 @@ impl HaganeApp {
 
                 Task::none()
             }
+            Message::Seedtrack(seedtrack::Message::OpenCat(cat_id)) => {
+                let select = self.update(Message::Cat(cat::Message::SelectCat(cat_id)));
+
+                Task::batch([select, self.navigate(Page::Cats)])
+            }
             Message::Seedtrack(msg) => {
                 let sources = seedtrack::Sources {
                     cats: &self.cat_state.data.cats,
@@ -2188,6 +2199,8 @@ impl HaganeApp {
 
                 self.seedtrack_state.sync_state(&mut self.app_state.seedtrack);
                 self.sync_popup(ActivePopup::SeedtrackUnit, self.seedtrack_state.unit_open());
+                self.sync_popup(ActivePopup::SeedtrackOptions, self.seedtrack_state.options_open());
+                self.sync_popup(ActivePopup::SeedtrackHistory, self.seedtrack_state.history_open());
 
                 task
             }
@@ -2733,6 +2746,20 @@ impl HaganeApp {
                         }
 
                         self.seedtrack_state.unit_popup_view(self.window_size).map(|view| view.map(Message::Seedtrack))
+                    }
+                    ActivePopup::SeedtrackOptions => {
+                        if !matches!(self.current_page, Page::Seedtrack) {
+                            return None;
+                        }
+
+                        self.seedtrack_state.options_popup_view(self.window_size).map(|view| view.map(Message::Seedtrack))
+                    }
+                    ActivePopup::SeedtrackHistory => {
+                        if !matches!(self.current_page, Page::Seedtrack) {
+                            return None;
+                        }
+
+                        self.seedtrack_state.history_popup_view(self.window_size).map(|view| view.map(Message::Seedtrack))
                     }
                     ActivePopup::UtilityExport => {
                         if !matches!(self.current_page, Page::Utilities) || !self.utilities_state.export_popup_visible() {

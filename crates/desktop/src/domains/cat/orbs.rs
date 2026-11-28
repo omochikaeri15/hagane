@@ -17,6 +17,7 @@ use codex::cat::unit::Equipment;
 
 use crate::app::theme;
 use crate::common::{ensure_sheet_loaded, SpriteSheet};
+use crate::widget::darken;
 
 const ROW_SPACING: f32 = 8.0;
 const LABEL_WIDTH: f32 = 44.0;
@@ -27,7 +28,6 @@ const POPUP_PADDING: f32 = 10.0;
 const OVERSAMPLE: f32 = 2.0;
 const BEST_GRADE: usize = 4;
 const IDLE_PADDING: f32 = 5.0;
-const DARKENED: f32 = 0.4;
 
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -218,11 +218,7 @@ impl State {
         let mut scaled = imageops::resize(&face, edge, edge, imageops::FilterType::Lanczos3);
 
         if dim {
-            for pixel in scaled.pixels_mut() {
-                for channel in &mut pixel.0[..3] {
-                    *channel = (f32::from(*channel) * DARKENED) as u8;
-                }
-            }
+            darken(&mut scaled);
         }
 
         if lit && let Some(ring) = mark_ring(Mark::Hit, edge, edge) {

@@ -9,7 +9,7 @@ use codex::gacha::Banner;
 use crate::app::theme;
 use crate::widget::{hover_hint, popup, smooth_scroll, uniform_grid};
 
-use super::Unit;
+use super::{matches, Unit};
 
 const POPUP: popup::Spec = popup::Spec::new(popup::Kind::SeedtrackUnit, Size::new(640.0, 520.0));
 const TIERS: [(usize, &str); 4] = [(1, "Rare"), (2, "Super"), (3, "Uber"), (4, "Legend")];
@@ -42,14 +42,6 @@ impl Default for State {
     fn default() -> Self {
         Self { is_open: false, popup: popup::State::default(), tier: TIERS[0].0, query: String::new(), shown: Vec::new() }
     }
-}
-
-fn matches(unit: Option<&Unit>, id: u32, query: &str) -> bool {
-    let Some(unit) = unit else {
-        return format!("{id:03}").contains(query);
-    };
-
-    unit.id_text.contains(query) || unit.names.iter().any(|name| name.contains(query))
 }
 
 impl State {

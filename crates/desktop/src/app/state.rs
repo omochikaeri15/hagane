@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -262,6 +262,27 @@ impl SandboxState {
 #[serde(default)]
 pub(crate) struct SeedtrackState {
     pub seed: String,
+    pub banner: Option<(u32, i64)>,
+    pub owned: BTreeSet<u32>,
+    pub starts: Vec<SeedStart>,
+    pub current: Option<usize>,
+    pub length: Option<usize>,
+    pub forced: BTreeSet<(u32, i64)>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq, Eq)]
+#[serde(default)]
+pub(crate) struct SeedStart {
+    pub name: String,
+    pub seed: u32,
+    pub steps: Vec<SeedStep>,
+    pub at: usize,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SeedStep {
+    pub unit: u32,
+    pub seed: u32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]

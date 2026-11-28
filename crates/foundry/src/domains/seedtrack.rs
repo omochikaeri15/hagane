@@ -1,6 +1,7 @@
 mod account;
 mod catalog;
 mod events;
+mod promise;
 mod search;
 pub mod versions;
 
@@ -10,6 +11,7 @@ use crate::Vfs;
 pub use account::{Account, Failure};
 pub use catalog::{now, Catalog, Listing, Section, Special};
 pub use events::{check, refresh, Refreshed};
+pub use promise::Promise;
 pub use search::{run as search, Found};
 
 const TABLES: [&str; 13] = [

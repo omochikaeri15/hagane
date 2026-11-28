@@ -5,6 +5,8 @@ use crate::common::columns;
 use crate::common::columns::Column;
 use crate::common::file::{self, Separator};
 
+const GACHA_CURRENCY: i32 = 2;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum UnitBuyError {
@@ -242,6 +244,10 @@ impl UnitBuy {
         egg_id_normal                  : 61, Raw, -1;
         egg_id_evolved                 : 62, Raw, -1;
     };
+
+    pub fn from_gacha(&self) -> bool {
+        self.currency_type == GACHA_CURRENCY
+    }
 
     pub fn level_caps(&self) -> Option<(u32, u32)> {
         let base = u32::try_from(self.level_cap_catseye).ok().filter(|cap| *cap >= 1)?;

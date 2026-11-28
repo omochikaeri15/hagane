@@ -14,12 +14,11 @@ use crate::common::ability_icon;
 use crate::editor;
 use crate::common::{CustomAssets, SpriteSheet};
 use crate::widget::text_with_superscript;
-use crate::widget::{ability_spacer, fallback_icon, icons_per_row, smooth_scroll, ICON_SIZE};
+use crate::widget::{ability_spacer, fallback_icon, icons_per_row, smooth_scroll, Shades, ICON_SIZE};
 
 pub(crate) const DESCRIPTION_TEXT_SIZE: f32 = 13.0;
 
 const MISSING_ICON_ID: usize = 9999;
-const DIMMED: f32 = 0.4;
 const RING_SIDE: u32 = (ICON_SIZE * 2.0) as u32;
 
 #[derive(Clone, Copy)]
@@ -38,11 +37,13 @@ impl ListLayout {
 pub(crate) struct State {
     icons: ability_icon::Cache,
     rings: RefCell<HashMap<Mark, Handle>>,
+    shades: Shades,
 }
 
 impl State {
     pub(crate) fn clear_icons(&self) {
         self.icons.clear();
+        self.shades.clear();
     }
 
     pub(crate) fn view<'a, Message: Clone + 'a>(
@@ -204,14 +205,14 @@ impl State {
         let standard = || item.icon_id.and_then(|icon_id| self.icons.handle(icon_id, sheets)).map(|handle| [Some(handle), item.border_id.and_then(|border_id| self.icons.handle(border_id, sheets))]);
         let layers: Option<Vec<Handle>> = custom.map(|handle| vec![handle]).or_else(|| standard().map(|held| held.into_iter().flatten().collect()));
 
-        if let Some(mut layers) = layers {
-            let alpha = if item.dimmed { DIMMED } else { 1.0 };
+        if let Some(layers) = layers {
+            let mut layers: Vec<Handle> = if item.dimmed { layers.into_iter().map(|handle| self.shades.get(&handle).unwrap_or(handle)).collect() } else { layers };
 
             layers.extend(self.ring(item.mark));
 
             return match layers.as_slice() {
-                [only] => sized_image(only.clone(), alpha),
-                _ => Stack::with_children(layers.into_iter().map(|handle| sized_image(handle, alpha))).width(Length::Fixed(ICON_SIZE)).height(Length::Fixed(ICON_SIZE)).into(),
+                [only] => sized_image(only.clone()),
+                _ => Stack::with_children(layers.into_iter().map(sized_image)).width(Length::Fixed(ICON_SIZE)).height(Length::Fixed(ICON_SIZE)).into(),
             };
         }
 
@@ -227,11 +228,11 @@ impl State {
     pub(crate) fn raw_icon<'a, Message: 'a>(&self, icon_id: usize, sheets: &[SpriteSheet]) -> Element<'a, Message> {
         self.icons.handle(icon_id, sheets).map_or_else(
             || fallback_icon(get_fallback_by_icon(AbilityIcon::Standard(icon_id))),
-            |handle| sized_image(handle, 1.0),
+            sized_image,
         )
     }
 }
 
-fn sized_image<'a, Message: 'a>(handle: Handle, alpha: f32) -> Element<'a, Message> {
-    iced_image(handle).width(Length::Fixed(ICON_SIZE)).height(Length::Fixed(ICON_SIZE)).opacity(alpha).into()
+fn sized_image<'a, Message: 'a>(handle: Handle) -> Element<'a, Message> {
+    iced_image(handle).width(Length::Fixed(ICON_SIZE)).height(Length::Fixed(ICON_SIZE)).into()
 }

@@ -5,6 +5,8 @@ use crate::common::Rng;
 pub const TIERS: usize = 5;
 pub const RATE_SCALE: u32 = 10_000;
 pub const GUARANTEED_DRAW: usize = 11;
+pub const STEP_UP_DRAW: usize = 15;
+pub const UBER: usize = 3;
 pub(super) const REROLLED_BELOW: usize = 2;
 const TRACKS: usize = 2;
 
@@ -13,6 +15,7 @@ pub struct Banner {
     pub rates: [u32; TIERS],
     pub pools: [Vec<u32>; TIERS],
     pub guaranteed: Option<usize>,
+    pub step_up: bool,
 }
 
 impl Banner {
@@ -25,7 +28,11 @@ impl Banner {
             }
         }
 
-        Self { rates, pools, guaranteed }
+        Self { rates, pools, guaranteed, step_up: false }
+    }
+
+    pub fn draws(&self) -> usize {
+        if self.step_up { STEP_UP_DRAW } else { GUARANTEED_DRAW }
     }
 
     pub fn tier(&self, value: u32) -> Option<usize> {
@@ -56,6 +63,7 @@ impl Banner {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rolled {
+    pub value: Option<u32>,
     pub tier: usize,
     pub unit: u32,
     pub plain: u32,
@@ -69,11 +77,12 @@ pub fn draw(banner: &Banner, state: u32, last: Option<u32>, forced: Option<usize
     let mut spent = 0;
 
     let held = forced.map(|tier| banner.window(tier).0).filter(|value| *value < RATE_SCALE);
-    let value = held.unwrap_or_else(|| {
+    let rolled = held.is_none().then(|| {
         state = Rng::advance(state);
         spent += 1;
         state % RATE_SCALE
     });
+    let value = held.or(rolled).unwrap_or_default();
 
     let tier = banner.tier(value)?;
     let pool = &banner.pools[tier];
@@ -90,7 +99,7 @@ pub fn draw(banner: &Banner, state: u32, last: Option<u32>, forced: Option<usize
     let plain = pool[(state % pool.len() as u32) as usize];
 
     if !checked || Some(plain) != last {
-        return Some(Rolled { tier, unit: plain, plain, rerolls: 0, end: state, spent });
+        return Some(Rolled { value: rolled, tier, unit: plain, plain, rerolls: 0, end: state, spent });
     }
 
     let mut left: Vec<u32> = pool.clone();
@@ -110,7 +119,7 @@ pub fn draw(banner: &Banner, state: u32, last: Option<u32>, forced: Option<usize
         let unit = left[slot];
 
         if !checked || Some(unit) != last {
-            return Some(Rolled { tier, unit, plain, rerolls, end: state, spent });
+            return Some(Rolled { value: rolled, tier, unit, plain, rerolls, end: state, spent });
         }
     }
 }
@@ -172,16 +181,20 @@ pub struct Detour {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cell {
     pub spot: Spot,
+    pub value: Option<u32>,
     pub tier: usize,
     pub unit: u32,
+    pub next: Spot,
     pub reroll: Option<Detour>,
     pub detours: Vec<Detour>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Guaranteed {
     pub tier: usize,
     pub unit: u32,
+    pub path: Vec<Spot>,
+    pub before: Spot,
     pub next: Spot,
 }
 
@@ -189,16 +202,20 @@ pub struct Guaranteed {
 pub struct Line {
     pub cells: [Option<Cell>; TRACKS],
     pub guaranteed: [Option<Guaranteed>; TRACKS],
+    pub guaranteed_rerolled: [Option<Guaranteed>; TRACKS],
 }
 
 fn guaranteed(banner: &Banner, start: u32, spot: Spot, last: Option<u32>, tier: usize) -> Option<Guaranteed> {
     let mut state = start;
     let mut at = spot.0;
     let mut last = last;
+    let draws = banner.draws();
+    let mut path = Vec::with_capacity(draws - 1);
 
-    for _ in 1..GUARANTEED_DRAW {
+    for _ in 1..draws {
         let rolled = draw(banner, state, last, None)?;
 
+        path.push(Spot(at));
         state = rolled.end;
         at += rolled.spent;
         last = Some(rolled.unit);
@@ -206,10 +223,14 @@ fn guaranteed(banner: &Banner, start: u32, spot: Spot, last: Option<u32>, tier: 
 
     let rolled = draw(banner, state, last, Some(tier))?;
 
-    Some(Guaranteed { tier: rolled.tier, unit: rolled.unit, next: Spot(at + rolled.spent) })
+    Some(Guaranteed { tier: rolled.tier, unit: rolled.unit, path, before: Spot(at), next: Spot(at + rolled.spent) })
 }
 
-pub fn lines(seed: u32, banner: &Banner, rows: usize) -> Vec<Line> {
+pub fn seed_at(seed: u32, spot: Spot) -> u32 {
+    (0..spot.0).fold(seed, |state, _| Rng::advance(state))
+}
+
+pub fn lines(seed: u32, banner: &Banner, rows: usize, last: Option<u32>) -> Vec<Line> {
     let spots = rows * TRACKS;
     let mut seeds = Vec::with_capacity(spots);
     let mut state = seed;
@@ -219,65 +240,70 @@ pub fn lines(seed: u32, banner: &Banner, rows: usize) -> Vec<Line> {
         state = Rng::advance(state);
     }
 
-    let mut drawn: Vec<Option<Rolled>> = Vec::with_capacity(spots);
-    let mut before: Vec<Option<u32>> = Vec::with_capacity(spots);
-
-    for (index, start) in seeds.iter().enumerate() {
-        let last = index.checked_sub(TRACKS).and_then(|earlier| drawn[earlier]).map(|rolled| rolled.plain);
-
-        before.push(last);
-        drawn.push(draw(banner, *start, last, None));
-    }
-
-    let mut cells: Vec<Option<Cell>> = drawn
+    let plain: Vec<Option<Rolled>> = seeds.iter().map(|start| draw(banner, *start, None, None)).collect();
+    let rerolled: Vec<Option<Rolled>> = seeds
         .iter()
-        .enumerate()
-        .map(|(index, rolled)| {
-            rolled.map(|rolled| Cell {
-                spot: Spot(index),
-                tier: rolled.tier,
-                unit: rolled.plain,
-                reroll: (rolled.rerolls > 0).then_some(Detour { from: None, unit: rolled.unit, next: Spot(index + rolled.spent) }),
-                detours: Vec::new(),
-            })
-        })
+        .zip(&plain)
+        .map(|(start, plain)| plain.and_then(|plain| draw(banner, *start, Some(plain.unit), None)).filter(|rolled| rolled.rerolls > 0))
         .collect();
 
-    for (index, rolled) in drawn.iter().enumerate() {
-        let Some(rolled) = rolled.filter(|rolled| rolled.rerolls > 0) else {
+    let mut arrivals: Vec<Vec<(Spot, u32)>> = vec![Vec::new(); spots];
+    let mut cells: Vec<Option<Cell>> = Vec::with_capacity(spots);
+
+    for index in 0..spots {
+        let Some(normal) = plain[index] else {
+            cells.push(None);
             continue;
         };
 
-        let target = index + rolled.spent;
+        let dupe = rerolled[index];
+        let above = index.checked_sub(TRACKS).map_or_else(|| last.filter(|_| index == 0), |earlier| plain[earlier].map(|rolled| rolled.unit));
+        let repeats = |last: Option<u32>| dupe.is_some() && last == Some(normal.unit);
+        let leads = repeats(above);
 
-        let (Some(start), Some(Some(shown))) = (seeds.get(target), drawn.get(target)) else {
-            continue;
-        };
+        let detours: Vec<Detour> = arrivals[index]
+            .iter()
+            .filter(|(_, last)| repeats(Some(*last)) != leads)
+            .filter_map(|(from, _)| {
+                let other = if leads { Some(normal) } else { dupe }?;
 
-        let Some(arrived) = draw(banner, *start, Some(rolled.unit), None) else {
-            continue;
-        };
+                Some(Detour { from: Some(*from), unit: other.unit, next: Spot(index + other.spent) })
+            })
+            .collect();
 
-        if (arrived.unit, arrived.spent) == (shown.unit, shown.spent) {
-            continue;
+        if let Some(dupe) = dupe.filter(|_| leads || !detours.is_empty())
+            && let Some(landing) = arrivals.get_mut(index + dupe.spent)
+        {
+            landing.push((Spot(index), dupe.unit));
         }
 
-        if let Some(Some(cell)) = cells.get_mut(target) {
-            cell.detours.push(Detour { from: Some(Spot(index)), unit: arrived.unit, next: Spot(target + arrived.spent) });
-        }
+        cells.push(Some(Cell {
+            spot: Spot(index),
+            value: normal.value,
+            tier: normal.tier,
+            unit: normal.unit,
+            next: Spot(index + normal.spent),
+            reroll: dupe.filter(|_| leads).map(|dupe| Detour { from: None, unit: dupe.unit, next: Spot(index + dupe.spent) }),
+            detours,
+        }));
     }
 
     let mut cells = cells.into_iter();
 
     (0..rows)
         .map(|row| {
-            let guaranteed = Track::ALL.map(|track| {
+            let promised = |track: Track, rerolled_first: bool| {
                 let spot = Spot::at(row, track);
+                let last = if rerolled_first { rerolled[spot.0].and(plain[spot.0]).map(|plain| plain.unit) } else { None };
 
-                banner.guaranteed.and_then(|tier| guaranteed(banner, seeds[spot.0], spot, before[spot.0], tier))
-            });
+                banner.guaranteed.filter(|_| !rerolled_first || last.is_some()).and_then(|tier| guaranteed(banner, seeds[spot.0], spot, last, tier))
+            };
 
-            Line { cells: [cells.next().flatten(), cells.next().flatten()], guaranteed }
+            Line {
+                cells: [cells.next().flatten(), cells.next().flatten()],
+                guaranteed: Track::ALL.map(|track| promised(track, false)),
+                guaranteed_rerolled: Track::ALL.map(|track| promised(track, true)),
+            }
         })
         .collect()
 }
@@ -311,7 +337,7 @@ mod tests {
 
         let (cell, line) = (1..10_000u32)
             .find_map(|seed| {
-                let lines = lines(seed, &banner, 3);
+                let lines = lines(seed, &banner, 3, None);
                 let cell = lines[1].cells[0].clone()?;
 
                 cell.reroll.is_some().then_some((cell, lines))
@@ -325,11 +351,34 @@ mod tests {
         assert_eq!(reroll.next.to_string(), "3B");
     }
 
+    // A reroll you only hit by switching tracks still moves you, so wherever it lands has to be
+    // checked against the unit it rerolled into, not the cell above.
+    #[test]
+    fn a_reroll_reached_by_a_switch_feeds_the_cell_it_lands_on() {
+        let banner = rare_only(&[1, 2, 3]);
+
+        let (source, landing) = (1..50_000u32)
+            .find_map(|seed| {
+                let cells: Vec<Cell> = lines(seed, &banner, 30, None).into_iter().flat_map(|line| line.cells).flatten().collect();
+
+                cells.iter().filter(|cell| cell.reroll.is_none()).find_map(|cell| {
+                    let from = cell.detours.first()?.from?;
+                    let source = cells.iter().find(|other| other.spot == from && other.reroll.is_none())?;
+
+                    Some((source.clone(), cell.clone()))
+                })
+            })
+            .expect("some seed chains a second reroll through a switch");
+
+        assert!(source.detours.iter().any(|detour| detour.next == landing.spot));
+        assert_ne!(landing.detours[0].unit, landing.unit);
+    }
+
     #[test]
     fn a_lone_rare_never_rerolls() {
         let banner = rare_only(&[5]);
 
-        assert!(lines(42, &banner, 20).iter().flat_map(|line| line.cells.iter().flatten()).all(|cell| cell.reroll.is_none()));
+        assert!(lines(42, &banner, 20, None).iter().flat_map(|line| line.cells.iter().flatten()).all(|cell| cell.reroll.is_none()));
     }
 
     // The guaranteed unit takes no rarity roll, so an eleven-draw from 1A ends on 11B.
@@ -337,12 +386,42 @@ mod tests {
     fn a_guaranteed_draw_spends_one_seed_on_its_last_unit() {
         let banner = Banner::new([0, 7000, 2500, 500, 0], Some(3), [10, 20, 30], |unit| Some(unit as usize / 10));
 
-        let line = &lines(99, &banner, 1)[0];
-        let promised = line.guaranteed[0].unwrap();
+        let line = &lines(99, &banner, 1, None)[0];
+        let promised = line.guaranteed[0].clone().unwrap();
 
         assert_eq!(promised.tier, 3);
         assert_eq!(promised.unit, 30);
+        assert_eq!(promised.before.to_string(), "11A");
+        assert_eq!(promised.path.len(), GUARANTEED_DRAW - 1);
+        assert_eq!(promised.path.last().map(ToString::to_string).as_deref(), Some("10A"));
         assert_eq!(promised.next.to_string(), "11B");
+    }
+
+    // Whatever you pulled last decides whether the next 1A repeats it.
+    #[test]
+    fn the_last_unit_decides_whether_1a_rerolls() {
+        let banner = rare_only(&[1, 2]);
+        let first = lines(7, &banner, 1, None)[0].cells[0].clone().unwrap();
+
+        assert!(first.reroll.is_none());
+        assert!(lines(7, &banner, 1, Some(first.unit))[0].cells[0].clone().unwrap().reroll.is_some());
+    }
+
+    #[test]
+    fn a_seed_at_a_spot_is_that_many_steps_on() {
+        assert_eq!(seed_at(1, Spot(0)), 1);
+        assert_eq!(seed_at(1, Spot(2)), Rng::advance(Rng::advance(1)));
+    }
+
+    // A step-up pays out on its fifteenth roll, 3 + 5 + 7, so it lands four rows further on.
+    #[test]
+    fn a_step_up_guarantees_its_fifteenth_roll() {
+        let banner = Banner { step_up: true, ..Banner::new([0, 7000, 2500, 500, 0], Some(3), [10, 20, 30], |unit| Some(unit as usize / 10)) };
+        let promised = lines(99, &banner, 1, None)[0].guaranteed[0].clone().unwrap();
+
+        assert_eq!(promised.path.len(), STEP_UP_DRAW - 1);
+        assert_eq!(promised.before.to_string(), "15A");
+        assert_eq!(promised.next.to_string(), "15B");
     }
 
     #[test]

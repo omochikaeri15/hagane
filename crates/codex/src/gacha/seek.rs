@@ -245,7 +245,7 @@ mod tests {
 
         let (seed, drawn) = (0x1234_5678u32..)
             .find_map(|seed| {
-                let cells: Vec<_> = lines(seed, &banner, 6).into_iter().map(|line| line.cells[0].clone().unwrap()).collect();
+                let cells: Vec<_> = lines(seed, &banner, 6, None).into_iter().map(|line| line.cells[0].clone().unwrap()).collect();
 
                 cells.iter().all(|cell| cell.reroll.is_none()).then(|| (seed, cells.iter().map(|cell| cell.unit).collect::<Vec<u32>>()))
             })

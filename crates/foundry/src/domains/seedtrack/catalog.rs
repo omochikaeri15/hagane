@@ -159,7 +159,7 @@ impl Catalog {
                     ends: entry.ends(),
                     section: Section::of(entry.starts(), entry.ends(), now),
                     special: options.get(&set.id).and_then(special),
-                    banner: Banner::new(set.rates(), set.guaranteed_tier(), units, &tier),
+                    banner: set.banner(units, &tier),
                     image: image(vfs, region, options.get(&set.id).map_or(set.id, GatyaOption::art)),
                 })
             })

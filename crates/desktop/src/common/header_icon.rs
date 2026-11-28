@@ -8,7 +8,7 @@ use iced::widget::image::Handle;
 
 use foundry::common::gfx::{autocrop, open_image};
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(crate) struct HeaderIcon {
     pub(crate) handle: Handle,
     pub(crate) width: f32,
@@ -40,7 +40,7 @@ pub(crate) fn load(cache: &Cache, source: &Source) -> Option<HeaderIcon> {
     icon
 }
 
-fn decode(source: &Source) -> Option<HeaderIcon> {
+pub(crate) fn decode(source: &Source) -> Option<HeaderIcon> {
     let img = open_image(source)?;
     let rgba = autocrop(img.to_rgba8());
     let (width, height) = rgba.dimensions();

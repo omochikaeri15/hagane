@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::common::{cell_value, declared_rows, file};
 
-use super::roll::TIERS;
+use super::roll::{Banner, TIERS, UBER};
 
 const OPEN: &str = "[start]";
 const CLOSE: &str = "[end]";
@@ -120,6 +120,13 @@ impl EventSet {
 
     pub fn is_step_up(&self) -> bool {
         self.flags & STEP_UP != 0
+    }
+
+    pub fn banner(&self, units: impl IntoIterator<Item = u32>, tier: impl Fn(u32) -> Option<usize>) -> Banner {
+        let stepped = self.guaranteed_tier().is_none() && self.is_step_up();
+        let guaranteed = self.guaranteed_tier().or(stepped.then_some(UBER));
+
+        Banner { step_up: stepped, ..Banner::new(self.rates(), guaranteed, units, tier) }
     }
 }
 

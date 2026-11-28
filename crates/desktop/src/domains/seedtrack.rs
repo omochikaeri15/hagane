@@ -1,28 +1,37 @@
 mod find;
+mod grid;
+mod history;
+mod options;
+mod owned;
 mod picker;
 
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 
 use iced::alignment::Horizontal;
 use iced::widget::image::Handle;
-use iced::widget::{button, column, container, image as iced_image, mouse_area, operation, pick_list, responsive, row, rule, scrollable, stack, text, text_input, Column, Id, Row, Space};
-use iced::{mouse, Alignment, Border, Color, ContentFit, Element, Length, Size, Subscription, Task, Theme};
+use iced::widget::{button, column, container, image as iced_image, mouse_area, operation, pick_list, responsive, row, rule, scrollable, stack, text, text_input, Column, Id, Space};
+use iced::{mouse, Alignment, Background, Border, Color, ContentFit, Element, Length, Size, Subscription, Task, Theme};
 
-use codex::gacha::{lines, Banner, Cell, Guaranteed, Line};
+use codex::gacha::{lines, seed_at, Banner, Spot, UBER};
 use emulator::runtime::VERSION;
 use foundry::common::region::Region;
 use foundry::domains::cat::scanner::CatEntry;
 use foundry::domains::seedtrack::{self, versions, Account, Catalog, Failure, Listing, Section, Special};
-use foundry::Vfs;
+use foundry::{Source, Vfs};
 
 use crate::app::state::SeedtrackState;
 use crate::app::theme;
-use crate::common::header_icon;
+use crate::common::feedback::Slot;
+use crate::common::header_icon::{self, HeaderIcon};
 use crate::domains::settings::account::digits;
-use crate::widget::{dropdown, hover_hint, picker as sizing, smooth_scroll};
+use crate::widget::{darkened, dropdown, hover_hint, picker as sizing, smooth_scroll};
 
-const ROWS: usize = 100;
+const DEFAULT_ROWS: usize = 100;
+const MAX_ROWS: usize = 9999;
+const DEFAULT_ROWS_HINT: &str = "100";
+const TRACK_ID: &str = "seedtrack-track";
 const TAB_WIDTH: f32 = 140.0;
 const TAB_HEIGHT: f32 = 34.0;
 const TAB_SIZE: f32 = 15.0;
@@ -31,9 +40,6 @@ const BANNER_WIDTH: f32 = 645.0;
 const BANNER_HEIGHT: f32 = 180.0;
 const SEED_WIDTH: f32 = 200.0;
 const VERSION_WIDTH: f32 = 90.0;
-const TABLE_WIDTH: f32 = 900.0;
-const CELL_SIZE: f32 = 13.0;
-const NOTE_SIZE: f32 = 11.0;
 const RANGE_SIZE: f32 = 12.0;
 const DATE_SIZE: f32 = 11.0;
 const LINE_HEIGHT: f32 = 1.3;
@@ -43,6 +49,7 @@ const HEADING_PADDING: [f32; 2] = [6.0, 8.0];
 const MENU_ID: &str = "seedtrack-banners";
 const HEADING_SIZE: f32 = 12.0;
 const SPACING: f32 = 10.0;
+const SCROLL_ROOM: f32 = 16.0;
 const MENU_INSET: f32 = 36.0;
 const MENU_HEIGHT: f32 = 340.0;
 const CLOSED_PADDING: [f32; 2] = [10.0, 12.0];
@@ -51,19 +58,45 @@ const ARROW: &str = "\u{25BE}";
 const IDLE_LABEL: &str = "Select Banner";
 const IDLE_RANGE: &str = "YYYY-MM-DD to YYYY-MM-DD";
 const NO_ACCOUNT: &str = "No account to track with!";
-const PLAIN_TITLES: [&str; 2] = ["Track A", "B Track"];
-const GUARANTEED_TITLES: [&str; 4] = ["Track A", "100% A", "B 100%", "B Track"];
-const SUPER: Color = Color::from_rgb(0.90, 0.71, 0.24);
-const UBER: Color = Color::from_rgb(0.92, 0.38, 0.30);
-const LEGEND: Color = Color::from_rgb(0.72, 0.45, 0.92);
+const ICON_BATCH: usize = 32;
+const FIRST_RARITY: i32 = 2;
+const MARK_SCALE: f32 = 0.8;
+const OWN_MARK: &str = "+";
+const DISOWN_MARK: &str = "-";
+const CONFIRM_MARK: &str = "?";
+const OWNED_TINT: Color = Color::from_rgb(0.32, 0.80, 0.46);
+const OWNED_FILL: f32 = 0.22;
+const DIMMED_SHADE: f32 = 0.6;
 const PLATINUM_TICKET: Color = Color::from_rgb(0.53, 0.81, 0.98);
 const LEGEND_TICKET: Color = Color::from_rgb(1.0, 0.80, 0.24);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Tab {
     #[default]
-    Tracking,
+    Track,
+    Owned,
     Find,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    Listed,
+    Track(Spot),
+    Promise(Spot),
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Claim {
+    Own(u32),
+    Disown(u32, Place),
+}
+
+#[derive(Debug, Clone)]
+pub struct Decoded {
+    id: u32,
+    path: PathBuf,
+    icon: Option<HeaderIcon>,
+    shaded: Option<Handle>,
 }
 
 #[derive(Debug, Clone)]
@@ -79,6 +112,15 @@ pub enum Message {
     VersionTyped(String),
     VersionRetry,
     Find(find::Message),
+    Grid(grid::Message),
+    Owned(owned::Message),
+    History(history::Message),
+    Options(options::Message),
+    OpenHistory,
+    OpenOptions,
+    OpenCat(u32),
+    DisownExpired,
+    Icons(Vec<Decoded>),
 }
 
 pub struct Sources<'a> {
@@ -93,6 +135,7 @@ pub(super) struct Unit {
     names: Vec<String>,
     path: Option<PathBuf>,
     icon: Option<Handle>,
+    shaded: Option<Handle>,
 }
 
 enum Entry {
@@ -100,10 +143,66 @@ enum Entry {
     Banner(usize),
 }
 
-struct Piece {
-    text: String,
-    tier: usize,
-    note: bool,
+#[derive(Clone, Copy)]
+struct Owning<'a> {
+    owned: &'a BTreeSet<u32>,
+    armed: Option<(u32, Place)>,
+}
+
+impl Owning<'_> {
+    fn has(&self, id: u32) -> bool {
+        self.owned.contains(&id)
+    }
+}
+
+fn matches(unit: Option<&Unit>, id: u32, query: &str) -> bool {
+    let Some(unit) = unit else {
+        return format!("{id:03}").contains(query);
+    };
+
+    unit.id_text.contains(query) || unit.names.iter().any(|name| name.contains(query))
+}
+
+fn own_button<'a, M: Clone + 'a>(owning: Owning<'_>, id: u32, place: Place, size: f32, dimmed: bool, claimed: impl Fn(Claim) -> M) -> Element<'a, M> {
+    let owned = owning.has(id);
+    let (glyph, style): (&str, fn(&Theme, button::Status) -> button::Style) = match (owned, owning.armed == Some((id, place))) {
+        (false, _) => (OWN_MARK, theme::primary_button),
+        (true, false) => (DISOWN_MARK, theme::neutral_button),
+        (true, true) => (CONFIRM_MARK, theme::danger_button),
+    };
+
+    button(theme::bold_text(glyph).size(size * MARK_SCALE).center().width(Length::Fill).height(Length::Fill))
+        .width(Length::Fixed(size))
+        .height(Length::Fixed(size))
+        .padding(0)
+        .style(move |theme: &Theme, status| {
+            let shown = style(theme, status);
+
+            if !dimmed {
+                return shown;
+            }
+
+            let background = shown.background.map(|background| match background {
+                Background::Color(color) => Background::Color(theme::darken_color(color, DIMMED_SHADE)),
+                other => other,
+            });
+
+            button::Style { background, text_color: theme::darken_color(shown.text_color, DIMMED_SHADE), ..shown }
+        })
+        .on_press(claimed(if owned { Claim::Disown(id, place) } else { Claim::Own(id) }))
+        .into()
+}
+
+fn decode(batch: Vec<(u32, Source)>) -> Vec<Decoded> {
+    batch
+        .into_iter()
+        .map(|(id, source)| {
+            let icon = header_icon::decode(&source);
+            let shaded = icon.as_ref().and_then(|icon| darkened(&icon.handle));
+
+            Decoded { id, path: source.path, icon, shaded }
+        })
+        .collect()
 }
 
 #[derive(Default)]
@@ -115,26 +214,29 @@ pub struct State {
     menu_width: f32,
     open: bool,
     selected: Option<usize>,
+    chosen: Option<(u32, i64)>,
     image: Option<Handle>,
     arts: HashMap<PathBuf, Handle>,
     wanted: Option<PathBuf>,
     seed: String,
     units: HashMap<u32, Unit>,
     decoded: header_icon::Cache,
-    table: Vec<Vec<Vec<Piece>>>,
+    grid: grid::Grid,
     account: bool,
     refreshing: bool,
     asked: Option<String>,
     find: find::State,
-}
-
-fn tinted(tier: usize) -> Option<Color> {
-    match tier {
-        2 => Some(SUPER),
-        3 => Some(UBER),
-        4 => Some(LEGEND),
-        _ => None,
-    }
+    owned: BTreeSet<u32>,
+    armed: Slot<(u32, Place)>,
+    rarities: [Vec<u32>; 4],
+    collection: owned::State,
+    pending: HashSet<u32>,
+    ledger: history::Ledger,
+    history: history::State,
+    options: options::State,
+    length: Option<usize>,
+    length_text: String,
+    forced: BTreeSet<(u32, i64)>,
 }
 
 fn marked(special: Option<Special>) -> Option<Color> {
@@ -185,12 +287,125 @@ fn refused(failure: &Failure) -> bool {
 impl State {
     pub(crate) fn restore_state(&mut self, saved: &SeedtrackState) {
         self.seed.clone_from(&saved.seed);
+        self.chosen = saved.banner;
+        self.owned.clone_from(&saved.owned);
+        self.ledger.starts.clone_from(&saved.starts);
+        self.ledger.current = saved.current.filter(|index| *index < saved.starts.len());
+        self.length = saved.length.map(|rows| rows.clamp(1, MAX_ROWS));
+        self.length_text = self.length.map(|rows| rows.to_string()).unwrap_or_default();
+        self.forced.clone_from(&saved.forced);
     }
 
     pub(crate) fn sync_state(&self, saved: &mut SeedtrackState) {
         if saved.seed != self.seed {
             saved.seed.clone_from(&self.seed);
         }
+
+        saved.banner = self.chosen;
+
+        if saved.owned != self.owned {
+            saved.owned.clone_from(&self.owned);
+        }
+
+        if saved.starts != self.ledger.starts {
+            saved.starts.clone_from(&self.ledger.starts);
+        }
+
+        if saved.forced != self.forced {
+            saved.forced.clone_from(&self.forced);
+        }
+
+        saved.current = self.ledger.current;
+        saved.length = self.length;
+    }
+
+    fn seed_value(&self) -> Option<u32> {
+        self.seed.parse::<u32>().ok().filter(|seed| *seed != 0)
+    }
+
+    fn key(&self) -> Option<(u32, i64)> {
+        self.listing().map(|listing| (listing.set, listing.starts))
+    }
+
+    fn forcing(&self) -> bool {
+        self.key().is_some_and(|key| self.forced.contains(&key))
+    }
+
+    fn advance(&mut self, unit: u32, next: Spot, vfs: &Vfs) -> Task<Message> {
+        let Some(seed) = self.seed_value() else {
+            return Task::none();
+        };
+
+        let landed = seed_at(seed, next);
+
+        self.ledger.advance(seed, unit, landed);
+        self.seed = landed.to_string();
+        self.land(vfs)
+    }
+
+    fn land(&mut self, vfs: &Vfs) -> Task<Message> {
+        self.redraw(vfs);
+        self.grid.scrolled(0.0);
+
+        operation::scroll_to(Id::new(TRACK_ID), scrollable::AbsoluteOffset { x: 0.0, y: 0.0 })
+    }
+
+    fn owning(&self) -> Owning<'_> {
+        Owning { owned: &self.owned, armed: self.armed.get().copied() }
+    }
+
+    fn claim(&mut self, claim: Claim) -> Task<Message> {
+        match claim {
+            Claim::Own(id) => {
+                self.owned.insert(id);
+                self.armed.clear();
+            }
+            Claim::Disown(id, place) => {
+                if !self.armed.take(&(id, place)) {
+                    return self.armed.set((id, place), Message::DisownExpired);
+                }
+
+                self.owned.remove(&id);
+            }
+        }
+
+        Task::none()
+    }
+
+    fn fetch(&mut self, vfs: &Vfs) -> Task<Message> {
+        let mut wanted = Vec::new();
+
+        for id in self.rarities.iter().flatten() {
+            let Some(unit) = self.units.get_mut(id).filter(|unit| unit.icon.is_none()) else {
+                continue;
+            };
+
+            let Some(path) = unit.path.as_ref().filter(|_| !self.pending.contains(id)) else {
+                continue;
+            };
+
+            match self.decoded.borrow().get(path) {
+                Some(Some(icon)) => {
+                    unit.shaded = darkened(&icon.handle);
+                    unit.icon = Some(icon.handle.clone());
+                }
+                Some(None) => (),
+                None => {
+                    self.pending.insert(*id);
+                    wanted.push((*id, vfs.source(path)));
+                }
+            }
+        }
+
+        let mut batches = Vec::new();
+
+        while !wanted.is_empty() {
+            let batch: Vec<(u32, Source)> = wanted.drain(..wanted.len().min(ICON_BATCH)).collect();
+
+            batches.push(Task::perform(smol::unblock(move || decode(batch)), Message::Icons));
+        }
+
+        Task::batch(batches)
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
@@ -205,31 +420,48 @@ impl State {
         self.listing().map(|listing| &listing.banner)
     }
 
-    fn name(&self, id: u32) -> String {
-        self.units.get(&id).map_or_else(|| format!("{id:03}"), |unit| unit.label.clone())
-    }
-
     pub fn enter(&mut self, sources: Sources<'_>) -> Task<Message> {
         let region = seedtrack::region_of(sources.priority);
         let tiers: HashMap<u32, usize> = sources.cats.iter().filter_map(|cat| Some((cat.id, usize::try_from(cat.unitbuy.fanfare_tier).ok()?))).collect();
+        let mut previous = std::mem::take(&mut self.units);
 
         self.units = sources
             .cats
             .iter()
             .map(|cat| {
+                let path = cat.deploy_icon_paths[0].clone();
+                let (icon, shaded) = previous.remove(&cat.id).filter(|old| old.path == path).map_or((None, None), |old| (old.icon, old.shaded));
+
                 let unit = Unit {
                     label: cat.display_name(0),
                     id_text: cat.base_id_str(),
                     names: cat.names.iter().flatten().map(|name| name.to_lowercase()).collect(),
-                    path: cat.deploy_icon_paths[0].clone(),
-                    icon: None,
+                    path,
+                    icon,
+                    shaded,
                 };
 
                 (cat.id, unit)
             })
             .collect();
 
-        let held = self.listing().map(|listing| (listing.set, listing.starts));
+        for list in &mut self.rarities {
+            list.clear();
+        }
+
+        for cat in sources.cats.iter().filter(|cat| cat.unitbuy.from_gacha()) {
+            if let Some(list) = cat.unitbuy.rarity.checked_sub(FIRST_RARITY).and_then(|slot| usize::try_from(slot).ok()).and_then(|slot| self.rarities.get_mut(slot)) {
+                list.push(cat.id);
+            }
+        }
+
+        for list in &mut self.rarities {
+            list.sort_unstable();
+        }
+
+        self.collection.filter(&self.rarities, &self.units);
+
+        let held = self.listing().map(|listing| (listing.set, listing.starts)).or(self.chosen);
         let (code, password) = Account::load().shape();
 
         self.account = code && password;
@@ -254,9 +486,13 @@ impl State {
             .and_then(|(set, starts)| self.catalog.listings.iter().position(|listing| listing.set == set && listing.starts == starts))
             .or_else(|| self.catalog.listings.iter().position(|listing| listing.section == Section::Present))
             .or_else(|| (!self.catalog.listings.is_empty()).then_some(0));
+        self.chosen = self.listing().map(|listing| (listing.set, listing.starts)).or(held);
 
         self.redraw(sources.vfs);
-        self.art()
+
+        let fetched = if self.tab == Tab::Owned { self.fetch(sources.vfs) } else { Task::none() };
+
+        Task::batch([self.art(), fetched])
     }
 
     fn art(&mut self) -> Task<Message> {
@@ -313,62 +549,26 @@ impl State {
             };
 
             unit.icon = unit.path.as_ref().and_then(|path| header_icon::load(&self.decoded, &vfs.source(path))).map(|icon| icon.handle);
+            unit.shaded = unit.icon.as_ref().and_then(darkened);
         }
     }
 
     fn redraw(&mut self, vfs: &Vfs) {
         self.stock(vfs);
 
-        let seed = self.seed.parse::<u32>().ok().filter(|seed| *seed != 0);
+        let forcing = self.forcing();
+        let rows = self.length.unwrap_or(DEFAULT_ROWS);
 
-        self.table = match (self.listing(), seed) {
-            (Some(listing), Some(seed)) => {
-                let guaranteed = listing.banner.guaranteed.is_some();
+        let (drawn, draws) = match (self.banner(), self.seed_value()) {
+            (Some(banner), Some(seed)) => {
+                let banner = if forcing && banner.guaranteed.is_none() { Cow::Owned(Banner { guaranteed: Some(UBER), ..banner.clone() }) } else { Cow::Borrowed(banner) };
 
-                lines(seed, &listing.banner, ROWS).iter().map(|line| self.columns(line, guaranteed)).collect()
+                (lines(seed, &banner, rows, self.ledger.last()), banner.guaranteed.map(|_| banner.draws()))
             }
-            _ => Vec::new(),
-        };
-    }
-
-    fn cell(&self, cell: Option<&Cell>) -> Vec<Piece> {
-        let Some(cell) = cell else {
-            return vec![Piece { text: "-".to_owned(), tier: 0, note: false }];
+            _ => (Vec::new(), None),
         };
 
-        let mut pieces = vec![Piece { text: format!("{} {}", cell.spot, self.name(cell.unit)), tier: cell.tier, note: false }];
-
-        if let Some(reroll) = cell.reroll {
-            pieces.push(Piece { text: format!("rerolls to {} -> {}", self.name(reroll.unit), reroll.next), tier: cell.tier, note: true });
-        }
-
-        for detour in &cell.detours {
-            let from = detour.from.map_or_else(String::new, |from| format!("from {from}: "));
-
-            pieces.push(Piece { text: format!("{from}{} -> {}", self.name(detour.unit), detour.next), tier: cell.tier, note: true });
-        }
-
-        pieces
-    }
-
-    fn promised(&self, promised: Option<&Guaranteed>) -> Vec<Piece> {
-        promised.map_or_else(
-            || vec![Piece { text: "-".to_owned(), tier: 0, note: false }],
-            |promised| vec![Piece { text: format!("{} -> {}", self.name(promised.unit), promised.next), tier: promised.tier, note: false }],
-        )
-    }
-
-    fn columns(&self, line: &Line, guaranteed: bool) -> Vec<Vec<Piece>> {
-        if guaranteed {
-            vec![
-                self.cell(line.cells[0].as_ref()),
-                self.promised(line.guaranteed[0].as_ref()),
-                self.promised(line.guaranteed[1].as_ref()),
-                self.cell(line.cells[1].as_ref()),
-            ]
-        } else {
-            vec![self.cell(line.cells[0].as_ref()), self.cell(line.cells[1].as_ref())]
-        }
+        self.grid.rebuild(&drawn, draws);
     }
 
     fn refresh(&mut self) -> Task<Message> {
@@ -394,6 +594,10 @@ impl State {
             Message::Tab(tab) => {
                 self.tab = tab;
                 self.open = false;
+
+                if tab == Tab::Owned {
+                    return self.fetch(sources.vfs);
+                }
             }
             Message::Toggle => {
                 self.open = !self.open;
@@ -405,6 +609,7 @@ impl State {
             Message::Fold => self.open = false,
             Message::Pick(index) => {
                 self.selected = Some(index);
+                self.chosen = self.listing().map(|listing| (listing.set, listing.starts));
                 self.open = false;
                 self.redraw(sources.vfs);
 
@@ -425,6 +630,11 @@ impl State {
 
                 if typed.is_empty() || typed.parse::<u32>().is_ok() {
                     self.seed = typed;
+
+                    if let Some(seed) = self.seed_value() {
+                        self.ledger.typed(seed);
+                    }
+
                     self.redraw(sources.vfs);
                 }
             }
@@ -458,6 +668,70 @@ impl State {
                     return self.refresh();
                 }
             }
+            Message::Grid(msg) => match self.grid.update(msg) {
+                Some(grid::Action::Claim(claim)) => return self.claim(claim),
+                Some(grid::Action::Advance(unit, next)) => return self.advance(unit, next, sources.vfs),
+                Some(grid::Action::Open(id)) => return Task::done(Message::OpenCat(id)),
+                None => (),
+            },
+            Message::OpenHistory => self.history.open(),
+            Message::OpenCat(_) => (),
+            Message::OpenOptions => self.options.is_open = true,
+            Message::History(msg) => match self.history.update(msg) {
+                Some(history::Message::Pick(index)) => {
+                    if let Some(seed) = self.ledger.pick(index) {
+                        self.seed = seed.to_string();
+                        return self.land(sources.vfs);
+                    }
+                }
+                Some(history::Message::Jump(index)) => {
+                    if let Some(seed) = self.ledger.jump(index) {
+                        self.seed = seed.to_string();
+                        return self.land(sources.vfs);
+                    }
+                }
+                Some(history::Message::Name(name)) => self.ledger.name(name),
+                Some(history::Message::Popup(_) | history::Message::Toggle | history::Message::Fold) | None => (),
+            },
+            Message::Options(msg) => match self.options.update(msg) {
+                Some(options::Message::Length(typed)) => {
+                    let typed: String = typed.chars().filter(char::is_ascii_digit).collect();
+
+                    self.length = (!typed.is_empty()).then(|| typed.parse::<usize>().unwrap_or(MAX_ROWS).clamp(1, MAX_ROWS));
+                    self.length_text = self.length.map(|rows| rows.to_string()).unwrap_or_default();
+                    self.redraw(sources.vfs);
+                }
+                Some(options::Message::Force(on)) => {
+                    if let Some(key) = self.key() {
+                        if on {
+                            self.forced.insert(key);
+                        } else {
+                            self.forced.remove(&key);
+                        }
+
+                        self.redraw(sources.vfs);
+                    }
+                }
+                Some(options::Message::Popup(_)) | None => (),
+            },
+            Message::Owned(msg) => {
+                let (task, claim) = self.collection.update(msg, &self.rarities, &self.units);
+
+                return Task::batch([task.map(Message::Owned), claim.map_or_else(Task::none, |claim| self.claim(claim))]);
+            }
+            Message::DisownExpired => self.armed.expire(),
+            Message::Icons(decoded) => {
+                for Decoded { id, path, icon, shaded } in decoded {
+                    self.pending.remove(&id);
+
+                    if let Some(unit) = self.units.get_mut(&id).filter(|unit| unit.icon.is_none() && unit.path.as_ref() == Some(&path)) {
+                        unit.icon = icon.as_ref().map(|icon| icon.handle.clone());
+                        unit.shaded = shaded;
+                    }
+
+                    self.decoded.borrow_mut().insert(path, icon);
+                }
+            }
             Message::Find(msg) => {
                 let picked = matches!(msg, find::Message::Picker(_));
                 let banner = self.selected.and_then(|index| self.catalog.listings.get(index)).map(|listing| &listing.banner);
@@ -472,6 +746,28 @@ impl State {
         }
 
         Task::none()
+    }
+
+    pub fn options_open(&self) -> bool {
+        self.options.is_open
+    }
+
+    pub fn history_open(&self) -> bool {
+        self.history.is_open
+    }
+
+    pub fn options_popup_view(&self, window: Size) -> Option<Element<'_, Message>> {
+        let force = options::Force {
+            on: self.forcing(),
+            native: self.banner().is_some_and(|banner| banner.guaranteed.is_some()),
+            available: self.listing().is_some(),
+        };
+
+        self.options.is_open.then(|| self.options.view(window, &self.length_text, DEFAULT_ROWS_HINT, force).map(Message::Options))
+    }
+
+    pub fn history_popup_view(&self, window: Size) -> Option<Element<'_, Message>> {
+        self.history.is_open.then(|| self.history.view(window, &self.ledger, &self.units).map(Message::History))
     }
 
     pub fn unit_open(&self) -> bool {
@@ -547,7 +843,7 @@ impl State {
     fn header(&self) -> Element<'_, Message> {
         let mut bar = row![].spacing(6);
 
-        for (tab, label) in [(Tab::Tracking, "Tracking"), (Tab::Find, "Find")] {
+        for (tab, label) in [(Tab::Track, "Track"), (Tab::Owned, "Owned"), (Tab::Find, "Find")] {
             let chosen = self.tab == tab;
 
             bar = bar.push(
@@ -590,45 +886,18 @@ impl State {
     }
 
     fn tracks(&self, height: f32) -> Element<'_, Message> {
-        let refresh = theme::sized_button(if self.refreshing { "Refreshing..." } else { "Refresh Banners" }, theme::MANAGE_BUTTON_WIDTH, theme::primary_button)
+        let refresh = theme::sized_button(if self.refreshing { "Refreshing..." } else { "Refresh" }, theme::POPUP_ACTION_BUTTON_WIDTH, theme::primary_button)
             .on_press_maybe((self.account && !self.refreshing).then_some(Message::Refresh));
         let refresh: Element<'_, Message> = if self.account { refresh.into() } else { hover_hint(refresh, NO_ACCOUNT) };
 
-        let seed_row = row![text_input("Seed...", &self.seed).on_input(Message::SeedChanged).style(theme::rounded_input).width(Length::Fixed(SEED_WIDTH)), refresh]
+        let seed_row = row![
+            text_input("Seed...", &self.seed).on_input(Message::SeedChanged).style(theme::rounded_input).width(Length::Fixed(SEED_WIDTH)),
+            refresh,
+            theme::sized_button("Options", theme::POPUP_ACTION_BUTTON_WIDTH, theme::primary_button).on_press(Message::OpenOptions),
+            theme::sized_button("History", theme::POPUP_ACTION_BUTTON_WIDTH, theme::primary_button).on_press(Message::OpenHistory),
+        ]
             .spacing(SPACING)
             .align_y(Alignment::Center);
-
-        let titles: &[&str] = if self.banner().is_some_and(|banner| banner.guaranteed.is_some()) { &GUARANTEED_TITLES } else { &PLAIN_TITLES };
-
-        let header = container(Row::with_children(titles.iter().map(|title| theme::table_cell_text(*title, Length::Fill).size(CELL_SIZE).into())).spacing(SPACING))
-            .style(theme::zebra_table_header)
-            .padding([6, 10])
-            .width(Length::Fill);
-
-        let mut body = Column::new().width(Length::Fill);
-
-        for (index, columns) in self.table.iter().enumerate() {
-            let cells = columns.iter().map(|pieces| {
-                let stacked = Column::with_children(pieces.iter().map(|piece| {
-                    let shown = text(&piece.text).size(if piece.note { NOTE_SIZE } else { CELL_SIZE });
-
-                    match tinted(piece.tier) {
-                        Some(color) => shown.color(color).into(),
-                        None if piece.note => shown.style(|theme: &Theme| text::Style { color: Some(theme::weak_text_color(theme)) }).into(),
-                        None => shown.into(),
-                    }
-                }));
-
-                container(stacked).width(Length::Fill).into()
-            });
-
-            body = body.push(
-                container(Row::with_children(cells).spacing(SPACING))
-                    .style(move |theme: &Theme| theme::zebra_table_row(theme, index))
-                    .padding([4, 10])
-                    .width(Length::Fill),
-            );
-        }
 
         let mut page = column![self.banner_art(), self.dropdown(), container(seed_row).width(Length::Fill).align_x(Horizontal::Center)].spacing(SPACING).padding(SPACING);
 
@@ -636,11 +905,19 @@ impl State {
             page = page.push(prompt);
         }
 
-        let table = column![header, smooth_scroll(scrollable(body).height(Length::Fill).width(Length::Fill))].width(Length::Fill).height(Length::Fill);
-        let table = container(table).max_width(TABLE_WIDTH).width(Length::Fill).height(Length::Fixed(height));
+        let wide = self.grid.width() + SCROLL_ROOM;
+        let viewport = (height - grid::HEADER_HEIGHT).max(0.0);
+        let body = smooth_scroll(
+            scrollable(self.grid.view(&self.units, self.owning(), viewport).map(Message::Grid))
+                .id(Id::new(TRACK_ID))
+                .on_scroll(|viewport| Message::Grid(grid::Message::Scrolled(viewport.absolute_offset().y)))
+                .height(Length::Fill)
+                .width(Length::Fixed(wide)),
+        );
+        let table = column![self.grid.header(wide), body].width(Length::Fixed(wide)).height(Length::Fixed(height));
 
         smooth_scroll(
-            scrollable(column![page, container(table).width(Length::Fill).align_x(Horizontal::Center)].width(Length::Fill))
+            scrollable(column![page, container(row![table, Space::new().width(Length::Fixed((self.grid.margin() - SCROLL_ROOM).max(0.0)))]).width(Length::Fill).align_x(Horizontal::Center)].width(Length::Fill))
                 .height(Length::Fill)
                 .width(Length::Fill),
         )
@@ -649,7 +926,8 @@ impl State {
 
     pub fn view(&self) -> Element<'_, Message> {
         let body = match self.tab {
-            Tab::Tracking => self.tracking(),
+            Tab::Track => self.tracking(),
+            Tab::Owned => self.collection.view(&self.units, self.owning()).map(Message::Owned),
             Tab::Find => smooth_scroll(
                 scrollable(column![self.banner_art(), self.dropdown(), self.find.view(self.banner(), &self.units).map(Message::Find)].spacing(12).padding(SPACING))
                     .height(Length::Fill)
