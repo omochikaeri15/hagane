@@ -4,6 +4,7 @@ mod history;
 mod options;
 mod owned;
 mod picker;
+mod plan;
 
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -12,12 +13,13 @@ use std::path::PathBuf;
 use iced::alignment::Horizontal;
 use iced::widget::image::Handle;
 use iced::widget::{button, column, container, image as iced_image, mouse_area, operation, pick_list, responsive, row, rule, scrollable, stack, text, text_input, Column, Id, Space};
-use iced::{mouse, Alignment, Background, Border, Color, ContentFit, Element, Length, Size, Subscription, Task, Theme};
+use iced::{mouse, Alignment, Background, Border, Color, ContentFit, Element, Length, Padding, Size, Subscription, Task, Theme};
 
-use codex::gacha::{lines, seed_at, Banner, Spot, UBER};
+use codex::gacha::{lines, seed_at, Banner, Line, Spot, Track, UBER};
 use emulator::runtime::VERSION;
 use foundry::common::region::Region;
 use foundry::domains::cat::scanner::CatEntry;
+use foundry::domains::settings::UnitOrder;
 use foundry::domains::seedtrack::{self, versions, Account, Catalog, Failure, Listing, Section, Special};
 use foundry::{Source, Vfs};
 
@@ -25,8 +27,9 @@ use crate::app::state::SeedtrackState;
 use crate::app::theme;
 use crate::common::feedback::Slot;
 use crate::common::header_icon::{self, HeaderIcon};
+use crate::common::item_icon;
 use crate::domains::settings::account::digits;
-use crate::widget::{darkened, dropdown, hover_hint, picker as sizing, smooth_scroll};
+use crate::widget::{darkened, dropdown, hover_hint, picker as sizing, popup, smooth_scroll};
 
 const DEFAULT_ROWS: usize = 100;
 const MAX_ROWS: usize = 9999;
@@ -39,6 +42,17 @@ const TAB_PADDING: f32 = 8.0;
 const BANNER_WIDTH: f32 = 645.0;
 const BANNER_HEIGHT: f32 = 180.0;
 const SEED_WIDTH: f32 = 200.0;
+const SEED_BUTTON: f32 = 90.0;
+const LANE_MIN: f32 = 48.0;
+const LANE_MAX: f32 = 260.0;
+const OWNED_SCROLL: &str = "seedtrack-owned";
+const PAGE_ID: &str = "seedtrack-page";
+const MAX_FUTURE: u32 = 99;
+const CHEATED: [u32; 1] = [673];
+pub(super) const FUTURE_BASE: u32 = 1_000_000;
+const OPENING_OUTLINE: f32 = 2.0;
+const BLOCK_BORDER: f32 = popup::FRAME_BORDER;
+const LOCKED_NOTE: &str = "Locked by the active plan";
 const VERSION_WIDTH: f32 = 90.0;
 const RANGE_SIZE: f32 = 12.0;
 const DATE_SIZE: f32 = 11.0;
@@ -83,6 +97,7 @@ pub enum Place {
     Listed,
     Track(Spot),
     Promise(Spot),
+    Badge(Spot),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -106,6 +121,7 @@ pub enum Message {
     Fold,
     Pick(usize),
     Art(PathBuf, Option<Handle>),
+    Callout(PathBuf, Option<Handle>),
     SeedChanged(String),
     Refresh,
     Refreshed(Result<(), bool>),
@@ -119,14 +135,19 @@ pub enum Message {
     OpenHistory,
     OpenOptions,
     OpenCat(u32),
+    OpenPlan,
+    Plan(plan::Message),
+    PageScrolled(f32),
     DisownExpired,
     Icons(Vec<Decoded>),
 }
 
+#[derive(Clone, Copy)]
 pub struct Sources<'a> {
     pub cats: &'a [CatEntry],
     pub vfs: &'a Vfs,
     pub priority: &'a [String],
+    pub order: UnitOrder,
 }
 
 pub(super) struct Unit {
@@ -136,6 +157,8 @@ pub(super) struct Unit {
     path: Option<PathBuf>,
     icon: Option<Handle>,
     shaded: Option<Handle>,
+    cap: u32,
+    np: u32,
 }
 
 enum Entry {
@@ -193,6 +216,21 @@ fn own_button<'a, M: Clone + 'a>(owning: Owning<'_>, id: u32, place: Place, size
         .into()
 }
 
+fn load_art(path: PathBuf) -> Task<Message> {
+    Task::perform(
+        smol::unblock(move || {
+            let decoded = image::open(&path).ok().map(|opened| {
+                let rgba = opened.to_rgba8();
+
+                Handle::from_rgba(rgba.width(), rgba.height(), rgba.into_raw())
+            });
+
+            (path, decoded)
+        }),
+        |(path, decoded)| Message::Art(path, decoded),
+    )
+}
+
 fn decode(batch: Vec<(u32, Source)>) -> Vec<Decoded> {
     batch
         .into_iter()
@@ -233,6 +271,17 @@ pub struct State {
     pending: HashSet<u32>,
     ledger: history::Ledger,
     history: history::State,
+    planner: plan::Planner,
+    loading: HashSet<PathBuf>,
+    missing: Vec<PathBuf>,
+    callouts: HashMap<PathBuf, Handle>,
+    sketching: HashSet<PathBuf>,
+    unsketched: Vec<PathBuf>,
+    opening: Option<(u32, i64)>,
+    locked: bool,
+    future: u32,
+    future_text: String,
+    page_offset: f32,
     options: options::State,
     length: Option<usize>,
     length_text: String,
@@ -280,6 +329,24 @@ fn row_style(chosen: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     }
 }
 
+fn block(theme: &Theme) -> container::Style {
+    let header = theme::zebra_table_header(theme);
+    let edge = match header.background {
+        Some(Background::Color(color)) => color,
+        _ => Color::TRANSPARENT,
+    };
+
+    container::Style { border: Border { color: edge, width: BLOCK_BORDER, radius: theme::RADIUS_SM.into() }, ..container::Style::default() }
+}
+
+fn outlined(style: button::Style, planned: bool) -> button::Style {
+    if !planned {
+        return style;
+    }
+
+    button::Style { border: Border { color: grid::PLAN_COLOR, width: OPENING_OUTLINE, ..style.border }, ..style }
+}
+
 fn refused(failure: &Failure) -> bool {
     matches!(failure, Failure::Refused(_))
 }
@@ -294,6 +361,10 @@ impl State {
         self.length = saved.length.map(|rows| rows.clamp(1, MAX_ROWS));
         self.length_text = self.length.map(|rows| rows.to_string()).unwrap_or_default();
         self.forced.clone_from(&saved.forced);
+        self.planner.plans.clone_from(&saved.plans);
+        self.future = saved.future.min(MAX_FUTURE);
+        self.future_text = if self.future > 0 { self.future.to_string() } else { String::new() };
+        self.planner.current = saved.plan.filter(|index| *index < saved.plans.len());
     }
 
     pub(crate) fn sync_state(&self, saved: &mut SeedtrackState) {
@@ -317,6 +388,12 @@ impl State {
 
         saved.current = self.ledger.current;
         saved.length = self.length;
+        saved.plan = self.planner.current;
+        saved.future = self.future;
+
+        if saved.plans != self.planner.plans {
+            saved.plans.clone_from(&self.planner.plans);
+        }
     }
 
     fn seed_value(&self) -> Option<u32> {
@@ -331,14 +408,14 @@ impl State {
         self.key().is_some_and(|key| self.forced.contains(&key))
     }
 
-    fn advance(&mut self, unit: u32, next: Spot, vfs: &Vfs) -> Task<Message> {
+    fn advance(&mut self, unit: u32, next: Spot, cells: usize, vfs: &Vfs) -> Task<Message> {
         let Some(seed) = self.seed_value() else {
             return Task::none();
         };
 
         let landed = seed_at(seed, next);
 
-        self.ledger.advance(seed, unit, landed);
+        self.ledger.advance(seed, unit, landed, u32::try_from(cells).unwrap_or(u32::MAX));
         self.seed = landed.to_string();
         self.land(vfs)
     }
@@ -439,24 +516,41 @@ impl State {
                     path,
                     icon,
                     shaded,
+                    cap: cat.unitbuy.level_caps().map_or(0, |(_, plus)| plus) + 1,
+                    np: u32::try_from(cat.unitbuy.sell_np_yield).unwrap_or(0),
                 };
 
                 (cat.id, unit)
             })
             .collect();
 
+        for count in 1..=MAX_FUTURE {
+            let unit = Unit { label: format!("{count}?"), id_text: String::new(), names: Vec::new(), path: None, icon: None, shaded: None, cap: 1, np: 0 };
+
+            self.units.insert(FUTURE_BASE + count, unit);
+        }
+
         for list in &mut self.rarities {
             list.clear();
         }
 
-        for cat in sources.cats.iter().filter(|cat| cat.unitbuy.from_gacha()) {
+        for cat in sources.cats.iter().filter(|cat| cat.unitbuy.from_gacha() && !CHEATED.contains(&cat.id)) {
             if let Some(list) = cat.unitbuy.rarity.checked_sub(FIRST_RARITY).and_then(|slot| usize::try_from(slot).ok()).and_then(|slot| self.rarities.get_mut(slot)) {
                 list.push(cat.id);
             }
         }
 
+        let guide: HashMap<u32, Option<u32>> = sources.cats.iter().map(|cat| (cat.id, cat.unitbuy.guide_position())).collect();
+
         for list in &mut self.rarities {
-            list.sort_unstable();
+            match sources.order {
+                UnitOrder::Guide => list.sort_unstable_by_key(|id| {
+                    let position = guide.get(id).copied().flatten();
+
+                    (position.is_none(), position, *id)
+                }),
+                UnitOrder::Release => list.sort_unstable(),
+            }
         }
 
         self.collection.filter(&self.rarities, &self.units);
@@ -467,6 +561,7 @@ impl State {
         self.account = code && password;
         self.region = Some(region);
         self.catalog = Catalog::build(sources.vfs, region, |id| tiers.get(&id).copied(), seedtrack::now());
+        self.planner.bound(&self.catalog.listings);
 
         self.entries.clear();
 
@@ -492,7 +587,7 @@ impl State {
 
         let fetched = if self.tab == Tab::Owned { self.fetch(sources.vfs) } else { Task::none() };
 
-        Task::batch([self.art(), fetched])
+        Task::batch([self.art(), fetched, self.restore()])
     }
 
     fn art(&mut self) -> Task<Message> {
@@ -509,19 +604,109 @@ impl State {
         }
 
         self.wanted = Some(path.clone());
+        self.loading.insert(path.clone());
 
-        Task::perform(
-            smol::unblock(move || {
-                let decoded = image::open(&path).ok().map(|opened| {
-                    let rgba = opened.to_rgba8();
+        load_art(path)
+    }
 
-                    Handle::from_rgba(rgba.width(), rgba.height(), rgba.into_raw())
-                });
+    fn overlay_plan(&mut self) {
+        let overlay = self.planner.overlay(self.seed_value(), &self.catalog.listings, &self.callouts);
 
-                (path, decoded)
-            }),
-            |(path, decoded)| Message::Art(path, decoded),
-        )
+        self.unsketched.extend(overlay.wanted);
+        self.grid.plan(overlay.view);
+    }
+
+    fn restore(&self) -> Task<Message> {
+        let at = |id: &'static str, y: f32| operation::scroll_to(Id::new(id), scrollable::AbsoluteOffset { x: 0.0, y });
+
+        Task::batch([at(PAGE_ID, self.page_offset), at(TRACK_ID, self.grid.offset()), self.collection.restore(OWNED_SCROLL)])
+    }
+
+    fn select(&mut self, index: usize) {
+        self.selected = Some(index);
+        self.chosen = self.listing().map(|listing| (listing.set, listing.starts));
+
+        let Some(path) = self.listing().and_then(|listing| listing.image.clone()) else {
+            self.image = None;
+            self.wanted = None;
+            return;
+        };
+
+        if let Some(handle) = self.arts.get(&path) {
+            self.image = Some(handle.clone());
+            self.wanted = None;
+        } else {
+            self.wanted = Some(path.clone());
+            self.missing.push(path);
+        }
+    }
+
+    fn composite(&self, seed: u32, rows: usize, segments: &[(usize, usize)]) -> Vec<Line> {
+        let last = self.ledger.last();
+        let mut drawn: HashMap<usize, Vec<Line>> = HashMap::new();
+
+        for (_, index) in segments {
+            if !drawn.contains_key(index)
+                && let Some(listing) = self.catalog.listings.get(*index)
+            {
+                drawn.insert(*index, lines(seed, &listing.banner, rows, last));
+            }
+        }
+
+        (0..rows)
+            .map(|row| {
+                let mut line = Line::default();
+
+                for (side, track) in Track::ALL.into_iter().enumerate() {
+                    let spot = Spot::at(row, track).0;
+                    let segment = segments.partition_point(|(start, _)| *start <= spot).saturating_sub(1);
+
+                    if let Some(source) = segments.get(segment).and_then(|(_, index)| drawn.get(index)).and_then(|held| held.get(row)) {
+                        line.cells[side] = source.cells[side].clone();
+                        line.guaranteed[side] = source.guaranteed[side].clone();
+                        line.guaranteed_rerolled[side] = source.guaranteed_rerolled[side].clone();
+                    }
+                }
+
+                line
+            })
+            .collect()
+    }
+
+    fn drain_arts(&mut self) -> Task<Message> {
+        let wanted = std::mem::take(&mut self.missing);
+        let mut tasks = Vec::new();
+
+        for path in wanted {
+            if self.arts.contains_key(&path) || !self.loading.insert(path.clone()) {
+                continue;
+            }
+
+            tasks.push(load_art(path));
+        }
+
+        for path in std::mem::take(&mut self.unsketched) {
+            if self.callouts.contains_key(&path) || !self.sketching.insert(path.clone()) {
+                continue;
+            }
+
+            tasks.push(Task::perform(smol::unblock(move || {
+                let scaled = item_icon::load_scaled(&Source::disk(&path), grid::CALLOUT_ART);
+
+                (path, scaled)
+            }), |(path, scaled)| Message::Callout(path, scaled)));
+        }
+
+        Task::batch(tasks)
+    }
+
+    fn pick(&mut self, index: usize, vfs: &Vfs) -> Task<Message> {
+        self.selected = Some(index);
+        self.chosen = self.listing().map(|listing| (listing.set, listing.starts));
+        self.open = false;
+        self.redraw(vfs);
+
+        self.art()
     }
 
     fn present(&self) -> f32 {
@@ -540,8 +725,9 @@ impl State {
         0.0
     }
 
-    fn stock(&mut self, vfs: &Vfs) {
-        let wanted: Vec<u32> = self.banner().into_iter().flat_map(|banner| banner.pools.iter().flatten().copied()).chain(self.find.rolls().iter().copied()).collect();
+    fn stock(&mut self, vfs: &Vfs, extra: &[usize]) {
+        let banners = self.banner().into_iter().chain(extra.iter().filter_map(|index| self.catalog.listings.get(*index)).map(|listing| &listing.banner));
+        let wanted: Vec<u32> = banners.flat_map(|banner| banner.pools.iter().flatten().copied()).chain(self.find.rolls().iter().copied()).collect();
 
         for id in wanted {
             let Some(unit) = self.units.get_mut(&id).filter(|unit| unit.icon.is_none()) else {
@@ -554,14 +740,45 @@ impl State {
     }
 
     fn redraw(&mut self, vfs: &Vfs) {
-        self.stock(vfs);
+        let overlay = self.planner.overlay(self.seed_value(), &self.catalog.listings, &self.callouts);
+        let segments: Vec<(usize, usize)> = overlay
+            .segments
+            .iter()
+            .filter_map(|(spot, key)| self.catalog.listings.iter().position(|listing| (listing.set, listing.starts) == *key).map(|index| (*spot, index)))
+            .collect();
+
+        self.locked = !segments.is_empty() && self.planner.automatic();
+        self.opening = overlay.segments.first().map(|(_, key)| *key);
+        self.unsketched.extend(overlay.wanted);
+
+        if let Some(&(_, first)) = segments.first().filter(|_| self.locked)
+            && self.selected != Some(first)
+        {
+            self.select(first);
+        }
+
+        let extra: Vec<usize> = segments.iter().map(|(_, index)| *index).collect();
+
+        self.stock(vfs, &extra);
 
         let forcing = self.forcing();
         let rows = self.length.unwrap_or(DEFAULT_ROWS);
 
         let (drawn, draws) = match (self.banner(), self.seed_value()) {
+            (Some(banner), Some(seed)) if !segments.is_empty() => (self.composite(seed, rows, &segments), banner.guaranteed.map(|_| banner.draws())),
             (Some(banner), Some(seed)) => {
-                let banner = if forcing && banner.guaranteed.is_none() { Cow::Owned(Banner { guaranteed: Some(UBER), ..banner.clone() }) } else { Cow::Borrowed(banner) };
+                let banner = if (forcing && banner.guaranteed.is_none()) || self.future > 0 {
+                    let mut held = banner.clone();
+
+                    if forcing {
+                        held.guaranteed.get_or_insert(UBER);
+                    }
+
+                    held.pools[UBER].extend((1..=self.future).map(|count| FUTURE_BASE + count));
+                    Cow::Owned(held)
+                } else {
+                    Cow::Borrowed(banner)
+                };
 
                 (lines(seed, &banner, rows, self.ledger.last()), banner.guaranteed.map(|_| banner.draws()))
             }
@@ -569,6 +786,7 @@ impl State {
         };
 
         self.grid.rebuild(&drawn, draws);
+        self.grid.plan(overlay.view);
     }
 
     fn refresh(&mut self) -> Task<Message> {
@@ -590,15 +808,25 @@ impl State {
     }
 
     pub fn update(&mut self, message: Message, sources: Sources<'_>) -> Task<Message> {
+        let task = self.react(message, &sources);
+
+        Task::batch([task, self.drain_arts()])
+    }
+
+    fn react(&mut self, message: Message, sources: &Sources<'_>) -> Task<Message> {
         match message {
             Message::Tab(tab) => {
                 self.tab = tab;
                 self.open = false;
 
                 if tab == Tab::Owned {
-                    return self.fetch(sources.vfs);
+                    return Task::batch([self.fetch(sources.vfs), self.restore()]);
                 }
+
+                return self.restore();
             }
+            Message::Toggle if self.locked => self.open = false,
+            Message::Pick(_) if self.locked => (),
             Message::Toggle => {
                 self.open = !self.open;
 
@@ -607,15 +835,10 @@ impl State {
                 }
             }
             Message::Fold => self.open = false,
-            Message::Pick(index) => {
-                self.selected = Some(index);
-                self.chosen = self.listing().map(|listing| (listing.set, listing.starts));
-                self.open = false;
-                self.redraw(sources.vfs);
-
-                return self.art();
-            }
+            Message::Pick(index) => return self.pick(index, sources.vfs),
             Message::Art(path, decoded) => {
+                self.loading.remove(&path);
+
                 if let Some(handle) = &decoded {
                     self.arts.insert(path.clone(), handle.clone());
                 }
@@ -623,6 +846,14 @@ impl State {
                 if self.wanted.as_ref() == Some(&path) {
                     self.image = decoded;
                     self.wanted = None;
+                }
+            }
+            Message::Callout(path, scaled) => {
+                self.sketching.remove(&path);
+
+                if let Some(handle) = scaled {
+                    self.callouts.insert(path, handle);
+                    self.overlay_plan();
                 }
             }
             Message::SeedChanged(typed) => {
@@ -650,7 +881,7 @@ impl State {
                     Ok(()) => {
                         self.asked = None;
 
-                        return self.enter(sources);
+                        return self.enter(*sources);
                     }
                     Err(true) => {
                         self.asked.get_or_insert_with(String::new);
@@ -670,28 +901,59 @@ impl State {
             }
             Message::Grid(msg) => match self.grid.update(msg) {
                 Some(grid::Action::Claim(claim)) => return self.claim(claim),
-                Some(grid::Action::Advance(unit, next)) => return self.advance(unit, next, sources.vfs),
+                Some(grid::Action::Advance(unit, next, cells, listing)) => {
+                    if let Some(index) = listing {
+                        self.select(index);
+                    }
+
+                    return self.advance(unit, next, cells, sources.vfs);
+                }
                 Some(grid::Action::Open(id)) => return Task::done(Message::OpenCat(id)),
                 None => (),
             },
             Message::OpenHistory => self.history.open(),
+            Message::PageScrolled(offset) => self.page_offset = offset,
+            Message::OpenPlan => {
+                self.planner.open();
+
+                return self.fetch(sources.vfs);
+            }
+            Message::Plan(msg) => {
+                let requesting = matches!(msg, plan::Message::OpenRequests);
+                let ctx = plan::Context { seed: self.seed_value(), last: self.ledger.last(), listings: &self.catalog.listings, units: &self.units, rarities: &self.rarities };
+                let (task, replan) = self.planner.update(msg, &ctx);
+
+                if replan {
+                    self.redraw(sources.vfs);
+                }
+
+                let fetched = if requesting { self.fetch(sources.vfs) } else { Task::none() };
+
+                return Task::batch([task.map(Message::Plan), fetched]);
+            }
             Message::OpenCat(_) => (),
             Message::OpenOptions => self.options.is_open = true,
             Message::History(msg) => match self.history.update(msg) {
-                Some(history::Message::Pick(index)) => {
+                (task, Some(history::Message::Delete)) => {
+                    self.ledger.remove();
+                    self.redraw(sources.vfs);
+
+                    return task.map(Message::History);
+                }
+                (_, Some(history::Message::Pick(index))) => {
                     if let Some(seed) = self.ledger.pick(index) {
                         self.seed = seed.to_string();
                         return self.land(sources.vfs);
                     }
                 }
-                Some(history::Message::Jump(index)) => {
+                (_, Some(history::Message::Jump(index))) => {
                     if let Some(seed) = self.ledger.jump(index) {
                         self.seed = seed.to_string();
                         return self.land(sources.vfs);
                     }
                 }
-                Some(history::Message::Name(name)) => self.ledger.name(name),
-                Some(history::Message::Popup(_) | history::Message::Toggle | history::Message::Fold) | None => (),
+                (_, Some(history::Message::Name(name))) => self.ledger.name(name),
+                (task, _) => return task.map(Message::History),
             },
             Message::Options(msg) => match self.options.update(msg) {
                 Some(options::Message::Length(typed)) => {
@@ -712,12 +974,23 @@ impl State {
                         self.redraw(sources.vfs);
                     }
                 }
+                Some(options::Message::Future(typed)) => {
+                    let typed: String = typed.chars().filter(char::is_ascii_digit).collect();
+
+                    self.future = if typed.is_empty() { 0 } else { typed.parse::<u32>().unwrap_or(MAX_FUTURE).min(MAX_FUTURE) };
+                    self.future_text = if typed.is_empty() { typed } else { self.future.to_string() };
+                    self.redraw(sources.vfs);
+                }
                 Some(options::Message::Popup(_)) | None => (),
             },
             Message::Owned(msg) => {
-                let (task, claim) = self.collection.update(msg, &self.rarities, &self.units);
+                let (task, out) = self.collection.update(msg, OWNED_SCROLL, &self.rarities, &self.units);
+                let claimed = match out {
+                    Some(owned::Message::Claim(claim)) => self.claim(claim),
+                    _ => Task::none(),
+                };
 
-                return Task::batch([task.map(Message::Owned), claim.map_or_else(Task::none, |claim| self.claim(claim))]);
+                return Task::batch([task.map(Message::Owned), claimed]);
             }
             Message::DisownExpired => self.armed.expire(),
             Message::Icons(decoded) => {
@@ -738,7 +1011,7 @@ impl State {
                 let task = self.find.update(msg, banner, &self.units).map(Message::Find);
 
                 if picked {
-                    self.stock(sources.vfs);
+                    self.stock(sources.vfs, &[]);
                 }
 
                 return task;
@@ -756,6 +1029,22 @@ impl State {
         self.history.is_open
     }
 
+    pub fn plan_open(&self) -> bool {
+        self.planner.is_open
+    }
+
+    pub fn requests_open(&self) -> bool {
+        self.planner.is_open && self.planner.requests_open
+    }
+
+    pub fn plan_popup_view(&self, window: Size) -> Option<Element<'_, Message>> {
+        self.planner.is_open.then(|| self.planner.view(window, &self.units, &self.rarities).map(Message::Plan))
+    }
+
+    pub fn requests_popup_view(&self, window: Size) -> Option<Element<'_, Message>> {
+        self.planner.requests_view(window, &self.units).filter(|_| self.planner.is_open).map(|view| view.map(Message::Plan))
+    }
+
     pub fn options_popup_view(&self, window: Size) -> Option<Element<'_, Message>> {
         let force = options::Force {
             on: self.forcing(),
@@ -763,7 +1052,7 @@ impl State {
             available: self.listing().is_some(),
         };
 
-        self.options.is_open.then(|| self.options.view(window, &self.length_text, DEFAULT_ROWS_HINT, force).map(Message::Options))
+        self.options.is_open.then(|| self.options.view(window, &self.length_text, DEFAULT_ROWS_HINT, &self.future_text, force).map(Message::Options))
     }
 
     pub fn history_popup_view(&self, window: Size) -> Option<Element<'_, Message>> {
@@ -789,11 +1078,14 @@ impl State {
             shown = shown.color(color);
         }
 
+        let opened = listing.is_some_and(|listing| self.opening == Some((listing.set, listing.starts)));
+
         let closed = button(row![shown, text(ARROW).size(sizing::TEXT_SIZE)].spacing(8).align_y(Alignment::Center))
             .width(width)
             .padding(CLOSED_PADDING)
-            .style(closed_style)
-            .on_press(Message::Toggle);
+            .style(move |theme: &Theme, status| outlined(closed_style(theme, status), opened))
+            .on_press_maybe((!self.locked).then_some(Message::Toggle));
+        let closed: Element<'_, Message> = if self.locked { hover_hint(closed, LOCKED_NOTE) } else { closed.into() };
 
         let range = listing.map_or_else(|| IDLE_RANGE.to_owned(), Listing::range);
         let range = text(range).size(RANGE_SIZE).style(|theme: &Theme| text::Style { color: Some(theme::weak_text_color(theme)) });
@@ -827,7 +1119,15 @@ impl State {
 
                         let date = text(listing.range()).size(DATE_SIZE).style(|theme: &Theme| text::Style { color: Some(theme::weak_text_color(theme)) });
 
-                        button(column![named, date]).width(Length::Fill).padding(ROW_PADDING).style(row_style(self.selected == Some(*index))).on_press(Message::Pick(*index)).into()
+                        let chosen = self.selected == Some(*index);
+                        let opening = self.opening == Some((listing.set, listing.starts));
+
+                        button(column![named, date])
+                            .width(Length::Fill)
+                            .padding(ROW_PADDING)
+                            .style(move |theme: &Theme, status| outlined(row_style(chosen)(theme, status), opening))
+                            .on_press(Message::Pick(*index))
+                            .into()
                     }
                 };
 
@@ -882,19 +1182,21 @@ impl State {
     }
 
     fn tracking(&self) -> Element<'_, Message> {
-        responsive(move |size| self.tracks(size.height)).into()
+        responsive(move |size| self.tracks(size)).into()
     }
 
-    fn tracks(&self, height: f32) -> Element<'_, Message> {
-        let refresh = theme::sized_button(if self.refreshing { "Refreshing..." } else { "Refresh" }, theme::POPUP_ACTION_BUTTON_WIDTH, theme::primary_button)
+    fn tracks(&self, size: Size) -> Element<'_, Message> {
+        let height = size.height;
+        let refresh = theme::sized_button(if self.refreshing { "Refreshing..." } else { "Refresh" }, SEED_BUTTON, theme::primary_button)
             .on_press_maybe((self.account && !self.refreshing).then_some(Message::Refresh));
         let refresh: Element<'_, Message> = if self.account { refresh.into() } else { hover_hint(refresh, NO_ACCOUNT) };
 
         let seed_row = row![
             text_input("Seed...", &self.seed).on_input(Message::SeedChanged).style(theme::rounded_input).width(Length::Fixed(SEED_WIDTH)),
             refresh,
-            theme::sized_button("Options", theme::POPUP_ACTION_BUTTON_WIDTH, theme::primary_button).on_press(Message::OpenOptions),
-            theme::sized_button("History", theme::POPUP_ACTION_BUTTON_WIDTH, theme::primary_button).on_press(Message::OpenHistory),
+            theme::sized_button("Plan", SEED_BUTTON, if self.planner.active() { theme::primary_button } else { theme::neutral_button }).on_press(Message::OpenPlan),
+            theme::sized_button("History", SEED_BUTTON, theme::primary_button).on_press(Message::OpenHistory),
+            theme::sized_button("Options", SEED_BUTTON, theme::primary_button).on_press(Message::OpenOptions),
         ]
             .spacing(SPACING)
             .align_y(Alignment::Center);
@@ -905,19 +1207,27 @@ impl State {
             page = page.push(prompt);
         }
 
-        let wide = self.grid.width() + SCROLL_ROOM;
+        let room = ((size.width - SPACING * 2.0 - self.grid.width() - self.grid.margin()) / 2.0).min(LANE_MAX);
+        let lane = if self.grid.lanes() && room >= LANE_MIN { room } else { 0.0 };
+        let wide = self.grid.width() + lane * 2.0 + SCROLL_ROOM;
         let viewport = (height - grid::HEADER_HEIGHT).max(0.0);
         let body = smooth_scroll(
-            scrollable(self.grid.view(&self.units, self.owning(), viewport).map(Message::Grid))
+            scrollable(self.grid.view(&self.units, self.owning(), viewport, lane).map(Message::Grid))
                 .id(Id::new(TRACK_ID))
                 .on_scroll(|viewport| Message::Grid(grid::Message::Scrolled(viewport.absolute_offset().y)))
                 .height(Length::Fill)
                 .width(Length::Fixed(wide)),
         );
-        let table = column![self.grid.header(wide), body].width(Length::Fixed(wide)).height(Length::Fixed(height));
+        let table = container(column![self.grid.header(wide, lane), body].width(Length::Fixed(wide)))
+            .padding(Padding::default().left(BLOCK_BORDER).right(BLOCK_BORDER).bottom(BLOCK_BORDER))
+            .width(Length::Fixed(wide + BLOCK_BORDER * 2.0))
+            .height(Length::Fixed(height))
+            .style(block);
 
         smooth_scroll(
             scrollable(column![page, container(row![table, Space::new().width(Length::Fixed((self.grid.margin() - SCROLL_ROOM).max(0.0)))]).width(Length::Fill).align_x(Horizontal::Center)].width(Length::Fill))
+                .id(Id::new(PAGE_ID))
+                .on_scroll(|viewport| Message::PageScrolled(viewport.absolute_offset().y))
                 .height(Length::Fill)
                 .width(Length::Fill),
         )
@@ -927,7 +1237,7 @@ impl State {
     pub fn view(&self) -> Element<'_, Message> {
         let body = match self.tab {
             Tab::Track => self.tracking(),
-            Tab::Owned => self.collection.view(&self.units, self.owning()).map(Message::Owned),
+            Tab::Owned => self.collection.view(OWNED_SCROLL, &self.units, owned::Decor::Owning(self.owning())).map(Message::Owned),
             Tab::Find => smooth_scroll(
                 scrollable(column![self.banner_art(), self.dropdown(), self.find.view(self.banner(), &self.units).map(Message::Find)].spacing(12).padding(SPACING))
                     .height(Length::Fill)

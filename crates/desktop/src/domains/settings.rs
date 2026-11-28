@@ -18,7 +18,7 @@ use foundry::common::region::Region;
 use foundry::domains::cat::files as cat_files;
 use foundry::systems::treasure::Catalog;
 use foundry::domains::sandbox::keybind::Bind;
-use foundry::domains::settings::{lang, nightly, CombatLayer, HitPositions, ContextScope, COMBAT_HEIGHT_FLOOR, COMBAT_OPACITY_CEILING, EditorMode, ReplaySource, SavedBcvName, Utf8Mode};
+use foundry::domains::settings::{lang, nightly, UnitOrder, CombatLayer, HitPositions, ContextScope, COMBAT_HEIGHT_FLOOR, COMBAT_OPACITY_CEILING, EditorMode, ReplaySource, SavedBcvName, Utf8Mode};
 use foundry::domains::settings::{
     AnimSettings, CatDataSettings, ExportBehavior, FrameCount, ImportStructure, ScrubBehavior, Settings as CoreSettings,
     SidebarBehavior,
@@ -81,6 +81,7 @@ pub enum Message {
     ToggleAutoFaults(bool),
     ScrubBehaviorSelected(ScrubBehavior),
     SidebarBehaviorSelected(SidebarBehavior),
+    UnitOrderSelected(UnitOrder),
     ExportBehaviorSelected(ExportBehavior),
     ToggleForceNames(bool),
     ToggleKeyValidation(bool),
@@ -315,6 +316,11 @@ impl State {
 
             Message::SidebarBehaviorSelected(val) => {
                 core_settings.stages.sidebar_behavior = val;
+                Task::none()
+            }
+
+            Message::UnitOrderSelected(val) => {
+                core_settings.seedtrack.unit_order = val;
                 Task::none()
             }
 
@@ -583,7 +589,7 @@ impl State {
             Tab::Cats => self.view_cats(core_settings),
             Tab::Enemies => self.view_enemies(core_settings),
             Tab::Stages => self.view_stages(core_settings),
-            Tab::Seedtrack => Self::view_seedtrack(),
+            Tab::Seedtrack => Self::view_seedtrack(core_settings),
             Tab::Mods => self.view_mods(core_settings),
             Tab::Files => self.view_files(core_settings),
             Tab::Import => self.view_import(core_settings),
@@ -751,7 +757,7 @@ impl State {
         ].spacing(SECTION_SPACING).into()
     }
 
-    fn view_seedtrack<'a>() -> Element<'a, Message> {
+    fn view_seedtrack<'a>(core_settings: &'a CoreSettings) -> Element<'a, Message> {
         let account_content = column![
             hover_hint(
                 theme::sized_button("Manage Account", theme::MANAGE_BUTTON_WIDTH, theme::primary_button).on_press(Message::OpenAccount),
@@ -759,7 +765,14 @@ impl State {
             ),
         ].spacing(10);
 
-        column![header_section(text("Account").size(24), account_content)].spacing(SECTION_SPACING).into()
+        let owned_content = row![
+            text("Unit Order"),
+            pick_list(&UnitOrder::ALL[..], Some(core_settings.seedtrack.unit_order), Message::UnitOrderSelected).style(theme::combo_box).menu_style(theme::combo_box_menu),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center);
+
+        column![header_section(text("Account").size(24), account_content), header_section(text("Owned").size(24), owned_content)].spacing(SECTION_SPACING).into()
     }
 
     fn view_mods<'a>(&'a self, core_settings: &'a CoreSettings) -> Element<'a, Message> {

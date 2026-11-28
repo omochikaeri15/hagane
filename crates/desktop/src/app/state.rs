@@ -8,6 +8,7 @@ use codex::chapter::Category;
 use foundry::systems::animation::export::ExportFormat;
 use foundry::systems::animation::Placement;
 use foundry::domains::import::ImportSubTab;
+use foundry::domains::seedtrack::{Bill, Budget, Priority, Pull, Reserve, Shortfall};
 use foundry::domains::stage::{GlobalMapId, GlobalStageId};
 
 use crate::domains::files::Mode;
@@ -268,6 +269,64 @@ pub(crate) struct SeedtrackState {
     pub current: Option<usize>,
     pub length: Option<usize>,
     pub forced: BTreeSet<(u32, i64)>,
+    pub plans: Vec<SeedPlan>,
+    pub plan: Option<usize>,
+    pub future: u32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PlanMode {
+    Manual,
+    Assisted,
+    #[default]
+    Automatic,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub(crate) struct SeedPlan {
+    pub id: u32,
+    pub name: String,
+    pub cat_food: String,
+    pub tickets: String,
+    pub half_elevens: u32,
+    pub half_singles: u32,
+    pub platinum: String,
+    pub legend: String,
+    pub platinum_dodges: String,
+    pub legend_dodges: String,
+    pub mode: PlanMode,
+    pub priority: Priority,
+    pub reserve: Reserve,
+    pub limit: String,
+    pub from: String,
+    pub until: String,
+    pub range: String,
+    pub requests: BTreeMap<u32, u32>,
+    pub result: Option<PlanResult>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct PlanResult {
+    pub seed: u32,
+    pub steps: Vec<PlanStep>,
+    pub got: Vec<(u32, u32, u32)>,
+    pub bill: Bill,
+    pub budget: Budget,
+    pub complete: bool,
+    pub shortfall: Option<Shortfall>,
+    pub rows: usize,
+    pub limit: u32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct PlanStep {
+    pub banner: (u32, i64),
+    pub pull: Pull,
+    pub at: i64,
+    pub rolls: Vec<(usize, u32)>,
+    pub next: usize,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq, Eq)]
@@ -283,6 +342,8 @@ pub(crate) struct SeedStart {
 pub(crate) struct SeedStep {
     pub unit: u32,
     pub seed: u32,
+    #[serde(default)]
+    pub cells: u32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]

@@ -92,6 +92,32 @@ pub struct StageDataSettings {
     pub sidebar_behavior: SidebarBehavior,
 }
 
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum UnitOrder {
+    #[default]
+    Guide,
+    Release,
+}
+
+impl UnitOrder {
+    pub const ALL: [UnitOrder; 2] = [UnitOrder::Guide, UnitOrder::Release];
+}
+
+impl std::fmt::Display for UnitOrder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Guide => "Guide",
+            Self::Release => "Release",
+        })
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(default)]
+pub struct SeedtrackSettings {
+    pub unit_order: UnitOrder,
+}
+
 #[derive(Serialize, Deserialize, Clone, PartialEq, Default, Debug)]
 pub enum ExportBehavior {
     #[default]
@@ -114,6 +140,7 @@ pub struct Settings {
     pub files: FilesSettings,
     pub utilities: UtilitiesSettings,
     pub sandbox: SandboxSettings,
+    pub seedtrack: SeedtrackSettings,
     pub window: WindowSettings,
 }
 

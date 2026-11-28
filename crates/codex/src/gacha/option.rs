@@ -6,6 +6,7 @@ use crate::common::columns::{self, Column};
 use crate::common::file;
 
 const SEPARATOR: char = '\t';
+const RARE_TICKET: i32 = 21;
 const PLATINUM_TICKET: i32 = 29;
 const LEGEND_TICKET: i32 = 145;
 const UNSET: i32 = -1;
@@ -84,6 +85,10 @@ impl GatyaOption {
 
     pub fn is_legend(&self) -> bool {
         self.ticket_item == LEGEND_TICKET
+    }
+
+    pub fn takes_rare_ticket(&self) -> bool {
+        self.ticket_item == RARE_TICKET
     }
 
     pub fn art(&self) -> i32 {

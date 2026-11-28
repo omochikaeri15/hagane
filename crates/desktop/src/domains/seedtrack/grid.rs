@@ -2,8 +2,9 @@ use std::collections::{HashMap, HashSet};
 
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::canvas::{self, Cache, Geometry, Path, Stroke};
-use iced::widget::{button, container, image as iced_image, mouse_area, stack, text, Column, Row, Space, Stack};
-use iced::{mouse, Border, Color, Element, Length, Padding, Point, Rectangle, Renderer, Size, Theme};
+use iced::widget::image::Handle;
+use iced::widget::{button, container, image as iced_image, mouse_area, row, stack, text, Column, Row, Space, Stack};
+use iced::{mouse, Alignment, Border, Color, Element, Length, Padding, Point, Rectangle, Renderer, Size, Theme};
 
 use codex::gacha::{Guaranteed, Line, Spot, Track, STEP_UP_DRAW};
 use foundry::domains::seedtrack::Promise;
@@ -13,12 +14,13 @@ use crate::common::fonts;
 use crate::common::row_window::{self, RowWindow};
 use crate::widget::hover_hint;
 
-use super::{own_button, Claim, Owning, Place, Unit, OWNED_FILL, OWNED_TINT};
+use super::{own_button, Claim, Owning, Place, Unit, FUTURE_BASE, OWNED_FILL, OWNED_TINT};
 
 const NUM_WIDTH: f32 = 40.0;
 const CELL_WIDTH: f32 = 126.0;
 const CELL_HEIGHT: f32 = 88.0;
 const COLUMN_GAP: f32 = 14.0;
+const NUMBER_GAP: f32 = 4.0;
 const ROW_GAP: f32 = 10.0;
 const ICON_WIDTH: f32 = 78.0;
 const ICON_HEIGHT: f32 = 60.0;
@@ -56,6 +58,7 @@ const ELEVEN_NOTE: &str = "This cell is in a 100% column, which means you will g
 const FIFTEEN_NOTE: &str = "This cell is in a 100% column, which means you will get this Uber from a 15-draw (3 + 5 + 7 step-up)";
 const NUMBER_TITLE: &str = "#";
 const TITLES: [&str; COLUMNS] = ["Track A", "100% A", "B 100%", "B Track"];
+const LANE_TITLES: [&str; 2] = ["Banner A", "B Banner"];
 
 const WHITE: Color = Color::from_rgb(0.92, 0.92, 0.92);
 const ORANGE: Color = Color::from_rgb(0.98, 0.60, 0.22);
@@ -65,6 +68,14 @@ const RED: Color = Color::from_rgb(0.93, 0.30, 0.28);
 const BLUE: Color = Color::from_rgb(0.35, 0.62, 0.98);
 const PURPLE: Color = Color::from_rgb(0.70, 0.42, 0.95);
 const WIRE_COLOR: Color = Color::from_rgb(0.30, 0.86, 0.52);
+pub(super) const PLAN_COLOR: Color = Color::from_rgb(0.32, 0.58, 1.0);
+const END_COLOR: Color = Color::from_rgb(0.12, 0.28, 0.66);
+const CONNECT: f32 = 14.0;
+const LANE_PAD: f32 = 6.0;
+pub(super) const CALLOUT_ART: u32 = 180;
+const CALLOUT_NAME: f32 = 11.0;
+const CALLOUT_RANGE: f32 = 10.0;
+const CALLOUT_PAD: f32 = 4.0;
 const VACANT_EDGE: Color = Color::from_rgb(0.30, 0.30, 0.32);
 
 #[derive(Debug, Clone)]
@@ -82,8 +93,42 @@ pub enum Message {
 
 pub(super) enum Action {
     Claim(Claim),
-    Advance(u32, Spot),
+    Advance(u32, Spot, usize, Option<usize>),
     Open(u32),
+}
+
+pub(super) struct Callout {
+    pub(super) spot: Spot,
+    pub(super) name: String,
+    pub(super) range: String,
+    pub(super) art: Option<Handle>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct PlanCell {
+    pub(super) unit: u32,
+    pub(super) tier: usize,
+    pub(super) next: Spot,
+    pub(super) entry: bool,
+    pub(super) draws: usize,
+    pub(super) listing: Option<usize>,
+}
+
+pub(super) struct Jump {
+    pub(super) lead: Option<Spot>,
+    pub(super) before: Spot,
+    pub(super) next: Spot,
+    pub(super) unit: u32,
+}
+
+#[derive(Default)]
+pub(super) struct PlanView {
+    pub(super) cells: HashMap<Spot, PlanCell>,
+    pub(super) promises: HashMap<Spot, PlanCell>,
+    pub(super) links: Vec<(Spot, Spot)>,
+    pub(super) jumps: Vec<Jump>,
+    pub(super) end: Option<Spot>,
+    pub(super) callouts: Vec<Callout>,
 }
 
 struct Alt {
@@ -117,12 +162,15 @@ struct Variants {
 
 struct Wire {
     points: Vec<Point>,
-    dimmed: bool,
+    color: Color,
+    knot: bool,
 }
 
 struct Badge {
     unit: u32,
     at: Point,
+    color: Color,
+    spot: Spot,
 }
 
 #[derive(Default)]
@@ -137,11 +185,13 @@ pub(super) struct Grid {
     wires: Vec<Wire>,
     badges: Vec<Badge>,
     draws: usize,
+    plan: PlanView,
+    missed: HashSet<Spot>,
     offset: f32,
     cache: Cache,
 }
 
-fn tier_color(tier: usize) -> Color {
+pub(super) fn tier_color(tier: usize) -> Color {
     match tier {
         2 => YELLOW,
         3 => RED,
@@ -263,7 +313,15 @@ fn icon_bottom<'a, M: 'a>(content: Element<'a, M>) -> Element<'a, M> {
 }
 
 fn claim<'a>(owning: Owning<'_>, id: u32, place: Place, dimmed: bool) -> Element<'a, Message> {
+    if id >= FUTURE_BASE {
+        return Space::new().into();
+    }
+
     icon_bottom(own_button(owning, id, place, TAG, dimmed, Message::Claim))
+}
+
+fn opened(id: u32) -> Option<Message> {
+    (id < FUTURE_BASE).then_some(Message::Open(id))
 }
 
 impl Grid {
@@ -300,7 +358,7 @@ impl Grid {
         }
 
         let convert = |promised: &Option<Guaranteed>| {
-            promised.clone().filter(|_| draws.is_some()).map(|promised| Promised {
+            promised.clone().map(|promised| Promised {
                 tier: promised.tier,
                 unit: promised.unit,
                 path: promised.path,
@@ -317,8 +375,35 @@ impl Grid {
         self.rewire();
     }
 
+    pub(super) fn plan(&mut self, view: PlanView) {
+        self.missed = view.end.map_or_else(HashSet::new, |end| (0..end.0).map(Spot).filter(|spot| !view.cells.contains_key(spot)).collect());
+        self.plan = view;
+
+        if self.planned() {
+            self.chosen.clear();
+        }
+
+        self.rewire();
+    }
+
+    pub(super) fn lanes(&self) -> bool {
+        !self.plan.callouts.is_empty()
+    }
+
+    fn planned(&self) -> bool {
+        self.plan.end.is_some()
+    }
+
+    fn unplanned(&self, spot: Spot) -> bool {
+        self.plan.end.is_some_and(|end| spot.0 < end.0) && !self.plan.promises.contains_key(&spot)
+    }
+
     pub(super) fn scrolled(&mut self, offset: f32) {
         self.offset = offset;
+    }
+
+    pub(super) fn offset(&self) -> f32 {
+        self.offset
     }
 
     fn front(&self, tile: &Tile) -> (u32, Spot) {
@@ -332,8 +417,11 @@ impl Grid {
         match message {
             Message::Claim(claim) => return Some(Action::Claim(claim)),
             Message::Open(id) => return Some(Action::Open(id)),
-            Message::Advance(spot) => return self.tile(spot).map(|tile| self.front(tile)).map(|(unit, next)| Action::Advance(unit, next)),
-            Message::Take(spot) => return self.promise_at(spot).map(|promised| Action::Advance(promised.unit, promised.next)),
+            Message::Advance(spot) if self.planned() => return self.plan.cells.get(&spot).filter(|cell| cell.entry).map(|cell| Action::Advance(cell.unit, cell.next, spot.row() + 1, cell.listing)),
+            Message::Advance(spot) => return self.tile(spot).map(|tile| self.front(tile)).map(|(unit, next)| Action::Advance(unit, next, spot.row() + 1, None)),
+            Message::Take(spot) if self.planned() => return self.plan.promises.get(&spot).map(|cell| Action::Advance(cell.unit, cell.next, spot.row() + cell.draws, cell.listing)),
+            Message::Take(spot) => return self.promise_at(spot).map(|promised| Action::Advance(promised.unit, promised.next, spot.row() + promised.path.len() + 1, None)),
+            Message::Promise(_) if self.planned() => return None,
             Message::Scrolled(offset) => {
                 self.offset = offset;
                 return None;
@@ -388,11 +476,11 @@ impl Grid {
     }
 
     fn blocked(&self, spot: Spot) -> bool {
-        self.chosen.iter().any(|chosen| self.promise_at(*chosen).is_some_and(|promised| chosen.0 < spot.0 && spot.0 < promised.next.0))
+        self.unplanned(spot) || self.chosen.iter().any(|chosen| self.promise_at(*chosen).is_some_and(|promised| chosen.0 < spot.0 && spot.0 < promised.next.0))
     }
 
     fn column_x(column: usize) -> f32 {
-        NUM_WIDTH + COLUMN_GAP + column as f32 * (CELL_WIDTH + COLUMN_GAP)
+        NUM_WIDTH + NUMBER_GAP + column as f32 * (CELL_WIDTH + COLUMN_GAP)
     }
 
     const fn track_column(track: Track) -> usize {
@@ -407,11 +495,11 @@ impl Grid {
     }
 
     pub(super) fn margin(&self) -> f32 {
-        NUM_WIDTH + COLUMN_GAP
+        NUM_WIDTH + NUMBER_GAP
     }
 
     pub(super) fn width(&self) -> f32 {
-        NUM_WIDTH + COLUMNS as f32 * (COLUMN_GAP + CELL_WIDTH)
+        NUM_WIDTH + NUMBER_GAP + COLUMNS as f32 * CELL_WIDTH + (COLUMNS - 1) as f32 * COLUMN_GAP
     }
 
     fn height(&self) -> f32 {
@@ -439,8 +527,75 @@ impl Grid {
                 Point::new(target, border),
                 Point::new(target, Self::row_y(to.row())),
             ],
-            dimmed: false,
+            color: WIRE_COLOR,
+            knot: true,
         })
+    }
+
+    fn bounced(lead: Option<Spot>, before: Spot, next: Spot) -> Option<Spot> {
+        lead.filter(|lead| lead.track() != before.track() && next.track() == lead.track() && next.row() == before.row())
+    }
+
+    fn badge_at(lead: Option<Spot>, before: Spot, next: Spot) -> Point {
+        let border = Self::row_y(before.row()) - ROW_GAP / 2.0;
+        let start = Self::column_x(Self::track_column(before.track())) + CELL_WIDTH / 2.0;
+        let target = Self::column_x(Self::track_column(next.track())) + CELL_WIDTH / 2.0;
+
+        if Self::bounced(lead, before, next).is_some() { Point::new(target, border) } else { Point::new((start + target) / 2.0, border) }
+    }
+
+    fn jump_wire(&self, lead: Option<Spot>, before: Spot, next: Spot, color: Color) -> Option<Wire> {
+        if next.row() >= self.tiles.len() {
+            return None;
+        }
+
+        if let Some(lead) = Self::bounced(lead, before, next) {
+            let middle = Self::column_x(Self::track_column(lead.track())) + CELL_WIDTH / 2.0;
+
+            return Some(Wire { points: vec![Point::new(middle, Self::row_y(lead.row()) + CELL_HEIGHT), Point::new(middle, Self::row_y(next.row()))], color, knot: true });
+        }
+
+        let border = Self::row_y(before.row()) - ROW_GAP / 2.0;
+        let start = Self::column_x(Self::track_column(before.track())) + CELL_WIDTH / 2.0;
+        let target = Self::column_x(Self::track_column(next.track())) + CELL_WIDTH / 2.0;
+        let landing = Self::row_y(next.row());
+        let turn = landing - ROW_GAP / 2.0;
+
+        let mut points = Vec::new();
+
+        match lead {
+            Some(lead) if lead.track() == before.track() => points.push(Point::new(start, Self::row_y(lead.row()) + CELL_HEIGHT)),
+            Some(lead) => {
+                if let Some(route) = self.switch_wire(lead, before) {
+                    points.extend(route.points.iter().take(route.points.len().saturating_sub(2)));
+                }
+            }
+            None => (),
+        }
+
+        points.extend([Point::new(start, border), Point::new(target, border)]);
+
+        if turn > border {
+            points.push(Point::new(target, turn));
+        }
+
+        points.push(Point::new(target, landing));
+
+        Some(Wire { points, color, knot: true })
+    }
+
+    fn link_wire(&self, from: Spot, to: Spot) -> Option<Wire> {
+        if to.0 != from.0 + 2 {
+            return self.switch_wire(from, to).map(|wire| Wire { color: PLAN_COLOR, ..wire });
+        }
+
+        if to.row() >= self.tiles.len() {
+            return None;
+        }
+
+        let middle = Self::column_x(Self::track_column(from.track())) + CELL_WIDTH / 2.0;
+
+        Some(Wire { points: vec![Point::new(middle, Self::row_y(from.row()) + CELL_HEIGHT), Point::new(middle, Self::row_y(to.row()))], color: PLAN_COLOR, knot: true })
     }
 
     fn rewire(&mut self) {
@@ -473,26 +628,18 @@ impl Grid {
 
             passed.extend((chosen.0..promised.next.0).map(Spot).filter(|spot| !walked.contains(spot)));
 
-            if promised.next.row() < self.tiles.len() {
-                let border = Self::row_y(promised.before.row()) - ROW_GAP / 2.0;
-                let start = Self::column_x(Self::track_column(promised.before.track())) + CELL_WIDTH / 2.0;
-                let target = Self::column_x(Self::track_column(promised.next.track())) + CELL_WIDTH / 2.0;
-                let landing = Self::row_y(promised.next.row());
-                let turn = landing - ROW_GAP / 2.0;
+            let lead = promised.path.last().copied();
 
-                let mut points = vec![Point::new(start, border), Point::new(target, border)];
-
-                if turn > border {
-                    points.push(Point::new(target, turn));
-                }
-
-                points.push(Point::new(target, landing));
-                wires.push(Wire { points, dimmed: false });
-                badges.push(Badge { unit: promised.unit, at: Point::new((start + target) / 2.0, border) });
+            if let Some(wire) = self.jump_wire(lead, promised.before, promised.next, WIRE_COLOR) {
+                wires.push(wire);
+                badges.push(Badge { unit: promised.unit, at: Self::badge_at(lead, promised.before, promised.next), color: WIRE_COLOR, spot: promised.before });
             }
         }
 
         self.passed = passed;
+
+        let planned: HashSet<(Spot, Spot)> = self.plan.links.iter().copied().collect();
+        let mut covered = HashSet::new();
 
         let switches: Vec<Wire> = self
             .tiles
@@ -501,33 +648,95 @@ impl Grid {
             .flatten()
             .filter(|tile| self.switching(tile))
             .filter_map(|tile| {
-                let dimmed = self.passed.contains(&tile.spot) || self.skipped(tile.spot);
+                let alt = tile.alt.as_ref()?;
+                let wire = self.switch_wire(tile.spot, alt.next)?;
+                let link = (tile.spot, alt.next);
 
-                tile.alt.as_ref().and_then(|alt| self.switch_wire(tile.spot, alt.next)).map(|wire| Wire { dimmed, ..wire })
+                if planned.contains(&link) {
+                    covered.insert(link);
+                    return Some(Wire { color: PLAN_COLOR, ..wire });
+                }
+
+                if self.plan.cells.contains_key(&tile.spot) {
+                    return None;
+                }
+
+                let dimmed = self.passed.contains(&tile.spot) || self.skipped(tile.spot) || self.missed.contains(&tile.spot);
+
+                Some(Wire { color: darker(WIRE_COLOR, dimmed), ..wire })
             })
             .collect();
 
         wires.splice(0..0, switches);
+
+        for (from, to) in &self.plan.links {
+            if !covered.contains(&(*from, *to))
+                && let Some(wire) = self.link_wire(*from, *to)
+            {
+                wires.push(wire);
+            }
+        }
+
+        for jump in &self.plan.jumps {
+            if let Some(wire) = self.jump_wire(jump.lead, jump.before, jump.next, PLAN_COLOR) {
+                wires.push(wire);
+                badges.push(Badge { unit: jump.unit, at: Self::badge_at(jump.lead, jump.before, jump.next), color: PLAN_COLOR, spot: jump.before });
+            }
+        }
+
+        if let Some(end) = self.plan.end.filter(|end| end.row() < self.tiles.len()) {
+            let left = Self::column_x(Self::track_column(end.track()));
+            let gap = Self::row_y(end.row()) - ROW_GAP / 2.0;
+            let into = Point::new(left + CELL_WIDTH / 2.0, Self::row_y(end.row()));
+
+            for wire in wires.iter_mut().filter(|wire| wire.color == PLAN_COLOR) {
+                if let Some(last) = wire.points.last_mut().filter(|last| **last == into) {
+                    last.y = gap;
+                    wire.knot = false;
+                }
+            }
+
+            wires.push(Wire { points: vec![Point::new(Self::column_x(0), gap), Point::new(Self::column_x(COLUMNS - 1) + CELL_WIDTH, gap)], color: END_COLOR, knot: false });
+        }
+
+        for callout in self.plan.callouts.iter().filter(|callout| callout.spot.row() < self.tiles.len()) {
+            let gap = Self::row_y(callout.spot.row()) - ROW_GAP / 2.0;
+            let points = match callout.spot.track() {
+                Track::A => vec![Point::new(0.0, gap), Point::new(Self::column_x(0) + CELL_WIDTH / 2.0, gap)],
+                Track::B => vec![Point::new(Self::column_x(COLUMNS - 1) + CELL_WIDTH / 2.0, gap), Point::new(self.width(), gap)],
+            };
+
+            wires.push(Wire { points, color: PLAN_COLOR, knot: false });
+        }
 
         self.badges = badges;
         self.wires = wires;
         self.cache.clear();
     }
 
-    pub(super) fn header<'a, M: 'a>(&self, width: f32) -> Element<'a, M> {
+    pub(super) fn header<'a, M: 'a>(&self, width: f32, lane: f32) -> Element<'a, M> {
         let titled = |label: &'a str, width: f32| theme::bold_text(label).size(TITLE_SIZE).width(Length::Fixed(width)).align_x(Horizontal::Center);
-        let mut titles = Row::new().spacing(COLUMN_GAP).align_y(Vertical::Center).push(titled(NUMBER_TITLE, NUM_WIDTH));
+        let mut columns = Row::new().spacing(COLUMN_GAP).align_y(Vertical::Center);
 
         for title in TITLES {
-            titles = titles.push(titled(title, CELL_WIDTH));
+            columns = columns.push(titled(title, CELL_WIDTH));
         }
 
-        container(titles)
-            .width(Length::Fixed(width))
-            .height(Length::Fixed(HEADER_HEIGHT))
-            .align_y(Vertical::Center)
-            .style(theme::zebra_table_header)
-            .into()
+        let core = row![titled(NUMBER_TITLE, NUM_WIDTH), Space::new().width(Length::Fixed(NUMBER_GAP)), columns].align_y(Vertical::Center);
+
+        let mut titles = Row::new().align_y(Vertical::Center);
+
+        if lane > 0.0 {
+            titles = titles.push(titled(LANE_TITLES[0], lane));
+        }
+
+        titles = titles.push(core);
+
+        if lane > 0.0 {
+            titles = titles.push(titled(LANE_TITLES[1], lane));
+        }
+
+        container(titles).width(Length::Fixed(width)).height(Length::Fixed(HEADER_HEIGHT)).align_y(Vertical::Center).style(theme::zebra_table_header).into()
     }
 
     fn face<'a>(&self, units: &'a HashMap<u32, Unit>, id: u32, tier: usize, dimmed: bool, named: bool, press: Option<Message>) -> Element<'a, Message> {
@@ -566,16 +775,30 @@ impl Grid {
     }
 
     fn tile_view<'a>(&'a self, tile: &'a Tile, units: &'a HashMap<u32, Unit>, owning: Owning<'a>) -> Element<'a, Message> {
-        let passed = self.passed.contains(&tile.spot);
+        let passed = self.passed.contains(&tile.spot) || self.missed.contains(&tile.spot);
         let faded = passed || self.skipped(tile.spot);
         let switching = self.switching(tile);
         let (front, _) = self.front(tile);
-        let advance = Some(Message::Advance(tile.spot));
+        let advance = (!self.planned()).then_some(Message::Advance(tile.spot));
         let mut layers: Stack<'a, Message> = Stack::new().width(Length::Fixed(CELL_WIDTH)).height(Length::Fixed(CELL_HEIGHT));
+
+        if let Some(cell) = self.plan.cells.get(&tile.spot) {
+            layers = layers
+                .push(frame(tile.promise.map_or_else(|| tier_color(cell.tier), promise_color), false, owning.has(cell.unit)))
+                .push(at(ICON_X, ICON_Y, self.face(units, cell.unit, cell.tier, false, true, cell.entry.then_some(Message::Advance(tile.spot)))))
+                .push(icon_top(hover_hint(tag(INFO, true, Some(Message::Open(cell.unit))), tier_note(cell.tier))))
+                .push(claim(owning, cell.unit, Place::Track(tile.spot), false));
+
+            if let Some(promise) = tile.promise {
+                layers = layers.push(top_right(hover_hint(tag(INFO, true, None), promise_note(promise))));
+            }
+
+            return layers.into();
+        }
 
         layers = layers.push(frame(tile.promise.map_or_else(|| tier_color(tile.tier), promise_color), passed, owning.has(front)));
 
-        let info = || icon_top(hover_hint(tag(INFO, true, Some(Message::Open(front))), tier_note(tile.tier)));
+        let info = || icon_top(hover_hint(tag(INFO, true, opened(front)), tier_note(tile.tier)));
 
         match &tile.alt {
             None => layers = layers.push(at(ICON_X, ICON_Y, self.face(units, front, tile.tier, faded, true, advance))).push(info()).push(claim(owning, front, Place::Track(tile.spot), faded)),
@@ -629,14 +852,31 @@ impl Grid {
         let blocked = self.blocked(spot);
         let fill = if chosen { WIRE_COLOR } else { Color { a: TAG_FILL, ..Color::BLACK } };
         let note = if self.draws == STEP_UP_DRAW { FIFTEEN_NOTE } else { ELEVEN_NOTE };
+        let free = !self.planned();
 
         stack![
             frame(tier_color(promised.tier), blocked, owning.has(promised.unit)),
-            at(ICON_X, ICON_Y, self.face(units, promised.unit, promised.tier, blocked, true, Some(Message::Take(spot)))),
-            icon_top(hover_hint(tag(INFO, true, Some(Message::Open(promised.unit))), tier_note(promised.tier))),
+            at(ICON_X, ICON_Y, self.face(units, promised.unit, promised.tier, blocked, true, free.then_some(Message::Take(spot)))),
+            icon_top(hover_hint(tag(INFO, true, opened(promised.unit)), tier_note(promised.tier))),
             claim(owning, promised.unit, Place::Promise(spot), blocked),
             top_right(hover_hint(tag(INFO, true, None), note)),
-            bottom_right(filled_tag(PROMISE, false, Some(Message::Promise(spot)), fill)),
+            bottom_right(filled_tag(PROMISE, false, free.then_some(Message::Promise(spot)), fill)),
+        ]
+        .width(Length::Fixed(CELL_WIDTH))
+        .height(Length::Fixed(CELL_HEIGHT))
+        .into()
+    }
+
+    fn planned_view<'a>(&'a self, spot: Spot, cell: &'a PlanCell, units: &'a HashMap<u32, Unit>, owning: Owning<'a>) -> Element<'a, Message> {
+        let note = if cell.draws == STEP_UP_DRAW { FIFTEEN_NOTE } else { ELEVEN_NOTE };
+
+        stack![
+            frame(tier_color(cell.tier), false, owning.has(cell.unit)),
+            at(ICON_X, ICON_Y, self.face(units, cell.unit, cell.tier, false, true, Some(Message::Take(spot)))),
+            icon_top(hover_hint(tag(INFO, true, Some(Message::Open(cell.unit))), tier_note(cell.tier))),
+            claim(owning, cell.unit, Place::Promise(spot), false),
+            top_right(hover_hint(tag(INFO, true, None), note)),
+            bottom_right(filled_tag(PROMISE, false, None::<Message>, PLAN_COLOR)),
         ]
         .width(Length::Fixed(CELL_WIDTH))
         .height(Length::Fixed(CELL_HEIGHT))
@@ -656,8 +896,53 @@ impl Grid {
         container(pill).center_x(Length::Fixed(NUM_WIDTH)).center_y(Length::Fixed(CELL_HEIGHT)).into()
     }
 
-    pub(super) fn view<'a>(&'a self, units: &'a HashMap<u32, Unit>, owning: Owning<'a>, viewport: f32) -> Element<'a, Message> {
+    fn callout<'a>(&self, callout: &'a Callout, lane: f32, size: Size) -> Element<'a, Message> {
+        let left = callout.spot.track() == Track::A;
+        let room = (lane - CONNECT - LANE_PAD).max(0.0);
+        let mut body = Column::new().spacing(2).width(Length::Fixed(room)).align_x(Alignment::Center);
+
+        if room >= CALLOUT_ART as f32
+            && let Some(handle) = &callout.art
+        {
+            body = body.push(iced_image(handle.clone()));
+        }
+
+        body = body
+            .push(text(callout.name.as_str()).size(CALLOUT_NAME).width(Length::Fill).align_x(Horizontal::Center))
+            .push(
+                text(callout.range.as_str())
+                    .size(CALLOUT_RANGE)
+                    .width(Length::Fill)
+                    .align_x(Horizontal::Center)
+                    .style(|theme: &Theme| text::Style { color: Some(theme::weak_text_color(theme)) }),
+            );
+
+        let card = container(body).padding(CALLOUT_PAD).style(|theme: &Theme| container::Style {
+            background: Some(theme.palette().background.into()),
+            border: Border { color: PLAN_COLOR, width: OUTLINE, radius: RADIUS.into() },
+            ..container::Style::default()
+        });
+
+        let bar = container(Space::new()).width(Length::Fixed(CONNECT)).height(Length::Fixed(WIRE)).style(|_: &Theme| container::Style { background: Some(PLAN_COLOR.into()), ..container::Style::default() });
+        let content = if left { row![card, bar] } else { row![bar, card] };
+        let x = if left { 0.0 } else { lane + self.width() };
+
+        container(
+            container(content.align_y(Alignment::Center))
+                .width(Length::Fixed(lane))
+                .height(Length::Fixed(CELL_HEIGHT))
+                .align_y(Alignment::Center)
+                .align_x(if left { Alignment::End } else { Alignment::Start }),
+        )
+        .padding(Padding::default().left(x).top((Self::row_y(callout.spot.row()) - ROW_GAP / 2.0 - CELL_HEIGHT / 2.0).max(0.0)))
+        .width(Length::Fixed(size.width))
+        .height(Length::Fixed(size.height))
+        .into()
+    }
+
+    pub(super) fn view<'a>(&'a self, units: &'a HashMap<u32, Unit>, owning: Owning<'a>, viewport: f32, lane: f32) -> Element<'a, Message> {
         let RowWindow { range, pad_before, pad_after } = row_window::compute_with(self.tiles.len(), viewport, self.offset, CELL_HEIGHT, ROW_GAP);
+        let visible = range.clone();
         let mut rows = Column::new().spacing(ROW_GAP);
 
         if pad_before > 0.0 {
@@ -673,17 +958,18 @@ impl Grid {
             let promised = |track: Track| {
                 let spot = Spot::at(row, track);
 
-                self.promise_at(spot).map_or_else(vacant, |promised| self.promise_view(spot, promised, units, owning))
+                match self.plan.promises.get(&spot) {
+                    Some(cell) => self.planned_view(spot, cell, units, owning),
+                    None => self.promise_at(spot).map_or_else(vacant, |promised| self.promise_view(spot, promised, units, owning)),
+                }
             };
 
             rows = rows.push(
-                Row::new()
-                    .spacing(COLUMN_GAP)
-                    .push(Self::number(row))
-                    .push(tile(0))
-                    .push(promised(Track::A))
-                    .push(promised(Track::B))
-                    .push(tile(1)),
+                row![
+                    Self::number(row),
+                    Space::new().width(Length::Fixed(NUMBER_GAP)),
+                    Row::new().spacing(COLUMN_GAP).push(tile(0)).push(promised(Track::A)).push(promised(Track::B)).push(tile(1)),
+                ],
             );
         }
 
@@ -707,21 +993,47 @@ impl Grid {
                     .into(),
             };
 
-            let outlined = container(picture).style(|theme: &Theme| container::Style {
+            let edge = if owning.has(badge.unit) { OWNED_TINT } else { badge.color };
+            let backed = container(picture).style(|theme: &Theme| container::Style {
                 background: Some(theme.palette().background.into()),
-                border: Border { color: WIRE_COLOR, width: OUTLINE + 1.0, radius: 4.0.into() },
+                border: Border::default().rounded(4.0),
                 ..container::Style::default()
             });
+            let rim = container(Space::new()).width(Length::Fixed(BADGE_WIDTH)).height(Length::Fixed(BADGE_HEIGHT)).style(move |_: &Theme| container::Style {
+                border: Border { color: edge, width: OUTLINE + 1.0, radius: 4.0.into() },
+                ..container::Style::default()
+            });
+            let outlined = stack![backed, rim].width(Length::Fixed(BADGE_WIDTH)).height(Length::Fixed(BADGE_HEIGHT));
 
-            let shown: Element<'a, Message> = match unit {
+            let named: Element<'a, Message> = match unit {
                 Some(unit) => hover_hint(outlined, unit.label.as_str()),
                 None => outlined.into(),
+            };
+
+            let shown: Element<'a, Message> = if badge.unit < FUTURE_BASE {
+                let mark = own_button(owning, badge.unit, Place::Badge(badge.spot), TAG, false, Message::Claim);
+                let corner = container(mark).width(Length::Fixed(BADGE_WIDTH)).height(Length::Fixed(BADGE_HEIGHT)).align_x(Horizontal::Right).align_y(Vertical::Bottom).padding(ICON_INSET);
+
+                stack![named, corner].into()
+            } else {
+                named
             };
 
             layers = layers.push(container(shown).padding(placed).width(Length::Fixed(size.width)).height(Length::Fixed(size.height)));
         }
 
-        layers.into()
+        if lane <= 0.0 {
+            return layers.into();
+        }
+
+        let whole = Size::new(size.width + lane * 2.0, size.height);
+        let mut framed = stack![container(layers).padding(Padding::default().left(lane))].width(Length::Fixed(whole.width)).height(Length::Fixed(whole.height));
+
+        for callout in self.plan.callouts.iter().filter(|callout| visible.contains(&callout.spot.row())) {
+            framed = framed.push(self.callout(callout, lane, whole));
+        }
+
+        framed.into()
     }
 }
 
@@ -748,12 +1060,10 @@ impl<M> canvas::Program<M> for Wires<'_> {
                     }
                 });
 
-                let color = darker(WIRE_COLOR, wire.dimmed);
+                frame.stroke(&path, Stroke::default().with_color(wire.color).with_width(WIRE).with_line_join(canvas::LineJoin::Round).with_line_cap(canvas::LineCap::Round));
 
-                frame.stroke(&path, Stroke::default().with_color(color).with_width(WIRE).with_line_join(canvas::LineJoin::Round).with_line_cap(canvas::LineCap::Round));
-
-                if let Some(end) = rest.last() {
-                    frame.fill(&Path::circle(*end, KNOT), color);
+                if let Some(end) = rest.last().filter(|_| wire.knot) {
+                    frame.fill(&Path::circle(*end, KNOT), wire.color);
                 }
             }
         })]

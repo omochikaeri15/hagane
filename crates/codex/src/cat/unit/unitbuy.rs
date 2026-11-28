@@ -249,6 +249,10 @@ impl UnitBuy {
         self.currency_type == GACHA_CURRENCY
     }
 
+    pub fn guide_position(&self) -> Option<u32> {
+        u32::try_from(self.guide_order).ok().filter(|position| *position > 0)
+    }
+
     pub fn level_caps(&self) -> Option<(u32, u32)> {
         let base = u32::try_from(self.level_cap_catseye).ok().filter(|cap| *cap >= 1)?;
 

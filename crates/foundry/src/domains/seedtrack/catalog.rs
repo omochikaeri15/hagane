@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use chrono::{Datelike, Local, NaiveDateTime, Timelike};
+use chrono::{Datelike, Local, NaiveDate, NaiveDateTime, Timelike};
 use codex::gacha::{Banner, GatyaDataSet, GatyaOption};
 use tracing::{debug, warn};
 
@@ -51,11 +51,16 @@ pub struct Listing {
     pub ends: i64,
     pub section: Section,
     pub special: Option<Special>,
+    pub tickets: bool,
     pub banner: Banner,
     pub image: Option<PathBuf>,
 }
 
-fn day(stamp: i64) -> String {
+pub fn moment(stamp: i64) -> String {
+    format!("{} {:02}:{:02}", day(stamp), stamp % TIME_SCALE / 100, stamp % 100)
+}
+
+pub fn day(stamp: i64) -> String {
     let date = stamp / TIME_SCALE;
 
     format!("{:04}-{:02}-{:02}", date / 10_000, date / 100 % 100, date % 100)
@@ -159,6 +164,7 @@ impl Catalog {
                     ends: entry.ends(),
                     section: Section::of(entry.starts(), entry.ends(), now),
                     special: options.get(&set.id).and_then(special),
+                    tickets: options.get(&set.id).is_some_and(GatyaOption::takes_rare_ticket),
                     banner: set.banner(units, &tier),
                     image: image(vfs, region, options.get(&set.id).map_or(set.id, GatyaOption::art)),
                 })
@@ -178,6 +184,30 @@ pub fn now() -> i64 {
     stamp(Local::now().naive_local())
 }
 
+pub fn calendar(stamp: i64) -> (i32, u32, u32) {
+    let date = stamp / TIME_SCALE;
+
+    (i32::try_from(date / 10_000).unwrap_or(0), u32::try_from(date / 100 % 100).unwrap_or(1), u32::try_from(date % 100).unwrap_or(1))
+}
+
+pub fn days_in(year: i32, month: u32) -> u32 {
+    let next = if month >= 12 { NaiveDate::from_ymd_opt(year + 1, 1, 1) } else { NaiveDate::from_ymd_opt(year, month + 1, 1) };
+
+    next.and_then(|first| first.pred_opt()).map_or(28, |last| last.day())
+}
+
+pub fn date_stamp(typed: &str, closing: bool) -> Option<i64> {
+    let mut parts = typed.trim().split('-').map(|part| part.parse::<u32>().ok());
+    let (Some(Some(year)), Some(Some(month)), Some(Some(day)), None) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
+        return None;
+    };
+
+    let date = NaiveDate::from_ymd_opt(i32::try_from(year).ok()?, month, day)?;
+    let at = if closing { date.and_hms_opt(23, 59, 0)? } else { date.and_hms_opt(0, 0, 0)? };
+
+    Some(stamp(at))
+}
+
 fn stamp(at: NaiveDateTime) -> i64 {
     let date = i64::from(at.year()) * 10_000 + i64::from(at.month()) * 100 + i64::from(at.day());
 
@@ -195,5 +225,19 @@ mod tests {
         let at = NaiveDate::from_ymd_opt(2026, 11, 27).and_then(|day| day.and_hms_opt(10, 59, 30)).unwrap();
 
         assert_eq!(stamp(at), 202_611_271_059);
+    }
+
+    #[test]
+    fn a_typed_date_opens_at_midnight_and_closes_at_its_last_minute() {
+        assert_eq!(date_stamp("2026-12-09", false), Some(202_612_090_000));
+        assert_eq!(date_stamp("2026-12-09", true), Some(202_612_092_359));
+        assert_eq!(date_stamp("2026-13-01", false), None);
+    }
+
+    #[test]
+    fn a_stamp_splits_into_its_calendar_day() {
+        assert_eq!(calendar(202_612_091_100), (2026, 12, 9));
+        assert_eq!(days_in(2028, 2), 29);
+        assert_eq!(days_in(2026, 12), 31);
     }
 }

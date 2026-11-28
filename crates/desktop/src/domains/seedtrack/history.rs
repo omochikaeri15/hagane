@@ -1,10 +1,12 @@
 use std::collections::HashMap;
 
-use iced::widget::{button, column, container, image as iced_image, mouse_area, row, scrollable, text, text_input, Column, Id};
-use iced::{Alignment, Border, Color, Element, Length, Size, Theme};
+use iced::alignment::{Horizontal, Vertical};
+use iced::widget::{button, column, container, image as iced_image, mouse_area, row, scrollable, stack, text, text_input, Column, Id, Space};
+use iced::{Alignment, Border, Color, Element, Length, Size, Task, Theme};
 
 use crate::app::state::{SeedStart, SeedStep};
 use crate::app::theme;
+use crate::common::feedback::Slot;
 use crate::widget::{dropdown, popup, smooth_scroll};
 
 use super::{closed_style, menu_style, row_style, Unit, ARROW, DATE_SIZE, LIST_PADDING, LIST_SPACING, MENU_HEIGHT, ROW_PADDING};
@@ -25,6 +27,8 @@ const BOX_RADIUS: f32 = 4.0;
 const DIMMED: f32 = 0.4;
 const START_LABEL: &str = "Start";
 const EMPTY_LABEL: &str = "No Seeds Yet";
+const DELETE_CLEARANCE: f32 = 56.0;
+const DELETE_WIDTH: f32 = 120.0;
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -34,6 +38,8 @@ pub enum Message {
     Pick(usize),
     Name(String),
     Jump(usize),
+    Delete,
+    DeleteExpired,
 }
 
 #[derive(Default)]
@@ -47,6 +53,7 @@ pub(super) struct State {
     pub(super) is_open: bool,
     popup: popup::State,
     menu: bool,
+    armed: Slot<()>,
 }
 
 fn seed_at(start: &SeedStart, index: usize) -> Option<u32> {
@@ -114,7 +121,7 @@ impl Ledger {
         self.current = self.starts.len().checked_sub(1);
     }
 
-    pub(super) fn advance(&mut self, origin: u32, unit: u32, seed: u32) {
+    pub(super) fn advance(&mut self, origin: u32, unit: u32, seed: u32, cells: u32) {
         if self.position() != Some(origin) {
             self.typed(origin);
         }
@@ -124,7 +131,7 @@ impl Ledger {
         };
 
         start.steps.truncate(start.at);
-        start.steps.push(SeedStep { unit, seed });
+        start.steps.push(SeedStep { unit, seed, cells });
         start.at = start.steps.len();
     }
 
@@ -144,6 +151,13 @@ impl Ledger {
         Some(seed)
     }
 
+    pub(super) fn remove(&mut self) {
+        if let Some(index) = self.current.filter(|index| *index < self.starts.len()) {
+            self.starts.remove(index);
+            self.current = None;
+        }
+    }
+
     pub(super) fn name(&mut self, name: String) {
         if let Some(start) = self.start_mut() {
             start.name = name;
@@ -157,7 +171,7 @@ impl State {
         self.menu = false;
     }
 
-    pub(super) fn update(&mut self, message: Message) -> Option<Message> {
+    pub(super) fn update(&mut self, message: Message) -> (Task<Message>, Option<Message>) {
         match message {
             Message::Popup(msg) => {
                 if self.popup.update(msg, POPUP) {
@@ -168,12 +182,21 @@ impl State {
             Message::Fold => self.menu = false,
             Message::Pick(_) => {
                 self.menu = false;
-                return Some(message);
+                self.armed.clear();
+                return (Task::none(), Some(message));
             }
-            Message::Name(_) | Message::Jump(_) => return Some(message),
+            Message::Delete => {
+                if !self.armed.take(&()) {
+                    return (self.armed.set((), Message::DeleteExpired), None);
+                }
+
+                return (Task::none(), Some(Message::Delete));
+            }
+            Message::DeleteExpired => self.armed.expire(),
+            Message::Name(_) | Message::Jump(_) => return (Task::none(), Some(message)),
         }
 
-        None
+        (Task::none(), None)
     }
 
     pub(super) fn view<'a>(&'a self, window: Size, ledger: &'a Ledger, units: &'a HashMap<u32, Unit>) -> Element<'a, Message> {
@@ -208,7 +231,7 @@ impl State {
         dropdown(closed, menu).into()
     }
 
-    fn entry<'a>(units: &'a HashMap<u32, Unit>, index: usize, unit: Option<u32>, seed: u32, at: usize) -> Element<'a, Message> {
+    fn entry<'a>(units: &'a HashMap<u32, Unit>, index: usize, unit: Option<u32>, seed: u32, cells: u32, at: usize) -> Element<'a, Message> {
         let dimmed = index > at;
         let (width, height) = (Length::Fixed(ICON_WIDTH), Length::Fixed(ICON_HEIGHT));
 
@@ -228,8 +251,13 @@ impl State {
 
         let seed = button(text(seed.to_string()).size(SEED_SIZE)).padding(0).style(link(dimmed)).on_press(Message::Jump(index));
         let current = index == at;
+        let mut label = column![].spacing(2);
 
-        container(row![face, seed].spacing(ENTRY_SPACING).align_y(Alignment::Center))
+        if cells > 0 {
+            label = label.push(text(format!("Advanced {cells} {}", if cells == 1 { "Cell" } else { "Cells" })).size(START_SIZE).style(weak));
+        }
+
+        container(row![face, label.push(seed)].spacing(ENTRY_SPACING).align_y(Alignment::Center))
             .width(Length::Fill)
             .padding(ENTRY_PADDING)
             .style(move |theme: &Theme| container::Style {
@@ -248,20 +276,28 @@ impl State {
         let mut entries = Column::new().spacing(LIST_SPACING).width(Length::Fill);
 
         if let Some(start) = start {
-            entries = entries.push(Self::entry(units, 0, None, start.seed, start.at));
+            entries = entries.push(Self::entry(units, 0, None, start.seed, 0, start.at));
 
             for (index, step) in start.steps.iter().enumerate() {
-                entries = entries.push(Self::entry(units, index + 1, Some(step.unit), step.seed, start.at));
+                entries = entries.push(Self::entry(units, index + 1, Some(step.unit), step.seed, step.cells, start.at));
             }
         }
 
-        let body = column![self.picker(ledger), name, smooth_scroll(scrollable(entries).height(Length::Fill).width(Length::Fill))]
+        let listed = column![entries, Space::new().height(Length::Fixed(DELETE_CLEARANCE))];
+        let body = column![self.picker(ledger), name, smooth_scroll(scrollable(listed).height(Length::Fill).width(Length::Fill))]
             .spacing(SPACING)
             .padding(16)
             .width(Length::Fill)
             .height(Length::Fill);
 
-        let area = mouse_area(body);
+        let delete = button(theme::centered_text(if self.armed.is_set() { "Continue?" } else { "Delete" }).width(Length::Fill))
+            .on_press_maybe(start.map(|_| Message::Delete))
+            .width(Length::Fixed(DELETE_WIDTH))
+            .padding([8, 16])
+            .style(button::danger);
+
+        let floating = container(delete).width(Length::Fill).height(Length::Fill).align_x(Horizontal::Center).align_y(Vertical::Bottom).padding(16);
+        let area = mouse_area(stack![body, floating].width(Length::Fill).height(Length::Fill));
 
         if self.menu { area.on_press(Message::Fold).into() } else { area.into() }
     }

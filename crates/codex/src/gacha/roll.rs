@@ -7,6 +7,7 @@ pub const RATE_SCALE: u32 = 10_000;
 pub const GUARANTEED_DRAW: usize = 11;
 pub const STEP_UP_DRAW: usize = 15;
 pub const UBER: usize = 3;
+pub const LEGEND: usize = 4;
 pub(super) const REROLLED_BELOW: usize = 2;
 const TRACKS: usize = 2;
 
@@ -205,17 +206,25 @@ pub struct Line {
     pub guaranteed_rerolled: [Option<Guaranteed>; TRACKS],
 }
 
-fn guaranteed(banner: &Banner, start: u32, spot: Spot, last: Option<u32>, tier: usize) -> Option<Guaranteed> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pulled {
+    pub rolls: Vec<(Spot, u32)>,
+    pub tier: usize,
+    pub next: Spot,
+}
+
+pub fn pull(banner: &Banner, start: u32, spot: Spot, last: Option<u32>) -> Option<Pulled> {
+    let tier = banner.guaranteed?;
     let mut state = start;
     let mut at = spot.0;
     let mut last = last;
     let draws = banner.draws();
-    let mut path = Vec::with_capacity(draws - 1);
+    let mut rolls = Vec::with_capacity(draws);
 
     for _ in 1..draws {
         let rolled = draw(banner, state, last, None)?;
 
-        path.push(Spot(at));
+        rolls.push((Spot(at), rolled.unit));
         state = rolled.end;
         at += rolled.spent;
         last = Some(rolled.unit);
@@ -223,7 +232,17 @@ fn guaranteed(banner: &Banner, start: u32, spot: Spot, last: Option<u32>, tier: 
 
     let rolled = draw(banner, state, last, Some(tier))?;
 
-    Some(Guaranteed { tier: rolled.tier, unit: rolled.unit, path, before: Spot(at), next: Spot(at + rolled.spent) })
+    rolls.push((Spot(at), rolled.unit));
+
+    Some(Pulled { rolls, tier: rolled.tier, next: Spot(at + rolled.spent) })
+}
+
+fn guaranteed(banner: &Banner, start: u32, spot: Spot, last: Option<u32>) -> Option<Guaranteed> {
+    let pulled = pull(banner, start, spot, last)?;
+    let (before, unit) = pulled.rolls.last().copied()?;
+    let path = pulled.rolls[..pulled.rolls.len() - 1].iter().map(|(at, _)| *at).collect();
+
+    Some(Guaranteed { tier: pulled.tier, unit, path, before, next: pulled.next })
 }
 
 pub fn seed_at(seed: u32, spot: Spot) -> u32 {
@@ -296,7 +315,7 @@ pub fn lines(seed: u32, banner: &Banner, rows: usize, last: Option<u32>) -> Vec<
                 let spot = Spot::at(row, track);
                 let last = if rerolled_first { rerolled[spot.0].and(plain[spot.0]).map(|plain| plain.unit) } else { None };
 
-                banner.guaranteed.filter(|_| !rerolled_first || last.is_some()).and_then(|tier| guaranteed(banner, seeds[spot.0], spot, last, tier))
+                banner.guaranteed.filter(|_| !rerolled_first || last.is_some()).and_then(|_| guaranteed(banner, seeds[spot.0], spot, last))
             };
 
             Line {

@@ -1,6 +1,7 @@
 mod account;
 mod catalog;
 mod events;
+mod plan;
 mod promise;
 mod search;
 pub mod versions;
@@ -9,8 +10,9 @@ use crate::common::region::Region;
 use crate::Vfs;
 
 pub use account::{Account, Failure};
-pub use catalog::{now, Catalog, Listing, Section, Special};
+pub use catalog::{calendar, date_stamp, day, days_in, moment, now, Catalog, Listing, Section, Special};
 pub use events::{check, refresh, Refreshed};
+pub use plan::{run as plan, Bill, Budget, Goal, Market, Planned, Priority, Pull, Reserve, Shortfall, Step, Venue};
 pub use promise::Promise;
 pub use search::{run as search, Found};
 
