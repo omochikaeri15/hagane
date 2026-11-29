@@ -40,6 +40,7 @@ const AREA_PADDING: f32 = 8.0;
 const SCROLLBAR_SPACING: f32 = 6.0;
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const NO_TARGETS: &str = "No targets yet";
+const NO_YIELD: &str = "No targets obtained";
 const NUMBER_LENGTH: usize = 9;
 const SPACING: f32 = 14.0;
 const NAME_SIZE: f32 = 14.0;
@@ -1317,10 +1318,18 @@ impl Planner {
     }
 
     fn targeted<'a>(plan: &'a SeedPlan, units: &'a HashMap<u32, Unit>) -> Element<'a, Message> {
+        Self::shelf(plan.targets.iter().map(|(id, count)| (*id, *count)).collect(), units, true, NO_TARGETS)
+    }
+
+    fn shelf<'a>(entries: Vec<(u32, u32)>, units: &'a HashMap<u32, Unit>, removable: bool, empty: &'a str) -> Element<'a, Message> {
         let (width, height) = (Length::Fixed(ICON_WIDTH), Length::Fixed(ICON_HEIGHT));
 
-        let tiles = plan.targets.iter().map(|(id, count)| {
-            let unit = units.get(id);
+        if entries.is_empty() {
+            return container(text(empty).size(NOTE_SIZE).style(weak)).padding(AREA_PADDING).width(Length::Fill).style(theme::outlined_card_container).into();
+        }
+
+        let tiles = entries.into_iter().map(|(id, count)| {
+            let unit = units.get(&id);
             let face: Element<'a, Message> = match unit.and_then(|unit| unit.icon.clone()) {
                 Some(handle) => iced_image(handle).width(width).height(height).into(),
                 None => container(text(unit.map_or_else(|| format!("{id:03}"), |unit| unit.label.clone())).size(COUNT_SIZE).center()).center_x(width).center_y(height).into(),
@@ -1336,23 +1345,23 @@ impl Planner {
                 ..container::Style::default()
             });
 
-            let minus = button(theme::bold_text("-").size(MINUS_SIZE).center().width(Length::Fill).height(Length::Fill))
-                .width(Length::Fixed(MINUS))
-                .height(Length::Fixed(MINUS))
-                .padding(0)
-                .style(theme::neutral_button)
-                .on_press(Message::Unask(*id));
+            let mut layers = stack![framed, container(badge).width(width).height(height).align_x(Horizontal::Right).align_y(Vertical::Top).padding(2)];
 
-            Element::from(stack![
-                framed,
-                container(badge).width(width).height(height).align_x(Horizontal::Right).align_y(Vertical::Top).padding(2),
-                container(minus).width(width).height(height).align_x(Horizontal::Right).align_y(Vertical::Bottom).padding(2),
-            ])
+            if removable {
+                let minus = button(theme::bold_text("-").size(MINUS_SIZE).center().width(Length::Fill).height(Length::Fill))
+                    .width(Length::Fixed(MINUS))
+                    .height(Length::Fixed(MINUS))
+                    .padding(0)
+                    .style(theme::neutral_button)
+                    .on_press(Message::Unask(id));
+
+                layers = layers.push(container(minus).width(width).height(height).align_x(Horizontal::Right).align_y(Vertical::Bottom).padding(2));
+            }
+
+            Element::from(layers)
         });
 
-        let held: Element<'a, Message> = if plan.targets.is_empty() { text(NO_TARGETS).size(NOTE_SIZE).style(weak).into() } else { Row::with_children(tiles).spacing(6).wrap().into() };
-
-        container(held).padding(AREA_PADDING).width(Length::Fill).style(theme::outlined_card_container).into()
+        container(Row::with_children(tiles).spacing(6).wrap()).padding(AREA_PADDING).width(Length::Fill).style(theme::outlined_card_container).into()
     }
 
     fn date_row<'a>(&self, label: &'a str, edge: Edge, day: Day) -> Element<'a, Message> {
@@ -1391,7 +1400,7 @@ impl Planner {
         .into()
     }
 
-    fn summary<'a>(&'a self, plan: &'a SeedPlan) -> Element<'a, Message> {
+    fn summary<'a>(&'a self, plan: &'a SeedPlan, units: &'a HashMap<u32, Unit>) -> Element<'a, Message> {
         let Standing { tally, budget, verdict } = &self.standing;
         let got: u32 = tally.got.iter().sum();
         let wanted: u32 = targets(plan).iter().map(|(_, count)| *count).sum();
@@ -1426,6 +1435,13 @@ impl Planner {
         if let (Some(first), Some(last)) = (steps.first(), steps.last()) {
             lines = lines.push(line("Start", plain(seedtrack::moment(first.at)))).push(line("End", plain(seedtrack::moment(last.at))));
         }
+
+        let yielded: Vec<(u32, u32)> = targets(plan).iter().zip(&tally.got).filter(|(_, got)| **got > 0).map(|((unit, _), got)| (*unit, *got)).collect();
+
+        lines = lines
+            .push(Space::new().height(Length::Fixed(GAP_SPACE)))
+            .push(theme::bold_text("Yield").size(NOTE_SIZE))
+            .push(Self::shelf(yielded, units, false, NO_YIELD));
 
         lines.into()
     }
@@ -1497,7 +1513,7 @@ impl Planner {
             blueprint = blueprint.push(container(action).width(Length::Fill).align_x(Horizontal::Center));
         }
 
-        column![section("Budget", Length::Fill, budget), section("Blueprint", Length::Fill, blueprint), section("Summary", Length::Fill, self.summary(plan))].spacing(SPACING).into()
+        column![section("Budget", Length::Fill, budget), section("Blueprint", Length::Fill, blueprint), section("Summary", Length::Fill, self.summary(plan, units))].spacing(SPACING).into()
     }
 
     fn content<'a>(&'a self, units: &'a HashMap<u32, Unit>) -> Element<'a, Message> {
