@@ -77,6 +77,17 @@ pub fn mended<T: Serialize + DeserializeOwned + Default>(saved: Value) -> Option
 }
 
 fn mend<T: Serialize + DeserializeOwned + Default>(saved: Value) -> Option<Value> {
+    let mut dropped = Vec::new();
+    let merged = mend_into::<T>(saved, &mut dropped);
+
+    for at in dropped {
+        warn!("Dropped unreadable saved state at {at}");
+    }
+
+    merged
+}
+
+fn mend_into<T: Serialize + DeserializeOwned + Default>(saved: Value, dropped: &mut Vec<String>) -> Option<Value> {
     if T::deserialize(&saved).is_ok() {
         return Some(saved);
     }
@@ -85,25 +96,45 @@ fn mend<T: Serialize + DeserializeOwned + Default>(saved: Value) -> Option<Value
         return None;
     };
 
-    graft::<T>(&mut merged, "", saved);
+    graft::<T>(&mut merged, "", saved, dropped);
     Some(merged)
 }
 
 pub fn persist<T: Serialize + DeserializeOwned + Default>(path: Option<PathBuf>, data: &T) -> io::Result<()> {
     let path = path.ok_or_else(|| Error::other("Save directory unavailable"))?;
     let fresh = serde_json::to_value(data).map_err(Error::other)?;
-
-    #[cfg(debug_assertions)]
     let fresh = carry::<T>(&path, fresh);
 
     write(&path, &fresh)
 }
 
-#[cfg(debug_assertions)]
+fn place(root: &mut Value, at: &str, value: Value) {
+    let Some((parent, key)) = at.rsplit_once('/') else {
+        return;
+    };
+
+    if let Some(Value::Object(slot)) = root.pointer_mut(parent) {
+        slot.insert(key.replace("~1", "/").replace("~0", "~"), value);
+    }
+}
+
 fn carry<T: Serialize + DeserializeOwned + Default>(path: &Path, mut fresh: Value) -> Value {
-    let Some(held) = fs::read_to_string(path).ok().and_then(|data| serde_json::from_str::<Value>(&data).ok()).and_then(mend::<T>) else {
+    let Some(original) = fs::read_to_string(path).ok().and_then(|data| serde_json::from_str::<Value>(&data).ok()) else {
         return fresh;
     };
+
+    let mut dropped = Vec::new();
+    let Some(held) = mend_into::<T>(original.clone(), &mut dropped) else {
+        return fresh;
+    };
+
+    if let Ok(blank) = serde_json::to_value(T::default()) {
+        for at in dropped {
+            if let Some(kept) = original.pointer(&at).filter(|_| fresh.pointer(&at) == blank.pointer(&at)).cloned() {
+                place(&mut fresh, &at, kept);
+            }
+        }
+    }
 
     let mut unknown = Vec::new();
     let read = serde_ignored::deserialize::<_, _, T>(&held, |ignored| {
@@ -130,7 +161,6 @@ fn carry<T: Serialize + DeserializeOwned + Default>(path: &Path, mut fresh: Valu
     fresh
 }
 
-#[cfg(debug_assertions)]
 fn pointer(path: &serde_ignored::Path) -> Option<String> {
     match path {
         serde_ignored::Path::Root => Some(String::new()),
@@ -145,7 +175,7 @@ fn escape(key: &str) -> String {
     key.replace('~', "~0").replace('/', "~1")
 }
 
-fn graft<T: DeserializeOwned>(root: &mut Value, pointer: &str, saved: Map<String, Value>) {
+fn graft<T: DeserializeOwned>(root: &mut Value, pointer: &str, saved: Map<String, Value>, dropped: &mut Vec<String>) {
     for (key, value) in saved {
         let Some(previous) = root.pointer_mut(pointer).and_then(Value::as_object_mut).map(|parent| parent.insert(key.clone(), value)) else {
             return;
@@ -166,9 +196,9 @@ fn graft<T: DeserializeOwned>(root: &mut Value, pointer: &str, saved: Map<String
         let nested = matches!(parent.get(&key), Some(Value::Object(_)));
 
         if let Some(Value::Object(rejected)) = rejected && nested {
-            graft::<T>(root, &format!("{pointer}/{}", escape(&key)), rejected);
+            graft::<T>(root, &format!("{pointer}/{}", escape(&key)), rejected, dropped);
         } else {
-            warn!("Dropped unreadable saved state at {}/{}", pointer, key);
+            dropped.push(format!("{pointer}/{}", escape(&key)));
         }
     }
 }
@@ -215,7 +245,6 @@ mod tests {
         count: u32,
     }
 
-    #[cfg(debug_assertions)]
     #[derive(Serialize, Deserialize, Default)]
     #[serde(default)]
     struct Held {
@@ -223,9 +252,8 @@ mod tests {
         popups: std::collections::BTreeMap<String, u32>,
     }
 
-    #[cfg(debug_assertions)]
     #[test]
-    fn debug_saves_carry_unknown_keys_but_not_removed_entries() {
+    fn saves_carry_unknown_keys_but_not_removed_entries() {
         let path = std::env::temp_dir().join(format!("bcc-carry-{}.json", std::process::id()));
         fs::write(&path, r#"{"count":1,"popups":{"old":3},"newer":{"x":1}}"#).unwrap();
 
@@ -235,6 +263,35 @@ mod tests {
         fs::remove_file(&path).unwrap();
 
         assert_eq!(written, serde_json::json!({"count":2,"popups":{},"newer":{"x":1}}));
+    }
+
+    #[derive(Serialize, Deserialize, Default, PartialEq, Debug, Clone, Copy)]
+    enum Shape {
+        #[default]
+        Square,
+    }
+
+    #[derive(Serialize, Deserialize, Default)]
+    #[serde(default)]
+    struct Older {
+        name: String,
+        mode: Shape,
+    }
+
+    #[test]
+    fn an_older_build_keeps_what_it_cannot_read() {
+        let path = std::env::temp_dir().join(format!("bcc-older-{}.json", std::process::id()));
+        fs::write(&path, r#"{"name":"a","mode":"Circle","plans":[1,2]}"#).unwrap();
+
+        // an older build only knows Square and has never heard of plans; saving must not erase either
+        let loaded: Older = salvage(Some(path.clone()));
+        assert_eq!(loaded.mode, Shape::Square);
+
+        persist(Some(path.clone()), &Older { name: "b".into(), ..loaded }).unwrap();
+        let written: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        fs::remove_file(&path).unwrap();
+
+        assert_eq!(written, serde_json::json!({"name":"b","mode":"Circle","plans":[1,2]}));
     }
 
     #[test]
