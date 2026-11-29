@@ -113,8 +113,8 @@ pub enum Click {
 #[derive(Debug, Clone)]
 pub enum Message {
     Flip(Spot),
-    Peek(Spot),
-    Unpeek(Spot),
+    Peek(Target),
+    Unpeek(Target),
     Promise(Spot),
     Claim(Claim),
     Advance(Spot),
@@ -300,7 +300,7 @@ pub(super) struct Grid {
     promised: Vec<[Variants; 2]>,
     feeds: HashMap<Spot, Spot>,
     flipped: HashSet<Spot>,
-    peeked: Option<Spot>,
+    peeked: Option<Target>,
     chosen: Vec<Spot>,
     passed: HashSet<Spot>,
     wires: Vec<Wire>,
@@ -519,6 +519,16 @@ fn claim<'a>(owning: Owning<'_>, id: u32, place: Place, dimmed: bool) -> Element
     }
 
     icon_bottom(own_button(owning, id, place, TAG, dimmed, Message::Claim))
+}
+
+fn peekers<'a>(layers: Stack<'a, Message>, target: Target, peeked: bool) -> Stack<'a, Message> {
+    if peeked {
+        return layers.push(at(ICON_X + STACK_X, ICON_Y + STACK_Y, mouse_area(Space::new().width(Length::Fixed(ICON_WIDTH)).height(Length::Fixed(ICON_HEIGHT))).on_exit(Message::Unpeek(target))));
+    }
+
+    layers
+        .push(at(ICON_X + ICON_WIDTH, ICON_Y + STACK_Y, mouse_area(Space::new().width(Length::Fixed(STACK_X)).height(Length::Fixed(ICON_HEIGHT))).on_enter(Message::Peek(target))))
+        .push(at(ICON_X + STACK_X, ICON_Y + ICON_HEIGHT, mouse_area(Space::new().width(Length::Fixed(ICON_WIDTH - STACK_X)).height(Length::Fixed(STACK_Y))).on_enter(Message::Peek(target))))
 }
 
 fn opened(id: u32) -> Option<Message> {
@@ -846,9 +856,9 @@ impl Grid {
                     self.flipped.insert(spot);
                 }
             }
-            Message::Peek(spot) => self.peeked = Some(spot),
-            Message::Unpeek(spot) => {
-                if self.peeked == Some(spot) {
+            Message::Peek(target) => self.peeked = Some(target),
+            Message::Unpeek(target) => {
+                if self.peeked == Some(target) {
                     self.peeked = None;
                 }
             }
@@ -871,6 +881,13 @@ impl Grid {
 
     fn skipped(&self, spot: Spot) -> bool {
         self.feeds.get(&spot).and_then(|dupe| self.tile(*dupe)).is_some_and(|dupe| !self.switching(dupe))
+    }
+
+    fn promise_alt(&self, spot: Spot) -> Option<&Promised> {
+        let tile = self.tile(spot).filter(|tile| tile.alt.is_some())?;
+        let variants = self.promised.get(spot.row())?.get(Self::side(spot.track()))?;
+
+        if self.switching(tile) { variants.plain.as_ref() } else { variants.rerolled.as_ref() }
     }
 
     fn promise_at(&self, spot: Spot) -> Option<&Promised> {
@@ -1373,7 +1390,7 @@ impl Grid {
             None => layers = layers.push(at(ICON_X, ICON_Y, self.face(units, front, tile.tier, faded, true, advance))).push(info()).push(claim(owning, front, Place::Track(tile.spot), faded)),
             Some(alt) => {
                 let back = if switching { tile.unit } else { alt.unit };
-                let peeked = self.peeked == Some(tile.spot);
+                let peeked = self.peeked == Some(Target::Track(tile.spot));
                 let back_face = at(ICON_X + STACK_X, ICON_Y + STACK_Y, self.face(units, back, tile.tier, true, peeked, None));
                 let front_face = at(ICON_X, ICON_Y, self.face(units, front, tile.tier, faded, !peeked, advance));
 
@@ -1385,27 +1402,7 @@ impl Grid {
 
                 let spot = tile.spot;
 
-                layers = if peeked {
-                    layers.push(at(
-                        ICON_X + STACK_X,
-                        ICON_Y + STACK_Y,
-                        mouse_area(Space::new().width(Length::Fixed(ICON_WIDTH)).height(Length::Fixed(ICON_HEIGHT))).on_exit(Message::Unpeek(spot)),
-                    ))
-                } else {
-                    layers
-                        .push(at(
-                            ICON_X + ICON_WIDTH,
-                            ICON_Y + STACK_Y,
-                            mouse_area(Space::new().width(Length::Fixed(STACK_X)).height(Length::Fixed(ICON_HEIGHT))).on_enter(Message::Peek(spot)),
-                        ))
-                        .push(at(
-                            ICON_X + STACK_X,
-                            ICON_Y + ICON_HEIGHT,
-                            mouse_area(Space::new().width(Length::Fixed(ICON_WIDTH - STACK_X)).height(Length::Fixed(STACK_Y))).on_enter(Message::Peek(spot)),
-                        ))
-                };
-
-                layers = layers.push(bottom_right(tag(SWAP, true, Some(Message::Flip(spot)))));
+                layers = peekers(layers, Target::Track(spot), peeked).push(bottom_right(tag(SWAP, true, Some(Message::Flip(spot)))));
             }
         }
 
@@ -1426,18 +1423,27 @@ impl Grid {
         let note = if self.draws == STEP_UP_DRAW { FIFTEEN_NOTE } else { ELEVEN_NOTE };
         let free = !self.planned();
 
-        let layers = stack![
-            frame(tier_color(promised.tier), blocked, owning.has(promised.unit)),
-            at(ICON_X, ICON_Y, self.face(units, promised.unit, promised.tier, blocked, true, free.then_some(Message::Take(spot)))),
-            icon_top(hover_hint(tag(INFO, true, opened(promised.unit)), tier_note(promised.tier))),
-            claim(owning, promised.unit, Place::Promise(spot), blocked),
-            top_right(hover_hint(tag(INFO, true, None), note)),
-            bottom_right(filled_tag(PROMISE, false, free.then_some(Message::Promise(spot)), darker(fill, blocked && !chosen))),
-        ]
-        .width(Length::Fixed(CELL_WIDTH))
-        .height(Length::Fixed(CELL_HEIGHT));
-
         let target = Target::Promise(spot);
+        let back = self.promise_alt(spot).filter(|other| other.unit != promised.unit);
+        let peeked = back.is_some() && self.peeked == Some(target);
+        let front = at(ICON_X, ICON_Y, self.face(units, promised.unit, promised.tier, blocked, !peeked, free.then_some(Message::Take(spot))));
+        let info = icon_top(hover_hint(tag(INFO, true, opened(promised.unit)), tier_note(promised.tier)));
+        let owned = claim(owning, promised.unit, Place::Promise(spot), blocked);
+        let mut layers: Stack<'a, Message> = Stack::new().width(Length::Fixed(CELL_WIDTH)).height(Length::Fixed(CELL_HEIGHT)).push(frame(tier_color(promised.tier), blocked, owning.has(promised.unit)));
+
+        layers = match back {
+            None => layers.push(front).push(info).push(owned),
+            Some(other) => {
+                let back_face = at(ICON_X + STACK_X, ICON_Y + STACK_Y, self.face(units, other.unit, other.tier, true, peeked, None));
+                let layers = if peeked { layers.push(front).push(info).push(owned).push(back_face) } else { layers.push(back_face).push(front).push(info).push(owned) };
+
+                peekers(layers, target, peeked)
+            }
+        };
+
+        let layers = layers
+            .push(top_right(hover_hint(tag(INFO, true, None), note)))
+            .push(bottom_right(filled_tag(PROMISE, false, free.then_some(Message::Promise(spot)), darker(fill, blocked && !chosen))));
         let layers = self.badged(layers, Mark::plain(target, promised.unit, blocked));
 
         self.droppable(layers.into(), target)
