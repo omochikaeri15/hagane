@@ -169,6 +169,13 @@ impl Walk {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Change {
+    None,
+    Standing,
+    Track,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Tone {
     Good,
     Bad,
@@ -596,7 +603,7 @@ impl Planner {
         (1..).map(|count| format!("Plan{count}")).find(|name| !taken.contains(name.as_str())).unwrap_or_default()
     }
 
-    pub(super) fn update(&mut self, message: Message, ctx: &Context<'_>) -> (Task<Message>, bool) {
+    pub(super) fn update(&mut self, message: Message, ctx: &Context<'_>) -> (Task<Message>, Change) {
         match message {
             Message::Popup(msg) => {
                 if self.popup.update(msg, POPUP) {
@@ -613,7 +620,7 @@ impl Planner {
                 self.overwrite.clear();
                 self.reframe(ctx);
 
-                return (Task::none(), true);
+                return (Task::none(), Change::Track);
             }
             Message::Clear => {
                 self.menu = false;
@@ -622,7 +629,7 @@ impl Planner {
                 self.overwrite.clear();
                 self.targets_open = false;
 
-                return (Task::none(), true);
+                return (Task::none(), Change::Track);
             }
             Message::New => {
                 let id = self.plans.iter().map(|plan| plan.id).max().map_or(1, |top| top + 1);
@@ -633,15 +640,15 @@ impl Planner {
                 self.overwrite.clear();
                 self.reframe(ctx);
 
-                return (Task::none(), true);
+                return (Task::none(), Change::Track);
             }
             Message::Delete => {
                 let Some(index) = self.current else {
-                    return (Task::none(), false);
+                    return (Task::none(), Change::None);
                 };
 
                 if !self.armed.take(&()) {
-                    return (self.armed.set((), Message::DeleteExpired), false);
+                    return (self.armed.set((), Message::DeleteExpired), Change::None);
                 }
 
                 let removed = self.plans.remove(index);
@@ -653,7 +660,7 @@ impl Planner {
                 self.current = None;
                 self.targets_open = false;
 
-                return (Task::none(), true);
+                return (Task::none(), Change::Track);
             }
             Message::DeleteExpired => self.armed.expire(),
             Message::Name(name) => {
@@ -666,35 +673,35 @@ impl Planner {
                     edit(plan, field, &typed);
                 }
 
-                return (Task::none(), true);
+                return (Task::none(), Change::Standing);
             }
             Message::HalfElevens(count) => {
                 if let Some(plan) = self.plan_mut() {
                     plan.half_elevens = count.value();
                 }
 
-                return (Task::none(), true);
+                return (Task::none(), Change::Standing);
             }
             Message::HalfSingles(count) => {
                 if let Some(plan) = self.plan_mut() {
                     plan.half_singles = count.value();
                 }
 
-                return (Task::none(), true);
+                return (Task::none(), Change::Standing);
             }
             Message::Mode(mode) => {
                 if let Some(plan) = self.plan_mut() {
                     plan.mode = mode;
                 }
 
-                return (Task::none(), true);
+                return (Task::none(), Change::Track);
             }
             Message::Prefer(preference) => {
                 if let Some(plan) = self.plan_mut() {
                     plan.priority = preference.0;
                 }
 
-                return (Task::none(), true);
+                return (Task::none(), Change::Standing);
             }
             Message::Hoard(hoard) => {
                 if let Some(plan) = self.plan_mut() {
@@ -709,11 +716,11 @@ impl Planner {
             }
             Message::Date(edge, part, value) => {
                 let Some((start, end)) = self.plan().and_then(|plan| self.frame(plan)) else {
-                    return (Task::none(), false);
+                    return (Task::none(), Change::None);
                 };
 
                 let Some(span) = self.span else {
-                    return (Task::none(), false);
+                    return (Task::none(), Change::None);
                 };
 
                 let (start, end) = match edge {
@@ -736,7 +743,7 @@ impl Planner {
 
                 self.reframe(ctx);
 
-                return (Task::none(), true);
+                return (Task::none(), Change::Track);
             }
             Message::Unask(id) => {
                 if let Some(plan) = self.plan_mut() {
@@ -749,7 +756,7 @@ impl Planner {
                     }
                 }
 
-                return (Task::none(), true);
+                return (Task::none(), Change::Standing);
             }
             Message::Targets(msg) => {
                 if self.targets.update(msg, TARGETS) {
@@ -772,39 +779,39 @@ impl Planner {
                     }
                 }
 
-                return (task.map(Message::Catalog), asked);
+                return (task.map(Message::Catalog), if asked { Change::Standing } else { Change::None });
             }
             Message::Search => {
                 let replacing = self.plan().and_then(|plan| plan.result.as_ref()).is_some_and(|result| !result.steps.is_empty());
 
                 if replacing && !self.overwrite.take(&()) {
-                    return (self.overwrite.set((), Message::OverwriteExpired), false);
+                    return (self.overwrite.set((), Message::OverwriteExpired), Change::None);
                 }
 
-                return (self.search(ctx), false);
+                return (self.search(ctx), Change::None);
             }
             Message::OverwriteExpired => self.overwrite.expire(),
             Message::Searched(id, found, result) => {
                 if self.job.as_ref().is_none_or(|job| job.id != id) {
-                    return (Task::none(), false);
+                    return (Task::none(), Change::None);
                 }
 
                 self.job = None;
 
                 let Some(result) = *result else {
-                    return (Task::none(), false);
+                    return (Task::none(), Change::None);
                 };
 
                 if let Some(plan) = self.plans.iter_mut().find(|plan| plan.id == id) {
                     plan.result = Some(result);
                 }
 
-                return (self.feedback.set(found, Message::FeedbackExpired), true);
+                return (self.feedback.set(found, Message::FeedbackExpired), Change::Track);
             }
             Message::FeedbackExpired => self.feedback.expire(),
         }
 
-        (Task::none(), false)
+        (Task::none(), Change::None)
     }
 
     fn search(&mut self, ctx: &Context<'_>) -> Task<Message> {

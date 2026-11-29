@@ -280,6 +280,7 @@ struct Variants {
     rerolled: Option<Promised>,
 }
 
+#[derive(PartialEq)]
 struct Wire {
     points: Vec<Point>,
     color: Color,
@@ -1133,9 +1134,12 @@ impl Grid {
         }
 
         self.badges = badges;
-        self.wires = wires;
         self.peeks = self.notable();
-        self.cache.clear();
+
+        if self.wires != wires {
+            self.wires = wires;
+            self.cache.clear();
+        }
     }
 
     fn notable(&self) -> Vec<Peek> {

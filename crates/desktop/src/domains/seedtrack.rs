@@ -739,6 +739,12 @@ impl State {
         }
     }
 
+    fn restand(&mut self) {
+        self.stuck = self.planner.stuck(self.listing());
+        self.planner.settle(&self.catalog.listings, self.stuck);
+        self.overlay_plan();
+    }
+
     fn overlay_plan(&mut self) {
         let overlay = self.planner.overlay(&self.scene());
 
@@ -1107,10 +1113,12 @@ impl State {
             Message::Plan(msg) => {
                 let targeting = matches!(msg, plan::Message::OpenTargets);
                 let ctx = plan::Context { seed: self.seed_value(), last: self.ledger.last(), listings: &self.catalog.listings, units: &self.units, rarities: &self.rarities, owned: &self.owned };
-                let (task, replan) = self.planner.update(msg, &ctx);
+                let (task, change) = self.planner.update(msg, &ctx);
 
-                if replan {
-                    self.redraw(sources.vfs);
+                match change {
+                    plan::Change::Track => self.redraw(sources.vfs),
+                    plan::Change::Standing => self.restand(),
+                    plan::Change::None => (),
                 }
 
                 let fetched = if targeting { self.fetch(sources.vfs) } else { Task::none() };
