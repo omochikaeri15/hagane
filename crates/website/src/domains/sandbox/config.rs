@@ -218,7 +218,7 @@ pub(crate) fn Config(globals: Shared, staged: Option<Staged>) -> Element {
                 match panel {
                     Panel::Settings => rsx! { GameSettings { platform: platform.clone(), sandbox } },
                     Panel::Treasure => rsx! { TreasurePanel { platform: platform.clone(), sandbox, globals: globals.clone() } },
-                    Panel::Tech => rsx! { TechPanel { platform: platform.clone(), sandbox } },
+                    Panel::Tech => rsx! { TechPanel { platform: platform.clone(), sandbox, globals: globals.clone() } },
                     Panel::Base => rsx! { BasePanel { platform: platform.clone(), sandbox, globals: globals.clone() } },
                     Panel::Items => rsx! { ItemsPanel { platform: platform.clone(), sandbox } },
                     Panel::Gimmick => rsx! { GimmickPanel { platform: platform.clone(), sandbox } },
@@ -330,7 +330,10 @@ fn TreasurePanel(platform: Platform, sandbox: Signal<SandboxState>, globals: Sha
 }
 
 #[component]
-fn TechPanel(platform: Platform, sandbox: Signal<SandboxState>) -> Element {
+fn TechPanel(platform: Platform, sandbox: Signal<SandboxState>, globals: Shared) -> Element {
+    let caps = use_memo(use_reactive!(|globals| Parts::load(&globals.0.vault().vfs).techs));
+    let caps = caps();
+
     if (state::gimmicks().0)().jailbreak {
         return rsx! {
             div { class: "settings-sections",
@@ -358,7 +361,7 @@ fn TechPanel(platform: Platform, sandbox: Signal<SandboxState>) -> Element {
                         let platform = platform.clone();
 
                         rsx! {
-                            EntryRow { key: "{tech.name}", label: tech.name, placeholder: tech.hint(), value: techs[index].clone(), oninput: move |entry: String| state::apply(&platform, sandbox, |next| next.config.techs[index] = entry) }
+                            EntryRow { key: "{tech.name}", label: tech.name, placeholder: caps.hint(index), value: techs[index].clone(), oninput: move |entry: String| state::apply(&platform, sandbox, |next| next.config.techs[index] = entry) }
                         }
                     }
                 }

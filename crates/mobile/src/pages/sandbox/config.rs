@@ -275,6 +275,7 @@ fn strings(items: impl IntoIterator<Item = String>) -> ModelRc<SharedString> {
 
 pub fn sync(ui: &AppWindow, state: &Shared, context: &Rc<Context>, staging: Option<&Staging>) {
     let sandbox = ui.global::<Sandbox>();
+    let caps = super::parts(state, context).techs;
     let held = state.borrow();
     let saved = held.saved();
 
@@ -304,7 +305,7 @@ pub fn sync(ui: &AppWindow, state: &Shared, context: &Rc<Context>, staging: Opti
         sandbox.set_grades(ModelRc::new(VecModel::from(grades)));
     }
 
-    let techs: Vec<ConfigEntry> = TECHS.iter().enumerate().map(|(index, tech)| ConfigEntry { label: tech.name.into(), hint: tech.hint().into(), value: saved.config.techs[index].as_str().into() }).collect();
+    let techs: Vec<ConfigEntry> = TECHS.iter().enumerate().map(|(index, tech)| ConfigEntry { label: tech.name.into(), hint: caps.hint(index).into(), value: saved.config.techs[index].as_str().into() }).collect();
 
     sandbox.set_techs(ModelRc::new(VecModel::from(techs)));
     sandbox.set_cat_god(CatGod::ALL.iter().position(|god| *god == saved.config.cat_god).map_or(1, |index| index as i32));

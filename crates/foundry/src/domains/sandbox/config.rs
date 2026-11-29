@@ -2,6 +2,9 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use codex::cat::AbilityData;
+
+use crate::domains::cat::level as cat_level;
 use crate::systems::treasure;
 
 use super::jailbreak::Runs;
@@ -26,8 +29,8 @@ pub const ITEMS: [&str; 6] = ["Speed Up", "Treasure Radar", "Rich Cat", "Cat CPU
 pub struct Tech {
     pub name: &'static str,
     pub slot: usize,
-    pub level: u32,
-    pub plus: u32,
+    level: u32,
+    plus: u32,
 }
 
 pub const TECHS: [Tech; 10] = [
@@ -43,21 +46,40 @@ pub const TECHS: [Tech; 10] = [
     Tech { name: "Cat Energy", slot: 10, level: 20, plus: 10 },
 ];
 
-impl Tech {
-    pub fn hint(&self) -> String {
-        if self.plus > 0 { format!("{}+{}", self.level, self.plus) } else { self.level.to_string() }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TechCaps([(u32, u32); TECHS.len()]);
+
+impl Default for TechCaps {
+    fn default() -> Self {
+        Self(TECHS.map(|tech| (tech.level, tech.plus)))
+    }
+}
+
+impl TechCaps {
+    pub(super) fn read(table: Option<&AbilityData>) -> Self {
+        Self(TECHS.map(|tech| {
+            tech.slot
+                .checked_sub(1)
+                .and_then(|row| table?.caps(row))
+                .map_or((tech.level, tech.plus), |(level, plus)| (u32::try_from(level).unwrap_or(0).max(1), u32::try_from(plus).unwrap_or(0)))
+        }))
     }
 
-    pub fn resolve(&self, entry: &str) -> (u32, u32) {
-        let mut terms = entry.split('+').map(|term| term.trim().parse::<u32>().ok());
+    fn get(&self, index: usize) -> (u32, u32) {
+        self.0.get(index).copied().unwrap_or((1, 0))
+    }
 
-        let Some(Some(level)) = terms.next() else {
-            return (self.level, self.plus);
-        };
+    pub fn hint(&self, index: usize) -> String {
+        let (level, plus) = self.get(index);
 
-        let plus = terms.flatten().sum::<u32>();
+        if plus > 0 { format!("{level}+{plus}") } else { level.to_string() }
+    }
 
-        (level.clamp(1, self.level), plus.min(self.plus))
+    fn resolve(&self, index: usize, entry: &str) -> (u32, u32) {
+        let caps = self.get(index);
+        let typed = entry.split('+').next().is_some_and(|base| base.trim().parse::<u32>().is_ok());
+
+        if typed { cat_level::split(entry, Some(caps)) } else { caps }
     }
 }
 
@@ -203,8 +225,8 @@ impl Config {
         level(&self.castle_level, highest)
     }
 
-    pub fn tech(&self, index: usize) -> (u32, u32) {
-        TECHS.get(index).map_or((1, 0), |tech| tech.resolve(self.techs.get(index).map_or("", String::as_str)))
+    pub fn tech(&self, index: usize, caps: &TechCaps) -> (u32, u32) {
+        caps.resolve(index, self.techs.get(index).map_or("", String::as_str))
     }
 }
 
@@ -237,9 +259,10 @@ mod tests {
     #[test]
     fn an_empty_entry_is_the_games_maximum() {
         let config = Config::default();
+        let caps = TechCaps::default();
 
-        assert_eq!(config.tech(0), (20, 10));
-        assert_eq!(config.tech(1), (10, 0), "cannon range stops at ten and has no plus levels");
+        assert_eq!(config.tech(0, &caps), (20, 10));
+        assert_eq!(config.tech(1, &caps), (10, 0), "cannon range stops at ten and has no plus levels");
         assert_eq!(level("", 30), 30);
         assert_eq!(config.altar(), None, "no entry means the altar is already destroyed");
         assert_eq!(config.war_funds(), 0, "no entry means nothing saved up yet");
@@ -256,10 +279,11 @@ mod tests {
     #[test]
     fn an_entry_past_the_cap_is_pulled_back() {
         let mut config = Config::default();
+        let caps = TechCaps::default();
 
         config.techs[0] = "99+99".to_owned();
 
-        assert_eq!(config.tech(0), (20, 10));
+        assert_eq!(config.tech(0, &caps), (20, 10));
         assert_eq!(level("45", 30), 30);
 
         config.war_funds = "1000000".to_owned();
@@ -270,5 +294,44 @@ mod tests {
         assert!(fund_typable("999999"));
         assert!(!fund_typable("1000000"), "the field never holds more digits than the cap");
         assert!(!fund_typable("1+1"), "the tech level syntax means nothing for a sum of money");
+    }
+
+    // "30" is how the game counts it too: 20 levels, then 10 plus levels on top.
+    #[test]
+    fn a_plain_number_fills_the_base_before_the_plus() {
+        let mut config = Config::default();
+        let caps = TechCaps::default();
+
+        config.techs[0] = "30".to_owned();
+        assert_eq!(config.tech(0, &caps), (20, 10));
+
+        config.techs[0] = "25".to_owned();
+        assert_eq!(config.tech(0, &caps), (20, 5));
+
+        config.techs[0] = "15".to_owned();
+        assert_eq!(config.tech(0, &caps), (15, 0));
+
+        config.techs[0] = "12+3".to_owned();
+        assert_eq!(config.tech(0, &caps), (12, 3), "the plus form keeps each side where it was typed");
+
+        config.techs[1] = "30".to_owned();
+        assert_eq!(config.tech(1, &caps), (10, 0), "nothing spills into plus levels range does not have");
+    }
+
+    #[test]
+    fn the_caps_follow_the_upgrade_table() {
+        let table = AbilityData::parse("5000,0,40,5,10,\n5000,0,15,2,10,\n5000,0,-3,-1,10,\n", None).unwrap();
+        let caps = TechCaps::read(Some(&table));
+        let mut config = Config::default();
+
+        config.techs[0] = "99".to_owned();
+        config.techs[1] = "99".to_owned();
+
+        assert_eq!(config.tech(0, &caps), (40, 5));
+        assert_eq!(config.tech(1, &caps), (15, 2));
+        assert_eq!(caps.hint(0), "40+5");
+        assert_eq!(caps.get(2), (1, 0), "a nonsense cap still leaves the starting level");
+        assert_eq!(caps.get(3), (20, 10), "a tech the table has no row for keeps the vanilla cap");
+        assert_eq!(TechCaps::read(None), TechCaps::default(), "no table at all means the vanilla caps");
     }
 }

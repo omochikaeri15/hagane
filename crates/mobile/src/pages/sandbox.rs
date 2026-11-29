@@ -284,7 +284,7 @@ fn build_setup(state: &State, context: &Rc<Context>, entry: StageEntry) -> Setup
     setup.tech[0] = TechLevel { level: 1, plus: 0 };
 
     for (index, tech) in TECHS.iter().enumerate() {
-        let (level, plus) = saved.config.tech(index);
+        let (level, plus) = saved.config.tech(index, &parts.techs);
 
         if let Some(held) = setup.tech.get_mut(tech.slot) {
             *held = TechLevel { level, plus };

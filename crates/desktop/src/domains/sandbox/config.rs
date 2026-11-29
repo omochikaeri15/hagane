@@ -534,7 +534,7 @@ impl State {
             rows = rows.push(if self.gimmicks.jailbreak {
                 hover_hint(idle_entry_row(tech.name, UNAVAILABLE), OVERRIDDEN)
             } else {
-                entry_row(tech.name, &tech.hint(), &options.config.techs[index], move |entry| Message::Tech(index, entry))
+                entry_row(tech.name, &self.parts.techs.hint(index), &options.config.techs[index], move |entry| Message::Tech(index, entry))
             });
         }
 

@@ -506,7 +506,7 @@ impl State {
         setup.tech[0] = TechLevel { level: 1, plus: 0 };
 
         for (index, tech) in TECHS.iter().enumerate() {
-            let (level, plus) = options.config.tech(index);
+            let (level, plus) = options.config.tech(index, &parts.techs);
 
             if let Some(held) = setup.tech.get_mut(tech.slot) {
                 *held = TechLevel { level, plus };

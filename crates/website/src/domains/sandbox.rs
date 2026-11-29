@@ -234,7 +234,7 @@ fn build_setup(state: &SandboxState, cats: &[CatEntry], globals: &Shared, entry:
     setup.tech[0] = TechLevel { level: 1, plus: 0 };
 
     for (index, tech) in TECHS.iter().enumerate() {
-        let (level, plus) = state.config.tech(index);
+        let (level, plus) = state.config.tech(index, &parts.techs);
 
         if let Some(held) = setup.tech.get_mut(tech.slot) {
             *held = TechLevel { level, plus };
