@@ -12,7 +12,7 @@ use foundry::common::region::Region;
 use foundry::systems::animation::export::ExportFormat;
 use foundry::systems::animation::Placement;
 use foundry::domains::import::ImportSubTab;
-use foundry::domains::seedtrack::{Priority, Pull, Reserve, Resource, Shortfall};
+use foundry::domains::seedtrack::{Aim, Priority, Pull, Reserve, Resource, Shortfall};
 use foundry::domains::stage::{GlobalMapId, GlobalStageId};
 
 use crate::domains::files::Mode;
@@ -325,6 +325,7 @@ pub(crate) struct SeedPlan {
     pub mode: PlanMode,
     pub priority: Priority,
     pub reserve: Reserve,
+    pub aim: Aim,
     pub new_units: NewUnits,
     pub limit: String,
     pub from: String,

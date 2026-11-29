@@ -10,7 +10,7 @@ use iced::widget::{button, column, container, image as iced_image, mouse_area, p
 use iced::{Alignment, Border, Color, Element, Length, Size, Task, Theme};
 
 use codex::gacha::{draw, pull, seed_at, walk, Banner, Pulled, Spot, Stride, Track, GUARANTEED_DRAW, STEP_UP_DRAW};
-use foundry::domains::seedtrack::{self, Bill, Budget, Charge, Goal, Listing, Market, Priority, Pull, Reserve, Resource, Shortfall, Special, Tally, Venue};
+use foundry::domains::seedtrack::{self, Aim, Bill, Budget, Charge, Goal, Listing, Market, Priority, Pull, Reserve, Resource, Shortfall, Special, Tally, Venue};
 
 use crate::app::state::{NewUnits, PlanMode, PlanResult, PlanStep, SeedPlan};
 use crate::app::theme;
@@ -102,6 +102,9 @@ pub struct Preference(Priority);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Hoard(Reserve);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Aiming(Aim);
+
 #[derive(Debug, Clone)]
 pub enum Message {
     Popup(popup::Message),
@@ -120,6 +123,7 @@ pub enum Message {
     Prefer(Preference),
     Hoard(Hoard),
     Novelty(NewUnits),
+    Aim(Aiming),
     Date(Edge, Part, i32),
     Unask(u32),
     OpenTargets,
@@ -243,6 +247,15 @@ impl fmt::Display for PlanMode {
     }
 }
 
+impl fmt::Display for Aiming {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self.0 {
+            Aim::Targets => "Targets",
+            Aim::Budget => "Budget",
+        })
+    }
+}
+
 impl fmt::Display for NewUnits {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
@@ -312,6 +325,8 @@ const MODES: [PlanMode; 2] = [PlanMode::Manual, PlanMode::Automatic];
 const PREFERENCES: [Preference; 2] = [Preference(Priority::Tickets), Preference(Priority::CatFood)];
 const HOARDS: [Hoard; 2] = [Hoard(Reserve::Legend), Hoard(Reserve::Uber)];
 const NOVELTIES: [NewUnits; 2] = [NewUnits::Ignore, NewUnits::Pursue];
+const AIMS: [Aiming; 2] = [Aiming(Aim::Targets), Aiming(Aim::Budget)];
+const OVER_BUDGET: &str = "Could not obtain every target within budget";
 
 fn number(typed: &str) -> u32 {
     typed.parse().unwrap_or(0)
@@ -411,6 +426,7 @@ fn reason(missing: Shortfall, result: &PlanResult) -> String {
         Shortfall::Range => format!("Exceeded defined range {}", result.rows),
         Shortfall::Limit => format!("Could not find a target within {} cells of another", result.limit),
         Shortfall::Unoffered => UNOFFERED.to_owned(),
+        Shortfall::Budget => OVER_BUDGET.to_owned(),
     }
 }
 
@@ -731,6 +747,11 @@ impl Planner {
                     plan.new_units = chosen;
                 }
             }
+            Message::Aim(chosen) => {
+                if let Some(plan) = self.plan_mut() {
+                    plan.aim = chosen.0;
+                }
+            }
             Message::OpenTargets => {
                 if self.current.is_some() {
                     self.targets_open = true;
@@ -873,6 +894,7 @@ impl Planner {
             targets,
             priority: plan.priority,
             reserve: plan.reserve,
+            aim: plan.aim,
             limit: plan.limit.parse().unwrap_or(DEFAULT_LIMIT),
             budget: budget(plan),
             worth,
@@ -1434,6 +1456,7 @@ impl Planner {
 
         if automatic {
             blueprint = blueprint
+                .push(entry_combo_row("Goal", "", &AIMS[..], Some(Aiming(plan.aim)), Some(Message::Aim)))
                 .push(entry_combo_row("Legend Priority", "", &HOARDS[..], Some(Hoard(plan.reserve)), Some(Message::Hoard)))
                 .push(entry_combo_row("New", "", &NOVELTIES[..], Some(plan.new_units), Some(Message::Novelty)));
         }

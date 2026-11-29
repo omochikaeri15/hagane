@@ -139,7 +139,7 @@ mod tests {
 
     use codex::gacha::{Banner, LEGEND};
 
-    use super::super::plan::{run, Goal, Market, Reserve};
+    use super::super::plan::{run, Aim, Goal, Market, Reserve};
     use super::*;
 
     fn charges<'a>(planned: &'a super::super::plan::Planned, markets: &[Market<'_>]) -> Vec<Charge<'a>> {
@@ -172,7 +172,7 @@ mod tests {
 
         for priority in [Priority::Tickets, Priority::CatFood] {
             for seed in [12_345, 777, 90_210] {
-                let goal = Goal { seed, last: None, rows: 300, from: 0, until: i64::MAX, targets: vec![(51, 2), (6, 1), (70, 1), (53, 1)], priority, reserve: Reserve::Legend, limit: 0, budget, worth: Vec::new(), owned: Vec::new(), rarity: Vec::new() };
+                let goal = Goal { seed, last: None, rows: 300, from: 0, until: i64::MAX, targets: vec![(51, 2), (6, 1), (70, 1), (53, 1)], priority, reserve: Reserve::Legend, aim: Aim::Targets, limit: 0, budget, worth: Vec::new(), owned: Vec::new(), rarity: Vec::new() };
                 let planned = run(&goal, &markets, &AtomicBool::new(false));
                 let tallied = tally(&charges(&planned, &markets), &goal.targets, &budget, priority);
 

@@ -49,6 +49,13 @@ pub enum Priority {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Aim {
+    #[default]
+    Targets,
+    Budget,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Reserve {
     #[default]
     Legend,
@@ -77,6 +84,7 @@ pub struct Goal {
     pub targets: Vec<(u32, u32)>,
     pub priority: Priority,
     pub reserve: Reserve,
+    pub aim: Aim,
     pub limit: u32,
     pub budget: Budget,
     pub worth: Vec<u32>,
@@ -123,6 +131,7 @@ pub enum Shortfall {
     Range,
     Limit,
     Unoffered,
+    Budget,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -287,6 +296,7 @@ struct Search<'a> {
     closes: Vec<Option<usize>>,
     relevant: Vec<bool>,
     limited: AtomicBool,
+    capped: AtomicBool,
     prize: bool,
 }
 
@@ -357,6 +367,12 @@ fn marked(got: &[u8]) -> u64 {
 }
 
 impl Search<'_> {
+    fn fits(&self, spend: &Spend) -> bool {
+        let billed = bill(spend, &self.goal.budget, self.goal.priority);
+
+        billed.cat_food <= self.goal.budget.cat_food && billed.tickets <= self.goal.budget.tickets
+    }
+
     fn cost(&self, spend: &Spend) -> Cost {
         let (weighted, total) = cost(&bill(spend, &self.goal.budget, self.goal.priority), &self.goal.budget);
 
@@ -517,6 +533,11 @@ fn settle(tables: &[Table], spot: usize, last: Option<u32>) -> Option<u32> {
 }
 
 fn child(search: &Search, parent: &Cand, id: usize, action: Action, units: &[u32], spend: Spend) -> Option<Cand> {
+    if search.goal.aim == Aim::Budget && !search.fits(&spend) {
+        search.capped.store(true, Ordering::Relaxed);
+        return None;
+    }
+
     let mut spend = spend;
 
     spend.switches += u32::from(parent.action.is_some_and(|held| held.market != action.market));
@@ -1037,6 +1058,7 @@ fn explore(goal: &Goal, markets: &[Market], abort: &AtomicBool, prize: bool) -> 
         closes,
         relevant,
         limited: AtomicBool::new(false),
+        capped: AtomicBool::new(false),
         prize,
     };
 
@@ -1161,6 +1183,8 @@ fn explore(goal: &Goal, markets: &[Market], abort: &AtomicBool, prize: bool) -> 
     let shortfall = (!complete).then(|| {
         if unoffered {
             Shortfall::Unoffered
+        } else if search.capped.load(Ordering::Relaxed) {
+            Shortfall::Budget
         } else if frontier.sink.beyond {
             Shortfall::Range
         } else if search.limited.load(Ordering::Relaxed) {
@@ -1182,7 +1206,7 @@ mod tests {
     }
 
     fn goal(targets: Vec<(u32, u32)>, budget: Budget, priority: Priority) -> Goal {
-        Goal { seed: 12_345, last: None, rows: 200, from: 0, until: i64::MAX, targets, priority, reserve: Reserve::Legend, limit: 0, budget, worth: Vec::new(), owned: Vec::new(), rarity: Vec::new() }
+        Goal { seed: 12_345, last: None, rows: 200, from: 0, until: i64::MAX, targets, priority, reserve: Reserve::Legend, aim: Aim::Targets, limit: 0, budget, worth: Vec::new(), owned: Vec::new(), rarity: Vec::new() }
     }
 
     // Asking for a unit the banner can drop should find it and stop right after it.
@@ -1374,6 +1398,22 @@ mod tests {
         assert!(rich_got > got || rich_spent <= spent);
     }
 
+    // Aiming at the budget never spends past it, even if that leaves a target behind; aiming at the
+    // targets gets them all and goes over.
+    #[test]
+    fn the_budget_aim_never_overspends() {
+        let banner = rare_only(&[1, 2, 3, 4, 5, 6, 7, 8]);
+        let markets = [Market { banner: &banner, starts: 0, ends: i64::MAX, venue: Venue::Rare { tickets: true } }];
+        let budget = Budget { tickets: 4, ..Budget::default() };
+        let targets = vec![(1, 2), (2, 2), (3, 2)];
+        let reach = run(&goal(targets.clone(), budget, Priority::Tickets), &markets, &AtomicBool::new(false));
+        let thrift = run(&Goal { aim: Aim::Budget, ..goal(targets, budget, Priority::Tickets) }, &markets, &AtomicBool::new(false));
+
+        assert!(reach.complete && reach.bill.tickets > 4);
+        assert!(!thrift.complete && thrift.bill.tickets <= 4 && thrift.bill.cat_food == 0);
+        assert_eq!(thrift.shortfall, Some(Shortfall::Budget));
+    }
+
     // A unit the user has never pulled is worth more than any NP, but only its first copy.
     #[test]
     fn spare_rolls_chase_units_the_user_lacks_before_np() {
@@ -1417,6 +1457,7 @@ mod tests {
             closes: Vec::new(),
             relevant: Vec::new(),
             limited: AtomicBool::new(false),
+            capped: AtomicBool::new(false),
             prize: true,
         };
 
