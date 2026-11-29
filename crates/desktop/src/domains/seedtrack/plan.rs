@@ -170,6 +170,17 @@ impl Walk {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Outcome {
+    Ready,
+    Failed,
+    Identical,
+}
+
+fn same_course(held: &[PlanStep], fresh: &[PlanStep]) -> bool {
+    held.len() == fresh.len() && held.iter().zip(fresh).all(|(held, fresh)| (held.banner, held.pull, &held.rolls, held.next) == (fresh.banner, fresh.pull, &fresh.rolls, fresh.next))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Change {
     None,
     Standing,
@@ -217,7 +228,7 @@ pub(super) struct Planner {
     armed: Slot<()>,
     overwrite: Slot<()>,
     job: Option<Job>,
-    feedback: Slot<bool>,
+    feedback: Slot<Outcome>,
     span: Option<(Day, Day)>,
     framed: [Vec<u32>; 4],
     standing: Standing,
@@ -814,11 +825,21 @@ impl Planner {
                     return (Task::none(), Change::None);
                 };
 
-                if let Some(plan) = self.plans.iter_mut().find(|plan| plan.id == id) {
-                    plan.result = Some(result);
+                let Some(plan) = self.plans.iter_mut().find(|plan| plan.id == id) else {
+                    return (Task::none(), Change::None);
+                };
+
+                if let Some(held) = plan.result.as_mut().filter(|held| same_course(&held.steps, &result.steps)) {
+                    held.shortfall = result.shortfall;
+                    held.rows = result.rows;
+                    held.limit = result.limit;
+
+                    return (self.feedback.set(Outcome::Identical, Message::FeedbackExpired), Change::Standing);
                 }
 
-                return (self.feedback.set(found, Message::FeedbackExpired), Change::Track);
+                plan.result = Some(result);
+
+                return (self.feedback.set(if found { Outcome::Ready } else { Outcome::Failed }, Message::FeedbackExpired), Change::Track);
             }
             Message::FeedbackExpired => self.feedback.expire(),
         }
@@ -1442,8 +1463,9 @@ impl Planner {
             let action = match (running, self.feedback.get().copied()) {
                 (true, _) => theme::sized_button("Searching...", ACTION_WIDTH, theme::warning_status),
                 (false, _) if self.overwrite.is_set() => theme::sized_button(CONFIRM_LABEL, ACTION_WIDTH, theme::danger_button).on_press_maybe(ready.then_some(Message::Search)),
-                (false, Some(true)) => theme::sized_button("Plan Ready!", ACTION_WIDTH, theme::success_status).on_press_maybe(ready.then_some(Message::Search)),
-                (false, Some(false)) => theme::sized_button("Plan Failed!", ACTION_WIDTH, theme::danger_status).on_press_maybe(ready.then_some(Message::Search)),
+                (false, Some(Outcome::Ready)) => theme::sized_button("Plan Ready!", ACTION_WIDTH, theme::success_status).on_press_maybe(ready.then_some(Message::Search)),
+                (false, Some(Outcome::Failed)) => theme::sized_button("Plan Failed!", ACTION_WIDTH, theme::danger_status).on_press_maybe(ready.then_some(Message::Search)),
+                (false, Some(Outcome::Identical)) => theme::sized_button("Plan Identical!", ACTION_WIDTH, theme::warning_status).on_press_maybe(ready.then_some(Message::Search)),
                 (false, None) => theme::sized_button("Start Search", ACTION_WIDTH, theme::primary_button).on_press_maybe(ready.then_some(Message::Search)),
             };
 
