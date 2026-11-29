@@ -285,6 +285,13 @@ pub(crate) struct SeedtrackSpace {
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NewUnits {
+    #[default]
+    Ignore,
+    Pursue,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PlanMode {
     Manual,
     #[default]
@@ -307,6 +314,7 @@ pub(crate) struct SeedPlan {
     pub mode: PlanMode,
     pub priority: Priority,
     pub reserve: Reserve,
+    pub new_units: NewUnits,
     pub limit: String,
     pub from: String,
     pub until: String,

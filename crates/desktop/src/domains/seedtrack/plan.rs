@@ -12,7 +12,7 @@ use iced::{Alignment, Border, Color, Element, Length, Size, Task, Theme};
 use codex::gacha::{draw, pull, seed_at, walk, Banner, Pulled, Spot, Stride, Track, GUARANTEED_DRAW, STEP_UP_DRAW};
 use foundry::domains::seedtrack::{self, Bill, Budget, Charge, Goal, Listing, Market, Priority, Pull, Reserve, Resource, Shortfall, Special, Tally, Venue};
 
-use crate::app::state::{PlanMode, PlanResult, PlanStep, SeedPlan};
+use crate::app::state::{NewUnits, PlanMode, PlanResult, PlanStep, SeedPlan};
 use crate::app::theme;
 use crate::common::feedback::{Slot, CONFIRM_LABEL};
 use crate::widget::{dropdown, entry_combo_row, entry_row, hover_hint, popup, section, smooth_scroll};
@@ -119,6 +119,7 @@ pub enum Message {
     Mode(PlanMode),
     Prefer(Preference),
     Hoard(Hoard),
+    Novelty(NewUnits),
     Date(Edge, Part, i32),
     Unask(u32),
     OpenTargets,
@@ -231,6 +232,15 @@ impl fmt::Display for PlanMode {
     }
 }
 
+impl fmt::Display for NewUnits {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Ignore => "Ignore",
+            Self::Pursue => "Pursue",
+        })
+    }
+}
+
 impl fmt::Display for Month {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(MONTHS.get(self.0.saturating_sub(1) as usize).copied().unwrap_or(""))
@@ -290,6 +300,7 @@ type Stall = (Banner, i64, i64, Venue, (u32, i64));
 const MODES: [PlanMode; 2] = [PlanMode::Manual, PlanMode::Automatic];
 const PREFERENCES: [Preference; 2] = [Preference(Priority::Tickets), Preference(Priority::CatFood)];
 const HOARDS: [Hoard; 2] = [Hoard(Reserve::Legend), Hoard(Reserve::Uber)];
+const NOVELTIES: [NewUnits; 2] = [NewUnits::Ignore, NewUnits::Pursue];
 
 fn number(typed: &str) -> u32 {
     typed.parse().unwrap_or(0)
@@ -362,10 +373,6 @@ fn worth(units: &HashMap<u32, Unit>, owned: &BTreeSet<u32>) -> (Vec<u32>, Vec<bo
         worth[*id as usize] = unit.np;
         held[*id as usize] = owned.contains(id);
         rarity[*id as usize] = u8::try_from(unit.tier).unwrap_or(0);
-    }
-
-    if owned.is_empty() {
-        held.clear();
     }
 
     (worth, held, rarity)
@@ -708,6 +715,11 @@ impl Planner {
                     plan.reserve = hoard.0;
                 }
             }
+            Message::Novelty(chosen) => {
+                if let Some(plan) = self.plan_mut() {
+                    plan.new_units = chosen;
+                }
+            }
             Message::OpenTargets => {
                 if self.current.is_some() {
                     self.targets_open = true;
@@ -830,6 +842,7 @@ impl Planner {
         }
 
         let (worth, owned, rarity) = worth(ctx.units, ctx.owned);
+        let owned = if plan.new_units == NewUnits::Pursue { owned } else { Vec::new() };
         let goal = Goal {
             seed,
             last: ctx.last,
@@ -1399,7 +1412,9 @@ impl Planner {
         .spacing(8);
 
         if automatic {
-            blueprint = blueprint.push(entry_combo_row("Legend Priority", "", &HOARDS[..], Some(Hoard(plan.reserve)), Some(Message::Hoard)));
+            blueprint = blueprint
+                .push(entry_combo_row("Legend Priority", "", &HOARDS[..], Some(Hoard(plan.reserve)), Some(Message::Hoard)))
+                .push(entry_combo_row("New", "", &NOVELTIES[..], Some(plan.new_units), Some(Message::Novelty)));
         }
 
         blueprint = blueprint.push(self.date_row("Start", Edge::Start, start)).push(self.date_row("End", Edge::End, end));
