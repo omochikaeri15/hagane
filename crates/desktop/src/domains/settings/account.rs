@@ -2,24 +2,25 @@ use std::fs;
 use std::mem;
 use std::path::{Path, PathBuf};
 
-use iced::widget::{column, container, row, scrollable, text, text_input};
+use iced::widget::{column, container, pick_list, row, scrollable, text, text_input};
 use iced::{Alignment, Color, Element, Length, Size, Task, Theme};
 
 use emulator::runtime::VERSION;
 use foundry::common::region::Region;
-use foundry::domains::seedtrack::{self, versions, Account, Failure};
+use foundry::domains::seedtrack::{self, versions, Account};
 
 use crate::app::theme;
 use crate::common::dialog;
 use crate::common::feedback::Slot;
+use crate::domains::seedtrack::{refusal, Area, Refusal, AREAS, FOREIGN_NOTE};
 use crate::widget::{hover_hint, popup, smooth_scroll};
 
 const POPUP: popup::Spec = popup::Spec::new(popup::Kind::Account, Size::new(700.0, 340.0));
 const LABEL_WIDTH: f32 = 110.0;
 const VERSION_WIDTH: f32 = 90.0;
 const SCARCE: &str = "Insufficient game data!";
-const EXPORT_NAME: &str = "account.json";
 const VERSION_HINT: &str = "X.Y.Z";
+const AREA_WIDTH: f32 = 160.0;
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -35,11 +36,12 @@ pub enum Message {
     CreateExpired,
     Created(bool),
     Validate,
-    Validated(Result<(), bool>),
+    Validated(Result<(), Option<Refusal>>),
     VersionTyped(String),
     VersionRetry,
     DeleteRequested,
     ConfirmExpired,
+    Region(Area),
 }
 
 pub struct State {
@@ -50,6 +52,7 @@ pub struct State {
     checked: (Option<bool>, Option<bool>),
     working: bool,
     asked: Option<String>,
+    foreign: bool,
     region: Region,
     import_feedback: Slot<bool>,
     export_feedback: Slot<bool>,
@@ -67,6 +70,7 @@ impl Default for State {
             checked: (None, None),
             working: false,
             asked: None,
+            foreign: false,
             region: Region::En,
             import_feedback: Slot::default(),
             export_feedback: Slot::default(),
@@ -76,27 +80,31 @@ impl Default for State {
     }
 }
 
-fn refused(failure: &Failure) -> bool {
-    matches!(failure, Failure::Refused(_))
-}
-
 pub(crate) fn digits(typed: &str) -> String {
     typed.chars().filter(|glyph| glyph.is_ascii_digit() || *glyph == '.').collect()
 }
 
 impl State {
     pub fn open(&mut self, creatable: bool, region: Region) {
-        self.account = Account::load();
         self.creatable = creatable;
+        self.pick(region);
+        self.is_open = true;
+    }
+
+    fn pick(&mut self, region: Region) {
         self.region = region;
+        self.account = Account::load(region);
         self.checked = (None, None);
         self.asked = None;
-        self.is_open = true;
+        self.foreign = false;
+        self.confirm_create.clear();
+        self.confirm_delete.clear();
     }
 
     fn edited(&mut self) {
         self.checked = (None, None);
-        self.account.save();
+        self.foreign = false;
+        self.account.save(self.region);
     }
 
     fn validate(&mut self) -> Task<Message> {
@@ -114,7 +122,7 @@ impl State {
         let region = self.region;
 
         Task::perform(
-            smol::unblock(move || seedtrack::check(&account, region, VERSION).map(|_| ()).map_err(|failure| refused(&failure))),
+            smol::unblock(move || seedtrack::check(&account, region, VERSION).map(|_| ()).map_err(|failure| refusal(&failure))),
             Message::Validated,
         )
     }
@@ -160,9 +168,8 @@ impl State {
             Message::Export => {
                 let export_dir = Path::new("exports");
                 let _ = fs::create_dir_all(export_dir);
-                let success = serde_json::to_string_pretty(&self.account)
-                    .ok()
-                    .is_some_and(|json| fs::write(export_dir.join(EXPORT_NAME), json).is_ok());
+                let name = format!("account_{}.json", Area(self.region).to_string().to_lowercase());
+                let success = serde_json::to_string_pretty(&self.account).ok().is_some_and(|json| fs::write(export_dir.join(name), json).is_ok());
 
                 self.export_feedback.set(success, Message::ExportExpired)
             }
@@ -182,11 +189,13 @@ impl State {
                 self.confirm_create.clear();
                 self.working = true;
 
+                let region = self.region;
+
                 Task::perform(
-                    smol::unblock(|| {
+                    smol::unblock(move || {
                         Account::create().map(|account| {
                             let created = !account.is_empty();
-                            account.save();
+                            account.save(region);
                             created
                         })
                     }),
@@ -201,7 +210,7 @@ impl State {
                 self.working = false;
 
                 if made {
-                    self.account = Account::load();
+                    self.account = Account::load(self.region);
                     self.checked = (None, None);
                 }
 
@@ -217,18 +226,23 @@ impl State {
             Message::Validated(result) => {
                 self.working = false;
 
+                self.foreign = result == Err(Some(Refusal::Foreign));
+
                 match result {
                     Ok(()) => {
                         self.checked = (Some(true), Some(true));
                         self.asked = None;
                     }
-                    Err(refused) => {
-                        self.checked = if refused { (Some(false), Some(false)) } else { (None, None) };
+                    Err(Some(refused)) => {
+                        self.checked = (Some(false), Some(false));
 
-                        if refused {
+                        if refused == Refusal::Version {
                             self.asked.get_or_insert_with(String::new);
+                        } else {
+                            self.asked = None;
                         }
                     }
+                    Err(None) => self.checked = (None, None),
                 }
 
                 Task::none()
@@ -259,6 +273,13 @@ impl State {
             }
             Message::ConfirmExpired => {
                 self.confirm_delete.expire();
+                Task::none()
+            }
+            Message::Region(area) => {
+                if !self.working {
+                    self.pick(area.0);
+                }
+
                 Task::none()
             }
         }
@@ -335,7 +356,12 @@ impl State {
         ]
         .width(Length::Fill);
 
-        let mut content = column![actions, grid].spacing(15).padding(20).width(Length::Fill).align_x(Alignment::Center);
+        let area = pick_list(AREAS, Some(Area(self.region)), Message::Region).width(Length::Fixed(AREA_WIDTH)).style(theme::combo_box).menu_style(theme::combo_box_menu);
+        let mut content = column![area, actions, grid].spacing(15).padding(20).width(Length::Fill).align_x(Alignment::Center);
+
+        if self.foreign {
+            content = content.push(text(FOREIGN_NOTE).size(13).style(|theme: &Theme| text::Style { color: Some(theme.palette().danger) }));
+        }
 
         if let Some(typed) = &self.asked {
             content = content.push(

@@ -317,11 +317,12 @@ enum ActivePopup {
     SeedtrackPlan,
     SeedtrackTargets,
     SeedtrackPeek,
+    SeedtrackOdds,
 }
 
 impl ActivePopup {
     #[cfg(test)]
-    const ALL: [Self; 50] = [
+    const ALL: [Self; 51] = [
         Self::InitErrors,
         Self::Updater,
         Self::VersionNotice,
@@ -372,6 +373,7 @@ impl ActivePopup {
         Self::SeedtrackPlan,
         Self::SeedtrackTargets,
         Self::SeedtrackPeek,
+        Self::SeedtrackOdds,
     ];
 
     fn kind(self) -> popup::Kind {
@@ -405,6 +407,7 @@ impl ActivePopup {
             Self::SeedtrackPlan => popup::Kind::SeedtrackPlan,
             Self::SeedtrackTargets => popup::Kind::SeedtrackTargets,
             Self::SeedtrackPeek => popup::Kind::SeedtrackPeek,
+            Self::SeedtrackOdds => popup::Kind::SeedtrackOdds,
             Self::UtilityExport => popup::Kind::UtilityAnimationExport,
             Self::UtilitySettings => popup::Kind::UtilityAnimationSettings,
             Self::StudioManage => popup::Kind::StudioManage,
@@ -2187,7 +2190,7 @@ impl HaganeApp {
                 Task::batch([task, self.navigate(page)].into_iter().chain(rescan).chain(dropped))
             }
             Message::Settings(gui_settings::Message::OpenAccount) => {
-                let region = region_of(&self.settings.general.language_priority);
+                let region = self.seedtrack_state.region().unwrap_or_else(|| region_of(&self.settings.general.language_priority));
                 let creatable = has_game_data(&self.vault.vfs);
 
                 self.settings_state.open_account(creatable, region);
@@ -2216,6 +2219,7 @@ impl HaganeApp {
                 self.sync_popup(ActivePopup::SeedtrackPlan, self.seedtrack_state.plan_open());
                 self.sync_popup(ActivePopup::SeedtrackTargets, self.seedtrack_state.targets_open());
                 self.sync_popup(ActivePopup::SeedtrackPeek, self.seedtrack_state.peek_open());
+                self.sync_popup(ActivePopup::SeedtrackOdds, self.seedtrack_state.odds_open());
 
                 task
             }
@@ -2796,6 +2800,13 @@ impl HaganeApp {
                         }
 
                         self.seedtrack_state.peek_popup_view(self.window_size).map(|view| view.map(Message::Seedtrack))
+                    }
+                    ActivePopup::SeedtrackOdds => {
+                        if !matches!(self.current_page, Page::Seedtrack) {
+                            return None;
+                        }
+
+                        self.seedtrack_state.odds_popup_view(self.window_size).map(|view| view.map(Message::Seedtrack))
                     }
                     ActivePopup::UtilityExport => {
                         if !matches!(self.current_page, Page::Utilities) || !self.utilities_state.export_popup_visible() {

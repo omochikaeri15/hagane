@@ -1,6 +1,7 @@
 mod find;
 mod grid;
 mod history;
+mod odds;
 mod options;
 mod owned;
 mod peek;
@@ -8,8 +9,10 @@ mod picker;
 mod plan;
 
 use std::borrow::Cow;
-use std::collections::{BTreeSet, HashMap, HashSet};
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fmt;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use iced::alignment::Horizontal;
 use iced::widget::image::Handle;
@@ -24,9 +27,10 @@ use foundry::domains::settings::UnitOrder;
 use foundry::domains::seedtrack::{self, versions, Account, Catalog, Failure, Listing, Section, Special};
 use foundry::{Source, Vfs};
 
-use crate::app::state::SeedtrackState;
+use crate::app::state::{SeedtrackSpace, SeedtrackState};
 use crate::app::theme;
 use crate::common::feedback::Slot;
+use crate::common::dialog;
 use crate::common::header_icon::{self, HeaderIcon};
 use crate::common::item_icon;
 use crate::domains::settings::account::digits;
@@ -44,6 +48,11 @@ const BANNER_WIDTH: f32 = 645.0;
 const BANNER_HEIGHT: f32 = 180.0;
 const SEED_WIDTH: f32 = 200.0;
 const SEED_BUTTON: f32 = 90.0;
+const AREA_WIDTH: f32 = 120.0;
+const CATEGORIES: [&str; 4] = ["RR", "SR", "UR", "LR"];
+const OWN_WIDTH: f32 = 130.0;
+const EXPORTS: &str = "exports";
+const OWNED_FILE: &str = "owned.json";
 const LANE_MIN: f32 = 48.0;
 const LANE_MAX: f32 = 260.0;
 const OWNED_SCROLL: &str = "seedtrack-owned";
@@ -74,6 +83,7 @@ const ARROW: &str = "\u{25BE}";
 const IDLE_LABEL: &str = "Select Banner";
 const IDLE_RANGE: &str = "YYYY-MM-DD to YYYY-MM-DD";
 const NO_ACCOUNT: &str = "No account to track with!";
+pub(crate) const FOREIGN_NOTE: &str = "This account belongs to another region";
 const ICON_BATCH: usize = 32;
 const FIRST_RARITY: i32 = 2;
 const MARK_SCALE: f32 = 0.8;
@@ -108,6 +118,36 @@ pub enum Claim {
     Disown(u32, Place),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    Version,
+    Foreign,
+}
+
+pub(crate) fn refusal(failure: &Failure) -> Option<Refusal> {
+    match failure {
+        Failure::Refused(_) => Some(Refusal::Version),
+        Failure::Foreign => Some(Refusal::Foreign),
+        Failure::Network(_) | Failure::Malformed(_) => None,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Area(pub(crate) Region);
+
+pub(crate) const AREAS: [Area; 4] = [Area(Region::En), Area(Region::Ja), Area(Region::Tw), Area(Region::Ko)];
+
+impl fmt::Display for Area {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self.0 {
+            Region::En => "Global",
+            Region::Ja => "Japanese",
+            Region::Tw => "Taiwan",
+            Region::Ko => "Korea",
+        })
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Decoded {
     id: u32,
@@ -125,8 +165,9 @@ pub enum Message {
     Art(PathBuf, Option<Handle>),
     Callout(PathBuf, Option<(Handle, Option<Handle>)>),
     SeedChanged(String),
+    Region(Area),
     Refresh,
-    Refreshed(Result<(), bool>),
+    Refreshed(Result<(), Option<Refusal>>),
     VersionTyped(String),
     VersionRetry,
     Find(find::Message),
@@ -138,11 +179,21 @@ pub enum Message {
     OpenOptions,
     OpenPeek,
     Peek(peek::Message),
+    OpenOdds,
+    Odds(odds::Message),
     OpenCat(u32),
     OpenPlan,
     Plan(plan::Message),
     PageScrolled(f32),
     DisownExpired,
+    OwnAll(usize),
+    OwnNone(usize),
+    WipeExpired,
+    ExportOwned,
+    ExportExpired,
+    ImportOwned,
+    ImportPicked(Option<PathBuf>),
+    ImportExpired,
     Icons(Vec<Decoded>),
 }
 
@@ -268,6 +319,7 @@ pub struct State {
     account: bool,
     refreshing: bool,
     asked: Option<String>,
+    foreign: bool,
     find: find::State,
     owned: BTreeSet<u32>,
     armed: Slot<(u32, Place)>,
@@ -289,12 +341,17 @@ pub struct State {
     page_offset: f32,
     options: options::State,
     peek: peek::State,
+    odds: odds::State,
     length: Option<usize>,
     length_text: String,
     forced: BTreeSet<(u32, i64)>,
     walk: Option<plan::Walk>,
     stuck: bool,
     plan_offset: usize,
+    others: BTreeMap<Region, SeedtrackSpace>,
+    wipe: Slot<usize>,
+    exported: Slot<bool>,
+    imported: Slot<bool>,
 }
 
 fn marked(special: Option<Special>) -> Option<Color> {
@@ -362,12 +419,28 @@ fn outlined(style: button::Style, edge: Option<Color>) -> button::Style {
     button::Style { border: Border { color, width: OPENING_OUTLINE, ..style.border }, ..style }
 }
 
-fn refused(failure: &Failure) -> bool {
-    matches!(failure, Failure::Refused(_))
-}
-
 impl State {
     pub(crate) fn restore_state(&mut self, saved: &SeedtrackState) {
+        self.region = saved.region;
+        self.others.clone_from(&saved.others);
+        self.load_space(&saved.space);
+    }
+
+    pub(crate) fn sync_state(&self, saved: &mut SeedtrackState) {
+        saved.region = self.region;
+
+        if saved.others != self.others {
+            saved.others.clone_from(&self.others);
+        }
+
+        self.store_space(&mut saved.space);
+    }
+
+    pub fn region(&self) -> Option<Region> {
+        self.region
+    }
+
+    fn load_space(&mut self, saved: &SeedtrackSpace) {
         self.seed.clone_from(&saved.seed);
         self.chosen = saved.banner;
         self.owned.clone_from(&saved.owned);
@@ -382,7 +455,7 @@ impl State {
         self.planner.current = saved.plan.filter(|index| *index < saved.plans.len());
     }
 
-    pub(crate) fn sync_state(&self, saved: &mut SeedtrackState) {
+    fn store_space(&self, saved: &mut SeedtrackSpace) {
         if saved.seed != self.seed {
             saved.seed.clone_from(&self.seed);
         }
@@ -512,8 +585,38 @@ impl State {
         self.listing().map(|listing| &listing.banner)
     }
 
+    fn switch(&mut self, region: Region, sources: Sources<'_>) -> Task<Message> {
+        if self.region == Some(region) {
+            return Task::none();
+        }
+
+        let mut held = SeedtrackSpace::default();
+
+        self.store_space(&mut held);
+
+        if let Some(old) = self.region {
+            self.others.insert(old, held);
+        }
+
+        let next = self.others.remove(&region).unwrap_or_default();
+
+        self.load_space(&next);
+        self.region = Some(region);
+        self.selected = None;
+        self.open = false;
+        self.asked = None;
+        self.foreign = false;
+        self.armed.clear();
+        self.wipe.clear();
+        self.find = find::State::default();
+        self.planner.forget();
+        self.grid.scrolled(0.0);
+
+        Task::batch([self.enter(sources), operation::scroll_to(Id::new(TRACK_ID), scrollable::AbsoluteOffset { x: 0.0, y: 0.0 })])
+    }
+
     pub fn enter(&mut self, sources: Sources<'_>) -> Task<Message> {
-        let region = seedtrack::region_of(sources.priority);
+        let region = *self.region.get_or_insert_with(|| seedtrack::region_of(sources.priority));
         let tiers: HashMap<u32, usize> = sources.cats.iter().filter_map(|cat| Some((cat.id, usize::try_from(cat.unitbuy.fanfare_tier).ok()?))).collect();
         let mut previous = std::mem::take(&mut self.units);
 
@@ -572,10 +675,9 @@ impl State {
         self.collection.filter(&self.rarities, &self.units);
 
         let held = self.listing().map(|listing| (listing.set, listing.starts)).or(self.chosen);
-        let (code, password) = Account::load().shape();
+        let (code, password) = Account::load(region).shape();
 
         self.account = code && password;
-        self.region = Some(region);
         self.catalog = Catalog::build(sources.vfs, region, |id| tiers.get(&id).copied(), seedtrack::now());
         self.planner.bound(&self.catalog.listings);
 
@@ -829,19 +931,23 @@ impl State {
     }
 
     fn refresh(&mut self) -> Task<Message> {
-        let account = Account::load();
+        let Some(region) = self.region else {
+            return Task::none();
+        };
+
+        let account = Account::load(region);
         let (code, password) = account.shape();
 
         self.account = code && password;
 
-        let (true, Some(region)) = (self.account, self.region) else {
+        if !self.account {
             return Task::none();
-        };
+        }
 
         self.refreshing = true;
 
         Task::perform(
-            smol::unblock(move || seedtrack::refresh(&account, region, VERSION).map(|_| ()).map_err(|failure| refused(&failure))),
+            smol::unblock(move || seedtrack::refresh(&account, region, VERSION).map(|_| ()).map_err(|failure| refusal(&failure))),
             Message::Refreshed,
         )
     }
@@ -911,6 +1017,7 @@ impl State {
                     self.redraw(sources.vfs);
                 }
             }
+            Message::Region(area) => return self.switch(area.0, *sources),
             Message::Refresh => {
                 if !self.refreshing {
                     return self.refresh();
@@ -919,16 +1026,19 @@ impl State {
             Message::Refreshed(result) => {
                 self.refreshing = false;
 
+                self.foreign = result == Err(Some(Refusal::Foreign));
+
                 match result {
                     Ok(()) => {
                         self.asked = None;
 
                         return self.enter(*sources);
                     }
-                    Err(true) => {
+                    Err(Some(Refusal::Version)) => {
                         self.asked.get_or_insert_with(String::new);
                     }
-                    Err(false) => (),
+                    Err(Some(Refusal::Foreign)) => self.asked = None,
+                    Err(None) => (),
                 }
             }
             Message::VersionTyped(typed) => self.asked = Some(digits(&typed)),
@@ -1010,6 +1120,8 @@ impl State {
             Message::OpenCat(_) => (),
             Message::OpenOptions => self.options.is_open = true,
             Message::OpenPeek => self.peek.is_open = true,
+            Message::OpenOdds => self.odds.is_open = true,
+            Message::Odds(msg) => self.odds.update(msg),
             Message::Peek(msg) => {
                 if let Some(peek::Message::Jump(spot)) = self.peek.update(msg) {
                     let y = grid::Grid::row_offset(spot.row());
@@ -1079,6 +1191,47 @@ impl State {
                 return Task::batch([task.map(Message::Owned), claimed]);
             }
             Message::DisownExpired => self.armed.expire(),
+            Message::OwnAll(index) => {
+                if let Some(list) = self.rarities.get(index) {
+                    self.owned.extend(list.iter().copied());
+                }
+
+                self.wipe.clear();
+            }
+            Message::OwnNone(index) => {
+                if !self.wipe.take(&index) {
+                    return self.wipe.set(index, Message::WipeExpired);
+                }
+
+                if let Some(list) = self.rarities.get(index) {
+                    for id in list {
+                        self.owned.remove(id);
+                    }
+                }
+            }
+            Message::WipeExpired => self.wipe.expire(),
+            Message::ExportOwned => {
+                let folder = Path::new(EXPORTS);
+                let saved = serde_json::to_string_pretty(&self.owned).ok().is_some_and(|json| fs::create_dir_all(folder).and_then(|()| fs::write(folder.join(OWNED_FILE), json)).is_ok());
+
+                return self.exported.set(saved, Message::ExportExpired);
+            }
+            Message::ExportExpired => self.exported.expire(),
+            Message::ImportOwned => return Task::perform(dialog::file("JSON", &["json"]), Message::ImportPicked),
+            Message::ImportPicked(None) => (),
+            Message::ImportPicked(Some(path)) => {
+                let parsed = fs::read_to_string(&path).ok().and_then(|data| serde_json::from_str::<BTreeSet<u32>>(&data).ok());
+                let loaded = parsed.is_some();
+
+                if let Some(owned) = parsed {
+                    self.owned = owned;
+                    self.armed.clear();
+                    self.wipe.clear();
+                }
+
+                return self.imported.set(loaded, Message::ImportExpired);
+            }
+            Message::ImportExpired => self.imported.expire(),
             Message::Icons(decoded) => {
                 for Decoded { id, path, icon, shaded } in decoded {
                     self.pending.remove(&id);
@@ -1121,6 +1274,14 @@ impl State {
 
     pub fn peek_open(&self) -> bool {
         self.peek.is_open
+    }
+
+    pub fn odds_open(&self) -> bool {
+        self.odds.is_open
+    }
+
+    pub fn odds_popup_view(&self, window: Size) -> Option<Element<'_, Message>> {
+        self.odds.is_open.then(|| self.odds.view(window, self.listing()).map(Message::Odds))
     }
 
     pub fn peek_popup_view(&self, window: Size) -> Option<Element<'_, Message>> {
@@ -1267,7 +1428,43 @@ impl State {
         container(container(art).max_width(BANNER_WIDTH)).width(Length::Fill).align_x(Horizontal::Center).into()
     }
 
+    fn ownership(&self) -> Element<'_, Message> {
+        let own = |index: usize| {
+            let held = self.rarities.get(index).is_some_and(|list| list.iter().any(|id| self.owned.contains(id)));
+            let category = CATEGORIES[index];
+
+            if !held {
+                return theme::sized_button(format!("Own All {category}"), OWN_WIDTH, theme::primary_button).on_press(Message::OwnAll(index));
+            }
+
+            let label = if self.wipe.get() == Some(&index) { "Continue?".to_owned() } else { format!("Own No {category}") };
+
+            theme::sized_button(label, OWN_WIDTH, theme::danger_button).on_press(Message::OwnNone(index))
+        };
+
+        let exported = self.exported.get().copied();
+        let imported = self.imported.get().copied();
+        let export_label = exported.map_or("Export Owned", |saved| if saved { "Exported!" } else { "Failed!" });
+        let import_label = imported.map_or("Import Owned", |loaded| if loaded { "Imported!" } else { "Failed!" });
+
+        let files = row![
+            theme::sized_button(export_label, OWN_WIDTH, theme::feedback_button_style(exported)).on_press(Message::ExportOwned),
+            theme::sized_button(import_label, OWN_WIDTH, theme::feedback_button_style(imported)).on_press(Message::ImportOwned),
+        ]
+        .spacing(SPACING);
+
+        let rows = column![row![own(0), own(1), own(2), own(3)].spacing(SPACING), files].spacing(SPACING).align_x(Horizontal::Center);
+
+        container(rows).width(Length::Fill).align_x(Horizontal::Center).padding(Padding::default().top(SPACING)).into()
+    }
+
     fn version_prompt(&self) -> Option<Element<'_, Message>> {
+        if self.foreign {
+            let note = text(FOREIGN_NOTE).size(13).style(|theme: &Theme| text::Style { color: Some(theme.palette().danger) });
+
+            return Some(container(note).width(Length::Fill).align_x(Horizontal::Center).into());
+        }
+
         let typed = self.asked.as_ref()?;
 
         let prompt = row![
@@ -1291,11 +1488,17 @@ impl State {
             .on_press_maybe((self.account && !self.refreshing).then_some(Message::Refresh));
         let refresh: Element<'_, Message> = if self.account { refresh.into() } else { hover_hint(refresh, NO_ACCOUNT) };
 
-        let seed = text_input("Seed...", &self.seed).on_input(Message::SeedChanged).style(theme::rounded_input).width(Length::Fixed(SEED_WIDTH));
+        let seed = row![
+            text_input("Seed...", &self.seed).on_input(Message::SeedChanged).style(theme::rounded_input).width(Length::Fixed(SEED_WIDTH)),
+            pick_list(AREAS, self.region.map(Area), Message::Region).width(Length::Fixed(AREA_WIDTH)).style(theme::combo_box).menu_style(theme::combo_box_menu),
+        ]
+        .spacing(SPACING)
+        .align_y(Alignment::Center);
         let buttons = row![
             refresh,
             theme::sized_button("Plan", SEED_BUTTON, if self.planner.active() { theme::primary_button } else { theme::neutral_button }).on_press(Message::OpenPlan),
             theme::sized_button("Peek", SEED_BUTTON, theme::primary_button).on_press(Message::OpenPeek),
+            theme::sized_button("Odds", SEED_BUTTON, theme::primary_button).on_press(Message::OpenOdds),
             theme::sized_button("History", SEED_BUTTON, theme::primary_button).on_press(Message::OpenHistory),
             theme::sized_button("Options", SEED_BUTTON, theme::primary_button).on_press(Message::OpenOptions),
         ]
@@ -1345,7 +1548,7 @@ impl State {
     pub fn view(&self) -> Element<'_, Message> {
         let body = match self.tab {
             Tab::Track => self.tracking(),
-            Tab::Owned => self.collection.view(OWNED_SCROLL, &self.units, owned::Decor::Owning(self.owning())).map(Message::Owned),
+            Tab::Owned => column![self.ownership(), self.collection.view(OWNED_SCROLL, &self.units, owned::Decor::Owning(self.owning())).map(Message::Owned)].width(Length::Fill).height(Length::Fill).into(),
             Tab::Find => smooth_scroll(
                 scrollable(column![self.banner_art(), self.dropdown(), self.find.view(self.banner(), &self.units).map(Message::Find)].spacing(12).padding(SPACING))
                     .height(Length::Fill)

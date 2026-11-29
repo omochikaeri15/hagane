@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use codex::chapter::Category;
 
+use foundry::common::region::Region;
 use foundry::systems::animation::export::ExportFormat;
 use foundry::systems::animation::Placement;
 use foundry::domains::import::ImportSubTab;
@@ -262,6 +263,15 @@ impl SandboxState {
 #[derive(Serialize, Deserialize, Clone, Default)]
 #[serde(default)]
 pub(crate) struct SeedtrackState {
+    pub region: Option<Region>,
+    pub others: BTreeMap<Region, SeedtrackSpace>,
+    #[serde(flatten)]
+    pub space: SeedtrackSpace,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
+#[serde(default)]
+pub(crate) struct SeedtrackSpace {
     pub seed: String,
     pub banner: Option<(u32, i64)>,
     pub owned: BTreeSet<u32>,
@@ -556,5 +566,29 @@ mod tests {
 
         // Lag came later than that save, so it still gets the CPU default.
         assert_eq!(saved.lag(), Lag::CatchUp);
+    }
+
+    // Seedtrack data saved before regions existed reads back as the active workspace.
+    #[test]
+    fn an_old_seedtrack_save_becomes_the_active_workspace() {
+        let held: SeedtrackState = serde_json::from_str(r#"{"seed":"123","owned":[5,9]}"#).expect("it loads");
+
+        assert_eq!(held.space.seed, "123");
+        assert!(held.space.owned.contains(&9));
+        assert!(held.region.is_none() && held.others.is_empty());
+    }
+
+    #[test]
+    fn each_region_keeps_its_own_workspace() {
+        let mut held = SeedtrackState { region: Some(Region::Ja), ..SeedtrackState::default() };
+
+        held.space.seed = "1".to_owned();
+        held.others.insert(Region::En, SeedtrackSpace { seed: "2".to_owned(), ..SeedtrackSpace::default() });
+
+        let back: SeedtrackState = serde_json::from_str(&serde_json::to_string(&held).expect("it saves")).expect("it loads");
+
+        assert_eq!(back.region, Some(Region::Ja));
+        assert_eq!(back.space.seed, "1");
+        assert_eq!(back.others.get(&Region::En).map(|space| space.seed.as_str()), Some("2"));
     }
 }

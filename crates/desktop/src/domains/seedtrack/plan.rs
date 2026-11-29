@@ -573,6 +573,18 @@ impl Planner {
         self.current.is_some()
     }
 
+    pub(super) fn forget(&mut self) {
+        if let Some(job) = self.job.take() {
+            job.abort.store(true, Ordering::Relaxed);
+        }
+
+        self.menu = false;
+        self.targets_open = false;
+        self.armed.clear();
+        self.overwrite.clear();
+        self.feedback.clear();
+    }
+
     pub(super) fn open(&mut self) {
         self.is_open = true;
         self.menu = false;

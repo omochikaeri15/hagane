@@ -2,7 +2,7 @@ use codex::combat::Separator;
 use serde::Deserialize;
 use serde::Serialize;
 
-#[derive(PartialEq, Eq, Hash, Clone, Copy, Debug, Deserialize, Serialize)]
+#[derive(PartialEq, Eq, PartialOrd, Ord, Hash, Clone, Copy, Debug, Deserialize, Serialize)]
 pub enum Region {
     Ja,
     En,

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use iced::alignment::{Horizontal, Vertical};
-use iced::widget::{button, column, container, image as iced_image, row, scrollable, stack, text, Column, Space};
+use iced::widget::{button, column, container, image as iced_image, row, scrollable, stack, text, text_input, Column, Space};
 use iced::{Border, Element, Length, Size, Theme};
 
 use codex::gacha::{Spot, Track};
@@ -11,7 +11,7 @@ use crate::app::theme;
 use crate::widget::{popup, smooth_scroll};
 
 use super::grid::{self, Peek};
-use super::{row_style, Unit, ROW_PADDING};
+use super::{matches, row_style, Unit, ROW_PADDING};
 
 const POPUP: popup::Spec = popup::Spec::new(popup::Kind::SeedtrackPeek, Size::new(320.0, 560.0));
 const ICON_WIDTH: f32 = 64.0;
@@ -22,6 +22,7 @@ const SPOT_SIZE: f32 = 16.0;
 const FALLBACK_SIZE: f32 = 10.0;
 const KIND_SIZE: f32 = 12.0;
 const FILTER_WIDTH: f32 = 130.0;
+const SEARCH_WIDTH: f32 = 268.0;
 const EMPTY_NOTE: &str = "No matching slots on the track";
 const SCROLLBAR_SPACING: f32 = 6.0;
 const KINDS: [Promise; 4] = [Promise::Uber, Promise::FestUber, Promise::Legend, Promise::DoubleLegend];
@@ -31,6 +32,7 @@ pub enum Message {
     Popup(popup::Message),
     Jump(Spot),
     Toggle(usize),
+    Query(String),
 }
 
 #[derive(Default)]
@@ -38,6 +40,8 @@ pub(super) struct State {
     pub(super) is_open: bool,
     popup: popup::State,
     hidden: [bool; KINDS.len()],
+    query: String,
+    lowered: String,
 }
 
 const fn kind(promise: Promise) -> &'static str {
@@ -70,6 +74,10 @@ impl State {
                     *hidden = !*hidden;
                 }
             }
+            Message::Query(query) => {
+                self.lowered = query.trim().to_lowercase();
+                self.query = query;
+            }
             Message::Jump(_) => return Some(message),
         }
 
@@ -91,7 +99,9 @@ impl State {
     }
 
     fn content<'a>(&'a self, peeks: &'a [Peek], units: &'a HashMap<u32, Unit>) -> Element<'a, Message> {
-        let shown = |peek: &&Peek| KINDS.iter().position(|held| *held == peek.promise).is_some_and(|index| !self.hidden[index]);
+        let shown = |peek: &&Peek| {
+            KINDS.iter().position(|held| *held == peek.promise).is_some_and(|index| !self.hidden[index]) && (self.lowered.is_empty() || matches(units.get(&peek.unit), peek.unit, &self.lowered))
+        };
         let mut list = Column::new().spacing(4).padding(12).width(Length::Fill);
 
         for peek in peeks.iter().filter(shown) {
@@ -105,7 +115,13 @@ impl State {
             container(text(EMPTY_NOTE).size(13)).center_x(Length::Fill).padding(20).into()
         };
 
-        column![container(self.filters()).width(Length::Fill).align_x(Horizontal::Center).padding([12, 12]), body].into()
+        let search = text_input("Search Unit...", &self.query).on_input(Message::Query).style(theme::rounded_input).width(Length::Fixed(SEARCH_WIDTH));
+
+        column![
+            container(column![self.filters(), search].spacing(10).align_x(Horizontal::Center)).width(Length::Fill).align_x(Horizontal::Center).padding([12, 12]),
+            body,
+        ]
+        .into()
     }
 
     fn entry<'a>(peek: &'a Peek, units: &'a HashMap<u32, Unit>) -> Element<'a, Message> {

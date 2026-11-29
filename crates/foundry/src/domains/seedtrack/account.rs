@@ -13,7 +13,7 @@ use crate::common::io::json as saved;
 use crate::common::keys::sanitize;
 use crate::common::region::Region;
 
-use super::client_code;
+use super::{client_code, file_code};
 
 const FILE: &str = "account.json";
 const BACKUPS: &str = "https://nyanko-backups.ponosgames.com/?action=createAccount&referenceId=";
@@ -32,6 +32,7 @@ const BLOCK: usize = 64;
 const INNER_PAD: u8 = 0x36;
 const OUTER_PAD: u8 = 0x5c;
 const ACCEPTED: i64 = 1;
+const FOREIGN: i64 = 109;
 const QUOTED: usize = 200;
 const LONGEST: usize = 128;
 
@@ -39,6 +40,7 @@ const LONGEST: usize = 128;
 pub enum Failure {
     Network(String),
     Refused(String),
+    Foreign,
     Malformed(String),
 }
 
@@ -47,6 +49,7 @@ impl fmt::Display for Failure {
         match self {
             Self::Network(reason) => write!(f, "Could not reach the server: {reason}"),
             Self::Refused(reason) => write!(f, "The server refused: {reason}"),
+            Self::Foreign => f.write_str("This account belongs to another region"),
             Self::Malformed(reason) => write!(f, "The server sent something unexpected: {reason}"),
         }
     }
@@ -69,14 +72,23 @@ fn shaped(text: &str) -> bool {
     (1..=LONGEST).contains(&text.len()) && text.chars().all(|glyph| glyph.is_ascii_alphanumeric())
 }
 
+fn file(region: Region) -> String {
+    match region {
+        Region::En => FILE.to_owned(),
+        Region::Ja | Region::Tw | Region::Ko => format!("account_{}.json", file_code(region)),
+    }
+}
+
 impl Account {
-    pub fn load() -> Self {
-        saved::salvage(saved::config_file(FILE))
+    pub fn load(region: Region) -> Self {
+        saved::salvage(saved::config_file(&file(region)))
     }
 
-    pub fn save(&self) {
-        if let Err(err) = saved::persist(saved::config_file(FILE), self) {
-            warn!("Failed to save {}: {}", FILE, err);
+    pub fn save(&self, region: Region) {
+        let name = file(region);
+
+        if let Err(err) = saved::persist(saved::config_file(&name), self) {
+            warn!("Failed to save {}: {}", name, err);
         }
     }
 
@@ -191,8 +203,10 @@ fn read(response: Response) -> Result<Value, Failure> {
 fn answer(sent: reqwest::Result<Response>) -> Result<Value, Failure> {
     let reply = sent.map_err(|err| failed(Failure::Network(err.to_string()))).and_then(read)?;
 
-    if reply.get("statusCode").and_then(Value::as_i64) != Some(ACCEPTED) {
-        return Err(failed(Failure::Refused(quoted(&reply.to_string()))));
+    match reply.get("statusCode").and_then(Value::as_i64) {
+        Some(ACCEPTED) => (),
+        Some(FOREIGN) => return Err(failed(Failure::Foreign)),
+        _ => return Err(failed(Failure::Refused(quoted(&reply.to_string())))),
     }
 
     Ok(reply.get("payload").cloned().unwrap_or(Value::Null))
