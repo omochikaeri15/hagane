@@ -1,10 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::PathBuf;
 
-use serde::{Deserialize, Serialize};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 
 use codex::chapter::Category;
 
+use foundry::common::io::json;
 use foundry::common::region::Region;
 use foundry::systems::animation::export::ExportFormat;
 use foundry::systems::animation::Placement;
@@ -269,16 +272,24 @@ pub(crate) struct SeedtrackState {
     pub space: SeedtrackSpace,
 }
 
+fn each<'de, D: Deserializer<'de>, T: Serialize + DeserializeOwned + Default>(deserializer: D) -> Result<Vec<T>, D::Error> {
+    let held = Vec::<Value>::deserialize(deserializer)?;
+
+    Ok(held.into_iter().filter_map(json::mended).collect())
+}
+
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
 #[serde(default)]
 pub(crate) struct SeedtrackSpace {
     pub seed: String,
     pub banner: Option<(u32, i64)>,
     pub owned: BTreeSet<u32>,
+    #[serde(deserialize_with = "each")]
     pub starts: Vec<SeedStart>,
     pub current: Option<usize>,
     pub length: Option<usize>,
     pub forced: BTreeSet<(u32, i64)>,
+    #[serde(deserialize_with = "each")]
     pub plans: Vec<SeedPlan>,
     pub plan: Option<usize>,
     pub future: u32,
@@ -598,5 +609,22 @@ mod tests {
         assert_eq!(back.region, Some(Region::Ja));
         assert_eq!(back.space.seed, "1");
         assert_eq!(back.others.get(&Region::En).map(|space| space.seed.as_str()), Some("2"));
+    }
+
+    // One plan the current build cannot fully read keeps what it can, and never takes the others with it.
+    #[test]
+    fn an_unreadable_plan_does_not_take_the_others_with_it() {
+        let saved = r#"{"plans":[
+            {"id":1,"name":"Old","mode":"Assisted","targets":{"44":1}},
+            {"id":2,"name":"Broken steps","result":{"seed":5,"steps":[{"pull":"Sideways"}]}},
+            {"id":3,"name":"Fine","mode":"Manual"}
+        ]}"#;
+        let held: SeedtrackState = serde_json::from_str(saved).expect("it loads");
+        let names: Vec<&str> = held.space.plans.iter().map(|plan| plan.name.as_str()).collect();
+
+        assert_eq!(names, ["Old", "Broken steps", "Fine"]);
+        assert_eq!(held.space.plans[0].targets.get(&44), Some(&1));
+        assert!(held.space.plans[1].result.is_none());
+        assert_eq!(held.space.plans[2].mode, PlanMode::Manual);
     }
 }

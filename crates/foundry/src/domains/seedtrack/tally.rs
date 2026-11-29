@@ -78,22 +78,20 @@ pub fn tally(charges: &[Charge<'_>], targets: &[(u32, u32)], budget: &Budget, pr
     let open = count(charges, &paid, |_, paid| paid.is_none());
     let tickets_left = budget.tickets.saturating_sub(count(charges, &paid, |_, paid| paid == Some(Resource::RareTicket)));
 
-    let (first, firsts, then) = match priority {
-        Priority::Tickets => (Resource::RareTicket, tickets_left.min(open), Resource::CatFood),
-        Priority::CatFood => {
-            let affordable = budget.cat_food.saturating_sub(food(charges, &paid, budget).0) / SINGLE;
+    let affordable = budget.cat_food.saturating_sub(food(charges, &paid, budget).0) / SINGLE;
 
-            (Resource::CatFood, affordable.min(open), Resource::RareTicket)
-        }
+    let (first, firsts, then, room) = match priority {
+        Priority::Tickets => (Resource::RareTicket, tickets_left.min(open), Resource::CatFood, affordable),
+        Priority::CatFood => (Resource::CatFood, affordable.min(open), Resource::RareTicket, tickets_left),
     };
 
-    let seconds = if then == Resource::RareTicket { tickets_left.min(open - firsts) } else { open - firsts };
+    let seconds = room.min(open - firsts);
 
     for (handed, held) in (0u32..).zip(paid.iter_mut().filter(|held| held.is_none())) {
         *held = Some(match handed {
             index if index < firsts => first,
             index if index < firsts + seconds => then,
-            _ => Resource::CatFood,
+            _ => first,
         });
     }
 
@@ -182,6 +180,22 @@ mod tests {
                 assert_eq!(tallied.complete, planned.complete);
             }
         }
+    }
+
+    // Rolls past the whole budget go on the item the priority names, not always on cat food.
+    #[test]
+    fn rolls_past_the_budget_follow_the_priority() {
+        let rolls = [(0, 1)];
+        let single = Charge { venue: Venue::Rare { tickets: true }, guaranteed: false, pull: Pull::Single, rolls: &rolls, paid: None };
+        let budget = Budget { cat_food: SINGLE, tickets: 1, ..Budget::default() };
+
+        let tickets = tally(&[single; 4], &[], &budget, Priority::Tickets);
+        let food = tally(&[single; 4], &[], &budget, Priority::CatFood);
+
+        assert_eq!(tickets.paid, [Resource::RareTicket, Resource::CatFood, Resource::RareTicket, Resource::RareTicket]);
+        assert_eq!((tickets.bill.tickets, tickets.bill.cat_food), (3, SINGLE));
+        assert_eq!(food.paid, [Resource::CatFood, Resource::RareTicket, Resource::CatFood, Resource::CatFood]);
+        assert_eq!((food.bill.tickets, food.bill.cat_food), (1, 3 * SINGLE));
     }
 
     // A ticket the user switches to cat food frees a ticket for the next roll that wanted one.

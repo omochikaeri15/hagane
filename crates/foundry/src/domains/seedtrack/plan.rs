@@ -309,13 +309,15 @@ fn bill(spend: &Spend, budget: &Budget, priority: Priority) -> Bill {
 
     cat_food = cat_food.saturating_add(pay(spend.food_singles, &mut halves));
 
-    let tickets = match priority {
-        Priority::Tickets => spend.singles.min(budget.tickets),
-        Priority::CatFood => {
-            let affordable = budget.cat_food.saturating_sub(cat_food) / SINGLE;
+    let affordable = budget.cat_food.saturating_sub(cat_food) / SINGLE;
 
-            spend.singles.saturating_sub(affordable).min(budget.tickets)
+    let tickets = match priority {
+        Priority::Tickets => {
+            let within = spend.singles.min(budget.tickets);
+
+            spend.singles - (spend.singles - within).min(affordable)
         }
+        Priority::CatFood => spend.singles.saturating_sub(affordable).min(budget.tickets),
     };
 
     cat_food = cat_food.saturating_add(pay(spend.singles - tickets, &mut halves));
@@ -342,7 +344,9 @@ fn cost(bill: &Bill, budget: &Budget) -> (u32, u32) {
         .saturating_add(bill.platinum.saturating_mul(PLATINUM_WORTH))
         .saturating_add(bill.legend.saturating_mul(LEGEND_WORTH));
 
-    (total.saturating_add(bill.cat_food.saturating_sub(budget.cat_food)), total)
+    let over = bill.cat_food.saturating_sub(budget.cat_food).saturating_add(bill.tickets.saturating_sub(budget.tickets).saturating_mul(SINGLE));
+
+    (total.saturating_add(over), total)
 }
 
 fn marked(got: &[u8]) -> u64 {
@@ -696,7 +700,8 @@ impl Frontier<'_> {
         let search: &Search = search;
         let budget = &search.goal.budget;
         let fed = budget.cat_food > 0;
-        let payable = |tickets: bool| fed || (tickets && cand.spend.singles < budget.tickets);
+        let overshoot = search.goal.priority == Priority::Tickets && budget.tickets > 0;
+        let payable = |tickets: bool| fed || (tickets && (overshoot || cand.spend.singles < budget.tickets));
         let Some(table) = tables.get(spot) else {
             return;
         };
@@ -1192,14 +1197,14 @@ mod tests {
         assert_eq!(planned.bill.rolls as usize, planned.steps.len());
     }
 
-    // Rare Tickets cover rolls first under the ticket priority, and the rest falls on cat food.
+    // Under the ticket priority tickets go first, then cat food up to its budget, and anything past both is tickets again.
     #[test]
     fn tickets_are_spent_before_cat_food_when_preferred() {
-        let spend = Spend { singles: 5, ..Spend::default() };
-        let budget = Budget { tickets: 3, ..Budget::default() };
+        let spend = Spend { singles: 6, ..Spend::default() };
+        let budget = Budget { tickets: 3, cat_food: 2 * SINGLE, ..Budget::default() };
         let billed = bill(&spend, &budget, Priority::Tickets);
 
-        assert_eq!((billed.tickets, billed.cat_food), (3, 2 * SINGLE));
+        assert_eq!((billed.tickets, billed.cat_food), (4, 2 * SINGLE));
     }
 
     // Eleven singles in a row on one plain banner cost less as one 11-draw.
@@ -1308,7 +1313,8 @@ mod tests {
         assert!(planned.steps.iter().all(|step| step.market == 1));
     }
 
-    // With no cat food at all, nothing that costs cat food is ever planned.
+    // With no cat food at all, nothing that costs cat food is ever planned; under the ticket priority the
+    // rolls past the tickets stay on tickets instead.
     #[test]
     fn a_zero_cat_food_budget_is_never_spent() {
         let banner = Banner::new([0, 9_000, 0, 1_000, 0], Some(3), [1, 2, 3, 50, 51], |unit| Some(if unit >= 50 { 3 } else { 1 }));
@@ -1318,7 +1324,7 @@ mod tests {
             let planned = run(&goal(vec![(51, 1), (3, 1)], Budget { tickets: 12, ..Budget::default() }, priority), &markets, &AtomicBool::new(false));
 
             assert_eq!(planned.bill.cat_food, 0);
-            assert!(planned.bill.tickets <= 12);
+            assert!(priority == Priority::Tickets || planned.bill.tickets <= 12);
             assert!(planned.steps.iter().all(|step| step.pull == Pull::Single));
         }
     }

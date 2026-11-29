@@ -63,6 +63,19 @@ fn recover<T: Serialize + DeserializeOwned + Default>(path: &Path, data: &str) -
     T::deserialize(&merged).unwrap_or_default()
 }
 
+pub fn mended<T: Serialize + DeserializeOwned + Default>(saved: Value) -> Option<T> {
+    if let Ok(parsed) = T::deserialize(&saved) {
+        return Some(parsed);
+    }
+
+    if !saved.is_object() {
+        warn!("Dropped a saved entry that is not an object");
+        return None;
+    }
+
+    mend::<T>(saved).and_then(|merged| T::deserialize(&merged).ok())
+}
+
 fn mend<T: Serialize + DeserializeOwned + Default>(saved: Value) -> Option<Value> {
     if T::deserialize(&saved).is_ok() {
         return Some(saved);
