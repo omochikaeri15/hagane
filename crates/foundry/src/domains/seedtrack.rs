@@ -4,6 +4,7 @@ mod events;
 mod plan;
 mod promise;
 mod search;
+mod tally;
 pub mod versions;
 
 use crate::common::region::Region;
@@ -15,6 +16,7 @@ pub use events::{check, refresh, Refreshed};
 pub use plan::{run as plan, Bill, Budget, Goal, Market, Planned, Priority, Pull, Reserve, Shortfall, Step, Venue};
 pub use promise::Promise;
 pub use search::{run as search, Found};
+pub use tally::{accepts, tally, Charge, Resource, Tally};
 
 const TABLES: [&str; 13] = [
     "GatyaDataSetR1.csv",

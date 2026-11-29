@@ -1,6 +1,6 @@
 use std::cmp::Reverse;
 use std::collections::hash_map::Entry;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hash, Hasher};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::rc::Rc;
@@ -14,16 +14,17 @@ use tracing::info;
 const BEAM: usize = 256;
 const BLOCK: usize = 256;
 const REACH: usize = 96;
-const SINGLE: u32 = 150;
-const HALF_SINGLE: u32 = 75;
-const ELEVEN: u32 = 1500;
-const HALF_ELEVEN: u32 = 750;
-const FIFTEEN: u32 = 2100;
+pub(super) const SINGLE: u32 = 150;
+pub(super) const HALF_SINGLE: u32 = 75;
+pub(super) const ELEVEN: u32 = 1500;
+pub(super) const HALF_ELEVEN: u32 = 750;
+pub(super) const FIFTEEN: u32 = 2100;
 const PLATINUM_WORTH: u32 = 3000;
 const LEGEND_WORTH: u32 = 6000;
 const LEGEND_STRETCH: u32 = 3000;
 const ELEVEN_ROLLS: usize = 11;
 const UNSLOTTED: u16 = u16::MAX;
+const NOVELTY: [u32; 5] = [0, 1, 3, 10, 30];
 const MIX: u64 = 0x517c_c1b7_2722_0a95;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,12 +74,14 @@ pub struct Goal {
     pub rows: usize,
     pub from: i64,
     pub until: i64,
-    pub requests: Vec<(u32, u32)>,
+    pub targets: Vec<(u32, u32)>,
     pub priority: Priority,
     pub reserve: Reserve,
     pub limit: u32,
     pub budget: Budget,
     pub worth: Vec<u32>,
+    pub owned: Vec<bool>,
+    pub rarity: Vec<u8>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -112,6 +115,7 @@ pub struct Bill {
     pub legend_dodges: u32,
     pub rolls: u32,
     pub np: u32,
+    pub novelty: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -146,6 +150,7 @@ struct Spend {
     switches: u32,
     idle: u32,
     np: u32,
+    novelty: u32,
 }
 
 impl Spend {
@@ -202,6 +207,7 @@ struct Cand {
     parent: Option<usize>,
     action: Option<Action>,
     fresh: bool,
+    seen: Rc<[u64]>,
 }
 
 struct Kept {
@@ -266,7 +272,7 @@ impl PartialEq for Key {
 
 impl Eq for Key {}
 
-type Cost = (u32, u32, u32, u32, u32);
+type Cost = (u32, u32, u32, u32, u32, u32);
 type Fit = (usize, bool, bool, bool);
 type Bucket = HashMap<Key, Cand, Fast>;
 
@@ -325,6 +331,7 @@ fn bill(spend: &Spend, budget: &Budget, priority: Priority) -> Bill {
         legend_dodges: spend.legend_dodges,
         rolls: spend.rolls,
         np: spend.np,
+        novelty: spend.novelty,
     }
 }
 
@@ -349,11 +356,39 @@ impl Search<'_> {
     fn cost(&self, spend: &Spend) -> Cost {
         let (weighted, total) = cost(&bill(spend, &self.goal.budget, self.goal.priority), &self.goal.budget);
 
-        (weighted.saturating_add(spend.stretched.saturating_mul(LEGEND_STRETCH)), if self.prize { u32::MAX - spend.np } else { 0 }, spend.idle, spend.switches, total)
+        let (novelty, np) = if self.prize { (u32::MAX - spend.novelty, u32::MAX - spend.np) } else { (0, 0) };
+
+        (weighted.saturating_add(spend.stretched.saturating_mul(LEGEND_STRETCH)), novelty, np, spend.idle, spend.switches, total)
     }
 
     fn worth(&self, unit: u32) -> u32 {
         self.goal.worth.get(unit as usize).copied().unwrap_or(0)
+    }
+
+    fn novelty(&self, unit: u32) -> u32 {
+        let index = unit as usize;
+
+        if self.slot(unit).is_some() || self.goal.owned.get(index).copied().unwrap_or(true) {
+            return 0;
+        }
+
+        self.goal.rarity.get(index).and_then(|tier| NOVELTY.get(usize::from(*tier))).copied().unwrap_or(0)
+    }
+
+    fn prized(&self, spend: &mut Spend, seen: &mut Rc<[u64]>, unit: u32) {
+        let (word, bit) = (unit as usize / 64, 1u64 << (unit % 64));
+        let novelty = self.novelty(unit);
+
+        if novelty == 0 || seen.get(word).is_none_or(|held| held & bit != 0) {
+            spend.np = spend.np.saturating_add(self.worth(unit));
+            return;
+        }
+
+        if let Some(held) = Rc::make_mut(seen).get_mut(word) {
+            *held |= bit;
+        }
+
+        spend.novelty = spend.novelty.saturating_add(novelty);
     }
 
     fn slot(&self, unit: u32) -> Option<usize> {
@@ -491,6 +526,13 @@ fn child(search: &Search, parent: &Cand, id: usize, action: Action, units: &[u32
         return None;
     }
 
+    let mut seen = parent.seen.clone();
+    let mut spare = |spend: &mut Spend, unit: u32| {
+        if search.prize {
+            search.prized(spend, &mut seen, unit);
+        }
+    };
+
     let (got, mark, obtained) = if fresh {
         let mut got = parent.got.to_vec();
         let mut obtained = parent.obtained;
@@ -502,7 +544,7 @@ fn child(search: &Search, parent: &Cand, id: usize, action: Action, units: &[u32
                 got[slot] += 1;
                 obtained += 1;
             } else {
-                spend.np = spend.np.saturating_add(search.worth(*unit));
+                spare(&mut spend, *unit);
             }
         }
 
@@ -510,12 +552,14 @@ fn child(search: &Search, parent: &Cand, id: usize, action: Action, units: &[u32
 
         (Rc::from(got), mark, obtained)
     } else {
-        spend.np = units.iter().fold(spend.np, |np, unit| np.saturating_add(search.worth(*unit)));
+        for unit in units {
+            spare(&mut spend, *unit);
+        }
 
         (parent.got.clone(), parent.mark, parent.obtained)
     };
 
-    Some(Cand { last: units.last().copied(), time: action.time, got, mark, obtained, since, spend, cost: search.cost(&spend), parent: Some(id), action: Some(action), fresh })
+    Some(Cand { last: units.last().copied(), time: action.time, got, mark, obtained, since, spend, cost: search.cost(&spend), parent: Some(id), action: Some(action), fresh, seen })
 }
 
 const fn single(spend: Spend, tickets: bool) -> Spend {
@@ -625,13 +669,13 @@ impl Frontier<'_> {
                 continue;
             };
 
-            let requested = search.slot(hit.unit).is_some();
+            let targeted = search.slot(hit.unit).is_some();
 
-            if guaranteed || dupe || requested {
+            if guaranteed || dupe || targeted {
                 layout.specials.push(market);
             }
 
-            if requested {
+            if targeted {
                 continue;
             }
 
@@ -857,6 +901,7 @@ fn merged(steps: Vec<Step>, markets: &[Market]) -> Vec<Step> {
 fn spent(steps: &[Step], markets: &[Market], search: &Search) -> (Spend, Vec<u32>) {
     let mut spend = Spend::default();
     let mut got = vec![0u8; search.wanted.len()];
+    let mut seen = HashSet::new();
 
     for step in steps {
         let mut fresh = false;
@@ -867,6 +912,8 @@ fn spent(steps: &[Step], markets: &[Market], search: &Search) -> (Spend, Vec<u32
             {
                 got[slot] += 1;
                 fresh = true;
+            } else if search.novelty(*unit) > 0 && seen.insert(*unit) {
+                spend.novelty = spend.novelty.saturating_add(search.novelty(*unit));
             } else {
                 spend.np = spend.np.saturating_add(search.worth(*unit));
             }
@@ -924,19 +971,19 @@ pub fn run(goal: &Goal, markets: &[Market], abort: &AtomicBool) -> Planned {
         return Planned { aborted: true, ..Planned::default() };
     }
 
-    let rank = |planned: &Planned| (planned.complete, planned.got.iter().sum::<u32>(), Reverse(cost(&planned.bill, &goal.budget).0), planned.bill.np);
+    let rank = |planned: &Planned| (planned.complete, planned.got.iter().sum::<u32>(), Reverse(cost(&planned.bill, &goal.budget).0), planned.bill.novelty, planned.bill.np);
 
     if rank(&rich) >= rank(&plain) { rich } else { plain }
 }
 
 fn explore(goal: &Goal, markets: &[Market], abort: &AtomicBool, prize: bool) -> Planned {
     let spots = goal.rows.saturating_mul(2);
-    let mut requests: Vec<(u32, u32)> = goal.requests.iter().copied().filter(|(_, count)| *count > 0).collect();
+    let mut targets: Vec<(u32, u32)> = goal.targets.iter().copied().filter(|(_, count)| *count > 0).collect();
 
-    requests.sort_unstable();
-    requests.dedup_by_key(|(unit, _)| *unit);
+    targets.sort_unstable();
+    targets.dedup_by_key(|(unit, _)| *unit);
 
-    if spots == 0 || requests.is_empty() {
+    if spots == 0 || targets.is_empty() {
         return Planned::default();
     }
 
@@ -949,14 +996,14 @@ fn explore(goal: &Goal, markets: &[Market], abort: &AtomicBool, prize: bool) -> 
         state = seed_at(state, Spot(1));
     }
 
-    let top = requests.iter().map(|(unit, _)| *unit as usize).max().unwrap_or(0);
+    let top = targets.iter().map(|(unit, _)| *unit as usize).max().unwrap_or(0);
     let mut slots = vec![UNSLOTTED; top + 1];
 
-    for (slot, (unit, _)) in requests.iter().enumerate() {
+    for (slot, (unit, _)) in targets.iter().enumerate() {
         slots[*unit as usize] = u16::try_from(slot).unwrap_or(UNSLOTTED);
     }
 
-    let mut closes = vec![None; requests.len()];
+    let mut closes = vec![None; targets.len()];
 
     for (market, window) in markets.iter().zip(&windows) {
         let Some((_, last)) = window else {
@@ -980,7 +1027,7 @@ fn explore(goal: &Goal, markets: &[Market], abort: &AtomicBool, prize: bool) -> 
         seeds,
         moments,
         windows,
-        wanted: requests.iter().map(|(_, count)| u8::try_from(*count).unwrap_or(u8::MAX)).collect(),
+        wanted: targets.iter().map(|(_, count)| u8::try_from(*count).unwrap_or(u8::MAX)).collect(),
         slots,
         closes,
         relevant,
@@ -994,10 +1041,23 @@ fn explore(goal: &Goal, markets: &[Market], abort: &AtomicBool, prize: bool) -> 
     let mut deepest: Option<(u32, usize, Reverse<Cost>, usize)> = None;
     let mut aborted = false;
 
-    let none: Rc<[u8]> = Rc::from(vec![0u8; requests.len()]);
+    let none: Rc<[u8]> = Rc::from(vec![0u8; targets.len()]);
 
     frontier.ensure(REACH);
-    frontier.sink.place(&frontier.tables, 0, Cand { last: goal.last, time: 0, mark: marked(&none), got: none, obtained: 0, since: 0, spend: Spend::default(), cost: (0, u32::MAX, 0, 0, 0), parent: None, action: None, fresh: false });
+    frontier.sink.place(&frontier.tables, 0, Cand {
+        last: goal.last,
+        time: 0,
+        mark: marked(&none),
+        got: none,
+        obtained: 0,
+        since: 0,
+        spend: Spend::default(),
+        cost: search.cost(&Spend::default()),
+        parent: None,
+        action: None,
+        fresh: false,
+        seen: Rc::from(vec![0u64; if prize { goal.owned.len().div_ceil(64) } else { 0 }]),
+    });
 
     for spot in 0..spots {
         if abort.load(Ordering::Relaxed) {
@@ -1089,7 +1149,7 @@ fn explore(goal: &Goal, markets: &[Market], abort: &AtomicBool, prize: bool) -> 
     let (spend, got) = spent(&steps, markets, &search);
     let complete = got.iter().zip(&search.wanted).all(|(got, wanted)| *got >= u32::from(*wanted));
     let unoffered = search.closes.iter().zip(&search.wanted).enumerate().any(|(slot, (closes, wanted))| closes.is_none() && got.get(slot).copied().unwrap_or(0) < u32::from(*wanted));
-    let got = goal.requests.iter().map(|(unit, _)| search.slot(*unit).and_then(|slot| got.get(slot).copied()).unwrap_or(0)).collect();
+    let got = goal.targets.iter().map(|(unit, _)| search.slot(*unit).and_then(|slot| got.get(slot).copied()).unwrap_or(0)).collect();
 
     info!(steps = steps.len(), complete, aborted, "Seedtrack plan finished");
 
@@ -1116,13 +1176,13 @@ mod tests {
         Banner::new([0, 10_000, 0, 0, 0], None, units.iter().copied(), |_| Some(1))
     }
 
-    fn goal(requests: Vec<(u32, u32)>, budget: Budget, priority: Priority) -> Goal {
-        Goal { seed: 12_345, last: None, rows: 200, from: 0, until: i64::MAX, requests, priority, reserve: Reserve::Legend, limit: 0, budget, worth: Vec::new() }
+    fn goal(targets: Vec<(u32, u32)>, budget: Budget, priority: Priority) -> Goal {
+        Goal { seed: 12_345, last: None, rows: 200, from: 0, until: i64::MAX, targets, priority, reserve: Reserve::Legend, limit: 0, budget, worth: Vec::new(), owned: Vec::new(), rarity: Vec::new() }
     }
 
     // Asking for a unit the banner can drop should find it and stop right after it.
     #[test]
-    fn a_reachable_request_ends_on_the_roll_that_gets_it() {
+    fn a_reachable_target_ends_on_the_roll_that_gets_it() {
         let banner = rare_only(&[1, 2, 3, 4]);
         let markets = [Market { banner: &banner, starts: 0, ends: i64::MAX, venue: Venue::Rare { tickets: true } }];
         let planned = run(&goal(vec![(3, 1)], Budget { cat_food: 100_000, ..Budget::default() }, Priority::Tickets), &markets, &AtomicBool::new(false));
@@ -1186,7 +1246,7 @@ mod tests {
         assert_eq!(planned.bill.platinum, 0);
     }
 
-    // Under the Legend reserve a Legend Ticket only ever goes on a requested Legend Rare.
+    // Under the Legend reserve a Legend Ticket only ever goes on a targeted Legend Rare.
     #[test]
     fn a_legend_ticket_is_saved_for_legend_rares_by_default() {
         let banner = rare_only(&[1, 2, 3, 4]);
@@ -1205,9 +1265,9 @@ mod tests {
         assert!(run(&lenient, &markets, &AtomicBool::new(false)).complete);
     }
 
-    // A request that would need more rolls than the limit since the last one is given up on.
+    // A target that would need more rolls than the limit since the last one is given up on.
     #[test]
-    fn a_request_past_the_limit_is_given_up() {
+    fn a_target_past_the_limit_is_given_up() {
         let banner = rare_only(&[1, 2, 3, 4, 5, 6, 7, 8, 9]);
         let markets = [Market { banner: &banner, starts: 0, ends: i64::MAX, venue: Venue::Rare { tickets: true } }];
         let tight = Goal { limit: 1, ..goal(vec![(9, 3)], Budget::default(), Priority::Tickets) };
@@ -1263,7 +1323,7 @@ mod tests {
         }
     }
 
-    // When two banners cost the same to reach a request, the filler rolls go where they are worth more NP.
+    // When two banners cost the same to reach a target, the filler rolls go where they are worth more NP.
     #[test]
     fn spare_rolls_lean_toward_the_banner_worth_more_np() {
         let plain = rare_only(&[1, 2, 3, 4]);
@@ -1296,7 +1356,7 @@ mod tests {
         let worth: Vec<u32> = (0..=50).map(|unit| if unit >= 20 { 150 } else { 5 }).collect();
         let base = goal(vec![(1, 3), (5, 1)], Budget { cat_food: 3_000, tickets: 10, ..Budget::default() }, Priority::Tickets);
         let costed = |worth: Vec<u32>| {
-            let planned = run(&Goal { worth, ..goal(base.requests.clone(), base.budget, base.priority) }, &markets, &AtomicBool::new(false));
+            let planned = run(&Goal { worth, ..goal(base.targets.clone(), base.budget, base.priority) }, &markets, &AtomicBool::new(false));
 
             (planned.got.iter().sum::<u32>(), cost(&planned.bill, &base.budget).0)
         };
@@ -1306,6 +1366,56 @@ mod tests {
 
         assert!(rich_got >= got);
         assert!(rich_got > got || rich_spent <= spent);
+    }
+
+    // A unit the user has never pulled is worth more than any NP, but only its first copy.
+    #[test]
+    fn spare_rolls_chase_units_the_user_lacks_before_np() {
+        let plain = rare_only(&[1, 2, 3, 4]);
+        let rich = rare_only(&[1, 20, 30, 40]);
+        let markets = [
+            Market { banner: &plain, starts: 0, ends: i64::MAX, venue: Venue::Rare { tickets: true } },
+            Market { banner: &rich, starts: 0, ends: i64::MAX, venue: Venue::Rare { tickets: true } },
+        ];
+        let worth: Vec<u32> = (0..=40).map(|unit| if unit >= 20 { 50 } else { 5 }).collect();
+        let owned: Vec<bool> = (0..=40).map(|unit| unit >= 20).collect();
+        let base = goal(vec![(1, 2)], Budget { tickets: 50, ..Budget::default() }, Priority::Tickets);
+        let rarity = vec![1u8; 41];
+        let lacking = run(&Goal { worth: worth.clone(), owned, rarity: rarity.clone(), ..goal(base.targets.clone(), base.budget, base.priority) }, &markets, &AtomicBool::new(false));
+        let stocked = run(&Goal { worth, owned: vec![true; 41], rarity, ..goal(base.targets.clone(), base.budget, base.priority) }, &markets, &AtomicBool::new(false));
+
+        assert!(lacking.complete && stocked.complete);
+        assert!(lacking.bill.novelty >= 1);
+        assert_eq!(stocked.bill.novelty, 0);
+        assert!(cost(&lacking.bill, &base.budget).0 <= cost(&stocked.bill, &base.budget).0 || lacking.got.iter().sum::<u32>() > stocked.got.iter().sum::<u32>());
+    }
+
+    // One new Uber outweighs a handful of new Rares.
+    #[test]
+    fn a_new_uber_beats_new_rares() {
+        let rares = rare_only(&[1, 2, 3, 4, 5]);
+        let ubers = Banner::new([0, 0, 0, 10_000, 0], None, [1, 60, 61], |_| Some(3));
+        let markets = [
+            Market { banner: &rares, starts: 0, ends: i64::MAX, venue: Venue::Rare { tickets: true } },
+            Market { banner: &ubers, starts: 0, ends: i64::MAX, venue: Venue::Rare { tickets: true } },
+        ];
+        let rarity: Vec<u8> = (0..=61).map(|unit| if unit >= 60 { 3 } else { 1 }).collect();
+        let search = Search {
+            goal: &Goal { owned: vec![false; 62], rarity, ..goal(vec![(1, 1)], Budget::default(), Priority::Tickets) },
+            markets: &markets,
+            seeds: Vec::new(),
+            moments: Vec::new(),
+            windows: Vec::new(),
+            wanted: vec![1],
+            slots: (0..=61).map(|unit| if unit == 1 { 0 } else { UNSLOTTED }).collect(),
+            closes: Vec::new(),
+            relevant: Vec::new(),
+            limited: AtomicBool::new(false),
+            prize: true,
+        };
+
+        assert!(search.novelty(60) > [2, 3, 4].iter().map(|unit| search.novelty(*unit)).sum::<u32>());
+        assert_eq!(search.novelty(1), 0);
     }
 
     // The same goal always gives the same plan, whatever order the hash maps happen to hold.

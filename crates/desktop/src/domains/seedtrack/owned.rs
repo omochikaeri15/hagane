@@ -211,7 +211,7 @@ fn tile<'a>(id: u32, tier: usize, unit: Option<&'a Unit>, decor: Decor<'a>) -> E
     };
 
     let count = match decor {
-        Decor::Asking(requests) => requests.get(&id).copied().unwrap_or(0),
+        Decor::Asking(targets) => targets.get(&id).copied().unwrap_or(0),
         Decor::Owning(_) => 0,
     };
 

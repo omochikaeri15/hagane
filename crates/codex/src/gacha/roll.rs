@@ -206,6 +206,16 @@ pub struct Line {
     pub guaranteed_rerolled: [Option<Guaranteed>; TRACKS],
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stride {
+    pub spot: Spot,
+    pub state: u32,
+    pub last: Option<u32>,
+    pub unit: u32,
+    pub tier: usize,
+    pub next: Spot,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pulled {
     pub rolls: Vec<(Spot, u32)>,
@@ -247,6 +257,28 @@ fn guaranteed(banner: &Banner, start: u32, spot: Spot, last: Option<u32>) -> Opt
 
 pub fn seed_at(seed: u32, spot: Spot) -> u32 {
     (0..spot.0).fold(seed, |state, _| Rng::advance(state))
+}
+
+pub fn walk(banner: &Banner, seed: u32, from: Spot, last: Option<u32>, until: Spot) -> Vec<Stride> {
+    let mut state = seed_at(seed, from);
+    let mut at = from;
+    let mut last = last;
+    let mut strides = Vec::new();
+
+    while at < until {
+        let Some(rolled) = draw(banner, state, last, None) else {
+            break;
+        };
+
+        let next = Spot(at.0 + rolled.spent);
+
+        strides.push(Stride { spot: at, state, last, unit: rolled.unit, tier: rolled.tier, next });
+        state = rolled.end;
+        at = next;
+        last = Some(rolled.unit);
+    }
+
+    strides
 }
 
 pub fn lines(seed: u32, banner: &Banner, rows: usize, last: Option<u32>) -> Vec<Line> {
@@ -441,6 +473,22 @@ mod tests {
         assert_eq!(promised.path.len(), STEP_UP_DRAW - 1);
         assert_eq!(promised.before.to_string(), "15A");
         assert_eq!(promised.next.to_string(), "15B");
+    }
+
+    // Walking single rolls from a cell follows the same path an 11-draw takes before its last roll.
+    #[test]
+    fn a_walk_follows_the_rolls_a_draw_would_make() {
+        let banner = Banner::new([0, 9000, 0, 1000, 0], Some(3), [1, 2, 30], |unit| Some(if unit >= 30 { 3 } else { 1 }));
+
+        for seed in 1..200u32 {
+            let start = seed_at(seed, Spot(3));
+            let pulled = pull(&banner, start, Spot(3), Some(1)).unwrap();
+            let strides = walk(&banner, seed, Spot(3), Some(1), Spot(200));
+            let walked: Vec<(Spot, u32)> = strides.iter().take(GUARANTEED_DRAW - 1).map(|stride| (stride.spot, stride.unit)).collect();
+
+            assert_eq!(walked, pulled.rolls[..GUARANTEED_DRAW - 1]);
+            assert!(strides.windows(2).all(|pair| pair[0].next == pair[1].spot && pair[1].last == Some(pair[0].unit)));
+        }
     }
 
     #[test]

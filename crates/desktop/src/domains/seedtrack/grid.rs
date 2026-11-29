@@ -7,14 +7,15 @@ use iced::widget::{button, container, image as iced_image, mouse_area, row, stac
 use iced::{mouse, Alignment, Border, Color, Element, Length, Padding, Point, Rectangle, Renderer, Size, Theme};
 
 use codex::gacha::{Guaranteed, Line, Spot, Track, STEP_UP_DRAW};
-use foundry::domains::seedtrack::Promise;
+use foundry::domains::seedtrack::{Promise, Resource};
 
 use crate::app::theme;
 use crate::common::fonts;
 use crate::common::row_window::{self, RowWindow};
-use crate::widget::hover_hint;
+use crate::widget::{dropdown, hover_hint};
 
-use super::{own_button, Claim, Owning, Place, Unit, FUTURE_BASE, OWNED_FILL, OWNED_TINT};
+use super::plan::{toned, Tone};
+use super::{menu_style, own_button, row_style, Claim, Owning, Place, Unit, FUTURE_BASE, LEGEND_TICKET, LIST_PADDING, LIST_SPACING, OWNED_FILL, OWNED_TINT, PLATINUM_TICKET, ROW_PADDING};
 
 const NUM_WIDTH: f32 = 40.0;
 const CELL_WIDTH: f32 = 126.0;
@@ -56,7 +57,7 @@ const INFO: &str = "\u{24D8}";
 const PROMISE: &str = "!";
 const ELEVEN_NOTE: &str = "This cell is in a 100% column, which means you will get this Uber from an 11-draw";
 const FIFTEEN_NOTE: &str = "This cell is in a 100% column, which means you will get this Uber from a 15-draw (3 + 5 + 7 step-up)";
-const NUMBER_TITLE: &str = "#";
+const NUMBER_TITLES: [&str; 2] = ["#A", "B#"];
 const TITLES: [&str; COLUMNS] = ["Track A", "100% A", "B 100%", "B Track"];
 const LANE_TITLES: [&str; 2] = ["Banner A", "B Banner"];
 
@@ -77,6 +78,37 @@ const CALLOUT_NAME: f32 = 11.0;
 const CALLOUT_RANGE: f32 = 10.0;
 const CALLOUT_PAD: f32 = 4.0;
 const VACANT_EDGE: Color = Color::from_rgb(0.30, 0.30, 0.32);
+const CAT_FOOD: Color = Color::from_rgb(0.95, 0.38, 0.10);
+const RARE_TICKET: Color = Color::from_rgb(0.97, 0.90, 0.38);
+const GUARANTEED: Color = Color::from_rgb(0.88, 0.50, 0.95);
+const UNSET: Color = Color::from_rgb(0.62, 0.62, 0.64);
+const REFUSED: Color = Color::from_rgb(0.40, 0.40, 0.42);
+const MET: Color = Color::from_rgb(0.45, 0.45, 0.48);
+const WANTED: Color = Color::from_rgb(0.95, 0.55, 0.15);
+const UNSET_MARK: &str = "-";
+const TARGET_MARK: &str = "T";
+const FILLS_NOTE: &str = "This cell obtains a target";
+const WANTED_NOTE: &str = "This target has not been obtained yet";
+const MET_NOTE: &str = "This target is already met";
+const MENU_WIDTH: f32 = 140.0;
+const MENU_SIZE: f32 = 13.0;
+const VERDICT_SIZE: f32 = 12.0;
+const VERDICT_HEIGHT: f32 = 22.0;
+const VERDICT_PAD: f32 = 8.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    Track(Spot),
+    Promise(Spot),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Click {
+    Advance,
+    Open(u32),
+    Menu,
+    Note,
+}
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -89,12 +121,33 @@ pub enum Message {
     Take(Spot),
     Scrolled(f32),
     Open(u32),
+    Grip(Target),
+    Press(Target, Click),
+    Hover(Target),
+    Leave(Target),
+    Release,
+    Pick(Target),
+    Guarantee(Spot),
+    Menu(Target),
+    Pay(Spot, Resource),
+    Fold,
 }
 
 pub(super) enum Action {
     Claim(Claim),
     Advance(u32, Spot, usize, Option<usize>),
     Open(u32),
+    Cut(Spot),
+    Roll(Spot, bool),
+    Guarantee(Spot),
+    Pay(Spot, Resource),
+}
+
+pub(super) struct Peek {
+    pub(super) spot: Spot,
+    pub(super) unit: u32,
+    pub(super) tier: usize,
+    pub(super) promise: Promise,
 }
 
 pub(super) struct Callout {
@@ -102,6 +155,7 @@ pub(super) struct Callout {
     pub(super) name: String,
     pub(super) range: String,
     pub(super) art: Option<Handle>,
+    pub(super) dimmed: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -112,6 +166,65 @@ pub(super) struct PlanCell {
     pub(super) entry: bool,
     pub(super) draws: usize,
     pub(super) listing: Option<usize>,
+    pub(super) paid: Resource,
+    pub(super) choices: [bool; 4],
+    pub(super) filling: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Head {
+    pub(super) spot: Spot,
+    pub(super) open: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Reached {
+    pub(super) unit: u32,
+    pub(super) tier: usize,
+    pub(super) next: Spot,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Offer {
+    pub(super) unit: u32,
+    pub(super) tier: usize,
+}
+
+#[derive(Clone, Copy)]
+struct Mark {
+    target: Target,
+    paid: Option<Resource>,
+    choices: [bool; 4],
+    unit: u32,
+    lit: Option<bool>,
+    dimmed: bool,
+}
+
+impl Mark {
+    const fn plain(target: Target, unit: u32, dimmed: bool) -> Self {
+        Self { target, paid: None, choices: [false; 4], unit, lit: None, dimmed }
+    }
+
+    const fn planned(target: Target, cell: &PlanCell) -> Self {
+        Self { target, paid: Some(cell.paid), choices: cell.choices, unit: cell.unit, lit: Some(cell.filling), dimmed: false }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Front,
+    Behind,
+}
+
+#[derive(Clone, Copy)]
+struct Grip {
+    side: Option<Side>,
+    from: Target,
+    click: Option<Click>,
+    shut: bool,
+    moved: bool,
+    dragging: bool,
+    over: Option<Target>,
 }
 
 pub(super) struct Jump {
@@ -129,6 +242,13 @@ pub(super) struct PlanView {
     pub(super) jumps: Vec<Jump>,
     pub(super) end: Option<Spot>,
     pub(super) callouts: Vec<Callout>,
+    pub(super) active: bool,
+    pub(super) head: Option<Head>,
+    pub(super) reach: HashMap<Spot, Reached>,
+    pub(super) offers: HashMap<Spot, Offer>,
+    pub(super) verdict: Option<(String, Tone)>,
+    pub(super) targets: HashMap<u32, bool>,
+    pub(super) behind: Option<Target>,
 }
 
 struct Alt {
@@ -189,6 +309,9 @@ pub(super) struct Grid {
     missed: HashSet<Spot>,
     offset: f32,
     cache: Cache,
+    grip: Option<Grip>,
+    menu: Option<Target>,
+    peeks: Vec<Peek>,
 }
 
 pub(super) fn tier_color(tier: usize) -> Color {
@@ -209,7 +332,7 @@ const fn tier_note(tier: usize) -> &'static str {
     }
 }
 
-fn promise_color(promise: Promise) -> Color {
+pub(super) fn promise_color(promise: Promise) -> Color {
     match promise {
         Promise::Rare => WHITE,
         Promise::FestSuper => ORANGE,
@@ -224,9 +347,9 @@ fn promise_color(promise: Promise) -> Color {
 const fn promise_note(promise: Promise) -> &'static str {
     match promise {
         Promise::Rare => "This cell is White, which means it is a Rare slot",
-        Promise::FestSuper => "This cell is Orange, which means it is a Fest Super Rare slot",
+        Promise::FestSuper => "This cell is Orange, which means it is a 26% Super Rare slot",
         Promise::Super => "This cell is Yellow, which means it is a Super Rare slot",
-        Promise::FestUber => "This cell is Pink, which means it is a Fest Uber Rare slot",
+        Promise::FestUber => "This cell is Pink, which means it is a 9% Uber Rare slot",
         Promise::Uber => "This cell is Red, which means it is an Uber Rare slot",
         Promise::DoubleLegend => "This cell is Cyan, which means it is a 2\u{00d7} Legend Rare slot",
         Promise::Legend => "This cell is Purple, which means it is a Legend Rare slot",
@@ -280,15 +403,23 @@ fn tag<'a, M: Clone + 'a>(glyph: &'a str, symbol: bool, press: Option<M>) -> Ele
     filled_tag(glyph, symbol, press, Color { a: TAG_FILL, ..Color::BLACK })
 }
 
-fn filled_tag<'a, M: Clone + 'a>(glyph: &'a str, symbol: bool, press: Option<M>, fill: Color) -> Element<'a, M> {
+fn tag_body<'a, M: 'a>(glyph: &'a str, symbol: bool, fill: Color) -> container::Container<'a, M> {
     let shown = if symbol { text(glyph).font(fonts::MISC_SYMBOLS).line_height(fonts::MISC_SYMBOLS_LINE_HEIGHT) } else { theme::bold_text(glyph) };
     let shown = shown.size(TAG_SIZE).color(Color::WHITE).center();
 
-    let body = container(shown).center_x(Length::Fixed(TAG)).center_y(Length::Fixed(TAG)).style(move |_: &Theme| container::Style {
+    container(shown).center_x(Length::Fixed(TAG)).center_y(Length::Fixed(TAG)).style(move |_: &Theme| container::Style {
         background: Some(fill.into()),
         border: Border::default().rounded(TAG / 2.0),
         ..container::Style::default()
-    });
+    })
+}
+
+fn gesture<'a>(body: impl Into<Element<'a, Message>>, press: Message) -> Element<'a, Message> {
+    mouse_area(body).on_press(press).interaction(mouse::Interaction::Pointer).into()
+}
+
+fn filled_tag<'a, M: Clone + 'a>(glyph: &'a str, symbol: bool, press: Option<M>, fill: Color) -> Element<'a, M> {
+    let body = tag_body(glyph, symbol, fill);
 
     match press {
         Some(message) => button(body).padding(0).style(|_: &Theme, _| button::Style::default()).on_press(message).into(),
@@ -306,6 +437,75 @@ fn bottom_right<'a, M: 'a>(content: Element<'a, M>) -> Element<'a, M> {
 
 fn icon_top<'a, M: 'a>(content: Element<'a, M>) -> Element<'a, M> {
     at(ICON_X + ICON_WIDTH - TAG - ICON_INSET, ICON_Y + ICON_INSET, content)
+}
+
+fn bottom_left<'a, M: 'a>(content: Element<'a, M>) -> Element<'a, M> {
+    at(TAG_INSET, CELL_HEIGHT - TAG - TAG_INSET, content)
+}
+
+fn middle_right<'a, M: 'a>(content: Element<'a, M>) -> Element<'a, M> {
+    at(CELL_WIDTH - TAG - TAG_INSET, (CELL_HEIGHT - TAG) / 2.0, content)
+}
+
+const fn glyph(resource: Resource) -> &'static str {
+    match resource {
+        Resource::CatFood => "C",
+        Resource::RareTicket => "R",
+        Resource::Platinum => "P",
+        Resource::Legend => "L",
+        Resource::Guaranteed => "G",
+    }
+}
+
+const fn named(resource: Resource) -> &'static str {
+    match resource {
+        Resource::CatFood => "Cat Food",
+        Resource::RareTicket => "Rare Ticket",
+        Resource::Platinum => "Platinum Ticket",
+        Resource::Legend => "Legend Ticket",
+        Resource::Guaranteed => "Guaranteed",
+    }
+}
+
+const fn tinted(resource: Resource) -> Color {
+    match resource {
+        Resource::CatFood => CAT_FOOD,
+        Resource::RareTicket => RARE_TICKET,
+        Resource::Platinum => PLATINUM_TICKET,
+        Resource::Legend => LEGEND_TICKET,
+        Resource::Guaranteed => GUARANTEED,
+    }
+}
+
+fn disc<'a, M: 'a>(content: impl Into<Element<'a, M>>, fill: Color) -> container::Container<'a, M> {
+    container(content).center_x(Length::Fixed(TAG)).center_y(Length::Fixed(TAG)).style(move |_: &Theme| container::Style {
+        background: Some(fill.into()),
+        border: Border::default().rounded(TAG / 2.0),
+        ..container::Style::default()
+    })
+}
+
+#[derive(Clone, Copy)]
+enum Wish {
+    Fills,
+    Wanted,
+    Met,
+}
+
+fn target_tag<'a>(wish: Wish, dimmed: bool, press: Option<Message>) -> Element<'a, Message> {
+    let (color, note) = match wish {
+        Wish::Fills => (PLAN_COLOR, FILLS_NOTE),
+        Wish::Wanted => (WANTED, WANTED_NOTE),
+        Wish::Met => (MET, MET_NOTE),
+    };
+
+    let mark = disc(theme::bold_text(TARGET_MARK).size(TAG_SIZE).color(darker(Color::WHITE, dimmed)).center(), darker(color, dimmed));
+    let mark: Element<'a, Message> = match press {
+        Some(press) => gesture(mark, press),
+        None => mark.into(),
+    };
+
+    middle_right(hover_hint(mark, note))
 }
 
 fn icon_bottom<'a, M: 'a>(content: Element<'a, M>) -> Element<'a, M> {
@@ -376,6 +576,24 @@ impl Grid {
     }
 
     pub(super) fn plan(&mut self, view: PlanView) {
+        let kept = |head: Option<Head>| head.filter(|head| head.open).map(|head| head.spot);
+        let anchor = |side: Side| match side {
+            Side::Front => kept(view.head).map(Target::Track),
+            Side::Behind => view.behind.filter(|_| kept(view.head).is_some()),
+        };
+
+        match self.grip {
+            Some(grip) if grip.dragging && grip.side.is_some() => self.grip = grip.side.and_then(anchor).map(|from| Grip { from, ..grip }),
+            _ if kept(self.plan.head) != kept(view.head) => self.grip = None,
+            _ => (),
+        }
+
+        if let Some(Target::Track(spot)) = self.menu
+            && !view.cells.contains_key(&spot)
+        {
+            self.menu = None;
+        }
+
         self.missed = view.end.map_or_else(HashSet::new, |end| (0..end.0).map(Spot).filter(|spot| !view.cells.contains_key(spot)).collect());
         self.plan = view;
 
@@ -392,6 +610,104 @@ impl Grid {
 
     fn planned(&self) -> bool {
         self.plan.end.is_some()
+    }
+
+    fn after(&self, spot: Spot) -> bool {
+        self.plan.head.is_some_and(|head| spot >= head.spot)
+    }
+
+    pub(super) fn dragging(&self) -> bool {
+        self.grip.is_some_and(|grip| grip.dragging)
+    }
+
+    pub(super) fn grabbing(&self) -> bool {
+        self.grip.is_some_and(|grip| grip.dragging && grip.side.is_some())
+    }
+
+    pub(super) fn menu_open(&self) -> bool {
+        self.menu.is_some()
+    }
+
+    fn edge(&self, target: Target) -> Option<Side> {
+        let head = self.plan.head.filter(|head| head.open)?;
+
+        if target == Target::Track(head.spot) {
+            Some(Side::Front)
+        } else if self.plan.behind == Some(target) {
+            Some(Side::Behind)
+        } else {
+            None
+        }
+    }
+
+    fn armed(&self, target: Target) -> bool {
+        self.grip.is_some_and(|grip| !grip.dragging && grip.from == target)
+    }
+
+    fn grab<'a>(&self, base: Element<'a, Message>, target: Target) -> Element<'a, Message> {
+        if self.grip.is_some() || self.edge(target).is_none() {
+            return base;
+        }
+
+        mouse_area(base).on_press(Message::Grip(target)).interaction(mouse::Interaction::Grab).into()
+    }
+
+    fn pressed(&self, target: Target, clickable: bool) -> Option<Message> {
+        if self.plan.head.is_none() {
+            return clickable.then_some(match target {
+                Target::Track(spot) => Message::Advance(spot),
+                Target::Promise(spot) => Message::Take(spot),
+            });
+        }
+
+        let held = self.edge(target).is_some();
+
+        (clickable || held).then_some(Message::Press(target, if clickable { Click::Advance } else { Click::Note }))
+    }
+
+    fn held(&self, target: Target) -> bool {
+        self.grip.is_none() && self.edge(target).is_some()
+    }
+
+    fn info<'a>(&self, target: Target, unit: u32, note: &'a str) -> Element<'a, Message> {
+        let shown = if self.held(target) {
+            let click = if unit < FUTURE_BASE { Click::Open(unit) } else { Click::Note };
+
+            gesture(tag_body(INFO, true, Color { a: TAG_FILL, ..Color::BLACK }), Message::Press(target, click))
+        } else {
+            tag(INFO, true, opened(unit))
+        };
+
+        icon_top(hover_hint(shown, note))
+    }
+
+    fn noted<'a>(&self, target: Target, glyph: &'a str, symbol: bool, fill: Color) -> Element<'a, Message> {
+        if self.held(target) {
+            return gesture(tag_body(glyph, symbol, fill), Message::Press(target, Click::Note));
+        }
+
+        filled_tag(glyph, symbol, None::<Message>, fill)
+    }
+
+    fn clicked(&self, target: Target) -> Option<Action> {
+        match target {
+            Target::Track(spot) => self.plan.cells.get(&spot).filter(|cell| cell.entry).map(|cell| Action::Advance(cell.unit, cell.next, spot.row() + 1, cell.listing)),
+            Target::Promise(spot) => self.plan.promises.get(&spot).map(|cell| Action::Advance(cell.unit, cell.next, spot.row() + cell.draws, cell.listing)),
+        }
+    }
+
+    fn dropped(&self, side: Side, target: Target) -> Option<Action> {
+        let head = self.plan.head.filter(|head| head.open)?.spot;
+
+        match (side, target) {
+            (_, Target::Promise(spot)) if self.plan.offers.contains_key(&spot) => Some(Action::Guarantee(spot)),
+            (Side::Front, Target::Track(spot) | Target::Promise(spot)) if spot < head => Some(Action::Cut(spot)),
+            (Side::Front, Target::Track(spot)) if self.plan.reach.contains_key(&spot) => Some(Action::Roll(spot, false)),
+            (Side::Behind, Target::Track(spot)) if spot < head => Some(Action::Cut(Spot(spot.0 + 1))),
+            (Side::Behind, Target::Track(spot)) if self.plan.reach.contains_key(&spot) => Some(Action::Roll(spot, true)),
+            (Side::Behind, Target::Promise(spot)) if spot < head => self.plan.promises.get(&spot).map(|cell| Action::Cut(cell.next)),
+            (Side::Front | Side::Behind, Target::Track(_) | Target::Promise(_)) => None,
+        }
     }
 
     fn unplanned(&self, spot: Spot) -> bool {
@@ -424,6 +740,104 @@ impl Grid {
             Message::Promise(_) if self.planned() => return None,
             Message::Scrolled(offset) => {
                 self.offset = offset;
+                return None;
+            }
+            Message::Grip(target) => {
+                if let Some(side) = self.edge(target) {
+                    self.grip = Some(Grip { side: Some(side), from: target, click: None, shut: false, moved: false, dragging: true, over: Some(target) });
+                    self.menu = None;
+                }
+
+                return None;
+            }
+            Message::Press(target, click) => {
+                let shut = self.menu == Some(target);
+
+                self.grip = Some(Grip { side: self.edge(target), from: target, click: Some(click), shut, moved: false, dragging: true, over: Some(target) });
+                self.menu = None;
+
+                return None;
+            }
+            Message::Hover(target) => {
+                let grip = self.grip.as_mut().filter(|grip| grip.dragging)?;
+
+                grip.over = Some(target);
+
+                let (Some(side), Target::Track(_)) = (grip.side, target) else {
+                    return None;
+                };
+
+                if target == grip.from {
+                    return None;
+                }
+
+                let moved = self.dropped(side, target);
+
+                if let Some(grip) = self.grip.as_mut().filter(|_| moved.is_some()) {
+                    grip.moved = true;
+                }
+
+                return moved;
+            }
+            Message::Leave(target) => {
+                if let Some(grip) = self.grip.as_mut().filter(|grip| grip.over == Some(target)) {
+                    grip.over = None;
+                }
+
+                return None;
+            }
+            Message::Release => {
+                let grip = self.grip.filter(|grip| grip.dragging)?;
+
+                self.grip = None;
+
+                if grip.moved {
+                    return match (grip.over, grip.side) {
+                        (Some(over @ Target::Promise(_)), Some(side)) => self.dropped(side, over),
+                        _ => None,
+                    };
+                }
+
+                return match (grip.over, grip.side) {
+                    (Some(over), _) if over == grip.from => match grip.click {
+                        Some(Click::Advance) => self.clicked(over),
+                        Some(Click::Open(unit)) => Some(Action::Open(unit)),
+                        Some(Click::Menu) => {
+                            self.menu = (!grip.shut).then_some(over);
+                            None
+                        }
+                        Some(Click::Note) | None => {
+                            if grip.side.is_some() {
+                                self.grip = Some(Grip { dragging: false, over: None, ..grip });
+                            }
+
+                            None
+                        }
+                    },
+                    (Some(over), Some(side)) => self.dropped(side, over),
+                    (Some(_) | None, _) => None,
+                };
+            }
+            Message::Pick(target) => {
+                let grip = self.grip.take()?;
+
+                if target == grip.from {
+                    return None;
+                }
+
+                return grip.side.and_then(|side| self.dropped(side, target));
+            }
+            Message::Guarantee(spot) => return self.dropped(Side::Behind, Target::Promise(spot)),
+            Message::Menu(target) => {
+                self.menu = if self.menu == Some(target) { None } else { Some(target) };
+                return None;
+            }
+            Message::Pay(spot, resource) => {
+                self.menu = None;
+                return Some(Action::Pay(spot, resource));
+            }
+            Message::Fold => {
+                self.menu = None;
                 return None;
             }
             Message::Flip(spot) => {
@@ -499,7 +913,7 @@ impl Grid {
     }
 
     pub(super) fn width(&self) -> f32 {
-        NUM_WIDTH + NUMBER_GAP + COLUMNS as f32 * CELL_WIDTH + (COLUMNS - 1) as f32 * COLUMN_GAP
+        (NUM_WIDTH + NUMBER_GAP) * 2.0 + COLUMNS as f32 * CELL_WIDTH + (COLUMNS - 1) as f32 * COLUMN_GAP
     }
 
     fn height(&self) -> f32 {
@@ -657,7 +1071,7 @@ impl Grid {
                     return Some(Wire { color: PLAN_COLOR, ..wire });
                 }
 
-                if self.plan.cells.contains_key(&tile.spot) {
+                if self.plan.cells.contains_key(&tile.spot) || self.after(tile.spot) {
                     return None;
                 }
 
@@ -668,6 +1082,14 @@ impl Grid {
             .collect();
 
         wires.splice(0..0, switches);
+
+        for (spot, reached) in &self.plan.reach {
+            if reached.next.0 != spot.0 + 2
+                && let Some(wire) = self.switch_wire(*spot, reached.next)
+            {
+                wires.push(wire);
+            }
+        }
 
         for (from, to) in &self.plan.links {
             if !covered.contains(&(*from, *to))
@@ -701,17 +1123,47 @@ impl Grid {
 
         for callout in self.plan.callouts.iter().filter(|callout| callout.spot.row() < self.tiles.len()) {
             let gap = Self::row_y(callout.spot.row()) - ROW_GAP / 2.0;
-            let points = match callout.spot.track() {
-                Track::A => vec![Point::new(0.0, gap), Point::new(Self::column_x(0) + CELL_WIDTH / 2.0, gap)],
-                Track::B => vec![Point::new(Self::column_x(COLUMNS - 1) + CELL_WIDTH / 2.0, gap), Point::new(self.width(), gap)],
+            let inner = Self::column_x(Self::track_column(callout.spot.track())) + CELL_WIDTH / 2.0;
+            let outer = match callout.spot.track() {
+                Track::A => 0.0,
+                Track::B => self.width(),
             };
 
-            wires.push(Wire { points, color: PLAN_COLOR, knot: false });
+            wires.push(Wire { points: vec![Point::new(outer, gap), Point::new(inner, gap)], color: darker(PLAN_COLOR, callout.dimmed), knot: callout.dimmed });
         }
 
         self.badges = badges;
         self.wires = wires;
+        self.peeks = self.notable();
         self.cache.clear();
+    }
+
+    fn notable(&self) -> Vec<Peek> {
+        let mut peeks = Vec::new();
+
+        for tile in self.tiles.iter().flatten().flatten() {
+            let Some(promise) = tile.promise.filter(|promise| matches!(promise, Promise::FestUber | Promise::Uber | Promise::DoubleLegend | Promise::Legend)) else {
+                continue;
+            };
+
+            let (unit, tier) = match (self.plan.cells.get(&tile.spot), self.plan.reach.get(&tile.spot).filter(|_| self.after(tile.spot))) {
+                (Some(cell), _) => (cell.unit, cell.tier),
+                (None, Some(reached)) => (reached.unit, reached.tier),
+                (None, None) => (self.front(tile).0, tile.tier),
+            };
+
+            peeks.push(Peek { spot: tile.spot, unit, tier, promise });
+        }
+
+        peeks
+    }
+
+    pub(super) fn peeks(&self) -> &[Peek] {
+        &self.peeks
+    }
+
+    pub(super) fn row_offset(row: usize) -> f32 {
+        Self::row_y(row.saturating_sub(1))
     }
 
     pub(super) fn header<'a, M: 'a>(&self, width: f32, lane: f32) -> Element<'a, M> {
@@ -722,7 +1174,14 @@ impl Grid {
             columns = columns.push(titled(title, CELL_WIDTH));
         }
 
-        let core = row![titled(NUMBER_TITLE, NUM_WIDTH), Space::new().width(Length::Fixed(NUMBER_GAP)), columns].align_y(Vertical::Center);
+        let core = row![
+            titled(NUMBER_TITLES[0], NUM_WIDTH),
+            Space::new().width(Length::Fixed(NUMBER_GAP)),
+            columns,
+            Space::new().width(Length::Fixed(NUMBER_GAP)),
+            titled(NUMBER_TITLES[1], NUM_WIDTH),
+        ]
+        .align_y(Vertical::Center);
 
         let mut titles = Row::new().align_y(Vertical::Center);
 
@@ -774,27 +1233,133 @@ impl Grid {
         }
     }
 
+    fn resource_tag<'a>(&self, target: Target, spot: Spot, paid: Option<Resource>, choices: [bool; 4], dimmed: bool) -> Element<'a, Message> {
+        let (mark, color) = paid.map_or((UNSET_MARK, UNSET), |paid| (glyph(paid), tinted(paid)));
+        let body = disc(theme::bold_text(mark).size(TAG_SIZE).color(darker(color, dimmed)).center(), Color { a: TAG_FILL, ..Color::BLACK });
+
+        let held = self.held(target);
+
+        let Some(paid) = paid.filter(|_| self.plan.head.is_some()) else {
+            return bottom_left(if held { gesture(body, Message::Press(target, Click::Note)) } else { body.into() });
+        };
+
+        let pressed = if held { gesture(body, Message::Press(target, Click::Menu)) } else { button(body).padding(0).style(|_: &Theme, _| button::Style::default()).on_press(Message::Menu(target)).into() };
+
+        let menu = (self.menu == Some(target)).then(|| {
+            let mut list = Column::new().spacing(LIST_SPACING).padding(LIST_PADDING).width(Length::Fill);
+
+            for (resource, allowed) in Resource::CHOICES.into_iter().zip(choices) {
+                let shown = text(named(resource)).size(MENU_SIZE).color(if allowed { tinted(resource) } else { REFUSED });
+
+                list = list.push(button(shown).width(Length::Fill).padding(ROW_PADDING).style(row_style(paid == resource)).on_press_maybe(allowed.then_some(Message::Pay(spot, resource))));
+            }
+
+            container(list).width(Length::Fill).style(menu_style).into()
+        });
+
+        bottom_left(dropdown(pressed, menu).menu_width(MENU_WIDTH).into())
+    }
+
+    fn badged<'a>(&'a self, layers: Stack<'a, Message>, mark: Mark) -> Stack<'a, Message> {
+        if !self.plan.active {
+            return layers;
+        }
+
+        let spot = match mark.target {
+            Target::Track(spot) | Target::Promise(spot) => spot,
+        };
+
+        let layers = layers.push(self.resource_tag(mark.target, spot, mark.paid, mark.choices, mark.dimmed));
+
+        let Some(met) = self.plan.targets.get(&mark.unit).copied() else {
+            return layers;
+        };
+
+        let wish = match (mark.lit, met) {
+            (Some(true), _) => Wish::Fills,
+            (Some(false), _) | (None, true) => Wish::Met,
+            (None, false) => Wish::Wanted,
+        };
+
+        layers.push(target_tag(wish, mark.dimmed, self.held(mark.target).then_some(Message::Press(mark.target, Click::Note))))
+    }
+
+    fn droppable<'a>(&self, content: Element<'a, Message>, target: Target) -> Element<'a, Message> {
+        let Some(grip) = self.grip else {
+            return content;
+        };
+
+        let area = mouse_area(Space::new().width(Length::Fixed(CELL_WIDTH)).height(Length::Fixed(CELL_HEIGHT))).on_enter(Message::Hover(target)).on_exit(Message::Leave(target));
+        let area = match (grip.dragging, grip.side) {
+            (true, Some(_)) => area.interaction(mouse::Interaction::Grabbing),
+            (true, None) => area.interaction(mouse::Interaction::Pointer),
+            (false, _) => area.on_press(Message::Pick(target)).interaction(mouse::Interaction::Pointer),
+        };
+
+        stack![content, area].width(Length::Fixed(CELL_WIDTH)).height(Length::Fixed(CELL_HEIGHT)).into()
+    }
+
     fn tile_view<'a>(&'a self, tile: &'a Tile, units: &'a HashMap<u32, Unit>, owning: Owning<'a>) -> Element<'a, Message> {
-        let passed = self.passed.contains(&tile.spot) || self.missed.contains(&tile.spot);
+        let target = Target::Track(tile.spot);
+
+        if let Some(cell) = self.plan.cells.get(&tile.spot) {
+            let edge = if self.armed(target) { PLAN_COLOR } else { tile.promise.map_or_else(|| tier_color(cell.tier), promise_color) };
+
+            let mut layers: Stack<'a, Message> = Stack::new()
+                .width(Length::Fixed(CELL_WIDTH))
+                .height(Length::Fixed(CELL_HEIGHT))
+                .push(self.grab(frame(edge, false, owning.has(cell.unit)), target))
+                .push(at(ICON_X, ICON_Y, self.face(units, cell.unit, cell.tier, false, true, self.pressed(target, cell.entry))))
+                .push(self.info(target, cell.unit, tier_note(cell.tier)))
+                .push(claim(owning, cell.unit, Place::Track(tile.spot), false));
+
+            if let Some(promise) = tile.promise {
+                layers = layers.push(top_right(hover_hint(self.noted(target, INFO, true, Color { a: TAG_FILL, ..Color::BLACK }), promise_note(promise))));
+            }
+
+            let layers = self.badged(layers, Mark::planned(target, cell));
+
+            return self.droppable(layers.into(), target);
+        }
+
+        if self.after(tile.spot) {
+            return match self.plan.reach.get(&tile.spot) {
+                Some(reached) => self.reach_view(tile, reached, units, owning),
+                None => self.plain_view(tile, units, owning, true),
+            };
+        }
+
+        self.plain_view(tile, units, owning, false)
+    }
+
+    fn reach_view<'a>(&'a self, tile: &'a Tile, reached: &'a Reached, units: &'a HashMap<u32, Unit>, owning: Owning<'a>) -> Element<'a, Message> {
+        let target = Target::Track(tile.spot);
+        let edge = if self.armed(target) { PLAN_COLOR } else { tile.promise.map_or_else(|| tier_color(reached.tier), promise_color) };
+
+        let mut layers: Stack<'a, Message> = Stack::new()
+            .width(Length::Fixed(CELL_WIDTH))
+            .height(Length::Fixed(CELL_HEIGHT))
+            .push(self.grab(frame(edge, false, owning.has(reached.unit)), target))
+            .push(at(ICON_X, ICON_Y, self.face(units, reached.unit, reached.tier, false, true, self.pressed(target, false))))
+            .push(self.info(target, reached.unit, tier_note(reached.tier)))
+            .push(claim(owning, reached.unit, Place::Track(tile.spot), false));
+
+        if let Some(promise) = tile.promise {
+            layers = layers.push(top_right(hover_hint(self.noted(target, INFO, true, Color { a: TAG_FILL, ..Color::BLACK }), promise_note(promise))));
+        }
+
+        let layers = self.badged(layers, Mark::plain(target, reached.unit, false));
+
+        self.droppable(layers.into(), target)
+    }
+
+    fn plain_view<'a>(&'a self, tile: &'a Tile, units: &'a HashMap<u32, Unit>, owning: Owning<'a>, unreachable: bool) -> Element<'a, Message> {
+        let passed = unreachable || self.passed.contains(&tile.spot) || self.missed.contains(&tile.spot);
         let faded = passed || self.skipped(tile.spot);
         let switching = self.switching(tile);
         let (front, _) = self.front(tile);
         let advance = (!self.planned()).then_some(Message::Advance(tile.spot));
         let mut layers: Stack<'a, Message> = Stack::new().width(Length::Fixed(CELL_WIDTH)).height(Length::Fixed(CELL_HEIGHT));
-
-        if let Some(cell) = self.plan.cells.get(&tile.spot) {
-            layers = layers
-                .push(frame(tile.promise.map_or_else(|| tier_color(cell.tier), promise_color), false, owning.has(cell.unit)))
-                .push(at(ICON_X, ICON_Y, self.face(units, cell.unit, cell.tier, false, true, cell.entry.then_some(Message::Advance(tile.spot)))))
-                .push(icon_top(hover_hint(tag(INFO, true, Some(Message::Open(cell.unit))), tier_note(cell.tier))))
-                .push(claim(owning, cell.unit, Place::Track(tile.spot), false));
-
-            if let Some(promise) = tile.promise {
-                layers = layers.push(top_right(hover_hint(tag(INFO, true, None), promise_note(promise))));
-            }
-
-            return layers.into();
-        }
 
         layers = layers.push(frame(tile.promise.map_or_else(|| tier_color(tile.tier), promise_color), passed, owning.has(front)));
 
@@ -844,43 +1409,76 @@ impl Grid {
             layers = layers.push(top_right(hover_hint(tag(INFO, true, None), promise_note(promise))));
         }
 
-        layers.into()
+        let target = Target::Track(tile.spot);
+        let layers = self.badged(layers, Mark::plain(target, front, faded));
+
+        self.droppable(layers.into(), target)
     }
 
-    fn promise_view<'a>(&'a self, spot: Spot, promised: &'a Promised, units: &'a HashMap<u32, Unit>, owning: Owning<'a>) -> Element<'a, Message> {
+    fn promise_view<'a>(&'a self, spot: Spot, promised: &'a Promised, units: &'a HashMap<u32, Unit>, owning: Owning<'a>, unreachable: bool) -> Element<'a, Message> {
         let chosen = self.chosen.contains(&spot);
-        let blocked = self.blocked(spot);
+        let blocked = unreachable || self.blocked(spot);
         let fill = if chosen { WIRE_COLOR } else { Color { a: TAG_FILL, ..Color::BLACK } };
         let note = if self.draws == STEP_UP_DRAW { FIFTEEN_NOTE } else { ELEVEN_NOTE };
         let free = !self.planned();
 
-        stack![
+        let layers = stack![
             frame(tier_color(promised.tier), blocked, owning.has(promised.unit)),
             at(ICON_X, ICON_Y, self.face(units, promised.unit, promised.tier, blocked, true, free.then_some(Message::Take(spot)))),
             icon_top(hover_hint(tag(INFO, true, opened(promised.unit)), tier_note(promised.tier))),
             claim(owning, promised.unit, Place::Promise(spot), blocked),
             top_right(hover_hint(tag(INFO, true, None), note)),
-            bottom_right(filled_tag(PROMISE, false, free.then_some(Message::Promise(spot)), fill)),
+            bottom_right(filled_tag(PROMISE, false, free.then_some(Message::Promise(spot)), darker(fill, blocked && !chosen))),
         ]
         .width(Length::Fixed(CELL_WIDTH))
-        .height(Length::Fixed(CELL_HEIGHT))
-        .into()
+        .height(Length::Fixed(CELL_HEIGHT));
+
+        let target = Target::Promise(spot);
+        let layers = self.badged(layers, Mark::plain(target, promised.unit, blocked));
+
+        self.droppable(layers.into(), target)
+    }
+
+    fn offer_view<'a>(&'a self, spot: Spot, offer: &'a Offer, head: Head, units: &'a HashMap<u32, Unit>, owning: Owning<'a>) -> Element<'a, Message> {
+        let note = if self.draws == STEP_UP_DRAW { FIFTEEN_NOTE } else { ELEVEN_NOTE };
+        let press = head.open.then_some(Message::Guarantee(spot));
+
+        let layers = stack![
+            frame(tier_color(offer.tier), false, owning.has(offer.unit)),
+            at(ICON_X, ICON_Y, self.face(units, offer.unit, offer.tier, false, true, None)),
+            icon_top(hover_hint(tag(INFO, true, opened(offer.unit)), tier_note(offer.tier))),
+            claim(owning, offer.unit, Place::Promise(spot), false),
+            top_right(hover_hint(tag(INFO, true, None), note)),
+            bottom_right(filled_tag(PROMISE, false, press, Color { a: TAG_FILL, ..Color::BLACK })),
+        ]
+        .width(Length::Fixed(CELL_WIDTH))
+        .height(Length::Fixed(CELL_HEIGHT));
+
+        let target = Target::Promise(spot);
+        let layers = self.badged(layers, Mark::plain(target, offer.unit, false));
+
+        self.droppable(layers.into(), target)
     }
 
     fn planned_view<'a>(&'a self, spot: Spot, cell: &'a PlanCell, units: &'a HashMap<u32, Unit>, owning: Owning<'a>) -> Element<'a, Message> {
         let note = if cell.draws == STEP_UP_DRAW { FIFTEEN_NOTE } else { ELEVEN_NOTE };
+        let target = Target::Promise(spot);
+        let edge = if self.armed(target) { PLAN_COLOR } else { tier_color(cell.tier) };
 
-        stack![
-            frame(tier_color(cell.tier), false, owning.has(cell.unit)),
-            at(ICON_X, ICON_Y, self.face(units, cell.unit, cell.tier, false, true, Some(Message::Take(spot)))),
-            icon_top(hover_hint(tag(INFO, true, Some(Message::Open(cell.unit))), tier_note(cell.tier))),
+        let layers = stack![
+            self.grab(frame(edge, false, owning.has(cell.unit)), target),
+            at(ICON_X, ICON_Y, self.face(units, cell.unit, cell.tier, false, true, self.pressed(target, true))),
+            self.info(target, cell.unit, tier_note(cell.tier)),
             claim(owning, cell.unit, Place::Promise(spot), false),
-            top_right(hover_hint(tag(INFO, true, None), note)),
-            bottom_right(filled_tag(PROMISE, false, None::<Message>, PLAN_COLOR)),
+            top_right(hover_hint(self.noted(target, INFO, true, Color { a: TAG_FILL, ..Color::BLACK }), note)),
+            bottom_right(self.noted(target, PROMISE, false, PLAN_COLOR)),
         ]
         .width(Length::Fixed(CELL_WIDTH))
-        .height(Length::Fixed(CELL_HEIGHT))
-        .into()
+        .height(Length::Fixed(CELL_HEIGHT));
+
+        let layers = self.badged(layers, Mark::planned(target, cell));
+
+        self.droppable(layers.into(), target)
     }
 
     fn number<'a>(row: usize) -> Element<'a, Message> {
@@ -907,23 +1505,32 @@ impl Grid {
             body = body.push(iced_image(handle.clone()));
         }
 
+        let dimmed = callout.dimmed;
+        let edge = darker(PLAN_COLOR, dimmed);
+
         body = body
-            .push(text(callout.name.as_str()).size(CALLOUT_NAME).width(Length::Fill).align_x(Horizontal::Center))
+            .push(
+                text(callout.name.as_str())
+                    .size(CALLOUT_NAME)
+                    .width(Length::Fill)
+                    .align_x(Horizontal::Center)
+                    .style(move |theme: &Theme| text::Style { color: Some(darker(theme.palette().text, dimmed)) }),
+            )
             .push(
                 text(callout.range.as_str())
                     .size(CALLOUT_RANGE)
                     .width(Length::Fill)
                     .align_x(Horizontal::Center)
-                    .style(|theme: &Theme| text::Style { color: Some(theme::weak_text_color(theme)) }),
+                    .style(move |theme: &Theme| text::Style { color: Some(darker(theme::weak_text_color(theme), dimmed)) }),
             );
 
-        let card = container(body).padding(CALLOUT_PAD).style(|theme: &Theme| container::Style {
+        let card = container(body).padding(CALLOUT_PAD).style(move |theme: &Theme| container::Style {
             background: Some(theme.palette().background.into()),
-            border: Border { color: PLAN_COLOR, width: OUTLINE, radius: RADIUS.into() },
+            border: Border { color: edge, width: OUTLINE, radius: RADIUS.into() },
             ..container::Style::default()
         });
 
-        let bar = container(Space::new()).width(Length::Fixed(CONNECT)).height(Length::Fixed(WIRE)).style(|_: &Theme| container::Style { background: Some(PLAN_COLOR.into()), ..container::Style::default() });
+        let bar = container(Space::new()).width(Length::Fixed(CONNECT)).height(Length::Fixed(WIRE)).style(move |_: &Theme| container::Style { background: Some(edge.into()), ..container::Style::default() });
         let content = if left { row![card, bar] } else { row![bar, card] };
         let x = if left { 0.0 } else { lane + self.width() };
 
@@ -957,10 +1564,12 @@ impl Grid {
             let tile = |side: usize| tiles[side].as_ref().map_or_else(vacant, |tile| self.tile_view(tile, units, owning));
             let promised = |track: Track| {
                 let spot = Spot::at(row, track);
+                let head = self.plan.head.filter(|head| spot >= head.spot);
 
-                match self.plan.promises.get(&spot) {
-                    Some(cell) => self.planned_view(spot, cell, units, owning),
-                    None => self.promise_at(spot).map_or_else(vacant, |promised| self.promise_view(spot, promised, units, owning)),
+                match (self.plan.promises.get(&spot), head, self.plan.offers.get(&spot)) {
+                    (Some(cell), _, _) => self.planned_view(spot, cell, units, owning),
+                    (None, Some(head), Some(offer)) => self.offer_view(spot, offer, head, units, owning),
+                    (None, head, None | Some(_)) => self.promise_at(spot).map_or_else(vacant, |promised| self.promise_view(spot, promised, units, owning, head.is_some())),
                 }
             };
 
@@ -969,6 +1578,8 @@ impl Grid {
                     Self::number(row),
                     Space::new().width(Length::Fixed(NUMBER_GAP)),
                     Row::new().spacing(COLUMN_GAP).push(tile(0)).push(promised(Track::A)).push(promised(Track::B)).push(tile(1)),
+                    Space::new().width(Length::Fixed(NUMBER_GAP)),
+                    Self::number(row),
                 ],
             );
         }
@@ -1020,6 +1631,26 @@ impl Grid {
             };
 
             layers = layers.push(container(shown).padding(placed).width(Length::Fixed(size.width)).height(Length::Fixed(size.height)));
+        }
+
+        if let (Some(end), Some((said, tone))) = (self.plan.end, &self.plan.verdict)
+            && end.row() < self.tiles.len()
+        {
+            let gap = Self::row_y(end.row()) - ROW_GAP / 2.0;
+            let label = theme::bold_text(said.as_str()).size(VERDICT_SIZE).style(toned(*tone));
+            let boxed = container(label).padding([0.0, VERDICT_PAD]).height(Length::Fixed(VERDICT_HEIGHT)).align_y(Vertical::Center).style(|theme: &Theme| container::Style {
+                background: Some(theme.palette().background.into()),
+                border: Border { color: END_COLOR, width: OUTLINE, radius: ICON_RADIUS.into() },
+                ..container::Style::default()
+            });
+
+            layers = layers.push(
+                container(boxed)
+                    .padding(Padding::default().left(self.margin()).right(self.margin()).top((gap - VERDICT_HEIGHT / 2.0).max(0.0)))
+                    .width(Length::Fixed(size.width))
+                    .height(Length::Fixed(size.height))
+                    .align_x(Horizontal::Center),
+            );
         }
 
         if lane <= 0.0 {

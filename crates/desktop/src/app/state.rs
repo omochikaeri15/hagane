@@ -8,7 +8,7 @@ use codex::chapter::Category;
 use foundry::systems::animation::export::ExportFormat;
 use foundry::systems::animation::Placement;
 use foundry::domains::import::ImportSubTab;
-use foundry::domains::seedtrack::{Bill, Budget, Priority, Pull, Reserve, Shortfall};
+use foundry::domains::seedtrack::{Priority, Pull, Reserve, Resource, Shortfall};
 use foundry::domains::stage::{GlobalMapId, GlobalStageId};
 
 use crate::domains::files::Mode;
@@ -277,7 +277,6 @@ pub(crate) struct SeedtrackState {
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PlanMode {
     Manual,
-    Assisted,
     #[default]
     Automatic,
 }
@@ -302,7 +301,7 @@ pub(crate) struct SeedPlan {
     pub from: String,
     pub until: String,
     pub range: String,
-    pub requests: BTreeMap<u32, u32>,
+    pub targets: BTreeMap<u32, u32>,
     pub result: Option<PlanResult>,
 }
 
@@ -310,11 +309,8 @@ pub(crate) struct SeedPlan {
 #[serde(default)]
 pub struct PlanResult {
     pub seed: u32,
+    pub last: Option<u32>,
     pub steps: Vec<PlanStep>,
-    pub got: Vec<(u32, u32, u32)>,
-    pub bill: Bill,
-    pub budget: Budget,
-    pub complete: bool,
     pub shortfall: Option<Shortfall>,
     pub rows: usize,
     pub limit: u32,
@@ -327,6 +323,8 @@ pub struct PlanStep {
     pub at: i64,
     pub rolls: Vec<(usize, u32)>,
     pub next: usize,
+    #[serde(default)]
+    pub paid: Option<Resource>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq, Eq)]

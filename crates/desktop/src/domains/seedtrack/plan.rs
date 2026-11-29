@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -6,23 +6,23 @@ use std::sync::Arc;
 
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::image::Handle;
-use iced::widget::{button, column, container, image as iced_image, mouse_area, pick_list, row, scrollable, stack, text, text_input, Column, Id, Row, Space};
+use iced::widget::{button, column, container, image as iced_image, mouse_area, pick_list, row, scrollable, stack, text, text_input, Column, Row, Space};
 use iced::{Alignment, Border, Color, Element, Length, Size, Task, Theme};
 
-use codex::gacha::{seed_at, Banner, Spot, GUARANTEED_DRAW, STEP_UP_DRAW};
-use foundry::domains::seedtrack::{self, Budget, Goal, Listing, Market, Priority, Pull, Reserve, Shortfall, Special, Venue};
+use codex::gacha::{draw, pull, seed_at, walk, Banner, Pulled, Spot, Stride, Track, GUARANTEED_DRAW, STEP_UP_DRAW};
+use foundry::domains::seedtrack::{self, Bill, Budget, Charge, Goal, Listing, Market, Priority, Pull, Reserve, Resource, Shortfall, Special, Tally, Venue};
 
 use crate::app::state::{PlanMode, PlanResult, PlanStep, SeedPlan};
 use crate::app::theme;
-use crate::common::feedback::Slot;
+use crate::common::feedback::{Slot, CONFIRM_LABEL};
 use crate::widget::{dropdown, entry_combo_row, entry_row, hover_hint, popup, section, smooth_scroll};
 
 use super::owned::{self, Decor};
-use super::{closed_style, grid, menu_style, row_style, Unit, ARROW, FUTURE_BASE, LIST_PADDING, LIST_SPACING, MAX_ROWS, MENU_HEIGHT, ROW_PADDING};
+use super::{closed_style, grid, row_style, scroll_menu, Unit, ARROW, FUTURE_BASE, LIST_PADDING, LIST_SPACING, MAX_ROWS, ROW_PADDING};
 
 const POPUP: popup::Spec = popup::Spec::new(popup::Kind::SeedtrackPlan, Size::new(560.0, 640.0));
-const REQUESTS: popup::Spec = popup::Spec::new(popup::Kind::SeedtrackRequests, Size::new(680.0, 560.0));
-pub(super) const REQUESTS_SCROLL: &str = "seedtrack-requests";
+const TARGETS: popup::Spec = popup::Spec::new(popup::Kind::SeedtrackTargets, Size::new(680.0, 560.0));
+pub(super) const TARGETS_SCROLL: &str = "seedtrack-targets";
 const MENU_ID: &str = "seedtrack-plans";
 const DEFAULT_RANGE: usize = 500;
 const RANGE_HINT: &str = "500";
@@ -39,7 +39,7 @@ const MINUS_SIZE: f32 = 13.0;
 const AREA_PADDING: f32 = 8.0;
 const SCROLLBAR_SPACING: f32 = 6.0;
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const NO_REQUESTS: &str = "No requests yet";
+const NO_TARGETS: &str = "No targets yet";
 const NUMBER_LENGTH: usize = 9;
 const SPACING: f32 = 14.0;
 const NAME_SIZE: f32 = 14.0;
@@ -51,9 +51,10 @@ const COUNT_FILL: f32 = 0.66;
 const ACTION_WIDTH: f32 = 220.0;
 const EMPTY_NOTE: &str = "Select a plan!";
 const UNSELECTED: &str = "No Plan Selected";
-const MODE_NOTE: &str = "Only Automatic plans can search for now";
-const IDLE_SUMMARY: &str = "Start a search to see how this plan fares";
-const UNOFFERED: &str = "No banner in the frame offers every request";
+const UNOFFERED: &str = "No banner in the frame offers every target";
+const SUCCESS: &str = "SUCCESS: Found plan to obtain targets within budget";
+const WORKING: &str = "WORKING: Budget available but targets not obtained";
+const TIME_TRAVEL: &str = "ERROR: Can not time travel backwards";
 const NO_BUDGET: &str = "No budget to plan with!";
 const VERDICT_SIZE: f32 = 16.0;
 const GAP_SPACE: f32 = 10.0;
@@ -120,11 +121,12 @@ pub enum Message {
     Hoard(Hoard),
     Date(Edge, Part, i32),
     Unask(u32),
-    OpenRequests,
-    Requests(popup::Message),
+    OpenTargets,
+    Targets(popup::Message),
     Catalog(owned::Message),
     Search,
-    Searched(u32, Box<Option<PlanResult>>),
+    OverwriteExpired,
+    Searched(u32, bool, Box<Option<PlanResult>>),
     FeedbackExpired,
 }
 
@@ -133,6 +135,51 @@ pub(super) struct Overlay {
     pub(super) view: grid::PlanView,
     pub(super) wanted: Vec<PathBuf>,
     pub(super) segments: Vec<(usize, (u32, i64))>,
+    pub(super) opening: Option<(u32, i64)>,
+    pub(super) offset: usize,
+    pub(super) walk: Option<Walk>,
+}
+
+pub(super) struct Scene<'a> {
+    pub(super) seed: Option<u32>,
+    pub(super) last: Option<u32>,
+    pub(super) listings: &'a [Listing],
+    pub(super) arts: &'a HashMap<PathBuf, (Handle, Option<Handle>)>,
+    pub(super) selected: Option<usize>,
+    pub(super) rows: usize,
+    pub(super) stuck: bool,
+}
+
+pub(super) struct Walk {
+    head: Spot,
+    last: Option<u32>,
+    offset: usize,
+    banner: (u32, i64),
+    pull: Pull,
+    multi: Pull,
+    at: i64,
+    strides: Vec<Stride>,
+    offers: HashMap<Spot, Pulled>,
+}
+
+impl Walk {
+    fn single(&self, stride: &Stride) -> PlanStep {
+        PlanStep { banner: self.banner, pull: self.pull, at: self.at, rolls: vec![(stride.spot.0 + self.offset, stride.unit)], next: stride.next.0 + self.offset, paid: None }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Tone {
+    Good,
+    Bad,
+    Working,
+}
+
+#[derive(Default)]
+struct Standing {
+    tally: Tally,
+    budget: Budget,
+    verdict: Option<(String, Tone)>,
 }
 
 pub(super) struct Context<'a> {
@@ -141,6 +188,7 @@ pub(super) struct Context<'a> {
     pub(super) listings: &'a [Listing],
     pub(super) units: &'a HashMap<u32, Unit>,
     pub(super) rarities: &'a [Vec<u32>; 4],
+    pub(super) owned: &'a BTreeSet<u32>,
 }
 
 struct Job {
@@ -153,23 +201,24 @@ pub(super) struct Planner {
     pub(super) plans: Vec<SeedPlan>,
     pub(super) current: Option<usize>,
     pub(super) is_open: bool,
-    pub(super) requests_open: bool,
+    pub(super) targets_open: bool,
     popup: popup::State,
-    requests: popup::State,
+    targets: popup::State,
     catalog: owned::State,
     menu: bool,
     armed: Slot<()>,
+    overwrite: Slot<()>,
     job: Option<Job>,
     feedback: Slot<bool>,
     span: Option<(Day, Day)>,
     framed: [Vec<u32>; 4],
+    standing: Standing,
 }
 
 impl fmt::Display for PlanMode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Manual => "Manual",
-            Self::Assisted => "Assisted",
             Self::Automatic => "Automatic",
         })
     }
@@ -231,7 +280,7 @@ impl Count {
 
 type Stall = (Banner, i64, i64, Venue, (u32, i64));
 
-const MODES: [PlanMode; 3] = [PlanMode::Manual, PlanMode::Assisted, PlanMode::Automatic];
+const MODES: [PlanMode; 2] = [PlanMode::Manual, PlanMode::Automatic];
 const PREFERENCES: [Preference; 2] = [Preference(Priority::Tickets), Preference(Priority::CatFood)];
 const HOARDS: [Hoard; 2] = [Hoard(Reserve::Legend), Hoard(Reserve::Uber)];
 
@@ -297,20 +346,25 @@ fn edited(day: Day, part: Part, value: i32) -> Day {
     }
 }
 
-fn worth(units: &HashMap<u32, Unit>) -> Vec<u32> {
+fn worth(units: &HashMap<u32, Unit>, owned: &BTreeSet<u32>) -> (Vec<u32>, Vec<bool>, Vec<u8>) {
     let real = || units.iter().filter(|(id, _)| **id < FUTURE_BASE);
-    let mut worth = vec![0; real().map(|(id, _)| *id as usize + 1).max().unwrap_or(0)];
+    let size = real().map(|(id, _)| *id as usize + 1).max().unwrap_or(0);
+    let (mut worth, mut held, mut rarity) = (vec![0; size], vec![false; size], vec![0; size]);
 
     for (id, unit) in real() {
         worth[*id as usize] = unit.np;
+        held[*id as usize] = owned.contains(id);
+        rarity[*id as usize] = u8::try_from(unit.tier).unwrap_or(0);
     }
 
-    worth
+    if owned.is_empty() {
+        held.clear();
+    }
+
+    (worth, held, rarity)
 }
 
-fn items(result: &PlanResult) -> [(&'static str, u32, u32); 8] {
-    let (bill, budget) = (&result.bill, &result.budget);
-
+fn items(bill: &Bill, budget: &Budget) -> [(&'static str, u32, u32); 8] {
     [
         ("Cat Food", bill.cat_food, budget.cat_food),
         ("Rare Tickets", bill.tickets, budget.tickets),
@@ -323,24 +377,147 @@ fn items(result: &PlanResult) -> [(&'static str, u32, u32); 8] {
     ]
 }
 
-fn verdict(result: &PlanResult) -> Option<String> {
-    if !result.complete {
-        return Some(match result.shortfall {
-            Some(Shortfall::Range) => format!("Exceeded defined range {}", result.rows),
-            Some(Shortfall::Limit) => format!("Could not find a request within {} cells of another", result.limit),
-            Some(Shortfall::Unoffered) | None => UNOFFERED.to_owned(),
-        });
+fn exceeded(bill: &Bill, budget: &Budget) -> Option<&'static str> {
+    items(bill, budget).into_iter().find(|(_, used, held)| used > held).map(|(label, _, _)| label)
+}
+
+fn reason(missing: Shortfall, result: &PlanResult) -> String {
+    match missing {
+        Shortfall::Range => format!("Exceeded defined range {}", result.rows),
+        Shortfall::Limit => format!("Could not find a target within {} cells of another", result.limit),
+        Shortfall::Unoffered => UNOFFERED.to_owned(),
+    }
+}
+
+fn judged(plan: &SeedPlan, tally: &Tally, budget: &Budget, stuck: bool) -> Option<(String, Tone)> {
+    let manual = plan.mode == PlanMode::Manual;
+
+    if manual && stuck {
+        return Some((TIME_TRAVEL.to_owned(), Tone::Bad));
     }
 
-    items(result).into_iter().find(|(_, used, held)| used > held).map(|(label, _, _)| format!("Exceeded {label} budget"))
+    let result = plan.result.as_ref();
+
+    if !manual {
+        let result = result?;
+
+        if let Some(missing) = result.shortfall.filter(|_| !tally.complete) {
+            return Some((format!("FAILURE: {}", reason(missing, result)), Tone::Bad));
+        }
+    }
+
+    if let Some(label) = exceeded(&tally.bill, budget) {
+        return Some((format!("FAILURE: Exceeded {label} budget"), Tone::Bad));
+    }
+
+    Some(if tally.complete { (SUCCESS.to_owned(), Tone::Good) } else { (WORKING.to_owned(), Tone::Working) })
 }
 
-fn succeeded(result: &PlanResult) -> bool {
-    verdict(result).is_none()
+pub(super) fn toned(tone: Tone) -> impl Fn(&Theme) -> iced::widget::text::Style {
+    move |theme: &Theme| {
+        let palette = theme.palette();
+
+        iced::widget::text::Style {
+            color: Some(match tone {
+                Tone::Good => palette.success,
+                Tone::Bad => palette.danger,
+                Tone::Working => palette.warning,
+            }),
+        }
+    }
 }
 
-fn good(theme: &Theme) -> iced::widget::text::Style {
-    iced::widget::text::Style { color: Some(theme.palette().success) }
+fn targets(plan: &SeedPlan) -> Vec<(u32, u32)> {
+    plan.targets.iter().filter(|(_, count)| **count > 0).map(|(unit, count)| (*unit, *count)).collect()
+}
+
+fn keyed(listings: &[Listing]) -> HashMap<(u32, i64), &Listing> {
+    listings.iter().map(|listing| ((listing.set, listing.starts), listing)).collect()
+}
+
+fn single(venue: Venue) -> Pull {
+    match venue {
+        Venue::Platinum => Pull::Platinum,
+        Venue::Legend => Pull::Legend,
+        Venue::Rare { .. } => Pull::Single,
+    }
+}
+
+fn open_special(listings: &[Listing], special: Special, at: i64) -> Option<&Listing> {
+    listings.iter().find(|listing| listing.special == Some(special) && listing.starts <= at && at < listing.ends)
+}
+
+fn rolled_on<'a>(step: &PlanStep, keyed: &HashMap<(u32, i64), &'a Listing>, listings: &'a [Listing]) -> Option<(&'a Listing, Pull)> {
+    let home = keyed.get(&step.banner).copied()?;
+    let single = matches!(step.pull, Pull::Single | Pull::Platinum | Pull::Legend);
+    let moved = match step.paid {
+        Some(Resource::Platinum) if single && home.special != Some(Special::Platinum) => open_special(listings, Special::Platinum, step.at).map(|listing| (listing, Pull::Platinum)),
+        Some(Resource::Legend) if single && home.special != Some(Special::Legend) => open_special(listings, Special::Legend, step.at).map(|listing| (listing, Pull::Legend)),
+        _ => None,
+    };
+
+    moved.or(Some((home, step.pull)))
+}
+
+fn choices(step: &PlanStep, keyed: &HashMap<(u32, i64), &Listing>, listings: &[Listing]) -> [bool; 4] {
+    let Some(home) = keyed.get(&step.banner).filter(|_| matches!(step.pull, Pull::Single | Pull::Platinum | Pull::Legend)) else {
+        return [false; 4];
+    };
+
+    let rare = home.special.is_none();
+
+    [rare, rare && home.tickets, open_special(listings, Special::Platinum, step.at).is_some(), open_special(listings, Special::Legend, step.at).is_some()]
+}
+
+fn replay(result: &mut PlanResult, from: usize, listings: &[Listing]) {
+    let keyed = keyed(listings);
+    let mut last = from.checked_sub(1).and_then(|index| result.steps.get(index)).and_then(|step| step.rolls.last()).map(|(_, unit)| *unit).or(result.last);
+
+    let Some(mut at) = result.steps.get(from).and_then(|step| step.rolls.first()).map(|(spot, _)| *spot) else {
+        return;
+    };
+
+    let mut state = seed_at(result.seed, Spot(at));
+
+    for index in from..result.steps.len() {
+        let rolled = result.steps.get(index).and_then(|step| {
+            let (listing, kind) = rolled_on(step, &keyed, listings)?;
+            let banner = &listing.banner;
+
+            match kind {
+                Pull::Eleven | Pull::Fifteen if banner.guaranteed.is_some() => pull(banner, state, Spot(at), last).map(|pulled| {
+                    let rolls: Vec<(usize, u32)> = pulled.rolls.iter().map(|(spot, unit)| (spot.0, *unit)).collect();
+
+                    (rolls, pulled.next.0, seed_at(state, Spot(pulled.next.0 - at)))
+                }),
+                _ => {
+                    let (mut held, mut spot, mut kept, mut rolls) = (state, at, last, Vec::with_capacity(step.rolls.len()));
+
+                    for _ in 0..step.rolls.len() {
+                        let drawn = draw(banner, held, kept, None)?;
+
+                        rolls.push((spot, drawn.unit));
+                        held = drawn.end;
+                        spot += drawn.spent;
+                        kept = Some(drawn.unit);
+                    }
+
+                    Some((rolls, spot, held))
+                }
+            }
+        });
+
+        let (Some((rolls, next, after)), Some(step)) = (rolled, result.steps.get_mut(index)) else {
+            result.steps.truncate(index);
+            return;
+        };
+
+        last = rolls.last().map(|(_, unit)| *unit).or(last);
+        step.rolls = rolls;
+        step.next = next;
+        at = next;
+        state = after;
+    }
 }
 
 impl Planner {
@@ -412,7 +589,7 @@ impl Planner {
             Message::Popup(msg) => {
                 if self.popup.update(msg, POPUP) {
                     self.is_open = false;
-                    self.requests_open = false;
+                    self.targets_open = false;
                 }
             }
             Message::Toggle => self.menu = !self.menu,
@@ -421,6 +598,7 @@ impl Planner {
                 self.menu = false;
                 self.current = (index < self.plans.len()).then_some(index);
                 self.armed.clear();
+                self.overwrite.clear();
                 self.reframe(ctx);
 
                 return (Task::none(), true);
@@ -429,7 +607,8 @@ impl Planner {
                 self.menu = false;
                 self.current = None;
                 self.armed.clear();
-                self.requests_open = false;
+                self.overwrite.clear();
+                self.targets_open = false;
 
                 return (Task::none(), true);
             }
@@ -439,6 +618,7 @@ impl Planner {
                 self.plans.push(SeedPlan { id, name: self.fresh_name(), ..SeedPlan::default() });
                 self.current = self.plans.len().checked_sub(1);
                 self.armed.clear();
+                self.overwrite.clear();
                 self.reframe(ctx);
 
                 return (Task::none(), true);
@@ -459,7 +639,7 @@ impl Planner {
                 }
 
                 self.current = None;
-                self.requests_open = false;
+                self.targets_open = false;
 
                 return (Task::none(), true);
             }
@@ -473,35 +653,45 @@ impl Planner {
                 if let Some(plan) = self.plan_mut() {
                     edit(plan, field, &typed);
                 }
+
+                return (Task::none(), true);
             }
             Message::HalfElevens(count) => {
                 if let Some(plan) = self.plan_mut() {
                     plan.half_elevens = count.value();
                 }
+
+                return (Task::none(), true);
             }
             Message::HalfSingles(count) => {
                 if let Some(plan) = self.plan_mut() {
                     plan.half_singles = count.value();
                 }
+
+                return (Task::none(), true);
             }
             Message::Mode(mode) => {
                 if let Some(plan) = self.plan_mut() {
                     plan.mode = mode;
                 }
+
+                return (Task::none(), true);
             }
             Message::Prefer(preference) => {
                 if let Some(plan) = self.plan_mut() {
                     plan.priority = preference.0;
                 }
+
+                return (Task::none(), true);
             }
             Message::Hoard(hoard) => {
                 if let Some(plan) = self.plan_mut() {
                     plan.reserve = hoard.0;
                 }
             }
-            Message::OpenRequests => {
+            Message::OpenTargets => {
                 if self.current.is_some() {
-                    self.requests_open = true;
+                    self.targets_open = true;
                     self.reframe(ctx);
                 }
             }
@@ -533,42 +723,56 @@ impl Planner {
                 }
 
                 self.reframe(ctx);
+
+                return (Task::none(), true);
             }
             Message::Unask(id) => {
                 if let Some(plan) = self.plan_mut() {
-                    let count = plan.requests.get(&id).copied().unwrap_or(0).saturating_sub(1);
+                    let count = plan.targets.get(&id).copied().unwrap_or(0).saturating_sub(1);
 
                     if count == 0 {
-                        plan.requests.remove(&id);
+                        plan.targets.remove(&id);
                     } else {
-                        plan.requests.insert(id, count);
+                        plan.targets.insert(id, count);
                     }
                 }
+
+                return (Task::none(), true);
             }
-            Message::Requests(msg) => {
-                if self.requests.update(msg, REQUESTS) {
-                    self.requests_open = false;
+            Message::Targets(msg) => {
+                if self.targets.update(msg, TARGETS) {
+                    self.targets_open = false;
                 }
             }
             Message::Catalog(msg) => {
-                let (task, out) = self.catalog.update(msg, REQUESTS_SCROLL, &self.framed, ctx.units);
+                let (task, out) = self.catalog.update(msg, TARGETS_SCROLL, &self.framed, ctx.units);
+                let asked = matches!(out, Some(owned::Message::Ask(..)));
 
                 if let (Some(owned::Message::Ask(id, more)), Some(plan)) = (out, self.plan_mut()) {
                     let cap = ctx.units.get(&id).map_or(1, |unit| unit.cap);
-                    let count = plan.requests.get(&id).copied().unwrap_or(0);
+                    let count = plan.targets.get(&id).copied().unwrap_or(0);
                     let count = if more { (count + 1).min(cap) } else { count.saturating_sub(1) };
 
                     if count == 0 {
-                        plan.requests.remove(&id);
+                        plan.targets.remove(&id);
                     } else {
-                        plan.requests.insert(id, count);
+                        plan.targets.insert(id, count);
                     }
                 }
 
-                return (task.map(Message::Catalog), false);
+                return (task.map(Message::Catalog), asked);
             }
-            Message::Search => return (self.search(ctx), false),
-            Message::Searched(id, result) => {
+            Message::Search => {
+                let replacing = self.plan().and_then(|plan| plan.result.as_ref()).is_some_and(|result| !result.steps.is_empty());
+
+                if replacing && !self.overwrite.take(&()) {
+                    return (self.overwrite.set((), Message::OverwriteExpired), false);
+                }
+
+                return (self.search(ctx), false);
+            }
+            Message::OverwriteExpired => self.overwrite.expire(),
+            Message::Searched(id, found, result) => {
                 if self.job.as_ref().is_none_or(|job| job.id != id) {
                     return (Task::none(), false);
                 }
@@ -578,8 +782,6 @@ impl Planner {
                 let Some(result) = *result else {
                     return (Task::none(), false);
                 };
-
-                let found = succeeded(&result);
 
                 if let Some(plan) = self.plans.iter_mut().find(|plan| plan.id == id) {
                     plan.result = Some(result);
@@ -602,24 +804,27 @@ impl Planner {
             return Task::none();
         }
 
-        let requests: Vec<(u32, u32)> = plan.requests.iter().filter(|(_, count)| **count > 0).map(|(unit, count)| (*unit, *count)).collect();
+        let targets = targets(plan);
 
-        if requests.is_empty() {
+        if targets.is_empty() {
             return Task::none();
         }
 
+        let (worth, owned, rarity) = worth(ctx.units, ctx.owned);
         let goal = Goal {
             seed,
             last: ctx.last,
             rows: plan.range.parse::<usize>().map_or(DEFAULT_RANGE, |rows| rows.clamp(1, MAX_ROWS)),
             from: self.stamps(plan).0,
             until: self.stamps(plan).1,
-            requests,
+            targets,
             priority: plan.priority,
             reserve: plan.reserve,
             limit: plan.limit.parse().unwrap_or(DEFAULT_LIMIT),
             budget: budget(plan),
-            worth: worth(ctx.units),
+            worth,
+            owned,
+            rarity,
         };
 
         let stalls: Vec<Stall> =
@@ -638,33 +843,20 @@ impl Planner {
                 let planned = seedtrack::plan(&goal, &markets, &worker_abort);
 
                 if planned.aborted {
-                    return (id, None);
+                    return (id, false, None);
                 }
 
                 let steps = planned
                     .steps
                     .iter()
-                    .filter_map(|step| Some(PlanStep { banner: stalls.get(step.market)?.4, pull: step.pull, at: step.at, rolls: step.rolls.clone(), next: step.next }))
+                    .filter_map(|step| Some(PlanStep { banner: stalls.get(step.market)?.4, pull: step.pull, at: step.at, rolls: step.rolls.clone(), next: step.next, paid: None }))
                     .collect();
 
-                let got = goal.requests.iter().zip(&planned.got).map(|((unit, wanted), got)| (*unit, *got, *wanted)).collect();
+                let found = planned.complete && exceeded(&planned.bill, &goal.budget).is_none();
 
-                (
-                    id,
-                    Some(PlanResult {
-                        seed: goal.seed,
-                        steps,
-                        got,
-                        bill: planned.bill,
-                        budget: goal.budget,
-                        complete: planned.complete,
-                        shortfall: planned.shortfall,
-                        rows: goal.rows,
-                        limit: goal.limit,
-                    }),
-                )
+                (id, found, Some(PlanResult { seed: goal.seed, last: goal.last, steps, shortfall: planned.shortfall, rows: goal.rows, limit: goal.limit }))
             }),
-            |(id, result)| Message::Searched(id, Box::new(result)),
+            |(id, found, result)| Message::Searched(id, found, Box::new(result)),
         )
     }
 
@@ -672,18 +864,51 @@ impl Planner {
         self.plan().is_some_and(|plan| plan.mode == PlanMode::Automatic)
     }
 
-    pub(super) fn overlay(&self, seed: Option<u32>, listings: &[Listing], arts: &HashMap<PathBuf, Handle>) -> Overlay {
-        let mut view = grid::PlanView::default();
-        let mut wanted = Vec::new();
-        let mut segments = Vec::new();
+    fn moment(&self, plan: &SeedPlan) -> i64 {
+        plan.result.as_ref().and_then(|result| result.steps.last()).map_or_else(|| self.stamps(plan).0, |step| step.at)
+    }
 
-        let (Some(result), Some(seed)) = (self.plan().and_then(|plan| plan.result.as_ref()), seed) else {
-            return Overlay::default();
+    pub(super) fn stuck(&self, listing: Option<&Listing>) -> bool {
+        let Some(plan) = self.plan().filter(|plan| plan.mode == PlanMode::Manual) else {
+            return false;
         };
 
+        listing.is_some_and(|listing| listing.ends <= self.moment(plan))
+    }
+
+    pub(super) fn settle(&mut self, listings: &[Listing], stuck: bool) {
+        let Some(plan) = self.plan() else {
+            self.standing = Standing::default();
+            return;
+        };
+
+        let keyed = keyed(listings);
+        let steps = plan.result.as_ref().map_or(&[][..], |result| result.steps.as_slice());
+        let charges: Vec<Charge<'_>> = steps
+            .iter()
+            .map(|step| {
+                let rolled = rolled_on(step, &keyed, listings);
+
+                Charge {
+                    venue: rolled.map_or(Venue::Rare { tickets: false }, |(listing, _)| venue(listing)),
+                    guaranteed: rolled.is_some_and(|(listing, _)| listing.banner.guaranteed.is_some()),
+                    pull: rolled.map_or(step.pull, |(_, kind)| kind),
+                    rolls: &step.rolls,
+                    paid: step.paid,
+                }
+            })
+            .collect();
+
+        let budget = budget(plan);
+        let tally = seedtrack::tally(&charges, &targets(plan), &budget, plan.priority);
+        let verdict = judged(plan, &tally, &budget, stuck);
+
+        self.standing = Standing { tally, budget, verdict };
+    }
+
+    fn locate(result: &PlanResult, seed: u32, manual: bool) -> Option<(usize, usize)> {
         let mut state = result.seed;
         let mut at = 0;
-        let mut start = None;
 
         for (index, step) in result.steps.iter().enumerate() {
             let Some(&(spot, _)) = step.rolls.first() else {
@@ -694,38 +919,88 @@ impl Planner {
             at = spot;
 
             if state == seed {
-                start = Some((index, spot));
-                break;
+                return Some((index, spot));
             }
         }
 
-        let Some((first, offset)) = start else {
+        let end = result.steps.last().map(|step| step.next)?;
+
+        (manual && seed_at(state, Spot(end.saturating_sub(at))) == seed).then_some((result.steps.len(), end))
+    }
+
+    pub(super) fn overlay(&self, scene: &Scene<'_>) -> Overlay {
+        let Some(plan) = self.plan() else {
             return Overlay::default();
         };
 
+        let manual = plan.mode == PlanMode::Manual;
+        let targeted = targets(plan);
+        let met = targeted.iter().enumerate().map(|(slot, (unit, wanted))| (*unit, self.standing.tally.got.get(slot).is_some_and(|got| got >= wanted))).collect();
+        let mut view = grid::PlanView { active: true, verdict: self.standing.verdict.clone(), targets: met, ..grid::PlanView::default() };
+
+        let Some(seed) = scene.seed else {
+            return Overlay { view, ..Overlay::default() };
+        };
+
+        let steps = plan.result.as_ref().map_or(&[][..], |result| result.steps.as_slice());
+        let located = match plan.result.as_ref().filter(|result| !result.steps.is_empty()) {
+            Some(result) => Self::locate(result, seed, manual),
+            None => manual.then_some((0, 0)),
+        };
+
+        let Some((first, offset)) = located else {
+            return Overlay { view, ..Overlay::default() };
+        };
+
         let shift = |spot: usize| Spot(spot.saturating_sub(offset));
-        let opening = result.steps.get(first).map(|step| step.banner);
+        let wanted_counts: HashMap<u32, u32> = targeted.into_iter().collect();
+        let mut counted: HashMap<u32, u32> = HashMap::new();
+        let mut fill = |unit: u32| {
+            let Some(wanted) = wanted_counts.get(&unit) else {
+                return false;
+            };
+
+            let held = counted.entry(unit).or_insert(0);
+            let filling = *held < *wanted;
+
+            *held += 1;
+            filling
+        };
+
+        for (_, unit) in steps[..first].iter().flat_map(|step| &step.rolls) {
+            fill(*unit);
+        }
+
+        let mut wanted = Vec::new();
+        let keyed = keyed(scene.listings);
+        let rolled = |step: &PlanStep| rolled_on(step, &keyed, scene.listings).map_or(step.banner, |(listing, _)| (listing.set, listing.starts));
+        let opening = steps.get(first).map(rolled);
         let mut previous = opening;
+        let mut segments: Vec<(usize, (u32, i64))> = opening.map(|banner| (0, banner)).into_iter().collect();
+        let paid = &self.standing.tally.paid;
+        let mut mirrors: Vec<grid::Callout> = Vec::new();
 
-        segments.extend(opening.map(|banner| (0, banner)));
-
-        for step in &result.steps[first..] {
+        for (index, step) in steps.iter().enumerate().skip(first) {
             let Some(&(begin, _)) = step.rolls.first() else {
                 continue;
             };
 
-            let listing = listings.iter().enumerate().find(|(_, listing)| (listing.set, listing.starts) == step.banner);
+            let key = rolled(step);
+            let listing = scene.listings.iter().enumerate().find(|(_, listing)| (listing.set, listing.starts) == key);
             let tier = |unit: u32| listing.and_then(|(_, listing)| listing.banner.holds(unit)).unwrap_or(1);
+            let resource = paid.get(index).copied().unwrap_or(Resource::CatFood);
+            let multi = matches!(step.pull, Pull::Eleven | Pull::Fifteen);
+            let options = choices(step, &keyed, scene.listings);
 
-            if previous != Some(step.banner) {
-                segments.push((shift(begin).0, step.banner));
+            if previous != Some(key) {
+                segments.push((shift(begin).0, key));
             }
 
-            if previous != Some(step.banner)
+            if previous != Some(key)
                 && let Some((_, listing)) = listing
             {
-                let art = listing.image.as_ref().and_then(|path| {
-                    let held = arts.get(path).cloned();
+                let arts = listing.image.as_ref().and_then(|path| {
+                    let held = scene.arts.get(path).cloned();
 
                     if held.is_none() {
                         wanted.push(path.clone());
@@ -734,27 +1009,40 @@ impl Planner {
                     held
                 });
 
-                view.callouts.push(grid::Callout { spot: shift(begin), name: listing.name(), range: listing.range(), art });
+                let spot = shift(begin);
+                let (art, shaded) = arts.map_or((None, None), |(art, shaded)| (Some(art), shaded));
+                let across = match spot.track() {
+                    Track::A => Spot::at(spot.row(), Track::B),
+                    Track::B => Spot::at(spot.row() + 1, Track::A),
+                };
+
+                mirrors.push(grid::Callout { spot: across, name: listing.name(), range: listing.range(), art: shaded, dimmed: true });
+                view.callouts.push(grid::Callout { spot, name: listing.name(), range: listing.range(), art, dimmed: false });
             }
 
-            previous = Some(step.banner);
+            previous = Some(key);
 
-            let multi = matches!(step.pull, Pull::Eleven | Pull::Fifteen);
             let forced = multi && listing.is_some_and(|(_, listing)| listing.banner.guaranteed.is_some());
             let draws = if step.pull == Pull::Fifteen { STEP_UP_DRAW } else { GUARANTEED_DRAW };
             let walked = if forced { &step.rolls[..step.rolls.len().saturating_sub(1)] } else { &step.rolls[..] };
+            let at = listing.map(|(index, _)| index);
 
-            for (index, (spot, unit)) in walked.iter().enumerate() {
-                let next = walked.get(index + 1).map_or(step.next, |(spot, _)| *spot);
+            for (position, (spot, unit)) in walked.iter().enumerate() {
+                let next = walked.get(position + 1).map_or(step.next, |(spot, _)| *spot);
 
-                view.cells.insert(shift(*spot), grid::PlanCell { unit: *unit, tier: tier(*unit), next: shift(next), entry: !forced, draws, listing: listing.map(|(index, _)| index) });
+                view.cells.insert(
+                    shift(*spot),
+                    grid::PlanCell { unit: *unit, tier: tier(*unit), next: shift(next), entry: !forced, draws, listing: at, paid: resource, choices: options, filling: fill(*unit) },
+                );
             }
 
             view.links.extend(walked.windows(2).map(|pair| (shift(pair[0].0), shift(pair[1].0))));
 
             match (forced, step.rolls.last(), walked.last()) {
                 (true, Some(&(before, unit)), _) => {
-                    view.promises.insert(shift(begin), grid::PlanCell { unit, tier: tier(unit), next: shift(step.next), entry: true, draws, listing: listing.map(|(index, _)| index) });
+                    let cell = grid::PlanCell { unit, tier: tier(unit), next: shift(step.next), entry: true, draws, listing: at, paid: resource, choices: [false; 4], filling: fill(unit) };
+
+                    view.promises.insert(shift(begin), cell);
                     view.jumps.push(grid::Jump { lead: walked.last().map(|(spot, _)| shift(*spot)), before: shift(before), next: shift(step.next), unit });
                 }
                 (false, _, Some(&(last, _))) => view.links.push((shift(last), shift(step.next))),
@@ -764,17 +1052,167 @@ impl Planner {
             view.end = Some(shift(step.next));
         }
 
-        Overlay { view, wanted, segments }
+        let mut walking = None;
+
+        if manual {
+            let head = Spot(steps.last().map_or(0, |step| step.next).saturating_sub(offset));
+            let listing = scene.selected.and_then(|index| scene.listings.get(index));
+
+            view.head = Some(grid::Head { spot: head, open: !scene.stuck && listing.is_some() });
+            view.end = Some(head);
+            view.behind = steps.get(first..).and_then(<[PlanStep]>::last).and_then(|step| {
+                let forced = matches!(step.pull, Pull::Eleven | Pull::Fifteen) && keyed.get(&step.banner).is_some_and(|listing| listing.banner.guaranteed.is_some());
+
+                match (forced, step.rolls.first(), step.rolls.last()) {
+                    (true, Some(&(begin, _)), _) => Some(grid::Target::Promise(shift(begin))),
+                    (false, _, Some(&(spot, _))) => Some(grid::Target::Track(shift(spot))),
+                    _ => None,
+                }
+            });
+
+            if let Some(listing) = listing.filter(|_| !scene.stuck) {
+                let key = (listing.set, listing.starts);
+
+                if segments.last().is_none_or(|(_, held)| *held != key) {
+                    segments.push((head.0, key));
+                }
+
+                let last = steps.last().and_then(|step| step.rolls.last()).map(|(_, unit)| *unit).or(scene.last);
+                let strides = walk(&listing.banner, seed, head, last, Spot(scene.rows * 2));
+                let venue = venue(listing);
+                let guaranteed = matches!(venue, Venue::Rare { .. }) && listing.banner.guaranteed.is_some();
+                let offers: HashMap<Spot, Pulled> = if guaranteed {
+                    strides.iter().filter_map(|stride| pull(&listing.banner, stride.state, stride.spot, stride.last).map(|pulled| (stride.spot, pulled))).collect()
+                } else {
+                    HashMap::new()
+                };
+
+                view.reach = strides.iter().map(|stride| (stride.spot, grid::Reached { unit: stride.unit, tier: stride.tier, next: stride.next })).collect();
+                view.offers = offers.iter().filter_map(|(spot, pulled)| pulled.rolls.last().map(|(_, unit)| (*spot, grid::Offer { unit: *unit, tier: pulled.tier }))).collect();
+
+                walking = Some(Walk {
+                    head,
+                    last,
+                    offset,
+                    banner: key,
+                    pull: single(venue),
+                    multi: if listing.banner.step_up { Pull::Fifteen } else { Pull::Eleven },
+                    at: self.moment(plan).max(listing.starts),
+                    strides,
+                    offers,
+                });
+            }
+        }
+
+        view.callouts.extend(mirrors.into_iter().filter(|mirror| segments.iter().all(|(start, _)| *start != mirror.spot.0)));
+
+        Overlay { view, wanted, segments, opening, offset, walk: walking }
+    }
+
+    fn course(&mut self, seed: u32, last: Option<u32>) -> Option<&mut PlanResult> {
+        let result = self.plan_mut()?.result.get_or_insert_with(PlanResult::default);
+
+        if result.steps.is_empty() {
+            result.seed = seed;
+            result.last = last;
+        }
+
+        result.shortfall = None;
+        Some(result)
+    }
+
+    pub(super) fn cut(&mut self, at: Spot, walk: &Walk, seed: u32) -> bool {
+        if at >= walk.head {
+            return false;
+        }
+
+        let cut = at.0 + walk.offset;
+        let Some(result) = self.course(seed, walk.last) else {
+            return false;
+        };
+
+        let kept = result.steps.iter().position(|step| step.rolls.iter().any(|(spot, _)| *spot >= cut)).unwrap_or(result.steps.len());
+        let moved = kept < result.steps.len();
+
+        result.steps.truncate(kept);
+        moved
+    }
+
+    pub(super) fn roll(&mut self, to: Spot, through: bool, walk: &Walk, seed: u32) -> bool {
+        let Some(index) = walk.strides.iter().position(|stride| stride.spot == to) else {
+            return false;
+        };
+
+        let end = if through { index + 1 } else { index };
+
+        if end == 0 {
+            return false;
+        }
+
+        let Some(result) = self.course(seed, walk.last) else {
+            return false;
+        };
+
+        result.steps.extend(walk.strides[..end].iter().map(|stride| walk.single(stride)));
+        true
+    }
+
+    pub(super) fn guarantee(&mut self, at: Spot, walk: &Walk, seed: u32) -> bool {
+        let (Some(reach), Some(pulled)) = (walk.strides.iter().position(|stride| stride.spot == at), walk.offers.get(&at)) else {
+            return false;
+        };
+
+        let rolls = pulled.rolls.iter().map(|(spot, unit)| (spot.0 + walk.offset, *unit)).collect();
+        let drawn = PlanStep { banner: walk.banner, pull: walk.multi, at: walk.at, rolls, next: pulled.next.0 + walk.offset, paid: None };
+
+        let Some(result) = self.course(seed, walk.last) else {
+            return false;
+        };
+
+        result.steps.extend(walk.strides[..reach].iter().map(|stride| walk.single(stride)));
+        result.steps.push(drawn);
+        true
+    }
+
+    pub(super) fn pay(&mut self, spot: usize, resource: Resource, listings: &[Listing]) -> bool {
+        let keyed = keyed(listings);
+        let Some(result) = self.plan_mut().filter(|plan| plan.mode == PlanMode::Manual).and_then(|plan| plan.result.as_mut()) else {
+            return false;
+        };
+
+        let Some(index) = result.steps.iter().position(|step| step.rolls.iter().any(|(at, _)| *at == spot)) else {
+            return false;
+        };
+
+        let allowed = result.steps.get(index).is_some_and(|step| Resource::CHOICES.into_iter().zip(choices(step, &keyed, listings)).any(|(held, allowed)| held == resource && allowed));
+
+        if !allowed {
+            return false;
+        }
+
+        let before: Vec<(Vec<(usize, u32)>, usize)> = result.steps[index..].iter().map(|step| (step.rolls.clone(), step.next)).collect();
+
+        if let Some(step) = result.steps.get_mut(index) {
+            step.paid = Some(resource);
+        }
+
+        replay(result, index, listings);
+
+        if result.steps[index..].iter().map(|step| (&step.rolls, step.next)).ne(before.iter().map(|(rolls, next)| (rolls, *next))) {
+            result.shortfall = None;
+        }
+
+        true
     }
 
     pub(super) fn view<'a>(&'a self, window: Size, units: &'a HashMap<u32, Unit>) -> Element<'a, Message> {
         self.popup.view("Seedtrack Plan", POPUP, window, Message::Popup, move || self.content(units), None)
     }
 
-    pub(super) fn requests_view<'a>(&'a self, window: Size, units: &'a HashMap<u32, Unit>) -> Option<Element<'a, Message>> {
-        let plan = self.plan().filter(|_| self.requests_open)?;
+    pub(super) fn targets_view<'a>(&'a self, window: Size, units: &'a HashMap<u32, Unit>) -> Option<Element<'a, Message>> {
+        let plan = self.plan().filter(|_| self.targets_open)?;
 
-        Some(self.requests.view("Requests", REQUESTS, window, Message::Requests, move || self.catalog.view(REQUESTS_SCROLL, units, Decor::Asking(&plan.requests)).map(Message::Catalog), None))
+        Some(self.targets.view("Targets", TARGETS, window, Message::Targets, move || self.catalog.view(TARGETS_SCROLL, units, Decor::Asking(&plan.targets)).map(Message::Catalog), None))
     }
 
     fn picker(&self) -> Element<'_, Message> {
@@ -797,16 +1235,16 @@ impl Planner {
                 list = list.push(button(text(plan.name.as_str()).size(NAME_SIZE)).width(Length::Fill).padding(ROW_PADDING).style(row_style(self.current == Some(index))).on_press(Message::Pick(index)));
             }
 
-            menu = Some(container(smooth_scroll(scrollable(list).id(Id::new(MENU_ID)))).width(Length::Fill).max_height(MENU_HEIGHT).style(menu_style).into());
+            menu = Some(scroll_menu(list, MENU_ID));
         }
 
         dropdown(closed, menu).into()
     }
 
-    fn requested<'a>(plan: &'a SeedPlan, units: &'a HashMap<u32, Unit>) -> Element<'a, Message> {
+    fn targeted<'a>(plan: &'a SeedPlan, units: &'a HashMap<u32, Unit>) -> Element<'a, Message> {
         let (width, height) = (Length::Fixed(ICON_WIDTH), Length::Fixed(ICON_HEIGHT));
 
-        let tiles = plan.requests.iter().map(|(id, count)| {
+        let tiles = plan.targets.iter().map(|(id, count)| {
             let unit = units.get(id);
             let face: Element<'a, Message> = match unit.and_then(|unit| unit.icon.clone()) {
                 Some(handle) => iced_image(handle).width(width).height(height).into(),
@@ -837,7 +1275,7 @@ impl Planner {
             ])
         });
 
-        let held: Element<'a, Message> = if plan.requests.is_empty() { text(NO_REQUESTS).size(NOTE_SIZE).style(weak).into() } else { Row::with_children(tiles).spacing(6).wrap().into() };
+        let held: Element<'a, Message> = if plan.targets.is_empty() { text(NO_TARGETS).size(NOTE_SIZE).style(weak).into() } else { Row::with_children(tiles).spacing(6).wrap().into() };
 
         container(held).padding(AREA_PADDING).width(Length::Fill).style(theme::outlined_card_container).into()
     }
@@ -878,19 +1316,10 @@ impl Planner {
         .into()
     }
 
-    fn summary<'a>(result: Option<&'a PlanResult>) -> Element<'a, Message> {
-        let Some(result) = result else {
-            return text(IDLE_SUMMARY).size(NOTE_SIZE).style(weak).into();
-        };
-
-        let bill = &result.bill;
-        let got: u32 = result.got.iter().map(|(_, got, _)| *got).sum();
-        let wanted: u32 = result.got.iter().map(|(_, _, wanted)| *wanted).sum();
-
-        let verdict: Element<'a, Message> = match verdict(result) {
-            None => theme::bold_text("SUCCESS: Found plan to obtain requests within budget").size(VERDICT_SIZE).style(good).into(),
-            Some(reason) => theme::bold_text(format!("FAILURE: {reason}")).size(VERDICT_SIZE).style(short).into(),
-        };
+    fn summary<'a>(&'a self, plan: &'a SeedPlan) -> Element<'a, Message> {
+        let Standing { tally, budget, verdict } = &self.standing;
+        let got: u32 = tally.got.iter().sum();
+        let wanted: u32 = targets(plan).iter().map(|(_, count)| *count).sum();
 
         let line = |label: &'a str, value: Element<'a, Message>| -> Element<'a, Message> { row![theme::bold_text(format!("{label}:")).size(NOTE_SIZE), value].spacing(4).into() };
         let plain = |value: String| -> Element<'a, Message> { text(value).size(NOTE_SIZE).into() };
@@ -901,17 +1330,25 @@ impl Planner {
             row![shown, text(format!("/{held}")).size(NOTE_SIZE)].into()
         };
 
-        let mut lines = column![verdict, line("Requests", plain(format!("{got}/{wanted}")))].spacing(4);
+        let mut lines = Column::new().spacing(4);
 
-        for (label, used, held) in items(result) {
-            if held > 0 {
+        if let Some((said, tone)) = verdict {
+            lines = lines.push(theme::bold_text(said.as_str()).size(VERDICT_SIZE).style(toned(*tone)));
+        }
+
+        lines = lines.push(line("Targets", plain(format!("{got}/{wanted}"))));
+
+        for (label, used, held) in items(&tally.bill, budget) {
+            if held > 0 || used > 0 {
                 lines = lines.push(line(label, spent(used, held)));
             }
         }
 
-        lines = lines.push(Space::new().height(Length::Fixed(GAP_SPACE))).push(line("Rolls", plain(bill.rolls.to_string())));
+        lines = lines.push(Space::new().height(Length::Fixed(GAP_SPACE))).push(line("Rolls", plain(tally.bill.rolls.to_string())));
 
-        if let (Some(first), Some(last)) = (result.steps.first(), result.steps.last()) {
+        let steps = plan.result.as_ref().map_or(&[][..], |result| result.steps.as_slice());
+
+        if let (Some(first), Some(last)) = (steps.first(), steps.last()) {
             lines = lines.push(line("Start", plain(seedtrack::moment(first.at)))).push(line("End", plain(seedtrack::moment(last.at))));
         }
 
@@ -934,50 +1371,54 @@ impl Planner {
         .spacing(8);
 
         let (start, end) = self.frame(plan).unwrap_or_default();
-
         let automatic = plan.mode == PlanMode::Automatic;
-        let running = self.job.as_ref().is_some_and(|job| job.id == plan.id);
-        let funds = self::budget(plan);
-        let funded = funds.cat_food > 0 || funds.tickets > 0 || funds.platinum > 0 || funds.legend > 0;
-        let ready = automatic && funded && !plan.requests.is_empty() && self.job.is_none();
-
-        let action = match (running, self.feedback.get().copied()) {
-            (true, _) => theme::sized_button("Searching...", ACTION_WIDTH, theme::warning_status),
-            (false, Some(true)) => theme::sized_button("Plan Ready!", ACTION_WIDTH, theme::success_status).on_press_maybe(ready.then_some(Message::Search)),
-            (false, Some(false)) => theme::sized_button("Plan Failed!", ACTION_WIDTH, theme::danger_status).on_press_maybe(ready.then_some(Message::Search)),
-            (false, None) => theme::sized_button("Start Search", ACTION_WIDTH, theme::primary_button).on_press_maybe(ready.then_some(Message::Search)),
-        };
 
         let mut blueprint = column![
             entry_combo_row("Mode", "", &MODES[..], Some(plan.mode), Some(Message::Mode)),
             entry_combo_row("Priority", "", &PREFERENCES[..], Some(Preference(plan.priority)), Some(Message::Prefer)),
-            entry_combo_row("Legend Priority", "", &HOARDS[..], Some(Hoard(plan.reserve)), Some(Message::Hoard)),
-            self.date_row("Start", Edge::Start, start),
-            self.date_row("End", Edge::End, end),
-            entry_row("Range", RANGE_HINT, &plan.range, |typed| Message::Field(Field::Range, typed)),
-            entry_row("Limit", LIMIT_HINT, &plan.limit, |typed| Message::Field(Field::Limit, typed)),
-            row![text("Requests").width(Length::Fixed(LABEL_WIDTH)), theme::sized_button("Edit Requests", theme::POPUP_ACTION_BUTTON_WIDTH, theme::primary_button).on_press(Message::OpenRequests)]
-                .spacing(10)
-                .align_y(Alignment::Center),
-            Self::requested(plan, units),
         ]
         .spacing(8);
 
-        if !automatic {
-            blueprint = blueprint.push(text(MODE_NOTE).size(NOTE_SIZE).style(weak));
+        if automatic {
+            blueprint = blueprint.push(entry_combo_row("Legend Priority", "", &HOARDS[..], Some(Hoard(plan.reserve)), Some(Message::Hoard)));
         }
 
-        let action: Element<'a, Message> = if funded || running { action.into() } else { hover_hint(action, NO_BUDGET) };
+        blueprint = blueprint.push(self.date_row("Start", Edge::Start, start)).push(self.date_row("End", Edge::End, end));
 
-        blueprint = blueprint.push(container(action).width(Length::Fill).align_x(Horizontal::Center));
+        if automatic {
+            blueprint = blueprint
+                .push(entry_row("Range", RANGE_HINT, &plan.range, |typed| Message::Field(Field::Range, typed)))
+                .push(entry_row("Limit", LIMIT_HINT, &plan.limit, |typed| Message::Field(Field::Limit, typed)));
+        }
 
-        column![
-            section("Budget", Length::Fill, budget),
-            section("Blueprint", Length::Fill, blueprint),
-            section("Summary", Length::Fill, Self::summary(plan.result.as_ref())),
-        ]
-        .spacing(SPACING)
-        .into()
+        blueprint = blueprint
+            .push(
+                row![text("Targets").width(Length::Fixed(LABEL_WIDTH)), theme::sized_button("Edit Targets", theme::POPUP_ACTION_BUTTON_WIDTH, theme::primary_button).on_press(Message::OpenTargets)]
+                    .spacing(10)
+                    .align_y(Alignment::Center),
+            )
+            .push(Self::targeted(plan, units));
+
+        if automatic {
+            let running = self.job.as_ref().is_some_and(|job| job.id == plan.id);
+            let funds = self::budget(plan);
+            let funded = funds.cat_food > 0 || funds.tickets > 0 || funds.platinum > 0 || funds.legend > 0;
+            let ready = funded && !plan.targets.is_empty() && self.job.is_none();
+
+            let action = match (running, self.feedback.get().copied()) {
+                (true, _) => theme::sized_button("Searching...", ACTION_WIDTH, theme::warning_status),
+                (false, _) if self.overwrite.is_set() => theme::sized_button(CONFIRM_LABEL, ACTION_WIDTH, theme::danger_button).on_press_maybe(ready.then_some(Message::Search)),
+                (false, Some(true)) => theme::sized_button("Plan Ready!", ACTION_WIDTH, theme::success_status).on_press_maybe(ready.then_some(Message::Search)),
+                (false, Some(false)) => theme::sized_button("Plan Failed!", ACTION_WIDTH, theme::danger_status).on_press_maybe(ready.then_some(Message::Search)),
+                (false, None) => theme::sized_button("Start Search", ACTION_WIDTH, theme::primary_button).on_press_maybe(ready.then_some(Message::Search)),
+            };
+
+            let action: Element<'a, Message> = if funded || running { action.into() } else { hover_hint(action, NO_BUDGET) };
+
+            blueprint = blueprint.push(container(action).width(Length::Fill).align_x(Horizontal::Center));
+        }
+
+        column![section("Budget", Length::Fill, budget), section("Blueprint", Length::Fill, blueprint), section("Summary", Length::Fill, self.summary(plan))].spacing(SPACING).into()
     }
 
     fn content<'a>(&'a self, units: &'a HashMap<u32, Unit>) -> Element<'a, Message> {
@@ -1028,5 +1469,83 @@ fn edit(plan: &mut SeedPlan, field: Field, typed: &str) {
 
             plan.limit = if held.is_empty() { held } else { held.parse::<usize>().unwrap_or(MAX_ROWS).clamp(1, MAX_ROWS).to_string() };
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use codex::gacha::{walk, Banner, Spot};
+    use foundry::domains::seedtrack::{Listing, Pull, Resource, Section, Special};
+
+    use super::{replay, PlanResult, PlanStep};
+
+    fn listing(set: u32, special: Option<Special>, banner: Banner) -> Listing {
+        Listing { set, message: String::new(), starts: 0, ends: i64::MAX, section: Section::Present, special, tickets: true, banner, image: None }
+    }
+
+    fn singles(seed: u32, banner: &Banner, count: usize) -> Vec<PlanStep> {
+        walk(banner, seed, Spot(0), None, Spot(200))
+            .into_iter()
+            .take(count)
+            .map(|stride| PlanStep { banner: (1, 0), pull: Pull::Single, at: 0, rolls: vec![(stride.spot.0, stride.unit)], next: stride.next.0, paid: None })
+            .collect()
+    }
+
+    // Switching a roll between cat food and a Rare Ticket rolls the same banner, so nothing moves.
+    #[test]
+    fn a_ticket_swap_leaves_the_plan_alone() {
+        let rare = Banner::new([0, 10_000, 0, 0, 0], None, [1, 2, 3], |_| Some(1));
+        let listings = [listing(1, None, rare.clone())];
+        let steps = singles(4_242, &rare, 12);
+        let mut result = PlanResult { seed: 4_242, steps: steps.clone(), ..PlanResult::default() };
+
+        if let Some(step) = result.steps.get_mut(3) {
+            step.paid = Some(Resource::RareTicket);
+        }
+
+        replay(&mut result, 3, &listings);
+
+        assert_eq!(result.steps.iter().map(|step| (&step.rolls, step.next)).collect::<Vec<_>>(), steps.iter().map(|step| (&step.rolls, step.next)).collect::<Vec<_>>());
+    }
+
+    // A roll moved onto the Platinum banner takes its unit from there and the rolls after it follow on.
+    #[test]
+    fn a_platinum_swap_rerolls_what_follows() {
+        let rare = Banner::new([0, 10_000, 0, 0, 0], None, [1, 2, 3], |_| Some(1));
+        let platinum = Banner::new([0, 0, 0, 10_000, 0], None, [50, 51], |_| Some(3));
+        let listings = [listing(1, None, rare.clone()), listing(2, Some(Special::Platinum), platinum)];
+        let mut result = PlanResult { seed: 4_242, steps: singles(4_242, &rare, 12), ..PlanResult::default() };
+
+        if let Some(step) = result.steps.get_mut(2) {
+            step.paid = Some(Resource::Platinum);
+        }
+
+        replay(&mut result, 2, &listings);
+
+        assert!(matches!(result.steps[2].rolls[0].1, 50 | 51));
+        assert!(result.steps.windows(2).all(|pair| pair[0].next == pair[1].rolls[0].0));
+    }
+
+    // Paying one roll with a Platinum Ticket rolls exactly what switching to the Platinum banner for one roll would.
+    #[test]
+    fn a_platinum_swap_matches_switching_banners_by_hand() {
+        let rare = Banner::new([0, 10_000, 0, 0, 0], None, [1, 2, 3], |_| Some(1));
+        let platinum = Banner::new([0, 0, 0, 10_000, 0], None, [50, 51], |_| Some(3));
+        let listings = [listing(1, None, rare.clone()), listing(2, Some(Special::Platinum), platinum.clone())];
+        let mut swapped = PlanResult { seed: 4_242, steps: singles(4_242, &rare, 8), ..PlanResult::default() };
+
+        if let Some(step) = swapped.steps.get_mut(2) {
+            step.paid = Some(Resource::Platinum);
+        }
+
+        replay(&mut swapped, 2, &listings);
+
+        let before = &swapped.steps[..2];
+        let last = before.last().map(|step| step.rolls[0].1);
+        let switched = walk(&platinum, 4_242, Spot(before[1].next), last, Spot(200))[0];
+        let back = walk(&rare, 4_242, switched.next, Some(switched.unit), Spot(200));
+        let by_hand: Vec<(usize, u32)> = before.iter().map(|step| step.rolls[0]).chain([(switched.spot.0, switched.unit)]).chain(back.iter().take(5).map(|stride| (stride.spot.0, stride.unit))).collect();
+
+        assert_eq!(swapped.steps.iter().map(|step| step.rolls[0]).collect::<Vec<_>>(), by_hand);
     }
 }

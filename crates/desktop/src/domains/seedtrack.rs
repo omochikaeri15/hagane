@@ -3,6 +3,7 @@ mod grid;
 mod history;
 mod options;
 mod owned;
+mod peek;
 mod picker;
 mod plan;
 
@@ -53,6 +54,7 @@ pub(super) const FUTURE_BASE: u32 = 1_000_000;
 const OPENING_OUTLINE: f32 = 2.0;
 const BLOCK_BORDER: f32 = popup::FRAME_BORDER;
 const LOCKED_NOTE: &str = "Locked by the active plan";
+const FIND_NOTE: &str = "Unavailable while a plan is selected";
 const VERSION_WIDTH: f32 = 90.0;
 const RANGE_SIZE: f32 = 12.0;
 const DATE_SIZE: f32 = 11.0;
@@ -121,7 +123,7 @@ pub enum Message {
     Fold,
     Pick(usize),
     Art(PathBuf, Option<Handle>),
-    Callout(PathBuf, Option<Handle>),
+    Callout(PathBuf, Option<(Handle, Option<Handle>)>),
     SeedChanged(String),
     Refresh,
     Refreshed(Result<(), bool>),
@@ -134,6 +136,8 @@ pub enum Message {
     Options(options::Message),
     OpenHistory,
     OpenOptions,
+    OpenPeek,
+    Peek(peek::Message),
     OpenCat(u32),
     OpenPlan,
     Plan(plan::Message),
@@ -275,7 +279,7 @@ pub struct State {
     planner: plan::Planner,
     loading: HashSet<PathBuf>,
     missing: Vec<PathBuf>,
-    callouts: HashMap<PathBuf, Handle>,
+    callouts: HashMap<PathBuf, (Handle, Option<Handle>)>,
     sketching: HashSet<PathBuf>,
     unsketched: Vec<PathBuf>,
     opening: Option<(u32, i64)>,
@@ -284,9 +288,13 @@ pub struct State {
     future_text: String,
     page_offset: f32,
     options: options::State,
+    peek: peek::State,
     length: Option<usize>,
     length_text: String,
     forced: BTreeSet<(u32, i64)>,
+    walk: Option<plan::Walk>,
+    stuck: bool,
+    plan_offset: usize,
 }
 
 fn marked(special: Option<Special>) -> Option<Color> {
@@ -308,6 +316,12 @@ fn closed_style(theme: &Theme, status: button::Status) -> button::Style {
     let shown = theme::combo_box(theme, if status == button::Status::Hovered { pick_list::Status::Hovered } else { pick_list::Status::Active });
 
     button::Style { background: Some(shown.background), text_color: shown.text_color, border: shown.border, ..button::Style::default() }
+}
+
+fn scroll_menu<'a, M: 'a>(list: Column<'a, M>, id: &'static str) -> Element<'a, M> {
+    let rail = scrollable::Direction::Vertical(scrollable::Scrollbar::new().spacing(LIST_PADDING));
+
+    container(smooth_scroll(scrollable(list).id(Id::new(id)).direction(rail))).width(Length::Fill).max_height(MENU_HEIGHT).style(menu_style).into()
 }
 
 fn menu_style(theme: &Theme) -> container::Style {
@@ -340,12 +354,12 @@ fn block(theme: &Theme) -> container::Style {
     container::Style { border: Border { color: edge, width: BLOCK_BORDER, radius: theme::RADIUS_SM.into() }, ..container::Style::default() }
 }
 
-fn outlined(style: button::Style, planned: bool) -> button::Style {
-    if !planned {
+fn outlined(style: button::Style, edge: Option<Color>) -> button::Style {
+    let Some(color) = edge else {
         return style;
-    }
+    };
 
-    button::Style { border: Border { color: grid::PLAN_COLOR, width: OPENING_OUTLINE, ..style.border }, ..style }
+    button::Style { border: Border { color, width: OPENING_OUTLINE, ..style.border }, ..style }
 }
 
 fn refused(failure: &Failure) -> bool {
@@ -611,10 +625,24 @@ impl State {
         load_art(path)
     }
 
+    fn scene(&self) -> plan::Scene<'_> {
+        plan::Scene {
+            seed: self.seed_value(),
+            last: self.ledger.last(),
+            listings: &self.catalog.listings,
+            arts: &self.callouts,
+            selected: self.selected,
+            rows: self.length.unwrap_or(DEFAULT_ROWS),
+            stuck: self.stuck,
+        }
+    }
+
     fn overlay_plan(&mut self) {
-        let overlay = self.planner.overlay(self.seed_value(), &self.catalog.listings, &self.callouts);
+        let overlay = self.planner.overlay(&self.scene());
 
         self.unsketched.extend(overlay.wanted);
+        self.walk = overlay.walk;
+        self.plan_offset = overlay.offset;
         self.grid.plan(overlay.view);
     }
 
@@ -693,7 +721,11 @@ impl State {
             }
 
             tasks.push(Task::perform(smol::unblock(move || {
-                let scaled = item_icon::load_scaled(&Source::disk(&path), grid::CALLOUT_ART);
+                let scaled = item_icon::load_scaled(&Source::disk(&path), grid::CALLOUT_ART).map(|art| {
+                    let shaded = darkened(&art);
+
+                    (art, shaded)
+                });
 
                 (path, scaled)
             }), |(path, scaled)| Message::Callout(path, scaled)));
@@ -742,7 +774,10 @@ impl State {
     }
 
     fn redraw(&mut self, vfs: &Vfs) {
-        let overlay = self.planner.overlay(self.seed_value(), &self.catalog.listings, &self.callouts);
+        self.stuck = self.planner.stuck(self.listing());
+        self.planner.settle(&self.catalog.listings, self.stuck);
+
+        let overlay = self.planner.overlay(&self.scene());
         let segments: Vec<(usize, usize)> = overlay
             .segments
             .iter()
@@ -750,8 +785,10 @@ impl State {
             .collect();
 
         self.locked = !segments.is_empty() && self.planner.automatic();
-        self.opening = overlay.segments.first().map(|(_, key)| *key);
+        self.opening = overlay.opening;
         self.unsketched.extend(overlay.wanted);
+        self.walk = overlay.walk;
+        self.plan_offset = overlay.offset;
 
         if let Some(&(_, first)) = segments.first().filter(|_| self.locked)
             && self.selected != Some(first)
@@ -836,7 +873,10 @@ impl State {
                     return operation::scroll_to(Id::new(MENU_ID), scrollable::AbsoluteOffset { x: 0.0, y: self.present() });
                 }
             }
-            Message::Fold => self.open = false,
+            Message::Fold => {
+                self.open = false;
+                self.grid.update(grid::Message::Fold);
+            }
             Message::Pick(index) => return self.pick(index, sources.vfs),
             Message::Art(path, decoded) => {
                 self.loading.remove(&path);
@@ -911,6 +951,40 @@ impl State {
                     return self.advance(unit, next, cells, sources.vfs);
                 }
                 Some(grid::Action::Open(id)) => return Task::done(Message::OpenCat(id)),
+                Some(grid::Action::Cut(spot)) => {
+                    let seed = self.seed_value().unwrap_or_default();
+
+                    if let Some(walk) = self.walk.as_ref()
+                        && self.planner.cut(spot, walk, seed)
+                    {
+                        self.redraw(sources.vfs);
+                    }
+                }
+                Some(grid::Action::Roll(spot, through)) => {
+                    let seed = self.seed_value().unwrap_or_default();
+
+                    if let Some(walk) = self.walk.as_ref()
+                        && self.planner.roll(spot, through, walk, seed)
+                    {
+                        self.redraw(sources.vfs);
+                    }
+                }
+                Some(grid::Action::Guarantee(spot)) => {
+                    let seed = self.seed_value().unwrap_or_default();
+
+                    if let Some(walk) = self.walk.as_ref()
+                        && self.planner.guarantee(spot, walk, seed)
+                    {
+                        self.redraw(sources.vfs);
+                    }
+                }
+                Some(grid::Action::Pay(spot, resource)) => {
+                    if !self.planner.pay(spot.0 + self.plan_offset, resource, &self.catalog.listings) {
+                        return Task::none();
+                    }
+
+                    self.redraw(sources.vfs);
+                }
                 None => (),
             },
             Message::OpenHistory => self.history.open(),
@@ -921,20 +995,30 @@ impl State {
                 return self.fetch(sources.vfs);
             }
             Message::Plan(msg) => {
-                let requesting = matches!(msg, plan::Message::OpenRequests);
-                let ctx = plan::Context { seed: self.seed_value(), last: self.ledger.last(), listings: &self.catalog.listings, units: &self.units, rarities: &self.rarities };
+                let targeting = matches!(msg, plan::Message::OpenTargets);
+                let ctx = plan::Context { seed: self.seed_value(), last: self.ledger.last(), listings: &self.catalog.listings, units: &self.units, rarities: &self.rarities, owned: &self.owned };
                 let (task, replan) = self.planner.update(msg, &ctx);
 
                 if replan {
                     self.redraw(sources.vfs);
                 }
 
-                let fetched = if requesting { self.fetch(sources.vfs) } else { Task::none() };
+                let fetched = if targeting { self.fetch(sources.vfs) } else { Task::none() };
 
                 return Task::batch([task.map(Message::Plan), fetched]);
             }
             Message::OpenCat(_) => (),
             Message::OpenOptions => self.options.is_open = true,
+            Message::OpenPeek => self.peek.is_open = true,
+            Message::Peek(msg) => {
+                if let Some(peek::Message::Jump(spot)) = self.peek.update(msg) {
+                    let y = grid::Grid::row_offset(spot.row());
+
+                    self.grid.scrolled(y);
+
+                    return operation::scroll_to(Id::new(TRACK_ID), scrollable::AbsoluteOffset { x: 0.0, y });
+                }
+            }
             Message::History(msg) => match self.history.update(msg) {
                 (task, Some(history::Message::Delete)) => {
                     self.ledger.remove();
@@ -1035,16 +1119,24 @@ impl State {
         self.planner.is_open
     }
 
-    pub fn requests_open(&self) -> bool {
-        self.planner.is_open && self.planner.requests_open
+    pub fn peek_open(&self) -> bool {
+        self.peek.is_open
+    }
+
+    pub fn peek_popup_view(&self, window: Size) -> Option<Element<'_, Message>> {
+        self.peek.is_open.then(|| self.peek.view(window, self.grid.peeks(), &self.units).map(Message::Peek))
+    }
+
+    pub fn targets_open(&self) -> bool {
+        self.planner.is_open && self.planner.targets_open
     }
 
     pub fn plan_popup_view(&self, window: Size) -> Option<Element<'_, Message>> {
         self.planner.is_open.then(|| self.planner.view(window, &self.units).map(Message::Plan))
     }
 
-    pub fn requests_popup_view(&self, window: Size) -> Option<Element<'_, Message>> {
-        self.planner.requests_view(window, &self.units).filter(|_| self.planner.is_open).map(|view| view.map(Message::Plan))
+    pub fn targets_popup_view(&self, window: Size) -> Option<Element<'_, Message>> {
+        self.planner.targets_view(window, &self.units).filter(|_| self.planner.is_open).map(|view| view.map(Message::Plan))
     }
 
     pub fn options_popup_view(&self, window: Size) -> Option<Element<'_, Message>> {
@@ -1081,11 +1173,16 @@ impl State {
         }
 
         let opened = listing.is_some_and(|listing| self.opening == Some((listing.set, listing.starts)));
+        let stuck = self.stuck;
 
         let closed = button(row![shown, text(ARROW).size(sizing::TEXT_SIZE)].spacing(8).align_y(Alignment::Center))
             .width(width)
             .padding(CLOSED_PADDING)
-            .style(move |theme: &Theme, status| outlined(closed_style(theme, status), opened))
+            .style(move |theme: &Theme, status| {
+                let edge = if stuck { Some(theme.palette().danger) } else { opened.then_some(grid::PLAN_COLOR) };
+
+                outlined(closed_style(theme, status), edge)
+            })
             .on_press_maybe((!self.locked).then_some(Message::Toggle));
         let closed: Element<'_, Message> = if self.locked { hover_hint(closed, LOCKED_NOTE) } else { closed.into() };
 
@@ -1127,7 +1224,7 @@ impl State {
                         button(column![named, date])
                             .width(Length::Fill)
                             .padding(ROW_PADDING)
-                            .style(move |theme: &Theme, status| outlined(row_style(chosen)(theme, status), opening))
+                            .style(move |theme: &Theme, status| outlined(row_style(chosen)(theme, status), opening.then_some(grid::PLAN_COLOR)))
                             .on_press(Message::Pick(*index))
                             .into()
                     }
@@ -1136,7 +1233,7 @@ impl State {
                 list = list.push(shown);
             }
 
-            menu = Some(container(smooth_scroll(scrollable(list).id(Id::new(MENU_ID)))).width(Length::Fill).max_height(MENU_HEIGHT).style(menu_style).into());
+            menu = Some(scroll_menu(list, MENU_ID));
         }
 
         container(column![dropdown(closed, menu), range].spacing(4).align_x(Horizontal::Center)).width(Length::Fill).align_x(Horizontal::Center).into()
@@ -1147,14 +1244,15 @@ impl State {
 
         for (tab, label) in [(Tab::Track, "Track"), (Tab::Owned, "Owned"), (Tab::Find, "Find")] {
             let chosen = self.tab == tab;
+            let available = tab != Tab::Find || !self.planner.active();
 
-            bar = bar.push(
-                button(theme::centered_text(label).size(TAB_SIZE))
-                    .width(Length::Fixed(TAB_WIDTH))
-                    .height(Length::Fixed(TAB_HEIGHT))
-                    .on_press(Message::Tab(tab))
-                    .style(move |theme: &Theme, status| theme::header_toggle_button(theme, status, chosen, true)),
-            );
+            let pressed = button(theme::centered_text(label).size(TAB_SIZE))
+                .width(Length::Fixed(TAB_WIDTH))
+                .height(Length::Fixed(TAB_HEIGHT))
+                .on_press_maybe(available.then_some(Message::Tab(tab)))
+                .style(move |theme: &Theme, status| theme::header_toggle_button(theme, status, chosen, available));
+
+            bar = bar.push(if available { Element::from(pressed) } else { hover_hint(pressed, FIND_NOTE) });
         }
 
         container(bar).width(Length::Fill).align_x(Horizontal::Center).padding([TAB_PADDING, 0.0]).into()
@@ -1193,23 +1291,31 @@ impl State {
             .on_press_maybe((self.account && !self.refreshing).then_some(Message::Refresh));
         let refresh: Element<'_, Message> = if self.account { refresh.into() } else { hover_hint(refresh, NO_ACCOUNT) };
 
-        let seed_row = row![
-            text_input("Seed...", &self.seed).on_input(Message::SeedChanged).style(theme::rounded_input).width(Length::Fixed(SEED_WIDTH)),
+        let seed = text_input("Seed...", &self.seed).on_input(Message::SeedChanged).style(theme::rounded_input).width(Length::Fixed(SEED_WIDTH));
+        let buttons = row![
             refresh,
             theme::sized_button("Plan", SEED_BUTTON, if self.planner.active() { theme::primary_button } else { theme::neutral_button }).on_press(Message::OpenPlan),
+            theme::sized_button("Peek", SEED_BUTTON, theme::primary_button).on_press(Message::OpenPeek),
             theme::sized_button("History", SEED_BUTTON, theme::primary_button).on_press(Message::OpenHistory),
             theme::sized_button("Options", SEED_BUTTON, theme::primary_button).on_press(Message::OpenOptions),
         ]
-            .spacing(SPACING)
-            .align_y(Alignment::Center);
+        .spacing(SPACING)
+        .align_y(Alignment::Center);
 
-        let mut page = column![self.banner_art(), self.dropdown(), container(seed_row).width(Length::Fill).align_x(Horizontal::Center)].spacing(SPACING).padding(SPACING);
+        let mut page = column![
+            self.banner_art(),
+            self.dropdown(),
+            container(seed).width(Length::Fill).align_x(Horizontal::Center),
+            container(buttons).width(Length::Fill).align_x(Horizontal::Center),
+        ]
+        .spacing(SPACING)
+        .padding(SPACING);
 
         if let Some(prompt) = self.version_prompt() {
             page = page.push(prompt);
         }
 
-        let room = ((size.width - SPACING * 2.0 - self.grid.width() - self.grid.margin()) / 2.0).min(LANE_MAX);
+        let room = ((size.width - SPACING * 2.0 - self.grid.width() - SCROLL_ROOM * 2.0) / 2.0).min(LANE_MAX);
         let lane = if self.grid.lanes() && room >= LANE_MIN { room } else { 0.0 };
         let wide = self.grid.width() + lane * 2.0 + SCROLL_ROOM;
         let viewport = (height - grid::HEADER_HEIGHT).max(0.0);
@@ -1227,7 +1333,7 @@ impl State {
             .style(block);
 
         smooth_scroll(
-            scrollable(column![page, container(row![table, Space::new().width(Length::Fixed((self.grid.margin() - SCROLL_ROOM).max(0.0)))]).width(Length::Fill).align_x(Horizontal::Center)].width(Length::Fill))
+            scrollable(column![page, container(row![Space::new().width(Length::Fixed(SCROLL_ROOM)), table]).width(Length::Fill).align_x(Horizontal::Center)].width(Length::Fill))
                 .id(Id::new(PAGE_ID))
                 .on_scroll(|viewport| Message::PageScrolled(viewport.absolute_offset().y))
                 .height(Length::Fill)
@@ -1251,8 +1357,16 @@ impl State {
         let page = column![self.header(), rule::horizontal(1), body].width(Length::Fill).height(Length::Fill);
         let mut area = mouse_area(page);
 
-        if self.open {
+        if self.open || self.grid.menu_open() {
             area = area.on_press(Message::Fold);
+        }
+
+        if self.grid.dragging() {
+            area = area.on_release(Message::Grid(grid::Message::Release));
+        }
+
+        if self.grid.grabbing() {
+            area = area.interaction(mouse::Interaction::Grabbing);
         }
 
         if self.tab != Tab::Find {

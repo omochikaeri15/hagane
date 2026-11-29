@@ -315,12 +315,13 @@ enum ActivePopup {
     SeedtrackOptions,
     SeedtrackHistory,
     SeedtrackPlan,
-    SeedtrackRequests,
+    SeedtrackTargets,
+    SeedtrackPeek,
 }
 
 impl ActivePopup {
     #[cfg(test)]
-    const ALL: [Self; 49] = [
+    const ALL: [Self; 50] = [
         Self::InitErrors,
         Self::Updater,
         Self::VersionNotice,
@@ -369,7 +370,8 @@ impl ActivePopup {
         Self::SeedtrackOptions,
         Self::SeedtrackHistory,
         Self::SeedtrackPlan,
-        Self::SeedtrackRequests,
+        Self::SeedtrackTargets,
+        Self::SeedtrackPeek,
     ];
 
     fn kind(self) -> popup::Kind {
@@ -401,7 +403,8 @@ impl ActivePopup {
             Self::SeedtrackOptions => popup::Kind::SeedtrackOptions,
             Self::SeedtrackHistory => popup::Kind::SeedtrackHistory,
             Self::SeedtrackPlan => popup::Kind::SeedtrackPlan,
-            Self::SeedtrackRequests => popup::Kind::SeedtrackRequests,
+            Self::SeedtrackTargets => popup::Kind::SeedtrackTargets,
+            Self::SeedtrackPeek => popup::Kind::SeedtrackPeek,
             Self::UtilityExport => popup::Kind::UtilityAnimationExport,
             Self::UtilitySettings => popup::Kind::UtilityAnimationSettings,
             Self::StudioManage => popup::Kind::StudioManage,
@@ -2211,7 +2214,8 @@ impl HaganeApp {
                 self.sync_popup(ActivePopup::SeedtrackOptions, self.seedtrack_state.options_open());
                 self.sync_popup(ActivePopup::SeedtrackHistory, self.seedtrack_state.history_open());
                 self.sync_popup(ActivePopup::SeedtrackPlan, self.seedtrack_state.plan_open());
-                self.sync_popup(ActivePopup::SeedtrackRequests, self.seedtrack_state.requests_open());
+                self.sync_popup(ActivePopup::SeedtrackTargets, self.seedtrack_state.targets_open());
+                self.sync_popup(ActivePopup::SeedtrackPeek, self.seedtrack_state.peek_open());
 
                 task
             }
@@ -2779,12 +2783,19 @@ impl HaganeApp {
 
                         self.seedtrack_state.plan_popup_view(self.window_size).map(|view| view.map(Message::Seedtrack))
                     }
-                    ActivePopup::SeedtrackRequests => {
+                    ActivePopup::SeedtrackTargets => {
                         if !matches!(self.current_page, Page::Seedtrack) {
                             return None;
                         }
 
-                        self.seedtrack_state.requests_popup_view(self.window_size).map(|view| view.map(Message::Seedtrack))
+                        self.seedtrack_state.targets_popup_view(self.window_size).map(|view| view.map(Message::Seedtrack))
+                    }
+                    ActivePopup::SeedtrackPeek => {
+                        if !matches!(self.current_page, Page::Seedtrack) {
+                            return None;
+                        }
+
+                        self.seedtrack_state.peek_popup_view(self.window_size).map(|view| view.map(Message::Seedtrack))
                     }
                     ActivePopup::UtilityExport => {
                         if !matches!(self.current_page, Page::Utilities) || !self.utilities_state.export_popup_visible() {

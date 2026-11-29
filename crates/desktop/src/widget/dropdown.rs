@@ -7,13 +7,20 @@ const GAP: f32 = 4.0;
 pub(crate) fn dropdown<'a, Message: 'a>(base: impl Into<Element<'a, Message>>, menu: Option<Element<'a, Message>>) -> Dropdown<'a, Message> {
     let open = menu.is_some();
 
-    Dropdown { base: base.into(), menu: menu.unwrap_or_else(|| Space::new().into()), open }
+    Dropdown { base: base.into(), menu: menu.unwrap_or_else(|| Space::new().into()), open, width: None }
 }
 
 pub(crate) struct Dropdown<'a, Message> {
     base: Element<'a, Message>,
     menu: Element<'a, Message>,
     open: bool,
+    width: Option<f32>,
+}
+
+impl<Message> Dropdown<'_, Message> {
+    pub(crate) fn menu_width(self, width: f32) -> Self {
+        Self { width: Some(width), ..self }
+    }
 }
 
 impl<'a, Message: 'a> From<Dropdown<'a, Message>> for Element<'a, Message> {
@@ -101,7 +108,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for Dropdown<'_, Message> {
             content: &mut self.menu,
             tree: &mut rest[0],
             position: Point::new(bounds.x, bounds.y + bounds.height + GAP) + translation,
-            width: bounds.width,
+            width: self.width.unwrap_or(bounds.width),
         }));
 
         Some(match below {

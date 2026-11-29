@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use iced::alignment::{Horizontal, Vertical};
-use iced::widget::{button, column, container, image as iced_image, mouse_area, row, scrollable, stack, text, text_input, Column, Id, Space};
+use iced::widget::{button, column, container, image as iced_image, mouse_area, row, scrollable, stack, text, text_input, Column, Space};
 use iced::{Alignment, Border, Color, Element, Length, Size, Task, Theme};
 
 use crate::app::state::{SeedStart, SeedStep};
@@ -9,7 +9,7 @@ use crate::app::theme;
 use crate::common::feedback::Slot;
 use crate::widget::{dropdown, popup, smooth_scroll};
 
-use super::{closed_style, menu_style, row_style, Unit, ARROW, DATE_SIZE, LIST_PADDING, LIST_SPACING, MENU_HEIGHT, ROW_PADDING};
+use super::{closed_style, row_style, scroll_menu, Unit, ARROW, DATE_SIZE, LIST_PADDING, LIST_SPACING, ROW_PADDING};
 
 const POPUP: popup::Spec = popup::Spec::new(popup::Kind::SeedtrackHistory, Size::new(440.0, 540.0));
 const MENU_ID: &str = "seedtrack-starts";
@@ -225,7 +225,7 @@ impl State {
                 list = list.push(button(column![named, sub]).width(Length::Fill).padding(ROW_PADDING).style(row_style(ledger.current == Some(index))).on_press(Message::Pick(index)));
             }
 
-            menu = Some(container(smooth_scroll(scrollable(list).id(Id::new(MENU_ID)))).width(Length::Fill).max_height(MENU_HEIGHT).style(menu_style).into());
+            menu = Some(scroll_menu(list, MENU_ID));
         }
 
         dropdown(closed, menu).into()
