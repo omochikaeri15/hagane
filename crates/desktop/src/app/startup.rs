@@ -28,13 +28,30 @@ use crate::domains::{home, settings::{self as gui_settings, source}};
 use crate::widget::popup;
 
 use super::theme::AppTheme;
-use super::{graphics, logging, notice, updater, ActivePopup, HaganeApp, Message};
+use super::{graphics, logging, notice, updater, ActivePopup, AppState, HaganeApp, Message};
 
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
 pub(super) struct Saved<'a> {
     settings: Cow<'a, Settings>,
     app_theme: AppTheme,
+}
+
+pub(crate) fn clean_saved() -> bool {
+    let cleaned = [
+        ("settings.json", json::rewrite::<Saved<'static>>(json::config_file("settings.json"))),
+        ("state.json", json::rewrite::<AppState>(json::state_file("state.json"))),
+        ("keys.json and exceptions.json", foundry::domains::settings::clean_saved()),
+        ("the account files", foundry::domains::seedtrack::Account::clean_all()),
+    ];
+
+    cleaned.into_iter().fold(true, |clean, (name, result)| match result {
+        Ok(()) => clean,
+        Err(err) => {
+            error!("Could not clean {name}: {err}");
+            false
+        }
+    })
 }
 
 impl<'a> Saved<'a> {

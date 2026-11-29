@@ -84,6 +84,14 @@ impl Account {
         saved::salvage(saved::config_file(&file(region)))
     }
 
+    pub fn clean_all() -> std::io::Result<()> {
+        for region in [Region::En, Region::Ja, Region::Tw, Region::Ko] {
+            saved::rewrite::<Self>(saved::config_file(&file(region)))?;
+        }
+
+        Ok(())
+    }
+
     pub fn save(&self, region: Region) {
         let name = file(region);
 

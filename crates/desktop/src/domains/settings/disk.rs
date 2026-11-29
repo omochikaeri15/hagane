@@ -9,7 +9,7 @@ use tracing::{debug, error, warn};
 use foundry::common::architecture;
 use foundry::domains::import;
 
-use crate::app::theme;
+use crate::app::{startup, theme};
 use crate::common::feedback::{Slot as Confirm, CONFIRM_LABEL};
 
 const SCANNING_LABEL: &str = "Scanning file sizes...";
@@ -30,6 +30,10 @@ pub enum Message {
     ConfirmExpired,
     DeleteFinished(Target),
     DoneExpired(Target),
+    Clean,
+    CleanArmExpired,
+    Cleaned(bool),
+    CleanedExpired,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -60,6 +64,9 @@ pub struct State {
     confirm: Confirm<Target>,
     sizes: Option<Sizes>,
     scanning: bool,
+    clean_confirm: Confirm<()>,
+    cleaning: bool,
+    cleaned: Confirm<bool>,
 }
 
 fn size_hint<'a>(content: impl Into<Element<'a, Message>>, size: Option<u64>, scanning: bool) -> Element<'a, Message> {
@@ -190,6 +197,32 @@ impl State {
                 slot.banner_handle = None;
                 Task::none()
             }
+            Message::Clean => {
+                if self.cleaning {
+                    return Task::none();
+                }
+
+                if !self.clean_confirm.take(&()) {
+                    return self.clean_confirm.set((), Message::CleanArmExpired);
+                }
+
+                self.cleaning = true;
+                self.cleaned.clear();
+
+                Task::perform(smol::unblock(startup::clean_saved), Message::Cleaned)
+            }
+            Message::CleanArmExpired => {
+                self.clean_confirm.expire();
+                Task::none()
+            }
+            Message::Cleaned(clean) => {
+                self.cleaning = false;
+                self.cleaned.set(clean, Message::CleanedExpired)
+            }
+            Message::CleanedExpired => {
+                self.cleaned.expire();
+                Task::none()
+            }
         }
     }
 
@@ -259,6 +292,22 @@ impl State {
         }
     }
 
+    fn clean_button(&self) -> Element<'_, Message> {
+        if self.cleaning {
+            return theme::sized_button("Cleaning JSON...", theme::ACTION_BUTTON_WIDTH, theme::warning_status).into();
+        }
+
+        match self.cleaned.get().copied() {
+            Some(true) => theme::sized_button("JSON Cleaned!", theme::ACTION_BUTTON_WIDTH, theme::success_status).into(),
+            Some(false) => theme::sized_button("Failed!", theme::ACTION_BUTTON_WIDTH, theme::danger_status).into(),
+            None => {
+                let label = if self.clean_confirm.is_set() { CONFIRM_LABEL } else { "Clean JSON" };
+
+                theme::sized_button(label, theme::ACTION_BUTTON_WIDTH, theme::danger_button).on_press(Message::Clean).into()
+            }
+        }
+    }
+
     pub fn view<'a>(&'a self) -> Element<'a, Message> {
         let game_exists = architecture::game_present();
         let cache_present = foundry::common::dirs::cache_path()
@@ -266,6 +315,7 @@ impl State {
 
         column![
             theme::sized_button("Open Root Folder", theme::ACTION_BUTTON_WIDTH, theme::primary_button).on_press(Message::OpenRoot),
+            self.clean_button(),
             self.disk_button("game", self.game.phase, Target::Game, game_exists, self.sizes.map(|held| held.game)),
             self.cache_button(self.cache.phase, cache_present),
         ].spacing(8).into()

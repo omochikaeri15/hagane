@@ -108,6 +108,23 @@ pub fn persist<T: Serialize + DeserializeOwned + Default>(path: Option<PathBuf>,
     write(&path, &fresh)
 }
 
+pub fn rewrite<T: Serialize + DeserializeOwned + Default>(path: Option<PathBuf>) -> io::Result<()> {
+    let path = path.ok_or_else(|| Error::other("Save directory unavailable"))?;
+
+    match fs::remove_file(super::hidden_temp(&path)) {
+        Err(err) if err.kind() != ErrorKind::NotFound => warn!("Could not remove a stray temp file beside {}: {}", path.display(), err),
+        Ok(()) | Err(_) => (),
+    }
+
+    if !path.exists() {
+        return Ok(());
+    }
+
+    let held: T = salvage(Some(path.clone()));
+
+    write(&path, &serde_json::to_value(&held).map_err(Error::other)?)
+}
+
 fn place(root: &mut Value, at: &str, value: Value) {
     let Some((parent, key)) = at.rsplit_once('/') else {
         return;
@@ -292,6 +309,18 @@ mod tests {
         fs::remove_file(&path).unwrap();
 
         assert_eq!(written, serde_json::json!({"name":"b","mode":"Circle","plans":[1,2]}));
+    }
+
+    #[test]
+    fn a_rewrite_keeps_only_what_this_build_reads() {
+        let path = std::env::temp_dir().join(format!("bcc-rewrite-{}.json", std::process::id()));
+        fs::write(&path, r#"{"name":"a","mode":"Circle","plans":[1,2]}"#).unwrap();
+
+        rewrite::<Older>(Some(path.clone())).unwrap();
+        let written: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        fs::remove_file(&path).unwrap();
+
+        assert_eq!(written, serde_json::json!({"name":"a","mode":"Square"}));
     }
 
     #[test]

@@ -1270,6 +1270,11 @@ pub struct RegionKey {
     pub iv: String,
 }
 
+pub fn clean_saved() -> std::io::Result<()> {
+    json::rewrite::<ExceptionList>(json::config_file("exceptions.json"))?;
+    json::rewrite::<UserKeys>(json::config_file("keys.json"))
+}
+
 #[derive(Clone, Serialize, Deserialize, Default, PartialEq, Debug)]
 pub struct UserKeys {
     pub ja: RegionKey,
