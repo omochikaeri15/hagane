@@ -58,6 +58,10 @@ impl AbilityData {
     }
 }
 
+pub fn base_upgrade(level: u32, plus: u32) -> i32 {
+    i32::try_from(level.saturating_sub(1).saturating_add(plus)).unwrap_or(i32::MAX)
+}
+
 fn parse_inner(bytes: &[u8], separator: Option<Separator>) -> Result<AbilityData, AbilityDataError> {
     let text = file::scrub(bytes);
     let delimiter = file::resolve(separator, &text);

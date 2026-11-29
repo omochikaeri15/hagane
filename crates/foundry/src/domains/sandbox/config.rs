@@ -2,9 +2,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use codex::cat::AbilityData;
-
 use crate::domains::cat::level as cat_level;
+use crate::systems::tech::TechCaps;
 use crate::systems::treasure;
 
 use super::jailbreak::Runs;
@@ -24,64 +23,6 @@ const FUND_DIGITS: usize = 6;
 const BIG_BANG: u32 = 47;
 
 pub const ITEMS: [&str; 6] = ["Speed Up", "Treasure Radar", "Rich Cat", "Cat CPU", "Cat Jobs", "Sniper the Cat"];
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Tech {
-    pub name: &'static str,
-    pub slot: usize,
-    level: u32,
-    plus: u32,
-}
-
-pub const TECHS: [Tech; 10] = [
-    Tech { name: "Cat Cannon Attack", slot: 1, level: 20, plus: 10 },
-    Tech { name: "Cat Cannon Range", slot: 2, level: 10, plus: 0 },
-    Tech { name: "Cat Cannon Charge", slot: 3, level: 20, plus: 10 },
-    Tech { name: "Worker Cat Efficiency", slot: 4, level: 20, plus: 10 },
-    Tech { name: "Worker Cat Wallet", slot: 5, level: 20, plus: 10 },
-    Tech { name: "Cat Base Health", slot: 6, level: 20, plus: 10 },
-    Tech { name: "Research", slot: 7, level: 20, plus: 10 },
-    Tech { name: "Accounting", slot: 8, level: 20, plus: 10 },
-    Tech { name: "Study", slot: 9, level: 20, plus: 10 },
-    Tech { name: "Cat Energy", slot: 10, level: 20, plus: 10 },
-];
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TechCaps([(u32, u32); TECHS.len()]);
-
-impl Default for TechCaps {
-    fn default() -> Self {
-        Self(TECHS.map(|tech| (tech.level, tech.plus)))
-    }
-}
-
-impl TechCaps {
-    pub(super) fn read(table: Option<&AbilityData>) -> Self {
-        Self(TECHS.map(|tech| {
-            tech.slot
-                .checked_sub(1)
-                .and_then(|row| table?.caps(row))
-                .map_or((tech.level, tech.plus), |(level, plus)| (u32::try_from(level).unwrap_or(0).max(1), u32::try_from(plus).unwrap_or(0)))
-        }))
-    }
-
-    fn get(&self, index: usize) -> (u32, u32) {
-        self.0.get(index).copied().unwrap_or((1, 0))
-    }
-
-    pub fn hint(&self, index: usize) -> String {
-        let (level, plus) = self.get(index);
-
-        if plus > 0 { format!("{level}+{plus}") } else { level.to_string() }
-    }
-
-    fn resolve(&self, index: usize, entry: &str) -> (u32, u32) {
-        let caps = self.get(index);
-        let typed = entry.split('+').next().is_some_and(|base| base.trim().parse::<u32>().is_ok());
-
-        if typed { cat_level::split(entry, Some(caps)) } else { caps }
-    }
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CatGod {
@@ -226,7 +167,11 @@ impl Config {
     }
 
     pub fn tech(&self, index: usize, caps: &TechCaps) -> (u32, u32) {
-        caps.resolve(index, self.techs.get(index).map_or("", String::as_str))
+        let entry = self.techs.get(index).map_or("", String::as_str);
+        let caps = caps.get(index);
+        let typed = entry.split('+').next().is_some_and(|base| base.trim().parse::<u32>().is_ok());
+
+        if typed { cat_level::split(entry, Some(caps)) } else { caps }
     }
 }
 
@@ -316,22 +261,5 @@ mod tests {
 
         config.techs[1] = "30".to_owned();
         assert_eq!(config.tech(1, &caps), (10, 0), "nothing spills into plus levels range does not have");
-    }
-
-    #[test]
-    fn the_caps_follow_the_upgrade_table() {
-        let table = AbilityData::parse("5000,0,40,5,10,\n5000,0,15,2,10,\n5000,0,-3,-1,10,\n", None).unwrap();
-        let caps = TechCaps::read(Some(&table));
-        let mut config = Config::default();
-
-        config.techs[0] = "99".to_owned();
-        config.techs[1] = "99".to_owned();
-
-        assert_eq!(config.tech(0, &caps), (40, 5));
-        assert_eq!(config.tech(1, &caps), (15, 2));
-        assert_eq!(caps.hint(0), "40+5");
-        assert_eq!(caps.get(2), (1, 0), "a nonsense cap still leaves the starting level");
-        assert_eq!(caps.get(3), (20, 10), "a tech the table has no row for keeps the vanilla cap");
-        assert_eq!(TechCaps::read(None), TechCaps::default(), "no table at all means the vanilla caps");
     }
 }

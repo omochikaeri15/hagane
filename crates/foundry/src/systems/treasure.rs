@@ -6,10 +6,11 @@ use codex::chapter::treasure::{enemy_money, unit_recharge, TraitBonus, TreasureE
 use codex::chapter::Category;
 use codex::combat::{crowned, Entity, Faction, Foe, Identity};
 
+use super::tech::{TechCaps, ACCOUNTING, RESEARCH};
+
 pub use catalog::Catalog;
 pub use config::{Config, ARCS, FULL_PERCENT};
 
-const MAX_TECH: i32 = 29;
 const FRUIT_PERCENT: i32 = 100;
 
 const FRUITS: [TreasureEffect; 7] = [
@@ -48,6 +49,7 @@ pub struct Bonus {
     pub(crate) cat_attack: i32,
     pub(crate) enemy_money: i32,
     pub(crate) cat_recharge: i32,
+    techs: TechCaps,
     fruits: [i32; FRUITS.len()],
     pushes: [i32; FRUITS.len()],
     weakenings: [[i32; WEAKENINGS.len()]; SLOTS + 1],
@@ -87,6 +89,7 @@ impl Bonus {
             cat_attack: value(TreasureEffect::CatAttack),
             enemy_money: value(TreasureEffect::EnemyMoney),
             cat_recharge: value(TreasureEffect::CatRecharge),
+            techs: catalog.techs,
             fruits: FRUITS.map(|effect| treasures.capped_at(progress, effect, FRUIT_PERCENT, None)),
             pushes: FRUITS.map(|effect| treasures.value_at(progress, effect, None)),
             weakenings,
@@ -161,11 +164,11 @@ impl Bonus {
     }
 
     pub fn money(&self, drop: i32) -> i32 {
-        enemy_money(drop, MAX_TECH, self.enemy_money)
+        enemy_money(drop, self.techs.peak(ACCOUNTING), self.enemy_money)
     }
 
     pub fn recharge(&self, cooldown: i32) -> i32 {
-        unit_recharge(cooldown, MAX_TECH, self.cat_recharge)
+        unit_recharge(cooldown, self.techs.peak(RESEARCH), self.cat_recharge)
     }
 }
 

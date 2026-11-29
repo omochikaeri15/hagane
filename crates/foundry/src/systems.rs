@@ -8,4 +8,5 @@ pub mod combat;
 pub mod editor;
 pub mod raster;
 pub mod statblock;
+pub mod tech;
 pub mod treasure;

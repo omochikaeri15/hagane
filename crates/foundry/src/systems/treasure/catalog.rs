@@ -1,10 +1,13 @@
 use codex::chapter::treasure::{TreasureGroup, TreasureText, Treasures, SLOTS};
 
+use crate::systems::tech::TechCaps;
+
 const GRADES: [&str; 4] = ["None", "Inferior", "Normal", "Superior"];
 
 #[derive(Clone, Debug, Default)]
 pub struct Catalog {
     pub(super) treasures: Treasures,
+    pub(super) techs: TechCaps,
     names: [Option<TreasureText>; SLOTS],
     sets: [Option<TreasureText>; SLOTS],
     labels: Option<TreasureText>,
@@ -13,8 +16,8 @@ pub struct Catalog {
 }
 
 impl Catalog {
-    pub fn new(treasures: Treasures, names: [Option<TreasureText>; SLOTS], sets: [Option<TreasureText>; SLOTS], labels: Option<TreasureText>) -> Self {
-        let mut catalog = Self { treasures, names, sets, labels, grades: Default::default(), effects: Default::default() };
+    pub fn new(treasures: Treasures, techs: TechCaps, names: [Option<TreasureText>; SLOTS], sets: [Option<TreasureText>; SLOTS], labels: Option<TreasureText>) -> Self {
+        let mut catalog = Self { treasures, techs, names, sets, labels, grades: Default::default(), effects: Default::default() };
 
         catalog.grades = std::array::from_fn(|level| catalog.grade(level as i32));
         catalog.effects = std::array::from_fn(|slot| {

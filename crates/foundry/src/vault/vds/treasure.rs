@@ -3,6 +3,7 @@ use std::sync::Arc;
 use codex::chapter::treasure::{data_file, label_file, name_file, set_file, TreasureData, TreasureText, Treasures, SLOTS};
 
 use crate::common::region;
+use crate::systems::tech::{self, TechCaps};
 use crate::systems::treasure::Catalog;
 use crate::Vfs;
 
@@ -25,6 +26,7 @@ impl TreasureStore {
                         data_file(slot).and_then(|file| super::parsed(vfs, &file, TreasureData::parse))
                     }),
                 },
+                TechCaps::load(vfs),
                 text_slots(vfs, name_file),
                 text_slots(vfs, set_file),
                 text(vfs, &unsuffixed(&label_file(""))),
@@ -33,7 +35,7 @@ impl TreasureStore {
     }
 
     pub(super) fn evict(&self, filename: &str) -> bool {
-        let held = filename.starts_with(DATA_PREFIX) || TEXT_PREFIXES.iter().any(|prefix| filename.starts_with(prefix));
+        let held = filename.starts_with(DATA_PREFIX) || TEXT_PREFIXES.iter().any(|prefix| filename.starts_with(prefix)) || filename == tech::TABLE;
 
         if held {
             super::reset(&self.catalog);

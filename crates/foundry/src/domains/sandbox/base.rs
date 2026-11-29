@@ -1,20 +1,17 @@
 use std::collections::BTreeMap;
 
-use tracing::{trace, warn};
+use tracing::trace;
 
-use codex::cat::AbilityData;
 use codex::combat::{Faction, Identity};
 
 use crate::systems::combat::NameBook;
+use crate::systems::tech::TechCaps;
 use crate::Vfs;
-
-use super::config::TechCaps;
 
 pub const CANNON_GROWTH: &str = "CC_AllParts_growth.csv";
 pub const STYLE_GROWTH: &str = "CC_DecoParts_growth.csv";
 pub const FOUNDATION_GROWTH: &str = "CC_BaseParts_growth.csv";
 const CASTLE_GROWTH: &str = "CC_Castle_growth.csv";
-const TECH_TABLE: &str = "AbilityData.csv";
 const ID_CELL: usize = 0;
 const KIND_CELL: usize = 1;
 const LEVEL_CELL: usize = 2;
@@ -95,7 +92,7 @@ impl Parts {
         styles.entry(BARE).or_insert(1);
         foundations.entry(BARE).or_insert(1);
 
-        Self { cannons, styles, foundations, castle: castle(vfs), techs: techs(vfs), style_kinds, foundation_kinds }
+        Self { cannons, styles, foundations, castle: castle(vfs), techs: TechCaps::load(vfs), style_kinds, foundation_kinds }
     }
 
     pub fn style_label(&self, part: i32, names: &NameBook) -> String {
@@ -144,14 +141,6 @@ fn castle(vfs: &Vfs) -> i32 {
             .filter_map(|line| line.split(',').nth(CASTLE_LEVEL_CELL).and_then(|cell| cell.trim().parse::<i32>().ok()))
             .fold(1, i32::max)
     })
-}
-
-fn techs(vfs: &Vfs) -> TechCaps {
-    let table = vfs.find(TECH_TABLE).and_then(|path| vfs.read(&path).ok()).and_then(|bytes| {
-        AbilityData::parse(bytes, None).inspect_err(|err| warn!("The tech level caps could not be read, so the vanilla ones apply: {}", err)).ok()
-    });
-
-    TechCaps::read(table.as_ref())
 }
 
 fn growth(vfs: &Vfs, file: &str) -> (BTreeMap<i32, i32>, BTreeMap<i32, i32>) {

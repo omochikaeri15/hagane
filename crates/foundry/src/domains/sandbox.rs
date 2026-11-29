@@ -23,7 +23,9 @@ mod terms;
 pub mod vintage;
 
 #[cfg(feature = "sandbox")]
-pub use config::{Config, Tech, ITEMS, TECHS};
+pub use config::{Config, ITEMS};
+#[cfg(feature = "sandbox")]
+pub use crate::systems::tech::TECHS;
 #[cfg(feature = "sandbox")]
 pub use terms::TERMS;
 #[cfg(feature = "sandbox")]
