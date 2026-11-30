@@ -7,6 +7,7 @@ use std::sync::{Mutex, PoisonError};
 use serde::{Deserialize, Serialize};
 use tracing::error;
 
+use foundry::common::io::json;
 use foundry::domains::settings::lang;
 
 use super::alias::Aliases;
@@ -15,7 +16,6 @@ use super::render::Format;
 
 const FOLDER: &str = "users";
 const HELD: &str = "json";
-const PARTIAL: &str = "partial";
 pub(crate) const ENGLISH: &str = "en";
 pub(crate) const PREFIX: &str = "hg!";
 pub(crate) const PREFIX_LIMIT: usize = 16;
@@ -162,12 +162,7 @@ fn held(folder: &Path) -> io::Result<HashMap<u64, Prefs>> {
         let user = path.file_stem().filter(|_| path.extension().is_some_and(|extension| extension == HELD)).and_then(|stem| stem.to_str()).and_then(|stem| stem.parse::<u64>().ok());
         let Some(user) = user else { continue };
 
-        match fs::read(&path).map_err(|err| err.to_string()).and_then(|bytes| serde_json::from_slice(&bytes).map_err(|err| err.to_string())) {
-            Ok(prefs) => {
-                users.insert(user, prefs);
-            }
-            Err(reason) => error!(user, "One user's settings could not be read, so they start over: {}", reason),
-        }
+        users.insert(user, json::salvage(Some(path)));
     }
 
     Ok(users)
@@ -204,10 +199,7 @@ impl Book {
     }
 
     fn save(&self, user: u64, prefs: &Prefs) -> io::Result<()> {
-        let partial = self.folder.join(format!("{user}.{PARTIAL}"));
-
-        fs::write(&partial, serde_json::to_vec(prefs)?)?;
-        fs::rename(&partial, self.folder.join(format!("{user}.{HELD}")))
+        json::persist(Some(self.folder.join(format!("{user}.{HELD}"))), prefs)
     }
 
     pub(crate) fn update(&self, user: u64, change: impl FnOnce(&mut Prefs)) -> Prefs {
@@ -296,6 +288,31 @@ mod tests {
         assert_eq!(reopened.aliases(8).count(), book.aliases(9).count() + 1);
 
         fs::remove_dir_all(&folder).unwrap();
+    }
+
+    // A file from another build holds a format this one doesn't know and a key it never heard of. Neither
+    // may cost the prefix, and saving something else must leave both on disk.
+    #[test]
+    fn what_this_build_cannot_read_costs_nothing_else() {
+        let folder = std::env::temp_dir().join(format!("hagane-foreign-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("7.json"), r#"{"prefix":"h!","format":"Jxl","prose":"Tsundere","later":{"x":1}}"#).unwrap();
+
+        let book = Book::at(folder.clone());
+
+        assert_eq!(book.prefix(7).as_deref(), Some("h!"));
+        assert_eq!(book.prose(7), Prose::Tsundere);
+
+        book.update(7, |prefs| prefs.form = 1);
+
+        let written: serde_json::Value = serde_json::from_slice(&fs::read(folder.join("7.json")).unwrap()).unwrap();
+
+        fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(written["prefix"], "h!");
+        assert_eq!(written["format"], "Jxl");
+        assert_eq!(written["form"], 1);
+        assert_eq!(written["later"], serde_json::json!({"x":1}));
     }
 
     // A missing form falls back to the next one down, never up.
