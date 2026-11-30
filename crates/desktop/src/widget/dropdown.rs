@@ -1,4 +1,4 @@
-use iced::advanced::{layout, mouse, overlay, renderer, widget, Clipboard, Layout, Shell, Widget};
+use iced::advanced::{layout, mouse, overlay, renderer, widget, Clipboard, Layout, Renderer as _, Shell, Widget};
 use iced::widget::Space;
 use iced::{touch, Element, Event, Length, Point, Rectangle, Size, Theme, Vector};
 
@@ -134,7 +134,9 @@ impl<Message> overlay::Overlay<Message, Theme, iced::Renderer> for Menu<'_, '_, 
     }
 
     fn draw(&self, renderer: &mut iced::Renderer, theme: &Theme, style: &renderer::Style, layout: Layout<'_>, cursor: mouse::Cursor) {
-        self.content.as_widget().draw(self.tree, renderer, theme, style, layout, cursor, &layout.bounds());
+        renderer.with_layer(layout.bounds(), |renderer| {
+            self.content.as_widget().draw(self.tree, renderer, theme, style, layout, cursor, &layout.bounds());
+        });
     }
 
     fn operate(&mut self, layout: Layout<'_>, renderer: &iced::Renderer, operation: &mut dyn widget::Operation) {
