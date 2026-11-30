@@ -1,4 +1,3 @@
-Changes:
-- Improved dim making it a darken over a fade.
-- Added a new prediction-based page for Desktop users.
-- Sandbox Tech now accepts raw level form, and is clamped to max level.
+Bug Fixes:
+- Fixed a rare bug that caused the app to wipe settings and state.
+- Fixed a bug that allowed clicks to pass through dropdowns under seedtrack.

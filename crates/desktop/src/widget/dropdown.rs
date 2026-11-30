@@ -1,6 +1,6 @@
 use iced::advanced::{layout, mouse, overlay, renderer, widget, Clipboard, Layout, Shell, Widget};
 use iced::widget::Space;
-use iced::{Element, Event, Length, Point, Rectangle, Size, Theme, Vector};
+use iced::{touch, Element, Event, Length, Point, Rectangle, Size, Theme, Vector};
 
 const GAP: f32 = 4.0;
 
@@ -151,9 +151,20 @@ impl<Message> overlay::Overlay<Message, Theme, iced::Renderer> for Menu<'_, '_, 
         shell: &mut Shell<'_, Message>,
     ) {
         self.content.as_widget_mut().update(self.tree, event, layout, cursor, renderer, clipboard, shell, &layout.bounds());
+
+        let pressed = matches!(
+            event,
+            Event::Mouse(mouse::Event::ButtonPressed(_) | mouse::Event::WheelScrolled { .. }) | Event::Touch(touch::Event::FingerPressed { .. })
+        );
+
+        if pressed && cursor.is_over(layout.bounds()) {
+            shell.capture_event();
+        }
     }
 
     fn mouse_interaction(&self, layout: Layout<'_>, cursor: mouse::Cursor, renderer: &iced::Renderer) -> mouse::Interaction {
-        self.content.as_widget().mouse_interaction(self.tree, layout, cursor, &layout.bounds(), renderer)
+        let shown = self.content.as_widget().mouse_interaction(self.tree, layout, cursor, &layout.bounds(), renderer);
+
+        if cursor.is_over(layout.bounds()) { shown.max(mouse::Interaction::Idle) } else { shown }
     }
 }

@@ -959,6 +959,10 @@ impl State {
     }
 
     pub fn update(&mut self, message: Message, sources: Sources<'_>) -> Task<Message> {
+        if matches!(message, Message::Grid(grid::Message::Grip(_) | grid::Message::Press(..)) | Message::Find(find::Message::Press(_))) {
+            self.open = false;
+        }
+
         let task = self.react(message, &sources);
 
         Task::batch([task, self.drain_arts()])
