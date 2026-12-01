@@ -268,8 +268,12 @@ fn percent(share: f64) -> String {
     }
 }
 
-fn picked<T: Copy>(mode: Mode, shortest: T, longest: T) -> (T, T) {
-    match mode {
+fn picked<T: Copy>(lens: Lens, shortest: T, longest: T) -> (T, T) {
+    if !lens.versus {
+        return (shortest, longest);
+    }
+
+    match lens.mode {
         Mode::Base => (shortest, shortest),
         Mode::Average => (shortest, longest),
         Mode::Maximum => (longest, longest),
@@ -286,7 +290,7 @@ fn held_span(ctx: &FormatContext<'_>, identity: Identity) -> (i32, i32) {
         None => {
             let (shortest, longest) = ctx.treasure.fruit_frames(ctx.stats, ctx.duration, ctx.stats.effect_up(identity));
 
-            picked(ctx.lens.mode, shortest, longest)
+            picked(ctx.lens, shortest, longest)
         }
     }
 }
@@ -322,7 +326,7 @@ fn knockback_distance(ctx: &FormatContext<'_>) -> String {
         Some(against) => shown(against.push, sage_resist(ctx.param, against, Identity::Knockback)),
         None => {
             let (near, far) = ctx.treasure.push_span(ctx.stats);
-            let (near, far) = picked(ctx.lens.mode, near, far);
+            let (near, far) = picked(ctx.lens, near, far);
 
             if near == far { shown(near, 0) } else { format!("{}~{}", shown(near, 0), shown(far, 0)) }
         }
@@ -1781,26 +1785,58 @@ pub fn format_stat(definition: &StatsDef, ctx: &StatContext<'_>) -> String {
 
 #[cfg(test)]
 mod control_tests {
-    use codex::chapter::treasure::TraitBonus;
-    use codex::combat::{AttrValue, Entity, Identity};
+    use codex::chapter::treasure::{TraitBonus, TreasureData, TreasureEffect, TreasureGroup, Treasures, SLOTS, STAGES};
+    use codex::combat::{AttrValue, Entity, Identity, Mode};
     use codex::files::Param;
 
     use super::{get_display_def, Against, FormatContext, Magnification, Rhythm};
     use crate::systems::combat::lens::Lens;
     use crate::systems::combat::NameBook;
-    use crate::systems::treasure::Bonus;
+    use crate::systems::tech::TechCaps;
+    use crate::systems::treasure::{Bonus, Catalog};
 
     fn said(identity: Identity, stats: &Entity, against: Option<Against>) -> String {
         paced(identity, stats, against, None)
     }
 
     fn paced(identity: Identity, stats: &Entity, against: Option<Against>, rhythm: Option<Rhythm>) -> String {
+        told(identity, stats, against, rhythm, &Bonus::default(), Lens::default())
+    }
+
+    fn told(identity: Identity, stats: &Entity, against: Option<Against>, rhythm: Option<Rhythm>, treasure: &Bonus, lens: Lens) -> String {
         let param = Param { sage_type_resist_freeze: Some(50), sage_type_resist_knockback: Some(50), ..Param::default() };
-        let (treasure, names) = (Bonus::default(), NameBook::default());
+        let names = NameBook::default();
         let duration = stats.freeze_duration;
-        let ctx = FormatContext { value: AttrValue::Finite(100), stats, target: "Red", duration, magnification: Magnification::default(), param: &param, treasure: &treasure, names: &names, against, rhythm, lens: Lens::default() };
+        let ctx = FormatContext { value: AttrValue::Finite(100), stats, target: "Red", duration, magnification: Magnification::default(), param: &param, treasure, names: &names, against, rhythm, lens };
 
         (get_display_def(identity).formatter)(&ctx)
+    }
+
+    fn red_fruit() -> Bonus {
+        let red = TreasureGroup { count: 1, stages: vec![0, -1], percent: 100, effect: TreasureEffect::Red.id(), ..TreasureGroup::default() };
+        let mut treasures = Treasures::default();
+        let mut levels = [[0; STAGES]; SLOTS];
+
+        treasures.slots[0] = Some(TreasureData { groups: vec![red] });
+        levels[0][0] = 3;
+
+        Bonus::from_levels(&Catalog::new(treasures, TechCaps::default(), Default::default(), Default::default(), None), &levels)
+    }
+
+    // The Info Block spans a status from the trait with no fruit to the one with the most, uptime and
+    // knockback included; only Versus narrows it to one end by its mode.
+    #[test]
+    fn an_info_block_spans_the_fruit() {
+        let cat = Entity { freeze_chance: 100, knockback_chance: 100, freeze_duration: 90, trait_red: 1, trait_traitless: 1, standing_range: 300, time_until_attack_1: 10, attack_1_abilities: 1, attack_count_total: -1, ..Entity::default() };
+        let rhythm = Some(Rhythm { cycle: 300, ..Rhythm::default() });
+        let treasure = red_fruit();
+        let versus = |mode: Mode| Lens { mode, versus: true, ..Lens::info() };
+
+        assert!(told(Identity::Freeze, &cat, None, rhythm, &treasure, Lens::info()).ends_with("for 3.00s^90f~3.20s^96f with 29.7%~31.7% uptime"));
+        assert!(told(Identity::Knockback, &cat, None, None, &treasure, Lens::info()).ends_with("165~181.5 Range for 0.40s^12f"));
+        assert!(told(Identity::Freeze, &cat, None, rhythm, &treasure, versus(Mode::Base)).ends_with("for 3.00s^90f with 29.7% uptime"));
+        assert!(told(Identity::Freeze, &cat, None, rhythm, &treasure, versus(Mode::Maximum)).ends_with("for 3.20s^96f with 31.7% uptime"));
+        assert!(told(Identity::Knockback, &cat, None, None, &treasure, versus(Mode::Base)).ends_with("165 Range for 0.40s^12f"));
     }
 
     // Knockback says how far and how long; a Sage cuts how far unless the cat has Sage Slayer.
