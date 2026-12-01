@@ -2820,15 +2820,15 @@ fn help_page(page_name: &str, section: &str, prefix: &str, prose: Prose) -> sere
             .field("`--search` (`-s`)", SEARCHING, false),
         ("enemy", "stats") => Voiced::new(prefix, "hg!enemy (e) • Stats", "`hg!enemy <unit> [s | d] ...`")
             .field("Pages", "`stats` (`s`): the statblock, the default\n`details` (`d`): its description", false)
-            .field("Magnification", "`400%`, or `400%/200%` for hitpoints and attack", false)
+            .field("`--magnification` (`-m`)", "`-m 400` or `-m 400%`, and `-m 400/200` for hitpoints and attack", false)
             .field("`--versus` (`-v`)", "Versus Mode. Alone it asks with a menu, with words it goes straight there: `-v hits all stats max crit`\n`hits` (`h`): `1`, `2`, `3`, `avg` or `all`\n`stats` (`s`): `base`, `avg` or `max` (`b`, `a`, `m`)\nAn ability with a toggle turns it on: crit, savage, wave, surge, explosion, strengthen, weaken\n`ask`: the menu, with the rest filled in", false)
             .field("`--versus-off`", VERSUS_OFF_HELP, false)
             .field("`--interactive` (`-i`), `--interactive-off`", BUTTONS_HELP, false),
         ("enemy", "animation") => Voiced::new(prefix, "hg!enemy (e) • Animation", "`hg!enemy <unit> [a | anim] [type] ...`").field("Types", CLIPS, false).field("Flags", MOTION_FLAGS, false),
         ("enemy", "buttons") => Voiced::new(prefix, "hg!enemy (e) • Buttons", "With Buttons on Interactive, or `-i`, two rows sit under the picture: Page, and Apply (Magnification, Versus). Versus works as it does for cats, without the traits. Green is what's set or shown. Only you can press them"),
         ("enemy", _) => Voiced::new(prefix, "hg!enemy (e)", "`hg!enemy <unit> [stats | animation] ...`")
-            .field("Stats or animation", "An animation name or flag means animation, a percentage stats, and `s` or `a` decides outright. `d` opens Details, so the dig animation is `dig` or `a d`, and the soul is `soul` or `a s`", false)
-            .field("Examples", "`hg!e akaza 400%`, `hg!e akaza s 400`\n`hg!e akaza d`\n`hg!e 763 a attack -c -w`", false),
+            .field("Stats or animation", "An animation name or flag means animation, `--magnification` stats, and `s` or `a` decides outright. `d` opens Details, so the dig animation is `dig` or `a d`, and the soul is `soul` or `a s`", false)
+            .field("Examples", "`hg!e akaza -m 400`\n`hg!e akaza d`\n`hg!e 763 a attack -c -w`", false),
         ("stage", _) => Voiced::new(prefix, "hg!stage (s)", "`hg!stage <name> ...`")
             .field("What you get", prose::PAGE_STAGE.said(prose), false)
             .field("Name", "Spaces are fine and close spellings match; a name several stages share lists them. `--search` (`-s`) lists the closest, 24 to a page, and a number after it, 1 to 100, sets how close", false)
@@ -3863,7 +3863,7 @@ mod tests {
         assert_eq!(rerouted(&aliases, Scope::Backdrop, "sol -x gif -d 800x600"), Some((Scope::Backdrop, "Stories of Legend -x gif -d 800x600".to_owned())));
         assert_eq!(rerouted(&aliases, Scope::Any, "dasli a walk"), Some((Scope::Only(Kind::Cat), "543 a walk".to_owned())), "a built-in one answers as the kind it points at");
         assert_eq!(rerouted(&aliases, Scope::Any, "bun bun"), None, "without a command, a name for the original is settled after the search has picked a kind");
-        assert_eq!(rerouted(&aliases, Scope::Only(Kind::Enemy), "bun bun 400%"), Some((Scope::Only(Kind::Enemy), "24 400%".to_owned())));
+        assert_eq!(rerouted(&aliases, Scope::Only(Kind::Enemy), "bun bun -m 400"), Some((Scope::Only(Kind::Enemy), "24 -m 400".to_owned())));
         assert_eq!(rerouted(&aliases, Scope::Only(Kind::Cat), "bun bun"), None);
         assert_eq!(rerouted(&aliases, Scope::Any, "stories of legend"), None);
         assert_eq!(rerouted(&aliases, Scope::Backdrop, "12"), None);

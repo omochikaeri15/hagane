@@ -344,6 +344,7 @@ const STATS_HINT: &str = "`stats` (`s`) takes base, avg or max, or b, a or m";
 const HITS_HINT: &str = "`hits` (`h`) takes 1, 2, 3, avg or all";
 const FORM_HINT: &str = "`--form` (`-f`) takes 1-4, n e t u, f c s u, or Normal, Evolved, True, Ultra";
 const LEVEL_HINT: &str = "`--level` (`-l`) takes a level like `50` or `50+70`";
+const MAGNIFICATION_HINT: &str = "`--magnification` (`-m`) takes a percentage like `400`, `400%` or `400%/200%`";
 
 fn breaks(token: &str) -> bool {
     is_flag(token)
@@ -691,9 +692,14 @@ fn plain_number(token: &str) -> bool {
 }
 
 fn stats_tell(token: &str, kind: Kind) -> bool {
-    let marked_percent = kind == Kind::Enemy && token.contains('%') && magnification_of(token).is_some();
+    let lowered = lower(token);
+    let strength = match kind {
+        Kind::Cat => matches!(lowered.as_str(), "--level" | "-l"),
+        Kind::Enemy => matches!(lowered.as_str(), "--magnification" | "-m"),
+        Kind::Stage | Kind::Map => false,
+    };
 
-    matches!(lower(token).as_str(), "--talents" | "-t" | "--level" | "-l") || buttons_of(token).is_some() || versus_flag(token).is_some() || marked_percent
+    matches!(lowered.as_str(), "--talents" | "-t") || buttons_of(token).is_some() || versus_flag(token).is_some() || strength
 }
 
 fn buttons_of(token: &str) -> Option<Toggle> {
@@ -767,9 +773,7 @@ pub(crate) fn clip_of(token: &str) -> Option<Clip> {
 }
 
 fn ends_a_name(token: &str, kind: Kind) -> bool {
-    let marked_percent = token.contains('%') && magnification_of(token).is_some();
-
-    want_of(token, kind).is_some() || breaks(token) || marked_percent
+    want_of(token, kind).is_some() || breaks(token)
 }
 
 fn enemy_id(token: &str) -> Option<u32> {
@@ -1105,7 +1109,10 @@ fn stats_of(tokens: &[&str], kind: Kind) -> Result<Stats, String> {
                 stats.level = Some(tokens.get(at).and_then(|next| level_of(next)).ok_or(LEVEL_HINT)?);
                 at += 1;
             }
-            _ if kind == Kind::Enemy && magnification_of(token).is_some() => stats.magnification = magnification_of(token),
+            "--magnification" | "-m" if kind == Kind::Enemy => {
+                stats.magnification = Some(tokens.get(at).and_then(|next| magnification_of(next)).ok_or(MAGNIFICATION_HINT)?);
+                at += 1;
+            }
             _ => return Err(format!("I don't understand `{token}`")),
         }
     }
@@ -1531,7 +1538,7 @@ mod tests {
             assert!(names_an_enemy(typed) && names_an_enemy(&format!("{typed} a attack")));
         }
 
-        assert_eq!(parse("763-e 400%", Kind::Enemy).map(|request| request.want), Ok(Want::Stats(Stats { magnification: Some((400, 400)), ..Stats::default() })));
+        assert_eq!(parse("763-e -m 400%", Kind::Enemy).map(|request| request.want), Ok(Want::Stats(Stats { magnification: Some((400, 400)), ..Stats::default() })));
         assert_eq!((parse("25-c", Kind::Cat).map(|request| request.unit), parse("25_2", Kind::Cat).map(|request| request.unit)), (Ok(Unit::Id(25, Some(1))), Ok(Unit::Id(25, Some(1)))));
         assert_eq!(parse("25 -f e", Kind::Cat).map(|request| (request.unit, request.form)), Ok((Unit::Id(25, None), Some(1))));
         assert!(!names_an_enemy("763") && !names_an_enemy("25-3") && !names_an_enemy("e-763") && !names_an_enemy("elder-e"));
@@ -1800,7 +1807,7 @@ mod tests {
         assert_eq!(motion("crazed bahamut cat showcase -x webp").clip, Clip::Showcase);
         assert_eq!(stats("25 -t all").talents, Some(vec![Talent::All]));
         assert_eq!(stats("jamiera cat -l 50+70").level.as_deref(), Some("50+70"));
-        assert!(matches!(parse("akaza 400%", Kind::Enemy).map(|request| request.want), Ok(Want::Stats(_))));
+        assert!(matches!(parse("akaza -m 400%", Kind::Enemy).map(|request| request.want), Ok(Want::Stats(_))));
         assert!(parse("25 -t all -r 0~5", Kind::Cat).is_err());
         assert!(matches!(parse("25 s", Kind::Cat).map(|request| request.want), Ok(Want::Stats(_))));
         assert_eq!(motion("25 a").clip, Clip::Attack);
@@ -1831,7 +1838,7 @@ mod tests {
         assert_eq!(stats("25 -i --interactive-off").buttons, Some(Toggle::Off));
         assert_eq!([Toggle::On, Toggle::Off, Toggle::Flip].map(|toggle| (toggle.turned(false), toggle.turned(true))), [(true, true), (false, false), (true, false)]);
         assert!(parse("25 -l 30 -d", Kind::Cat).is_err(), "-d is gone");
-        assert!(matches!(parse("akaza -i 400%", Kind::Enemy).map(|request| request.want), Ok(Want::Stats(Stats { buttons: Some(Toggle::Flip), magnification: Some((400, 400)), .. }))));
+        assert!(matches!(parse("akaza -i -m 400%", Kind::Enemy).map(|request| request.want), Ok(Want::Stats(Stats { buttons: Some(Toggle::Flip), magnification: Some((400, 400)), .. }))));
         assert_eq!(parse("bahamut cat -i", Kind::Cat).map(|request| request.unit), Ok(Unit::Name("bahamut cat".to_owned())));
         assert!(parse("25 a walk -i", Kind::Cat).is_err(), "the flags belong to pictures, not animations");
     }
@@ -1899,23 +1906,24 @@ mod tests {
         assert_eq!(parse("dig attack cat", Kind::Cat).map(|request| request.unit), Ok(Unit::Name("dig attack cat".to_owned())));
     }
 
+    // An enemy's magnification goes after its flag like a cat's level, with or without the percent sign.
     #[test]
-    fn enemies_take_a_magnification() {
-        let read = parse("763 s 400%", Kind::Enemy).map(|request| request.want);
-
-        assert_eq!(read, Ok(Want::Stats(Stats { magnification: Some((400, 400)), ..Stats::default() })));
-    }
-
-    // Something that can't be part of a name ends it, so "akaza 400%" needs no `s`; a bare
-    // number could be part of a name, so it stays in it.
-    #[test]
-    fn a_percent_ends_a_name() {
+    fn a_magnification_goes_after_its_flag() {
         let magnified = |text: &str| parse(text, Kind::Enemy).map(|request| (request.unit, request.want));
+        let at = |hitpoints: i32, attack: i32| Want::Stats(Stats { magnification: Some((hitpoints, attack)), ..Stats::default() });
 
-        assert_eq!(magnified("akaza 400%"), Ok((Unit::Name("akaza".to_owned()), Want::Stats(Stats { magnification: Some((400, 400)), ..Stats::default() }))));
-        assert_eq!(magnified("akaza s 400"), Ok((Unit::Name("akaza".to_owned()), Want::Stats(Stats { magnification: Some((400, 400)), ..Stats::default() }))));
-        assert_eq!(magnified("763 400"), Ok((Unit::Id(763, None), Want::Stats(Stats { magnification: Some((400, 400)), ..Stats::default() }))));
-        assert_eq!(magnified("akaza 400%/200%").map(|(_, want)| want), Ok(Want::Stats(Stats { magnification: Some((400, 200)), ..Stats::default() })));
+        assert_eq!(magnified("akaza -m 400%"), Ok((Unit::Name("akaza".to_owned()), at(400, 400))));
+        assert_eq!(magnified("akaza s --magnification 400"), Ok((Unit::Name("akaza".to_owned()), at(400, 400))));
+        assert_eq!(magnified("763 -M 400/200"), Ok((Unit::Id(763, None), at(400, 200))));
+        assert_eq!(magnified("akaza -m 400%/200%").map(|(_, want)| want), Ok(at(400, 200)));
+
+        for text in ["763 400", "763 400%", "763 s 400", "763 -m400", "763 -m", "763 -m 0", "akaza -m half"] {
+            assert!(parse(text, Kind::Enemy).is_err(), "{text}");
+        }
+
+        assert_eq!(magnified("akaza -m x").map(|(_, want)| want), Err(MAGNIFICATION_HINT.to_owned()));
+        assert_eq!(magnified("akaza 400%").map(|(unit, _)| unit), Ok(Unit::Name("akaza 400%".to_owned())), "a naked percentage is just a word now");
+        assert!(parse("25 -m 400", Kind::Cat).is_err(), "cats go by level");
         assert_eq!(parse("cat 2000", Kind::Cat).map(|request| request.unit), Ok(Unit::Name("cat 2000".to_owned())));
     }
 

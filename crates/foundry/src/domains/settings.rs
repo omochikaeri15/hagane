@@ -1270,6 +1270,7 @@ pub struct RegionKey {
     pub iv: String,
 }
 
+#[cfg(feature = "disk")]
 pub fn clean_saved() -> std::io::Result<()> {
     json::rewrite::<ExceptionList>(json::config_file("exceptions.json"))?;
     json::rewrite::<UserKeys>(json::config_file("keys.json"))
