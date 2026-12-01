@@ -2755,8 +2755,8 @@ fn page(title: &str, description: &str) -> serenity::CreateEmbed {
 
 const CLIPS: &str = "`attack` (`atk`, `a`), `idle` (`i`), `walk` (`w`), `knockback` (`kb`, `k`), `showcase` (`sh`, `sc`), `burrow` (`bur`, `b`), `surface` (`su`, `sf`, `rise`, `r`), `dig` (`d`), `spirit` (`sp`, `c`, `conjure`), `soul` (`s`, only a unique soul), `model` (`m`, a still picture). Attack if none is given";
 const MOTION_FLAGS: &str = "`--range 0~30` (`-r`): frames to export, wrapping the loop; one number is one frame (not showcases or models)
-`--loop` (`-l`): walk and idle only, finds a perfect loop; `min 15`, `max 200` and `diff 30` tune it
-`--format webp` (`-f`): `avif` (`a`), `webp` (`w`) or `gif` (`g`), this time only
+`--loop` (`-e`): walk and idle only, finds a perfect loop; `min 15`, `max 200` and `diff 30` tune it
+`--format webp` (`-x`): `avif` (`a`), `webp` (`w`) or `gif` (`g`), this time only
 `--background` (`-b`): solid gray instead of transparent
 `--quality 90` (`-q`), `--compress 30` (`-p`): 0 to 100, 80 and 0 to start; more compression takes longer
 `--cull 40` (`-u`): bounds cull %, for long beams and faint effects
@@ -2792,10 +2792,10 @@ fn help_page(page_name: &str, section: &str, prefix: &str, prose: Prose) -> sere
             .field("ID", "`25-3`, `25_t` or `25_s`: an ID and a form (1-4, n t u or f c s u)\n`25` or `025`: your default form, or the next one down\nAn ID ending in `-e` is an enemy, so Evolved is `-2` or `-c`", false)
             .field("Name", NAMES, false)
             .field("`--search` (`-s`)", SEARCHING, false)
-            .field("`form` (`f`)", "After an ID or a name: 1-4, n e t u, f c s u, or Normal, Evolved, True, Ultra", false),
+            .field("`--form` (`-f`)", "After an ID or a name: 1-4, n e t u, f c s u, or Normal, Evolved, True, Ultra, like `-f ultra`", false),
         ("cat", "stats") => Voiced::new(prefix, "hg!cat (c) • Stats", "`hg!cat <unit> [s | t | d] ...`")
             .field("Pages", "`stats` (`s`): the statblock, the default\n`talents` (`t`): every talent, its level and what it does; lifts Normal or Evolved to True. Words after it are talents: `t all`, `t 10 10 5`, `t attack buff 5`\n`details` (`d`): description, evolve costs and combos", false)
-            .field("Level", "`lv50`, `l50`, `level 50` or `50+70`. A bare `50` needs its mark, and after `t` it's a talent level. Without one, a typical level for its rarity", false)
+            .field("`--level` (`-l`)", "`-l 50` or `-l 50+70`. Without it, a typical level for its rarity", false)
             .field("`--talents` (`-t`)", "`all`, `standard`, `ultra`, `none`, levels in order (`10 10 5`) or names (`Attack Buff 5`). Lifts Normal or Evolved to True", false)
             .field("Orbs", "Go with the talents: `orb` (`o`) starts one, a grade, a trait and an effect in any order, like `t all orb S Red Attack Up orb Cash Back`\nThey fill the slots in order; `o1` or `o2` picks one. No grade is S, no trait is the first one the unit can use. A second slot opens at Lv60. Lifts Normal or Evolved to True. They show on every block and count in Versus Mode", false)
             .field("Uptime", "Freeze, Slow, Weaken and Curse show how much of the time they hold a target. A unit that dies after attacking goes by its recharge", false)
@@ -2812,8 +2812,8 @@ fn help_page(page_name: &str, section: &str, prefix: &str, prose: Prose) -> sere
         ("cat", "animation") => Voiced::new(prefix, "hg!cat (c) • Animation", "`hg!cat <unit> [a | anim] [type] ...`").field("Types", CLIPS, false).field("Flags", MOTION_FLAGS, false),
         ("cat", "buttons") => Voiced::new(prefix, "hg!cat (c) • Buttons", "With Buttons on Interactive, or `-i`, three rows sit under the picture: Form, Page, and Apply (Level, Talents, Versus). Talents and Versus open a panel only you can see: Talents changes the talents and each orb's trait, effect and grade, Versus has an enemy search, the traits, the hits, the stats and which abilities and orbs count, and switches between Versus Mode and an Info Block. Green is what's set or shown, gray isn't available. Only you can press them"),
         ("cat", _) => Voiced::new(prefix, "hg!cat (c)", "`hg!cat <unit> [stats | animation] ...`")
-            .field("Stats or animation", "An animation name or flag means animation, a level or `--talents` stats, and `s` or `a` decides outright. `t` and `d` open Talents and Details, so the dig animation is `dig` or `a d`, and the soul is `soul` or `a s`", false)
-            .field("Examples", "`hg!c 137_u lv50+70 -t all`\n`hg!c 44 t 10 5 lv40`\n`hg!c bahamut cat d`\n`hg!c bahamut cat form normal`\n`hg!c jamiera cat a showcase -f webp`\n`hg!c 008 a walk -l -r 10~120`", false),
+            .field("Stats or animation", "An animation name or flag means animation, `--level` or `--talents` stats, and `s` or `a` decides outright. `t` and `d` open Talents and Details, so the dig animation is `dig` or `a d`, and the soul is `soul` or `a s`", false)
+            .field("Examples", "`hg!c 137_u -l 50+70 -t all`\n`hg!c 44 t 10 5 -l 40`\n`hg!c bahamut cat d`\n`hg!c bahamut cat -f normal`\n`hg!c jamiera cat a showcase -x webp`\n`hg!c 008 a walk -e -r 10~120`", false),
         ("enemy", "unit") => Voiced::new(prefix, "hg!enemy (e) • Unit", "What goes where `<unit>` is in `hg!enemy <unit> ...`")
             .field("ID", "`763`, `0763`, `763-e` or `763_E`. Without a command, the `e` says enemy", false)
             .field("Name", NAMES, false)
@@ -2846,9 +2846,9 @@ fn help_page(page_name: &str, section: &str, prefix: &str, prose: Prose) -> sere
             .field("Examples", "`hg!map the legend begins`\n`hg!m N 0 -c 4`\n`hg!m empire of cats ch. 1`", false),
         ("background", _) => Voiced::new(prefix, "hg!background (bg, b)", "`hg!background <ID | stage | map> ...`")
             .field("What you get", prose::PAGE_BACKGROUND.said(prose), false)
-            .field("Flags", "`--seed 100` (`-e`): which random run a moving background plays\n`--range 0~299` (`-r`): frames of a moving one; one number is one frame\n`--offset 100 50` (`-o`): moves the view right and up; negatives go left and down\n`--dimensions 800x600` (`-d`): the size, 960x640 to start, up to 4096 a side and 4 megapixels\n`--format webp` (`-f`), `--quality 90` (`-q`), `--compress 30` (`-p`): as for animations", false)
+            .field("Flags", "`--seed 100` (`-e`): which random run a moving background plays\n`--range 0~299` (`-r`): frames of a moving one; one number is one frame\n`--offset 100 50` (`-o`): moves the view right and up; negatives go left and down\n`--dimensions 800x600` (`-d`): the size, 960x640 to start, up to 4096 a side and 4 megapixels\n`--format webp` (`-x`), `--quality 90` (`-q`), `--compress 30` (`-p`): as for animations", false)
             .field("Stage or map", "A stage's name or ID (`N 0 7`) sends its background; a map's name or ID (`N 0`) lists its stages first. Your flags carry over, and `--search` (`-s`) works here too", false)
-            .field("Examples", "`hg!bg 0`\n`hg!bg 12 -f gif -d 1920x640`\n`hg!bg 197 -e 7 -r 0~149`\n`hg!bg 2 -o 400 100 -d 800x600`\n`hg!bg earthshaker -f webp`\n`hg!bg the legend begins`", false),
+            .field("Examples", "`hg!bg 0`\n`hg!bg 12 -x gif -d 1920x640`\n`hg!bg 197 -e 7 -r 0~149`\n`hg!bg 2 -o 400 100 -d 800x600`\n`hg!bg earthshaker -x webp`\n`hg!bg the legend begins`", false),
         ("audio", _) => Voiced::new(prefix, "hg!audio (a)", "`hg!audio <ID | stage | map> ...`")
             .field("What you get", prose::PAGE_AUDIO.said(prose), false)
             .field("Stage or map", "A stage's name or ID (`N 0 7`) sends the music it starts with; a map's lists its stages first. `--search` (`-s`) works here too", false)
@@ -3860,7 +3860,7 @@ mod tests {
         assert_eq!(rerouted(&aliases, Scope::Any, "sol"), Some((Scope::Any, "Stories of Legend".to_owned())));
         assert_eq!(rerouted(&aliases, Scope::Only(Kind::Map), "SOL -c 3"), Some((Scope::Only(Kind::Map), "Stories of Legend -c 3".to_owned())));
         assert_eq!(rerouted(&aliases, Scope::Theme, "sol -b"), Some((Scope::Theme, "Stories of Legend --boss".to_owned())));
-        assert_eq!(rerouted(&aliases, Scope::Backdrop, "sol -f gif -d 800x600"), Some((Scope::Backdrop, "Stories of Legend -f gif -d 800x600".to_owned())));
+        assert_eq!(rerouted(&aliases, Scope::Backdrop, "sol -x gif -d 800x600"), Some((Scope::Backdrop, "Stories of Legend -x gif -d 800x600".to_owned())));
         assert_eq!(rerouted(&aliases, Scope::Any, "dasli a walk"), Some((Scope::Only(Kind::Cat), "543 a walk".to_owned())), "a built-in one answers as the kind it points at");
         assert_eq!(rerouted(&aliases, Scope::Any, "bun bun"), None, "without a command, a name for the original is settled after the search has picked a kind");
         assert_eq!(rerouted(&aliases, Scope::Only(Kind::Enemy), "bun bun 400%"), Some((Scope::Only(Kind::Enemy), "24 400%".to_owned())));
@@ -3885,7 +3885,7 @@ mod tests {
 
         assert_eq!(chosen(&aliases, Scope::Theme, "sol", BOSS), Some((Scope::Theme, "Stories of Legend --boss".to_owned())));
         assert_eq!(chosen(&aliases, Scope::Theme, "sol", STANDARD), Some((Scope::Theme, "Stories of Legend".to_owned())));
-        assert_eq!(chosen(&aliases, Scope::Any, "dasli", "lv50"), Some((Scope::Only(Kind::Cat), "543 lv50".to_owned())));
+        assert_eq!(chosen(&aliases, Scope::Any, "dasli", "-l 50"), Some((Scope::Only(Kind::Cat), "543 -l 50".to_owned())));
         assert_eq!(chosen(&aliases, Scope::Any, "gone", ""), None);
     }
 
@@ -4091,7 +4091,7 @@ mod tests {
     fn a_stage_list_page_fits_one_menu() {
         assert_eq!(SEARCH_SHOWN + 1, 25);
         assert!(format!("{}|Space009-47i|-c 4", Kind::Stage.tag()).len() <= VALUE_LIMIT);
-        assert!(format!("{CHART}{}|{BACKDROP}|Space009i|{JUMP}99|-f webp -d 1920x1080 -o -200 100 -e 12345", u64::MAX).len() <= VALUE_LIMIT, "a page button carries a full set of background flags");
+        assert!(format!("{CHART}{}|{BACKDROP}|Space009i|{JUMP}99|-x webp -d 1920x1080 -o -200 100 -e 12345", u64::MAX).len() <= VALUE_LIMIT, "a page button carries a full set of background flags");
     }
 
     #[test]

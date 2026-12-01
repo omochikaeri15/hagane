@@ -222,7 +222,7 @@ mod tests {
         aliases.add("Baha", "Bahamut Cat");
 
         assert_eq!(rerouted(&aliases, "baha", Kind::Cat), Some((None, "Bahamut Cat".to_owned())));
-        assert_eq!(rerouted(&aliases, "BAHA a walk -f gif", Kind::Cat), Some((None, "Bahamut Cat a walk -f gif".to_owned())));
+        assert_eq!(rerouted(&aliases, "BAHA a walk -x gif", Kind::Cat), Some((None, "Bahamut Cat a walk -x gif".to_owned())));
         assert_eq!(rerouted(&aliases, "baha -c 2", Kind::Stage), Some((None, "Bahamut Cat -c 2".to_owned())));
         assert_eq!(rerouted(&aliases, "bahamut", Kind::Cat), None, "only the whole alias counts, never something close to it");
         assert_eq!(rerouted(&aliases, "baha -s", Kind::Cat), None, "a search lists it instead");
@@ -245,7 +245,7 @@ mod tests {
     fn built_in_aliases_keep_to_their_kind() {
         let aliases = Aliases::default();
 
-        assert_eq!(rerouted(&aliases, "dasli lv50", Kind::Cat), Some((Some(Kind::Cat), "543 lv50".to_owned())));
+        assert_eq!(rerouted(&aliases, "dasli -l 50", Kind::Cat), Some((Some(Kind::Cat), "543 -l 50".to_owned())));
         assert_eq!(rerouted(&aliases, "dasli", Kind::Enemy), None);
         assert_eq!(rerouted(&aliases, "Bun Bun 400%", Kind::Enemy), Some((Some(Kind::Enemy), "24 400%".to_owned())));
         assert_eq!(rerouted(&aliases, "bun bun", Kind::Cat), None);

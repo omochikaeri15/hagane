@@ -342,7 +342,8 @@ const TRAITS: [(Identity, &[&str]); 15] = [
 ];
 const STATS_HINT: &str = "`stats` (`s`) takes base, avg or max, or b, a or m";
 const HITS_HINT: &str = "`hits` (`h`) takes 1, 2, 3, avg or all";
-const FORM_HINT: &str = "`form` (`f`) takes 1-4, n e t u, f c s u, or Normal, Evolved, True, Ultra";
+const FORM_HINT: &str = "`--form` (`-f`) takes 1-4, n e t u, f c s u, or Normal, Evolved, True, Ultra";
+const LEVEL_HINT: &str = "`--level` (`-l`) takes a level like `50` or `50+70`";
 
 fn breaks(token: &str) -> bool {
     is_flag(token)
@@ -660,8 +661,8 @@ fn search_flag(token: &str) -> bool {
     matches!(lower(token).as_str(), "--search" | "-s")
 }
 
-fn form_word(token: &str) -> bool {
-    matches!(lower(token).as_str(), "form" | "f")
+fn form_flag(token: &str) -> bool {
+    matches!(lower(token).as_str(), "--form" | "-f")
 }
 
 fn form_value(token: &str) -> Option<usize> {
@@ -681,27 +682,18 @@ fn clip_word(token: &str) -> bool {
 fn motion_flag(token: &str) -> bool {
     matches!(
         lower(token).as_str(),
-        "--range" | "-r" | "--loop" | "-l" | "--format" | "-f" | "--cull" | "-u" | "--combat" | "-c" | "--rig" | "-g" | "--world" | "-w" | "--origin" | "-o" | "--background" | "-b" | "--quality" | "-q" | "--compress" | "--compression" | "-p"
+        "--range" | "-r" | "--loop" | "-e" | "--format" | "-x" | "--cull" | "-u" | "--combat" | "-c" | "--rig" | "-g" | "--world" | "-w" | "--origin" | "-o" | "--background" | "-b" | "--quality" | "-q" | "--compress" | "--compression" | "-p"
     )
-}
-
-fn marked_level(token: &str) -> bool {
-    level_of(token).is_some() && (token.contains('+') || !token.chars().all(|glyph| glyph.is_ascii_digit()))
 }
 
 fn plain_number(token: &str) -> bool {
     !token.is_empty() && token.chars().all(|glyph| glyph.is_ascii_digit())
 }
 
-fn level_word(token: &str) -> bool {
-    matches!(lower(token).as_str(), "lv" | "lvl" | "l" | "level")
-}
-
 fn stats_tell(token: &str, kind: Kind) -> bool {
-    let marked_level = marked_level(token);
     let marked_percent = kind == Kind::Enemy && token.contains('%') && magnification_of(token).is_some();
 
-    matches!(lower(token).as_str(), "--talents" | "-t" | "lv" | "lvl" | "level") || buttons_of(token).is_some() || versus_flag(token).is_some() || (kind == Kind::Cat && marked_level) || marked_percent
+    matches!(lower(token).as_str(), "--talents" | "-t" | "--level" | "-l") || buttons_of(token).is_some() || versus_flag(token).is_some() || marked_percent
 }
 
 fn buttons_of(token: &str) -> Option<Toggle> {
@@ -731,10 +723,6 @@ fn inferred(rest: &[&str], kind: Kind) -> Result<bool, String> {
     }
 }
 
-fn picks_a_form(rest: &[&str], kind: Kind) -> bool {
-    kind == Kind::Cat && rest.first().is_some_and(|token| form_word(token)) && rest.get(1).is_some_and(|value| form_value(value).is_some())
-}
-
 fn bare_keyword(token: &str, kind: Kind) -> bool {
     matches!(lower(token).as_str(), "a" | "s") || matches!(want_of(token, kind), Some(Asked::Page(Page::Talents | Page::Details)))
 }
@@ -744,11 +732,7 @@ fn carries_on(rest: &[&str], kind: Kind) -> bool {
         Some((keyword, after)) => match want_of(keyword, kind) {
             Some(Asked::Motion) => motion_of(after).is_ok(),
             Some(Asked::Page(Page::Talents)) => talented(after).is_ok(),
-            Some(Asked::Page(_)) => {
-                let marked: Vec<&str> = after.iter().copied().filter(|token| kind != Kind::Cat || !plain_number(token)).collect();
-
-                stats_of(&marked, kind).is_ok()
-            }
+            Some(Asked::Page(_)) => stats_of(after, kind).is_ok(),
             None => false,
         },
         None => false,
@@ -783,12 +767,9 @@ pub(crate) fn clip_of(token: &str) -> Option<Clip> {
 }
 
 fn ends_a_name(token: &str, kind: Kind) -> bool {
-    let marked_level = marked_level(token);
     let marked_percent = token.contains('%') && magnification_of(token).is_some();
 
-    let level_word = matches!(lower(token).as_str(), "lv" | "lvl" | "level");
-
-    want_of(token, kind).is_some() || breaks(token) || marked_level || marked_percent || level_word
+    want_of(token, kind).is_some() || breaks(token) || marked_percent
 }
 
 fn enemy_id(token: &str) -> Option<u32> {
@@ -822,11 +803,7 @@ fn unit_of(token: &str, kind: Kind) -> Option<Unit> {
 }
 
 pub(crate) fn level_of(token: &str) -> Option<String> {
-    let lowered = lower(token);
-    let digits = ["level", "lvl", "lv", "l"].iter().find_map(|prefix| lowered.strip_prefix(prefix)).unwrap_or(&lowered);
-    let valid = digits.split('+').all(|term| !term.is_empty() && term.chars().all(|glyph| glyph.is_ascii_digit()));
-
-    valid.then(|| digits.to_owned())
+    token.split('+').all(plain_number).then(|| token.to_owned())
 }
 
 fn percent_of(token: &str) -> Option<i32> {
@@ -898,6 +875,28 @@ fn sifted(text: &str) -> (Vec<&str>, Option<u32>) {
     (tokens, search)
 }
 
+fn formed(tokens: Vec<&str>, kind: Kind) -> Result<(Vec<&str>, Option<usize>), String> {
+    if kind != Kind::Cat {
+        return Ok((tokens, None));
+    }
+
+    let mut kept = Vec::with_capacity(tokens.len());
+    let mut form = None;
+    let mut at = 0;
+
+    while let Some(token) = tokens.get(at) {
+        if at > 0 && form_flag(token) {
+            form = Some(tokens.get(at + 1).and_then(|value| form_value(value)).ok_or(FORM_HINT)?);
+            at += 2;
+        } else {
+            kept.push(*token);
+            at += 1;
+        }
+    }
+
+    Ok((kept, form))
+}
+
 pub(crate) fn parse(text: &str, kind: Kind) -> Result<Request, String> {
     let text = spelled(text);
     let (tokens, search) = sifted(&text);
@@ -905,6 +904,8 @@ pub(crate) fn parse(text: &str, kind: Kind) -> Result<Request, String> {
     if matches!(kind, Kind::Stage | Kind::Map) {
         return placed(&tokens, search, &[kind]);
     }
+
+    let (tokens, form) = formed(tokens, kind)?;
 
     if let Some(token) = tokens.first().filter(|token| kind == Kind::Cat && enemy_id(token).is_some()) {
         return Err(format!("`{token}` is an enemy's ID, so ask `enemy` for it. A cat's Evolved form is `-2` or `-c`"));
@@ -920,7 +921,7 @@ pub(crate) fn parse(text: &str, kind: Kind) -> Result<Request, String> {
             while let Some(token) = tokens.get(at) {
                 let clip_ends = clip_word(token) && motion_of(&tokens[at..]).is_ok();
 
-                if picks_a_form(&tokens[at..], kind) || clip_ends || (ends_a_name(token, kind) && !(bare_keyword(token, kind) && !carries_on(&tokens[at..], kind))) {
+                if clip_ends || (ends_a_name(token, kind) && !(bare_keyword(token, kind) && !carries_on(&tokens[at..], kind))) {
                     break;
                 }
 
@@ -943,14 +944,8 @@ pub(crate) fn parse(text: &str, kind: Kind) -> Result<Request, String> {
         return Err(SEARCH_HINT.to_owned());
     }
 
-    let tail = tokens[at..].join(" ");
-
-    let mut form = None;
-
-    if kind == Kind::Cat && tokens.get(at).is_some_and(|token| form_word(token)) {
-        form = Some(tokens.get(at + 1).and_then(|value| form_value(value)).ok_or(FORM_HINT)?);
-        at += 2;
-    }
+    let picked = form.map(|form| format!("-f {}", form + 1));
+    let tail = tokens[at..].iter().copied().chain(picked.as_deref()).collect::<Vec<_>>().join(" ");
 
     let asked = match tokens.get(at).and_then(|token| want_of(token, kind)) {
         Some(asked) => {
@@ -1052,24 +1047,7 @@ fn placed(tokens: &[&str], search: Option<u32>, kinds: &[Kind]) -> Result<Reques
 fn talented(tokens: &[&str]) -> Result<Stats, String> {
     let (typed, flags) = tokens.split_at(tokens.iter().position(|token| breaks(token)).unwrap_or(tokens.len()));
     let mut stats = stats_of(flags, Kind::Cat)?;
-    let mut words = Vec::new();
-    let mut level = None;
-    let mut at = 0;
-
-    while let Some(token) = typed.get(at) {
-        at += 1;
-
-        if marked_level(token) {
-            level = level_of(token);
-        } else if level_word(token) && typed.get(at).is_some_and(|next| level_of(next).is_some()) {
-            level = typed.get(at).and_then(|next| level_of(next));
-            at += 1;
-        } else {
-            words.push(*token);
-        }
-    }
-
-    let (words, orbs) = orbed(&words);
+    let (words, orbs) = orbed(typed);
 
     if !words.is_empty() {
         let flagged = stats.talents.take().unwrap_or_default();
@@ -1078,7 +1056,6 @@ fn talented(tokens: &[&str]) -> Result<Stats, String> {
     }
 
     stats.orbs.splice(0..0, orbs);
-    stats.level = stats.level.or(level);
 
     Ok(stats)
 }
@@ -1124,12 +1101,8 @@ fn stats_of(tokens: &[&str], kind: Kind) -> Result<Stats, String> {
                 at = end;
             }
             _ if buttons_of(token).is_some() => stats.buttons = buttons_of(token),
-            _ if kind == Kind::Cat && stats.level.is_none() && marked_level(token) => stats.level = level_of(token),
-            _ if kind == Kind::Cat && plain_number(token) => return Err(format!("`{token}` needs a mark to be a level, like `lv{token}`")),
-            "lv" | "lvl" | "l" | "level" if kind == Kind::Cat => {
-                let level = tokens.get(at).and_then(|next| level_of(next)).ok_or_else(|| format!("`{token}` needs a level after it"))?;
-
-                stats.level = Some(level);
+            "--level" | "-l" if kind == Kind::Cat => {
+                stats.level = Some(tokens.get(at).and_then(|next| level_of(next)).ok_or(LEVEL_HINT)?);
                 at += 1;
             }
             _ if kind == Kind::Enemy && magnification_of(token).is_some() => stats.magnification = magnification_of(token),
@@ -1234,7 +1207,7 @@ pub(crate) fn scenery(text: &str) -> Result<Scenery, String> {
             "--range" | "-r" => scenery.range = Some(range_of(tokens, &mut at)?),
             "--offset" | "-o" => scenery.offset = Some(pair_of(tokens, &mut at).ok_or(OFFSET_HINT)?),
             "--dimensions" | "--dimension" | "-d" => scenery.size = Some(pair_of(tokens, &mut at).ok_or(SIZE_HINT)?),
-            "--format" | "-f" => {
+            "--format" | "-x" => {
                 scenery.format = Some(format_of(tokens.get(at))?);
                 at += 1;
             }
@@ -1267,7 +1240,7 @@ fn motion_of(tokens: &[&str]) -> Result<Motion, String> {
 
         match lower(token).as_str() {
             "--range" | "-r" => motion.range = Some(range_of(tokens, &mut at)?),
-            "--format" | "-f" => {
+            "--format" | "-x" => {
                 motion.format = Some(format_of(tokens.get(at))?);
                 at += 1;
             }
@@ -1290,7 +1263,7 @@ fn motion_of(tokens: &[&str]) -> Result<Motion, String> {
             "--rig" | "-g" => motion.overlays.rig = true,
             "--world" | "-w" => motion.overlays.world = true,
             "--origin" | "-o" => motion.overlays.origin = true,
-            "--loop" | "-l" => {
+            "--loop" | "-e" => {
                 let mut looping = Looping::default();
 
                 while let Some(key) = tokens.get(at).map(|next| lower(next)) {
@@ -1353,7 +1326,7 @@ mod tests {
     // Orbs go with the talents: each orb word starts the next one, filled in display order, and a level still counts.
     #[test]
     fn orbs_ride_along_with_the_talents() {
-        let read = stats("bahamut t all orb S Red Attack Up o cash back lv50");
+        let read = stats("bahamut t all orb S Red Attack Up o cash back -l 50");
 
         assert_eq!(read.orbs, [orb(None, "S Red Attack Up"), orb(None, "cash back")]);
         assert_eq!((read.talents, read.level.as_deref()), (Some(vec![Talent::All]), Some("50")));
@@ -1395,12 +1368,12 @@ mod tests {
     // The search flag can sit anywhere after the name, and what is left is what gets asked of the pick.
     #[test]
     fn search_keeps_the_rest_of_the_request() {
-        let read = parse("cyclops --search a walk -f gif", Kind::Enemy).unwrap();
-        let late = parse("bahamut cat form normal lv30 -s", Kind::Cat).unwrap();
+        let read = parse("cyclops --search a walk -x gif", Kind::Enemy).unwrap();
+        let late = parse("bahamut cat -f normal -l 30 -s", Kind::Cat).unwrap();
 
-        assert_eq!((read.unit, read.search, read.tail.as_str()), (Unit::Name("cyclops".to_owned()), Some(CLOSENESS), "a walk -f gif"));
+        assert_eq!((read.unit, read.search, read.tail.as_str()), (Unit::Name("cyclops".to_owned()), Some(CLOSENESS), "a walk -x gif"));
         assert!(matches!(read.want, Want::Motion(_)));
-        assert_eq!((late.unit, late.search, late.tail.as_str(), late.form), (Unit::Name("bahamut cat".to_owned()), Some(CLOSENESS), "form normal lv30", Some(0)));
+        assert_eq!((late.unit, late.search, late.tail.as_str(), late.form), (Unit::Name("bahamut cat".to_owned()), Some(CLOSENESS), "-l 30 -f 1", Some(0)), "the form rides at the end of what a pick replays");
         assert_eq!(parse("bahamut cat", Kind::Cat).unwrap().search, None);
 
         let loose = parse("cyclops 3d -s 70 a walk", Kind::Enemy).unwrap();
@@ -1420,7 +1393,7 @@ mod tests {
             Ok(Want::Stats(_)) => Err("read as stats".to_owned()),
             Err(reason) => Err(reason),
         };
-        let model = motion("25 m -f gif -b -c -u 40").unwrap();
+        let model = motion("25 m -x gif -b -c -u 40").unwrap();
 
         assert_eq!((model.clip, model.format, model.background, model.overlays.combat, model.cull), (Clip::Model, Some(Format::Gif), true, true, Some(40)));
         assert_eq!(motion("25 --cull 40").unwrap().cull, Some(40), "the short flag alone is enough to mean an animation");
@@ -1428,7 +1401,7 @@ mod tests {
         assert_eq!(motion("bahamut cat a model").unwrap().clip, Clip::Model);
         assert_eq!(motion("25 model").unwrap().clip, Clip::Model);
         assert!(motion("25 model -r 0~10").unwrap_err().contains("--range"));
-        assert!(motion("25 m -l").unwrap_err().contains("--loop"));
+        assert!(motion("25 m -e").unwrap_err().contains("--loop"));
     }
 
     // Attack is the default clip, so naming it or leaving it out is one request, and one cached file.
@@ -1463,7 +1436,7 @@ mod tests {
         assert!(tune("earthshaker -c 2").is_err(), "the music does not change with the crowns");
 
         let plain = scenery("12").unwrap();
-        let full = scenery("bg012 -e 7 -r 30~90 -f gif -q 90 -p 20").unwrap();
+        let full = scenery("bg012 -e 7 -r 30~90 -x gif -q 90 -p 20").unwrap();
 
         assert_eq!(plain, Scenery { subject: Backing::Id(12, "12".to_owned()), seed: None, range: None, offset: None, size: None, format: None, quality: None, compression: None });
         assert_eq!(full, Scenery { subject: Backing::Id(12, "bg012".to_owned()), seed: Some(7), range: Some((30, 90)), offset: None, size: None, format: Some(Format::Gif), quality: Some(90), compression: Some(20) });
@@ -1473,17 +1446,17 @@ mod tests {
             _ => None,
         };
 
-        assert_eq!(staged("sleeping lion -f gif -d 800x600"), Some((Unit::Name("sleeping lion".to_owned()), None, "-f gif -d 800x600".to_owned(), Some(Format::Gif))));
+        assert_eq!(staged("sleeping lion -x gif -d 800x600"), Some((Unit::Name("sleeping lion".to_owned()), None, "-x gif -d 800x600".to_owned(), Some(Format::Gif))));
         assert_eq!(staged("moon -s 70 -e 7"), Some((Unit::Name("moon".to_owned()), Some(70), "-e 7".to_owned(), None)));
         assert_eq!(staged("1 + 2 = Tor"), Some((Unit::Name("1 + 2 = Tor".to_owned()), None, String::new(), None)));
-        assert_eq!(staged("N 0 7 -f webp").map(|read| read.0), Some(Unit::Code("N000-07".to_owned())));
+        assert_eq!(staged("N 0 7 -x webp").map(|read| read.0), Some(Unit::Code("N000-07".to_owned())));
         assert!(scenery("12 -s").is_err() && scenery("moon -c 2").is_err());
 
         let framed = |text: &str| scenery(text).map(|scenery| (scenery.offset, scenery.size));
 
         assert_eq!(framed("12 -o 100 -50 -d 800 600"), Ok((Some((100, -50)), Some((800, 600)))));
         assert_eq!(framed("12 --dimensions 800x600 --offset -200,0"), Ok((Some((-200, 0)), Some((800, 600)))));
-        assert_eq!(framed("12 -d 800×600 -f gif"), Ok((None, Some((800, 600)))));
+        assert_eq!(framed("12 -d 800×600 -x gif"), Ok((None, Some((800, 600)))));
         assert!(framed("12 -d 800").is_err() && framed("12 -d -800 600").is_err() && framed("12 -o 100").is_err() && framed("12 -d wide").is_err());
         assert_eq!(scenery("12 --seed 7 --range 30 90").unwrap().range, Some((30, 90)));
         assert!(scenery("").is_err() && scenery("-e 7").is_err() && scenery("12 -e").is_err() && scenery("12 -e -3").is_err());
@@ -1560,7 +1533,7 @@ mod tests {
 
         assert_eq!(parse("763-e 400%", Kind::Enemy).map(|request| request.want), Ok(Want::Stats(Stats { magnification: Some((400, 400)), ..Stats::default() })));
         assert_eq!((parse("25-c", Kind::Cat).map(|request| request.unit), parse("25_2", Kind::Cat).map(|request| request.unit)), (Ok(Unit::Id(25, Some(1))), Ok(Unit::Id(25, Some(1)))));
-        assert_eq!(parse("25 form e", Kind::Cat).map(|request| (request.unit, request.form)), Ok((Unit::Id(25, None), Some(1))));
+        assert_eq!(parse("25 -f e", Kind::Cat).map(|request| (request.unit, request.form)), Ok((Unit::Id(25, None), Some(1))));
         assert!(!names_an_enemy("763") && !names_an_enemy("25-3") && !names_an_enemy("e-763") && !names_an_enemy("elder-e"));
         assert!(parse("763-3", Kind::Enemy).map(|request| request.unit) != Ok(Unit::Id(763, None)));
     }
@@ -1576,9 +1549,9 @@ mod tests {
 
     #[test]
     fn a_name_runs_until_what_is_wanted() {
-        assert_eq!(parse("jamiera cat s lv30", Kind::Cat).map(|request| request.unit), Ok(Unit::Name("jamiera cat".to_owned())));
-        assert_eq!(stats("jamiera cat s lv30").level.as_deref(), Some("30"));
-        assert_eq!(parse("jamiera cat s 30", Kind::Cat).map(|request| request.unit), Err("`30` needs a mark to be a level, like `lv30`".to_owned()), "the name still ends at s, so the number gets its hint");
+        assert_eq!(parse("jamiera cat s -l 30", Kind::Cat).map(|request| request.unit), Ok(Unit::Name("jamiera cat".to_owned())));
+        assert_eq!(stats("jamiera cat s -l 30").level.as_deref(), Some("30"));
+        assert_eq!(parse("jamiera cat s 30", Kind::Cat).map(|request| request.unit), Ok(Unit::Name("jamiera cat s 30".to_owned())), "a bare number is part of a name, so the s before it is too");
         assert_eq!(motion("crazed bahamut a attack").clip, Clip::Attack);
         assert_eq!(motion("25 attack").clip, Clip::Attack);
     }
@@ -1590,11 +1563,21 @@ mod tests {
         assert_eq!(parse("dig attack cat a walk", Kind::Cat).map(|request| request.unit), Ok(Unit::Name("dig attack cat".to_owned())));
     }
 
+    // The flag is the only way to give a level, and its value is never glued on.
     #[test]
-    fn every_level_spelling_is_read() {
-        for text in ["25 lv50+70", "25 s lvl50+70", "25 s l50+70", "25 s level50+70", "25 s 50+70", "25 s lv 50+70"] {
+    fn a_level_goes_after_its_flag() {
+        for text in ["25 -l 50+70", "25 s --level 50+70", "25 -L 50+70", "25 d -l 50+70"] {
             assert_eq!(stats(text).level.as_deref(), Some("50+70"), "{text}");
         }
+
+        for text in ["25 lv50", "25 l 50", "25 level 50", "25 50+70", "25 45", "25 -l50", "25 --level50", "25 -l", "25 -l lv50", "25 -lv 50"] {
+            assert!(parse(text, Kind::Cat).is_err(), "{text}");
+        }
+
+        assert_eq!(parse("25 -l x", Kind::Cat).map(|request| request.unit), Err(LEVEL_HINT.to_owned()));
+        assert_eq!(parse("bahamut lv50", Kind::Cat).map(|request| request.unit), Ok(Unit::Name("bahamut lv50".to_owned())), "an old mark is just a word now");
+        assert_eq!(parse("bahamut 45", Kind::Cat).map(|request| request.unit), Ok(Unit::Name("bahamut 45".to_owned())));
+        assert!(parse("akaza -l 50", Kind::Enemy).is_err(), "enemies go by magnification");
     }
 
     #[test]
@@ -1622,10 +1605,10 @@ mod tests {
     #[test]
     fn a_lone_range_number_is_a_single_frame() {
         assert_eq!(motion("25 a attack -r 12").range, Some((12, 12)));
-        assert_eq!(motion("25 a walk --range -4 -f webp").range, Some((-4, -4)));
+        assert_eq!(motion("25 a walk --range -4 -x webp").range, Some((-4, -4)));
         assert_eq!((motion("25 -r 7 -b").range, motion("25 -r 7 -b").background), (Some((7, 7)), true));
-        assert_eq!(scenery("12 -r 40 -f gif").unwrap().range, Some((40, 40)));
-        assert!(parse("25 a walk -l -r 30", Kind::Cat).is_ok(), "a loop search still reads it, as a window of one frame");
+        assert_eq!(scenery("12 -r 40 -x gif").unwrap().range, Some((40, 40)));
+        assert!(parse("25 a walk -e -r 30", Kind::Cat).is_ok(), "a loop search still reads it, as a window of one frame");
         assert!(parse("25 a attack -r", Kind::Cat).is_err() && parse("25 a attack -r soon", Kind::Cat).is_err());
     }
 
@@ -1711,7 +1694,7 @@ mod tests {
         let set = |matchup: Matchup| Ok(Some(Bout::Set(matchup)));
 
         assert_eq!(versus("bahamut cat -v red metal", Kind::Cat), set(Matchup { words: words("red metal"), ..Matchup::default() }));
-        assert_eq!(versus("25 lv50 --versus teacher bear -i", Kind::Cat), set(Matchup { words: words("teacher bear"), ..Matchup::default() }));
+        assert_eq!(versus("25 -l 50 --versus teacher bear -i", Kind::Cat), set(Matchup { words: words("teacher bear"), ..Matchup::default() }));
         assert_eq!(versus("25 -v red relic hits all stats base strengthen", Kind::Cat), set(Matchup { gauge: Some(Gauge::Base), hits: Some(Hits::All), words: words("red relic strengthen"), ..Matchup::default() }));
         assert_eq!(versus("25 -v h 2 s m ask", Kind::Cat), set(Matchup { ask: true, gauge: Some(Gauge::Maximum), hits: Some(Hits::Only(1)), words: Vec::new() }));
         assert_eq!(versus("25 --versus", Kind::Cat), set(Matchup { ask: true, ..Matchup::default() }));
@@ -1746,21 +1729,21 @@ mod tests {
 
     #[test]
     fn clip_aliases_and_flags() {
-        let read = motion("25 anim c -f webp --cull 40 -c -g -w -o");
+        let read = motion("25 anim c -x webp --cull 40 -c -g -w -o");
 
         assert_eq!(read.clip, Clip::Spirit);
         assert_eq!(read.format, Some(Format::WebP));
         assert_eq!(read.cull, Some(40));
         assert_eq!(read.overlays, Overlays { combat: true, rig: true, world: true, origin: true });
-        assert!(motion("25 a -b -f gif").background);
+        assert!(motion("25 a -b -x gif").background);
         assert_eq!((motion("25 a -q 90 -p 40").quality, motion("25 a -q 90 -p 40").compression), (Some(90), Some(40)));
         assert_eq!(motion("25 a --quality 150 --compress -5").quality, Some(100), "clamped like the app's field");
         assert_eq!(motion("25 a -p -5").compression, Some(0));
         assert!(parse("25 a -m 5", Kind::Cat).is_err(), "-m is not a flag");
         assert_eq!(motion("25 -q 50").quality, Some(50), "a quality flag means animation");
         assert_eq!(motion("25 a --background --format GIF").format, Some(Format::Gif));
-        assert_eq!([motion("25 -f a").format, motion("25 -f w").format, motion("25 -f G").format], [Some(Format::Avif), Some(Format::WebP), Some(Format::Gif)]);
-        assert_eq!(motion("bahamut cat -f a").format, Some(Format::Avif), "the a after -f is the format, not the animation keyword");
+        assert_eq!([motion("25 -x a").format, motion("25 -x w").format, motion("25 -x G").format], [Some(Format::Avif), Some(Format::WebP), Some(Format::Gif)]);
+        assert_eq!(motion("bahamut cat -x a").format, Some(Format::Avif), "the a after -x is the format, not the animation keyword");
         assert_eq!(motion("25 a").clip, Clip::Attack);
         assert_eq!(motion("25 a r").clip, Clip::Surface);
     }
@@ -1786,37 +1769,37 @@ mod tests {
         assert_eq!(read.whole.as_deref(), Some("Teacher A"));
     }
 
+    // The form flag goes anywhere after the unit, for a picture or an animation alike.
     #[test]
-    fn a_form_follows_a_name_or_an_id() {
+    fn a_form_flag_follows_a_name_or_an_id() {
         let read = |text: &str| parse(text, Kind::Cat).map(|request| (request.unit, request.form));
 
-        assert_eq!(read("bahamut cat form normal"), Ok((Unit::Name("bahamut cat".to_owned()), Some(0))));
-        assert_eq!(read("bahamut cat form 2"), Ok((Unit::Name("bahamut cat".to_owned()), Some(1))));
-        assert_eq!(read("bahamut cat Form s"), Ok((Unit::Name("bahamut cat".to_owned()), Some(2))));
-        assert_eq!(read("bahamut cat form ULTRA"), Ok((Unit::Name("bahamut cat".to_owned()), Some(3))));
-        assert_eq!(read("25 form 1"), Ok((Unit::Id(25, None), Some(0))));
-        assert_eq!(stats("bahamut cat form 1 s lv50").level.as_deref(), Some("50"));
-        assert_eq!(motion("bahamut cat form u a walk").clip, Clip::Walk);
-        assert!(parse("25 form 9", Kind::Cat).is_err());
-        assert_eq!(read("bahamut cat f normal"), Ok((Unit::Name("bahamut cat".to_owned()), Some(0))));
-        assert_eq!(read("bahamut cat F u"), Ok((Unit::Name("bahamut cat".to_owned()), Some(3))));
-        assert_eq!(read("bahamut cat f n"), Ok((Unit::Name("bahamut cat".to_owned()), Some(0))));
-        assert_eq!(read("bahamut cat form e"), Ok((Unit::Name("bahamut cat".to_owned()), Some(1))));
-        assert_eq!(read("bahamut cat form T"), Ok((Unit::Name("bahamut cat".to_owned()), Some(2))));
+        assert_eq!(read("bahamut cat -f normal"), Ok((Unit::Name("bahamut cat".to_owned()), Some(0))));
+        assert_eq!(read("bahamut cat --form 2"), Ok((Unit::Name("bahamut cat".to_owned()), Some(1))));
+        assert_eq!(read("bahamut cat -F s"), Ok((Unit::Name("bahamut cat".to_owned()), Some(2))));
+        assert_eq!(read("bahamut cat --form ULTRA"), Ok((Unit::Name("bahamut cat".to_owned()), Some(3))));
+        assert_eq!(read("bahamut cat -f e"), Ok((Unit::Name("bahamut cat".to_owned()), Some(1))));
+        assert_eq!(read("25 -f 1"), Ok((Unit::Id(25, None), Some(0))));
         assert_eq!(read("25-t"), Ok((Unit::Id(25, Some(2)), None)));
         assert_eq!(read("25_n"), Ok((Unit::Id(25, Some(0)), None)));
-        assert_eq!(stats("bahamut cat f 1 s lv50").level.as_deref(), Some("50"));
+        assert_eq!(stats("bahamut cat -f 1 s -l 50").level.as_deref(), Some("50"));
+        assert_eq!(motion("bahamut cat -f u a walk").clip, Clip::Walk);
+        assert_eq!(read("bahamut cat a walk -f u"), Ok((Unit::Name("bahamut cat".to_owned()), Some(3))));
+        assert_eq!(read("bahamut cat t all -f t"), Ok((Unit::Name("bahamut cat".to_owned()), Some(2))));
+        assert_eq!(read("bahamut cat form u"), Ok((Unit::Name("bahamut cat form u".to_owned()), None)), "the old word is just a word now");
+        assert_eq!(parse("25 -f 9", Kind::Cat).map(|request| request.form), Err(FORM_HINT.to_owned()));
+        assert!(parse("25 -f", Kind::Cat).is_err() && parse("25 -fu", Kind::Cat).is_err() && parse("akaza -f 2", Kind::Enemy).is_err());
     }
 
     #[test]
     fn stats_or_animation_is_worked_out_from_the_options() {
-        assert_eq!(motion("25 walk -l").clip, Clip::Walk);
+        assert_eq!(motion("25 walk -e").clip, Clip::Walk);
         assert_eq!(motion("25 i").clip, Clip::Idle);
         assert_eq!(motion("25 -r 0~30").range, Some((0, 30)));
         assert_eq!(motion("jamiera cat -c -w").overlays, Overlays { combat: true, world: true, ..Overlays::default() });
-        assert_eq!(motion("crazed bahamut cat showcase -f webp").clip, Clip::Showcase);
+        assert_eq!(motion("crazed bahamut cat showcase -x webp").clip, Clip::Showcase);
         assert_eq!(stats("25 -t all").talents, Some(vec![Talent::All]));
-        assert_eq!(stats("jamiera cat 50+70").level.as_deref(), Some("50+70"));
+        assert_eq!(stats("jamiera cat -l 50+70").level.as_deref(), Some("50+70"));
         assert!(matches!(parse("akaza 400%", Kind::Enemy).map(|request| request.want), Ok(Want::Stats(_))));
         assert!(parse("25 -t all -r 0~5", Kind::Cat).is_err());
         assert!(matches!(parse("25 s", Kind::Cat).map(|request| request.want), Ok(Want::Stats(_))));
@@ -1827,11 +1810,11 @@ mod tests {
     #[test]
     fn a_page_word_opens_its_page() {
         assert_eq!(stats("25 t").page, Page::Talents);
-        assert_eq!(stats("25 talents lv30").page, Page::Talents);
+        assert_eq!(stats("25 talents -l 30").page, Page::Talents);
         assert_eq!(stats("25 d").page, Page::Details, "d alone is the details page, not the dig animation");
         assert_eq!(stats("25 details").page, Page::Details);
         assert_eq!(stats("25 s").page, Page::Stats);
-        assert_eq!(stats("25 lv30").page, Page::Stats);
+        assert_eq!(stats("25 -l 30").page, Page::Stats);
         assert!(matches!(parse("akaza d", Kind::Enemy).map(|request| request.want), Ok(Want::Stats(Stats { page: Page::Details, .. }))));
         assert!(matches!(parse("25 a d", Kind::Cat).map(|request| request.want), Ok(Want::Motion(Motion { clip: Clip::Dig, .. }))));
         assert!(matches!(parse("25 dig", Kind::Cat).map(|request| request.want), Ok(Want::Motion(Motion { clip: Clip::Dig, .. }))));
@@ -1847,42 +1830,23 @@ mod tests {
         assert_eq!(stats("25 t --interactive -t all").buttons, Some(Toggle::On));
         assert_eq!(stats("25 -i --interactive-off").buttons, Some(Toggle::Off));
         assert_eq!([Toggle::On, Toggle::Off, Toggle::Flip].map(|toggle| (toggle.turned(false), toggle.turned(true))), [(true, true), (false, false), (true, false)]);
-        assert!(parse("25 lv30 -d", Kind::Cat).is_err(), "-d is gone");
+        assert!(parse("25 -l 30 -d", Kind::Cat).is_err(), "-d is gone");
         assert!(matches!(parse("akaza -i 400%", Kind::Enemy).map(|request| request.want), Ok(Want::Stats(Stats { buttons: Some(Toggle::Flip), magnification: Some((400, 400)), .. }))));
         assert_eq!(parse("bahamut cat -i", Kind::Cat).map(|request| request.unit), Ok(Unit::Name("bahamut cat".to_owned())));
         assert!(parse("25 a walk -i", Kind::Cat).is_err(), "the flags belong to pictures, not animations");
     }
 
-    // A plain number could be part of a name, a talent's level or the cat's, so the cat's always carries a mark.
-    #[test]
-    fn a_level_needs_its_mark() {
-        let refused = |text: &str| parse(text, Kind::Cat).map(|request| request.unit);
-
-        assert_eq!(refused("25 45"), Err("`45` needs a mark to be a level, like `lv45`".to_owned()));
-        assert_eq!(refused("25 s 45"), Err("`45` needs a mark to be a level, like `lv45`".to_owned()));
-        assert_eq!(refused("bahamut 45"), Ok(Unit::Name("bahamut 45".to_owned())), "after a name it is still part of the name");
-
-        for text in ["25 lv45", "25 l45", "25 level 45", "25 lv 45", "bahamut lv45", "bahamut s l45"] {
-            assert_eq!(stats(text).level.as_deref(), Some("45"), "{text}");
-        }
-
-        assert_eq!(stats("25 50+70").level.as_deref(), Some("50+70"), "a plus level is marked by its plus");
-    }
-
-    // After the page word everything is talents, so only a marked level still means the cat's own.
+    // After the page word everything up to a flag is talents, so the cat's own level is always the flag.
     #[test]
     fn the_talents_page_reads_talents_without_the_flag() {
         assert_eq!(stats("25 t all").talents, Some(vec![Talent::All]));
         assert_eq!(stats("25 t 10 10 5").talents, Some(vec![Talent::Level(10), Talent::Level(10), Talent::Level(5)]));
         assert_eq!(stats("25 talents attack buff 5 none").talents, Some(vec![Talent::Named("attack buff".to_owned(), Some(5)), Talent::None]));
 
-        let leveled = stats("25 t 10 lv30 5");
+        let leveled = stats("25 t 10 5 -l 30");
 
         assert_eq!((leveled.level.as_deref(), leveled.talents), (Some("30"), Some(vec![Talent::Level(10), Talent::Level(5)])));
-        assert_eq!(stats("25 t 50+70").level.as_deref(), Some("50+70"));
-        assert_eq!(stats("25 t level 30 all").level.as_deref(), Some("30"));
         assert_eq!((stats("25 t 30").level, stats("25 t 30").talents), (None, Some(vec![Talent::Level(30)])), "a plain number is a talent's level here");
-        assert_eq!(stats("25 lv30").level.as_deref(), Some("30"));
 
         let mixed = stats("25 t 10 -i -t ultra");
 
@@ -1945,29 +1909,26 @@ mod tests {
     // Something that can't be part of a name ends it, so "akaza 400%" needs no `s`; a bare
     // number could be part of a name, so it stays in it.
     #[test]
-    fn a_marked_level_or_percent_ends_a_name() {
+    fn a_percent_ends_a_name() {
         let magnified = |text: &str| parse(text, Kind::Enemy).map(|request| (request.unit, request.want));
 
         assert_eq!(magnified("akaza 400%"), Ok((Unit::Name("akaza".to_owned()), Want::Stats(Stats { magnification: Some((400, 400)), ..Stats::default() }))));
         assert_eq!(magnified("akaza s 400"), Ok((Unit::Name("akaza".to_owned()), Want::Stats(Stats { magnification: Some((400, 400)), ..Stats::default() }))));
         assert_eq!(magnified("763 400"), Ok((Unit::Id(763, None), Want::Stats(Stats { magnification: Some((400, 400)), ..Stats::default() }))));
         assert_eq!(magnified("akaza 400%/200%").map(|(_, want)| want), Ok(Want::Stats(Stats { magnification: Some((400, 200)), ..Stats::default() })));
-        assert_eq!(parse("jamiera cat lv50", Kind::Cat).map(|request| request.unit), Ok(Unit::Name("jamiera cat".to_owned())));
-        assert_eq!(parse("jamiera cat 50+70", Kind::Cat).map(|request| request.unit), Ok(Unit::Name("jamiera cat".to_owned())));
         assert_eq!(parse("cat 2000", Kind::Cat).map(|request| request.unit), Ok(Unit::Name("cat 2000".to_owned())));
-        assert_eq!(stats("jamiera cat lv 50").level.as_deref(), Some("50"));
     }
 
     #[test]
     fn loop_takes_its_settings_and_a_window() {
-        assert_eq!(motion("25 a walk -l").looping, Some(Looping::default()));
+        assert_eq!(motion("25 a walk -e").looping, Some(Looping::default()));
         assert_eq!(motion("25 a idle --loop min 20 max 200 diff 10").looping, Some(Looping { minimum: 20, maximum: Some(200), difference: 10 }));
 
-        let windowed = motion("25 a w -l min 10 -r 30~120");
+        let windowed = motion("25 a w -e min 10 -r 30~120");
 
         assert_eq!((windowed.looping.map(|held| held.minimum), windowed.range), (Some(10), Some((30, 120))));
-        assert!(parse("25 a attack -l", Kind::Cat).is_err());
-        assert!(parse("25 a knockback -l", Kind::Cat).is_err());
-        assert!(parse("25 a walk -l -r 50~10", Kind::Cat).is_err());
+        assert!(parse("25 a attack -e", Kind::Cat).is_err());
+        assert!(parse("25 a knockback -e", Kind::Cat).is_err());
+        assert!(parse("25 a walk -e -r 50~10", Kind::Cat).is_err());
     }
 }
