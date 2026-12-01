@@ -14,7 +14,7 @@ use foundry::systems::animation::authoring;
 
 use crate::domains::studio;
 
-use super::{classify, figures, ground, prose, Action, AnimTarget, CatTarget, Context, EnemyTarget, FileTarget, Format, GroundTarget, Item, LevelTarget, MakeTarget, Making, ProseTarget, Scope};
+use super::{classify, figures, ground, prose, Action, AnimTarget, Bar, CatTarget, Context, EnemyTarget, FileTarget, Format, GroundTarget, Item, LevelTarget, MakeTarget, Offer, ProseTarget, Scope};
 
 const BINARY_NOTICE: &str = "Cannot open binary format";
 const NO_CHANNEL_NOTICE: &str = "This part has no channels in this animation";
@@ -24,8 +24,13 @@ const NO_OFFSET_NOTICE: &str = "This model declares no offset rows to remove";
 const NOT_DRAWN_NOTICE: &str = "This part is not drawn on the current frame";
 const EVERY_CHANNEL_NOTICE: &str = "This part already has every channel";
 const NO_MOTION_NOTICE: &str = "Select an animation to add channels";
-const FULL_NOTICE: &str =
-    "Every slot the engine can address is taken\nA category holds 500 maps, and a map holds 100 stages";
+const FULL_NOTICE: &str = "Every slot the save can hold is taken\nThe save keeps a fixed number of maps, and of stages per map";
+const SCHEDULED_NOTICE: &str =
+    "The game only lists these maps from its event schedule or the stage that leads to them\nA new one would never show up on its own";
+const TANGLED_NOTICE: &str = "The game and the files disagree on how many stages this map has\nLine them up before adding one";
+const DRAWN_NOTICE: &str = "The game draws this map's art with code tied to its layout\nA copy of the layout would show a blank map";
+const INNER_NOTICE: &str = "Only the last one can go\nThe game counts them by position, so removing one shifts the rest";
+const ALONE_NOTICE: &str = "A map needs at least one stage\nRemove the map instead";
 const VANILLA_NOTICE: &str =
     "The game ships this one, and a Mod can't hide a file the game ships\nUnlock the game mount to remove it for real";
 const NO_MOD_NOTICE: &str =
@@ -195,50 +200,53 @@ pub(super) fn items(context: &Context) -> Vec<Item> {
 fn making(target: &MakeTarget) -> Vec<Item> {
     let mut items = Vec::new();
 
-    if target.fixed {
-        return vec![
-            Item::disabled("New stage".to_owned(), FIXED_CHAPTER_NOTICE),
-            Item::disabled("New map".to_owned(), FIXED_CHAPTER_NOTICE),
-        ];
+    for (offer, what) in [(&target.add_stage, "stage"), (&target.add_map, "map")] {
+        match offer {
+            Offer::Ready(held) => {
+                let seat = mount(held.target_mod.as_deref(), held.unlocked);
+
+                items.push(match seat.target {
+                    Some(_) => Item::new(format!("New \"{}\"", held.subject()), Action::Make(held.clone())),
+                    None => Item::disabled(format!("New {what}"), NO_MOD_NOTICE),
+                });
+            }
+            Offer::Barred(bar) => items.push(Item::disabled(format!("New {what}"), barred(*bar))),
+            Offer::Hidden => {}
+        }
     }
 
-    let mut adding = |held: &Option<Making>, full: bool, what: &str| {
-        let Some(held) = held else {
-            if full {
-                items.push(Item::disabled(format!("New {what}"), FULL_NOTICE));
+    for (offer, what) in [(&target.drop_stage, "stage"), (&target.drop_map, "map")] {
+        match offer {
+            Offer::Ready(held) => {
+                let seat = mount(held.target_mod.as_deref(), held.unlocked);
+                let label = format!("Remove \"{}\" from \"{}\"", held.subject(), seat.name);
+
+                if seat.target.is_some() && held.vanilla {
+                    items.push(Item::disabled(label, VANILLA_NOTICE));
+
+                    continue;
+                }
+
+                items.push(seat.item(label, Action::Unmake(held.clone()), Confirm::Overwrite));
             }
-
-            return;
-        };
-
-        let seat = mount(held.target_mod.as_deref(), held.unlocked);
-
-        match seat.target {
-            Some(_) => items.push(Item::new(
-                format!("New \"{}\"", held.subject()),
-                Action::Make(Box::new(held.clone())),
-            )),
-            None => items.push(Item::disabled(format!("New {what}"), NO_MOD_NOTICE)),
+            Offer::Barred(bar) => items.push(Item::disabled(format!("Remove {what}"), barred(*bar))),
+            Offer::Hidden => {}
         }
-    };
-
-    adding(&target.add_stage, target.stages_full, "stage");
-    adding(&target.add_map, target.maps_full, "map");
-
-    for held in [&target.drop_stage, &target.drop_map].into_iter().flatten() {
-        let seat = mount(held.target_mod.as_deref(), held.unlocked);
-        let label = format!("Remove \"{}\" from \"{}\"", held.subject(), seat.name);
-
-        if seat.target.is_some() && held.vanilla {
-            items.push(Item::disabled(label, VANILLA_NOTICE));
-
-            continue;
-        }
-
-        items.push(seat.item(label, Action::Unmake(Box::new(held.clone())), Confirm::Overwrite));
     }
 
     items
+}
+
+fn barred(bar: Bar) -> &'static str {
+    match bar {
+        Bar::Chapter => FIXED_CHAPTER_NOTICE,
+        Bar::Full => FULL_NOTICE,
+        Bar::Scheduled => SCHEDULED_NOTICE,
+        Bar::Inner => INNER_NOTICE,
+        Bar::Alone => ALONE_NOTICE,
+        Bar::Tangled => TANGLED_NOTICE,
+        Bar::Drawn => DRAWN_NOTICE,
+    }
 }
 
 fn offsets(target: &studio::Offsets) -> Vec<Item> {

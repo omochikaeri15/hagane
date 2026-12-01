@@ -10,6 +10,7 @@ use codex::common;
 use foundry::common::preview::{self, Stamp};
 use foundry::domains::mods;
 use foundry::domains::settings::EditorMode;
+use foundry::domains::stage::authoring::{sections, Section};
 use foundry::Vfs;
 
 use crate::app::theme;
@@ -66,12 +67,12 @@ const Y_CELL: usize = 1;
 pub(crate) struct Plan {
     label: String,
     file: String,
-    game: PathBuf,
+    game: Option<PathBuf>,
     target_mod: String,
     values: EditorMode,
 }
 
-pub(super) fn plan(label: String, file: String, game: PathBuf, target_mod: String, values: EditorMode) -> Plan {
+pub(super) fn plan(label: String, file: String, game: Option<PathBuf>, target_mod: String, values: EditorMode) -> Plan {
     Plan { label, file, game, target_mod, values }
 }
 
@@ -80,15 +81,13 @@ impl Plan {
         mods::find(vfs, &self.target_mod, Path::new(&self.file))
     }
 
-    fn source(&self, vfs: &Vfs) -> PathBuf {
-        self.held(vfs).unwrap_or_else(|| self.game.clone())
+    fn source(&self, vfs: &Vfs) -> Option<PathBuf> {
+        self.held(vfs).or_else(|| self.game.clone())
     }
-}
 
-#[derive(Clone, PartialEq, Debug)]
-struct Section {
-    head: usize,
-    points: Vec<usize>,
+    fn shipped(&self, path: &Path) -> bool {
+        self.game.as_deref() == Some(path)
+    }
 }
 
 fn cell(line: &str, at: usize) -> &str {
@@ -113,21 +112,6 @@ fn replaced(line: &str, at: usize, value: &str) -> String {
     cells.join(&DELIMITER.to_string())
 }
 
-fn sections(lines: &[String]) -> Vec<Section> {
-    let mut found = Vec::new();
-    let mut at = 1;
-
-    while let Some(count) = lines.get(at).and_then(|line| number(line, COUNT_CELL)).filter(|count| *count > 0) {
-        let count = usize::try_from(count).unwrap_or_default();
-        let points: Vec<usize> = (at + 1..=at + count).filter(|point| *point < lines.len()).collect();
-
-        found.push(Section { head: at, points });
-        at += 1 + count;
-    }
-
-    found
-}
-
 fn letter(at: usize) -> String {
     LETTERS.get(at).map_or_else(|| (at + 1).to_string(), |glyph| char::from(*glyph).to_string())
 }
@@ -149,7 +133,11 @@ struct Draft {
 
 impl Draft {
     fn load(plan: Plan, vfs: &Vfs) -> Option<Draft> {
-        let read_from = plan.source(vfs);
+        let Some(read_from) = plan.source(vfs) else {
+            warn!(file = plan.file, "Map layout editor found no copy of the file");
+
+            return None;
+        };
 
         let bytes = fs::read(&read_from)
             .inspect_err(|err| warn!(path = %read_from.display(), "Map layout editor could not read the file: {}", err))
@@ -235,8 +223,14 @@ impl Draft {
     }
 
     fn restore(&mut self, vfs: &Vfs) -> bool {
-        let Ok(bytes) = fs::read(&self.plan.game) else {
-            warn!(path = %self.plan.game.display(), "Map layout editor could not read the vanilla file");
+        let Some(game) = self.plan.game.as_deref() else {
+            warn!(file = self.plan.file, "Map layout editor has no game copy to sync from");
+
+            return false;
+        };
+
+        let Ok(bytes) = fs::read(game) else {
+            warn!(path = %game.display(), "Map layout editor could not read the vanilla file");
 
             return false;
         };
@@ -248,12 +242,12 @@ impl Draft {
     }
 
     fn destination(&self, vfs: &Vfs) -> Option<(PathBuf, Stamp)> {
-        if self.read_from != self.plan.game {
+        if !self.plan.shipped(&self.read_from) {
             return Some((self.read_from.clone(), self.stamp));
         }
 
-        let path = mods::ensure_as(vfs, &self.plan.target_mod, &self.plan.game, &self.plan.file)
-            .inspect_err(|err| warn!(source = %self.plan.game.display(), "Map layout editor could not stage the file: {}", err))
+        let path = mods::ensure_as(vfs, &self.plan.target_mod, &self.read_from, &self.plan.file)
+            .inspect_err(|err| warn!(source = %self.read_from.display(), "Map layout editor could not stage the file: {}", err))
             .ok()?;
 
         if let Err(err) = vfs.create((self.plan.target_mod.as_str(), path.as_path())) {
@@ -353,7 +347,7 @@ impl State {
             return;
         };
 
-        let moved = current.plan.held(vfs).is_some() != (current.read_from != current.plan.game);
+        let moved = current.plan.held(vfs).is_some() != !current.plan.shipped(&current.read_from);
 
         if current.plan != plan || current.drifted() || moved {
             self.typed = None;
@@ -479,7 +473,7 @@ impl State {
             .width(Length::Fill)
             .padding(BUTTON_PADDING)
             .style(theme::danger_button)
-            .on_press(Message::Sync);
+            .on_press_maybe(draft.plan.game.is_some().then_some(Message::Sync));
 
         column![framed, sync]
             .spacing(GAP)
@@ -568,7 +562,7 @@ pub(super) fn mark(plan: &Plan, vfs: &Vfs, reader: &mut Reader) -> Mark {
     };
 
     let ours = reader.text(&held);
-    let theirs = reader.text(&plan.game);
+    let theirs = plan.game.as_deref().and_then(|game| reader.text(game));
 
     Mark::of(ours, theirs)
 }
@@ -579,20 +573,10 @@ pub(super) fn reset(plan: Plan, vfs: &Vfs) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{replaced, sections};
+    use super::replaced;
 
     #[test]
-    fn a_section_reads_its_count_of_points_and_stops_at_the_note() {
-        let lines: Vec<String> = ["76,93,85,0,\t//color", "2,\t//A", "1,2,\t//1", "3,4,\t//2", "1,\t//B", "5,6,", "//x,y"]
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-
-        let found = sections(&lines);
-
-        assert_eq!(found.len(), 2);
-        assert_eq!(found[0].points, [2, 3]);
-        assert_eq!(found[1].head, 4);
+    fn a_typed_cell_keeps_its_note() {
         assert_eq!(replaced("874,914,\t\t//1", 1, "900"), "874,900,\t\t//1");
     }
 }

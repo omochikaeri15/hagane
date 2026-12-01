@@ -135,13 +135,27 @@ pub(crate) struct Context {
 }
 
 pub(crate) struct MakeTarget {
-    add_stage: Option<Making>,
-    drop_stage: Option<Making>,
-    add_map: Option<Making>,
-    drop_map: Option<Making>,
-    stages_full: bool,
-    maps_full: bool,
-    fixed: bool,
+    add_stage: Offer,
+    drop_stage: Offer,
+    add_map: Offer,
+    drop_map: Offer,
+}
+
+pub(crate) enum Offer {
+    Ready(Box<Making>),
+    Barred(Bar),
+    Hidden,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Bar {
+    Chapter,
+    Full,
+    Scheduled,
+    Inner,
+    Alone,
+    Tangled,
+    Drawn,
 }
 
 struct GroundTarget {
@@ -459,6 +473,9 @@ pub(crate) struct Making {
     whole_map: bool,
     ground: String,
     data_file: String,
+    source_data: String,
+    source_global: u32,
+    tallied: bool,
     name_file: String,
     plate: String,
     map_plate: String,
@@ -2256,8 +2273,6 @@ fn item_buy_payloads(app: &HaganeApp, focus: &Focus, target: Option<Target>, bro
     item_buy_targets(&sources(app), focus, item)
 }
 
-// Creating a stage or a map only makes sense into a mod: the files are new, so there is no
-// vanilla original to place and nothing to fall back on under `game`.
 fn make_target(app: &HaganeApp, focus: &Focus, reached: bool) -> Option<MakeTarget> {
     if !reached || focus.page != Page::Stages {
         return None;
@@ -2267,6 +2282,16 @@ fn make_target(app: &HaganeApp, focus: &Focus, reached: bool) -> Option<MakeTarg
     let map = focus.map.clone()?;
     let registry = &data.registry;
     let held = registry.addresses.get(&map)?;
+    let prefix = map.category.map_prefix();
+
+    if names::named_by_stage(&prefix) {
+        return Some(MakeTarget {
+            add_stage: Offer::Barred(Bar::Chapter),
+            drop_stage: Offer::Hidden,
+            add_map: Offer::Barred(Bar::Chapter),
+            drop_map: Offer::Hidden,
+        });
+    }
 
     let taken: Vec<u32> = registry
         .stages
@@ -2278,35 +2303,73 @@ fn make_target(app: &HaganeApp, focus: &Focus, reached: bool) -> Option<MakeTarg
     let maps: Vec<u32> =
         registry.maps.keys().filter(|key| key.category == map.category).map(|key| key.map).collect();
 
-    // The story chapters number their battlegrounds `stageNormal*.csv` and their names one
-    // stage per line in a fixed backwards block, so there is no sibling to renumber and no
-    // slot to add. Zombie Outbreaks borrows the same tables and is fixed for the same reason.
-    let fixed = names::named_by_stage(&map.category.map_prefix());
-
-    let next_stage = stage_authoring::next_free(&taken, stage_authoring::STAGES_PER_MAP);
-    let next_map = stage_authoring::next_free(&maps, stage_authoring::MAPS_PER_CATEGORY);
-
-    let seed = |stage: u32, whole_map: bool, at: u32| -> Option<Making> {
-        if fixed {
-            return None;
-        }
-
-        making(app, focus, &map, held, stage, whole_map, at)
+    let seed = |stage: u32, whole_map: bool, at: u32| {
+        making(app, focus, &map, held, stage, whole_map, at).map_or(Offer::Hidden, |made| Offer::Ready(Box::new(made)))
     };
 
-    Some(MakeTarget {
-        add_stage: next_stage.and_then(|stage| seed(stage, false, map.map)),
-        drop_stage: focus
-            .stage
-            .as_ref()
-            .filter(|chosen| chosen.map == map.map && chosen.category == map.category)
-            .and_then(|chosen| seed(chosen.stage, false, map.map)),
-        add_map: next_map.and_then(|at| seed(0, true, at)),
-        drop_map: seed(0, true, map.map),
-        stages_full: next_stage.is_none(),
-        maps_full: next_map.is_none(),
-        fixed,
-    })
+    let survey = held.data_file.as_deref().and_then(|name| read_named(&app.vault.vfs, name)).map(|table| survey(&app.vault.vfs, &prefix, &table));
+    let drawn = survey.as_ref().and_then(|seen| seen.layout).is_some_and(stage_authoring::drawn_by_layout);
+
+    let next_stage = stage_authoring::next_after(&taken);
+    let lined = usize::try_from(next_stage).is_ok_and(|count| count == taken.len());
+
+    let add_stage = match survey {
+        None => Offer::Hidden,
+        Some(Survey { room, .. }) if next_stage >= room => Offer::Barred(Bar::Full),
+        Some(Survey { counted, rows, .. }) if !lined || counted.is_none_or(|counted| counted > taken.len()) || rows < taken.len() => {
+            Offer::Barred(Bar::Tangled)
+        }
+        Some(_) if drawn => Offer::Barred(Bar::Drawn),
+        Some(_) => seed(next_stage, false, map.map),
+    };
+
+    let chosen = focus.stage.as_ref().filter(|chosen| chosen.map == map.map && chosen.category == map.category);
+
+    let drop_stage = match chosen {
+        None => Offer::Hidden,
+        Some(chosen) if Some(chosen.stage) != taken.iter().max().copied() => Offer::Barred(Bar::Inner),
+        Some(chosen) if chosen.stage == 0 => Offer::Barred(Bar::Alone),
+        Some(chosen) => seed(chosen.stage, false, map.map),
+    };
+
+    let next_map = stage_authoring::next_after(&maps);
+
+    let add_map = match stage_authoring::map_room(&prefix) {
+        None => Offer::Barred(Bar::Scheduled),
+        Some(room) if next_map >= room => Offer::Barred(Bar::Full),
+        Some(_) if drawn => Offer::Barred(Bar::Drawn),
+        Some(_) => seed(0, true, next_map),
+    };
+
+    let drop_map = if maps.iter().max() == Some(&map.map) { seed(0, true, map.map) } else { Offer::Barred(Bar::Inner) };
+
+    Some(MakeTarget { add_stage, drop_stage, add_map, drop_map })
+}
+
+struct Survey {
+    layout: Option<u32>,
+    counted: Option<usize>,
+    rows: usize,
+    room: u32,
+}
+
+fn survey(vfs: &Vfs, prefix: &str, table: &str) -> Survey {
+    let tallied = stage_authoring::tallied(prefix);
+    let seat = stage_authoring::layout_of(table).filter(|_| !tallied);
+
+    let counted = match tallied {
+        true => stage_authoring::tally(table),
+        false => seat.and_then(|(layout, section)| {
+            read_named(vfs, &stage_files::layout_file(layout)).and_then(|body| stage_authoring::section_len(&body, section))
+        }),
+    };
+
+    Survey {
+        layout: seat.map(|(layout, _)| layout),
+        counted,
+        rows: stage_authoring::stage_rows(table),
+        room: stage_authoring::stage_room(prefix, table),
+    }
 }
 
 fn making(
@@ -2358,6 +2421,9 @@ fn making(
         whole_map,
         ground,
         data_file,
+        source_data: held.data_file.as_deref()?.to_owned(),
+        source_global: map.category.global_map_id(map.map)?,
+        tallied: stage_authoring::tallied(&prefix),
         name_file: held.name_file.as_deref()?.to_owned(),
         plate,
         map_plate,
@@ -2918,21 +2984,16 @@ fn banner_target(app: &HaganeApp, focus: &Focus, id: u32) -> Option<BannerTarget
     })
 }
 
-// Creating a stage writes every file it needs, placeholders included: the engine faults on a
-// missing asset, so a stage that exists in one table and nowhere else is worse than no stage.
-// Every file the thing needs, placeholders included. Pure so the list can be checked without
-// a filesystem: a stage that reaches one table and no assets is the crash this exists to stop.
-fn authored(making: &Making) -> Vec<(String, Vec<u8>)> {
+fn authored(making: &Making, seat: (u32, usize)) -> Vec<(String, Vec<u8>)> {
     let mut written = Vec::new();
 
     if making.whole_map {
         let held = stage_authoring::blank_map_plate(&making.map_plate);
 
         written.push((held.name, held.bytes));
-        written.push((making.data_file.clone(), stage_authoring::blank_map_data(making.global)));
+        written.push((making.data_file.clone(), stage_authoring::blank_map_data(seat.0, seat.1)));
     }
 
-    // A map is born holding its first stage, so both paths write a stage's own files.
     for held in stage_authoring::blank_stage_plate(&making.plate) {
         written.push((held.name, held.bytes));
     }
@@ -2949,32 +3010,39 @@ fn make(making: &Making, vfs: &Vfs) -> bool {
         return false;
     };
 
-    for (name, bytes) in authored(making) {
+    if making.tallied {
+        return written(making, vfs, mod_name, None);
+    }
+
+    seat_layout(making, vfs, mod_name).is_some_and(|seat| written(making, vfs, mod_name, Some(seat)))
+}
+
+fn written(making: &Making, vfs: &Vfs, mod_name: &str, seat: Option<(u32, usize)>) -> bool {
+    for (name, bytes) in authored(making, seat.unwrap_or_default()) {
         let Ok(path) = mods::create(mod_name, &name, &bytes) else {
+            warn!(name, "Could not write a new stage file into the mod");
+
             return false;
         };
 
-        // Published straight away: the rescan reads through the index, and the watcher's
-        // debounce would not have landed by then.
-        if let Err(err) = vfs.create((mod_name, path.as_path())) {
-            warn!(name, "Wrote a file the index would not take: {}", err);
-        }
+        publish(vfs, mod_name, &path);
     }
 
     if making.whole_map {
         return option_row(making, vfs, true) && name_seated(making, vfs, true);
     }
 
-    data_row(making, vfs, true) && name_seated(making, vfs, true)
+    data_row(making, vfs, true, seat) && name_seated(making, vfs, true)
 }
 
-// Removal is confined to what the mod itself holds. A vanilla stage's files live under the
-// game mount and unpicking one there is a different, destructive operation.
 fn unmake(making: &Making, vfs: &Vfs) -> bool {
     let mount = making.mount();
+    let seat = read_named(vfs, &making.data_file).and_then(|table| stage_authoring::layout_of(&table));
 
-    // A map takes its own table with it; a stage leaves the table it shared and only its own
-    // files go.
+    if !making.whole_map && !making.tallied && !shrunk(making, vfs, mount, seat) {
+        return false;
+    }
+
     let held = match making.whole_map {
         true => vec![making.map_plate.clone(), making.data_file.clone()],
         false => vec![
@@ -2997,29 +3065,184 @@ fn unmake(making: &Making, vfs: &Vfs) -> bool {
     }
 
     if making.whole_map {
+        if let Some((layout, _)) = seat {
+            retire(vfs, mount, layout);
+        }
+
         return option_row(making, vfs, false) && name_seated(making, vfs, false);
     }
 
-    data_row(making, vfs, false) && name_seated(making, vfs, false)
+    data_row(making, vfs, false, None) && name_seated(making, vfs, false)
 }
 
-// The shared tables are copied into the mod on first touch, exactly as the row editors do,
-// so a table the mod has not adopted yet is never edited in place under `game`.
+fn seat_layout(making: &Making, vfs: &Vfs, mod_name: &str) -> Option<(u32, usize)> {
+    let Some((layout, section)) = read_named(vfs, &making.source_data).and_then(|table| stage_authoring::layout_of(&table))
+    else {
+        warn!(file = making.source_data, "The map table names no layout to count its stages from");
+
+        return None;
+    };
+
+    let name = stage_files::layout_file(layout);
+
+    let Some(path) = vfs.find(name.as_str()) else {
+        warn!(file = name, "The layout a map counts its stages from is missing");
+
+        return None;
+    };
+
+    let source = read_text(&path)?;
+
+    let Some(counted) = stage_authoring::section_len(&source, section) else {
+        warn!(file = name, section, "The layout has no section for this map");
+
+        return None;
+    };
+
+    if making.whole_map {
+        return fork(vfs, mod_name, layout, &source, section, 1);
+    }
+
+    let wanted = counted.max(making.stage as usize + 1);
+
+    if !owned(vfs, mod_name, &name) {
+        return fork(vfs, mod_name, layout, &source, section, wanted);
+    }
+
+    if counted < wanted {
+        let grown = stage_authoring::resized_layout(&source, section, wanted)?;
+
+        if !rewrite(&path, &grown) {
+            return None;
+        }
+    }
+
+    Some((layout, section))
+}
+
+fn fork(vfs: &Vfs, mod_name: &str, layout: u32, source: &str, section: usize, stages: usize) -> Option<(u32, usize)> {
+    let body = stage_authoring::forked_layout(source, section, stages)?;
+
+    let Some(fresh) = next_layout(vfs) else {
+        warn!("Every map layout number is taken");
+
+        return None;
+    };
+
+    let (images, art) = staged(vfs, Some(mod_name), stage_files::MAP_IMAGES)?;
+    let row = stage_authoring::borrowed_art(&art, layout, fresh);
+
+    let path = mods::create(mod_name, &stage_files::layout_file(fresh), body.as_bytes())
+        .inspect_err(|err| warn!(layout = fresh, "Could not write a map layout into the mod: {}", err))
+        .ok()?;
+
+    publish(vfs, mod_name, &path);
+
+    rewrite(&images, &stage_authoring::with_art(&art, fresh, &row)).then_some((fresh, 0))
+}
+
+fn shrunk(making: &Making, vfs: &Vfs, mount: &str, seat: Option<(u32, usize)>) -> bool {
+    let Some((layout, section)) = seat else {
+        return true;
+    };
+
+    let name = stage_files::layout_file(layout);
+
+    let Some(path) = vfs.find(name.as_str()) else {
+        return true;
+    };
+
+    let Some(source) = read_text(&path) else {
+        return false;
+    };
+
+    let Some(counted) = stage_authoring::section_len(&source, section) else {
+        return true;
+    };
+
+    let stage = making.stage as usize;
+
+    if stage >= counted {
+        return true;
+    }
+
+    if !owned(vfs, mount, &name) || stage + 1 != counted {
+        warn!(file = name, stage, "The game counts this stage from a layout this mount cannot shorten");
+
+        return false;
+    }
+
+    stage_authoring::resized_layout(&source, section, stage).is_some_and(|body| rewrite(&path, &body))
+}
+
+fn retire(vfs: &Vfs, mount: &str, layout: u32) {
+    let name = stage_files::layout_file(layout);
+
+    if !owned(vfs, mount, &name) || next_layout(vfs) != Some(layout + 1) {
+        return;
+    }
+
+    let Some(path) = vfs.rooted(mount, &name) else {
+        return;
+    };
+
+    if let Err(err) = fs::remove_file(&path) {
+        warn!(path = %path.display(), "Could not remove a map layout: {}", err);
+
+        return;
+    }
+
+    vfs.destroy((mount, path.as_path()));
+
+    if let Some((images, art)) = staged(vfs, Some(mount), stage_files::MAP_IMAGES) {
+        rewrite(&images, &stage_authoring::without_art(&art, layout));
+    }
+}
+
+fn owned(vfs: &Vfs, mount: &str, name: &str) -> bool {
+    vfs.rooted(mount, name).is_some() && vfs.rooted(architecture::GAME, name).is_none()
+}
+
+fn next_layout(vfs: &Vfs) -> Option<u32> {
+    (0..stage_authoring::LAYOUT_CEILING).find(|layout| vfs.find(stage_files::layout_file(*layout).as_str()).is_none())
+}
+
+fn publish(vfs: &Vfs, mount: &str, path: &Path) {
+    if let Err(err) = vfs.create((mount, path)) {
+        warn!(path = %path.display(), "Wrote a file the index would not take: {}", err);
+    }
+}
+
+fn read_text(path: &Path) -> Option<String> {
+    fs::read(path)
+        .inspect_err(|err| warn!(path = %path.display(), "Could not read a table: {}", err))
+        .ok()
+        .map(|bytes| common::scrub(&bytes))
+}
+
+fn read_named(vfs: &Vfs, name: &str) -> Option<String> {
+    vfs.find(name).and_then(|path| read_text(&path))
+}
+
 fn staged(vfs: &Vfs, target_mod: Option<&str>, name: &str) -> Option<(PathBuf, String)> {
     let path = match target_mod {
         Some(mod_name) => {
             let source = vfs.find(name)?;
 
-            mods::ensure_as(vfs, mod_name, &source, name)
+            let path = mods::ensure_as(vfs, mod_name, &source, name)
                 .inspect_err(|err| warn!(name, "Could not stage a table into the mod: {}", err))
-                .ok()?
+                .ok()?;
+
+            publish(vfs, mod_name, &path);
+
+            path
         }
         None => vfs.rooted(architecture::GAME, name)?,
     };
 
-    let bytes = fs::read(&path).ok()?;
+    let body = read_text(&path)?;
 
-    Some((path, common::scrub(&bytes)))
+    Some((path, body))
 }
 
 fn rewrite(path: &Path, body: &str) -> bool {
@@ -3028,26 +3251,31 @@ fn rewrite(path: &Path, body: &str) -> bool {
         .is_ok()
 }
 
-fn data_row(making: &Making, vfs: &Vfs, adding: bool) -> bool {
+fn data_row(making: &Making, vfs: &Vfs, adding: bool, seat: Option<(u32, usize)>) -> bool {
     let Some((path, body)) = staged(vfs, making.target_mod.as_deref(), &making.data_file) else {
         return false;
     };
 
     let at = figures::MAP_HEADER_LINES + making.stage as usize;
 
-    // Emptied rather than closed up: a stage's row is its line, so removing one would shift
-    // every later stage's data a seat up.
     let body = match adding {
         true => stage_authoring::with_line(&body, at, &stage_authoring::blank_stage_row()),
-        false => stage_authoring::blanked_line(&body, at),
+        false => stage_authoring::without_line(&body, at),
+    };
+
+    let body = match (making.tallied, seat) {
+        (true, _) => {
+            let count = making.stage + u32::from(adding);
+
+            stage_authoring::with_cell(&body, ',', 1, 0, &count.to_string())
+        }
+        (false, Some((layout, section))) => stage_authoring::with_layout(&body, layout, section),
+        (false, None) => body,
     };
 
     rewrite(&path, &body)
 }
 
-// A story chapter names one stage per line; every other chapter holds a whole map on one
-// line and names a stage by its cell. `stage_name_rows` is the same scan the name editor
-// addresses through, so the two cannot land on different lines.
 fn name_seat(making: &Making, body: &str, delimiter: char) -> usize {
     names::stage_name_rows(body, delimiter)
         .get(&making.name_key)
@@ -3056,22 +3284,33 @@ fn name_seat(making: &Making, body: &str, delimiter: char) -> usize {
 }
 
 fn name_seated(making: &Making, vfs: &Vfs, adding: bool) -> bool {
-    let Some((path, body)) = staged(vfs, making.target_mod.as_deref(), &making.name_file) else {
+    let copies = core::copies(vfs, &making.name_file);
+
+    if copies.is_empty() {
+        return name_seated_in(making, vfs, adding, &making.name_file);
+    }
+
+    let seated: Vec<bool> = copies.iter().map(|file| name_seated_in(making, vfs, adding, file)).collect();
+
+    seated.into_iter().all(|done| done)
+}
+
+fn name_seated_in(making: &Making, vfs: &Vfs, adding: bool, file: &str) -> bool {
+    let Some((path, body)) = staged(vfs, making.target_mod.as_deref(), file) else {
         return false;
     };
 
-    let delimiter = prose::separator(&making.name_file);
+    let delimiter = prose::separator(file);
     let at = name_seat(making, &body, delimiter);
 
-    // A map is a line here and a stage a cell of it, both addressed by position, so removal
-    // empties rather than closes up for the same reason the data table does.
     let body = match (adding, making.story) {
         (true, true) => stage_authoring::with_line(&body, at, &making.label),
         (false, true) => stage_authoring::blanked_line(&body, at),
         (true, false) => {
             stage_authoring::with_cell(&body, delimiter, at, making.name_cell, &making.label)
         }
-        (false, false) => stage_authoring::blanked_cell(&body, delimiter, at, making.name_cell),
+        (false, false) if making.whole_map => stage_authoring::without_line(&body, at),
+        (false, false) => stage_authoring::without_cell(&body, delimiter, at, making.name_cell),
     };
 
     rewrite(&path, &body)
@@ -3087,9 +3326,9 @@ fn option_row(making: &Making, vfs: &Vfs, adding: bool) -> bool {
     let body = match (adding, found) {
         (true, Some(_)) => return true,
         (true, None) => {
-            let at = body.lines().count();
+            let crowns = stage_authoring::crowns_of(&body, making.source_global);
 
-            stage_authoring::with_line(&body, at, &stage_authoring::blank_map_option(making.global))
+            stage_authoring::appended(&body, ',', &stage_authoring::blank_map_option(making.global, crowns))
         }
         (false, Some(at)) => stage_authoring::without_line(&body, at),
         (false, None) => return true,
@@ -3547,7 +3786,7 @@ fn pick_plan(app: &HaganeApp, pick: &Pick, values: EditorMode) -> Option<Planned
         }
         Pane::MapLayout => {
             let target = pick.focus.active_mod.clone()?;
-            let game = app.vault.vfs.pristine(pick.file.as_str())?;
+            let game = app.vault.vfs.pristine(pick.file.as_str());
 
             Some(Planned::MapLayout(maplayout::plan(pick.label.clone(), pick.file.clone(), game, target, values)))
         }
@@ -4026,6 +4265,9 @@ mod authoring_tests {
             whole_map,
             ground: "stageRV003_00.csv".to_owned(),
             data_file: "MapStageDataV_003.csv".to_owned(),
+            source_data: "MapStageDataV_002.csv".to_owned(),
+            source_global: 3002,
+            tallied: false,
             name_file: "StageName_RV.csv".to_owned(),
             plate: "mapsn003_00_v_en.png".to_owned(),
             map_plate: "mapname003_v_en.png".to_owned(),
@@ -4045,7 +4287,7 @@ mod authoring_tests {
     // its cut and its battleground -- never a row in one table and nothing else.
     #[test]
     fn a_new_stage_writes_every_file_it_needs() {
-        let made = authored(&seed(false));
+        let made = authored(&seed(false), (56, 0));
 
         assert_eq!(
             names(&made),
@@ -4059,7 +4301,7 @@ mod authoring_tests {
     // codex, and a map with no battleground never reaches the list at all.
     #[test]
     fn a_new_map_writes_its_own_files_and_its_first_stage() {
-        let made = authored(&seed(true));
+        let made = authored(&seed(true), (56, 0));
 
         assert_eq!(
             names(&made),
@@ -4071,6 +4313,10 @@ mod authoring_tests {
                 "stageRV003_00.csv",
             ],
         );
+
+        let table = made.iter().find(|(name, _)| name == "MapStageDataV_003.csv").map(|(_, bytes)| String::from_utf8_lossy(bytes));
+
+        assert_eq!(table.and_then(|body| stage_authoring::layout_of(&body)), Some((56, 0)), "the table counts its stages from the fresh layout");
     }
 }
 

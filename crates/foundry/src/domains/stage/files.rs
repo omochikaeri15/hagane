@@ -45,6 +45,7 @@ pub const MAP_NAME: &str = "Map_Name.csv";
 pub const DROP_ITEM: &str = "DropItem.csv";
 pub const DROP_CHARA: &str = "drop_chara.csv";
 pub const MAP_OPTION: &str = "Map_option.csv";
+pub const MAP_IMAGES: &str = "MapData_Image.tsv";
 pub(crate) const STAGE_OPTION: &str = "Stage_option.csv";
 pub(crate) const CHARA_GROUP: &str = "Charagroup.csv";
 pub(crate) const SCORE_BONUS: &str = "ScoreBonusMap.json";
@@ -57,6 +58,10 @@ pub(crate) const DIFFICULTY: &str = "difficulty_level.tsv";
 pub(crate) const FIXED_FORMATION: &str = "fixed_formation.csv";
 pub const GATYA_ITEM_BUY: &str = "Gatyaitembuy.csv";
 pub const GATYA_ITEM_NAME: &str = "GatyaitemName.csv";
+
+pub fn layout_file(layout: u32) -> String {
+    format!("MapData_{layout:03}.csv")
+}
 
 pub fn map_banner_file(map_id: u32, image_prefix: &str) -> String {
     format!("mapname{:03}{}.png", map_id, artwork_suffix(image_prefix))
