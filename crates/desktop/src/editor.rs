@@ -2926,15 +2926,14 @@ fn authored(making: &Making) -> Vec<(String, Vec<u8>)> {
     let mut written = Vec::new();
 
     if making.whole_map {
-        for held in stage_authoring::blank_plate(&making.map_plate) {
-            written.push((held.name, held.bytes));
-        }
+        let held = stage_authoring::blank_map_plate(&making.map_plate);
 
+        written.push((held.name, held.bytes));
         written.push((making.data_file.clone(), stage_authoring::blank_map_data(making.global)));
     }
 
     // A map is born holding its first stage, so both paths write a stage's own files.
-    for held in stage_authoring::blank_plate(&making.plate) {
+    for held in stage_authoring::blank_stage_plate(&making.plate) {
         written.push((held.name, held.bytes));
     }
 
@@ -4066,7 +4065,6 @@ mod authoring_tests {
             names(&made),
             vec![
                 "mapname003_v_en.png",
-                "mapname003_v_en.imgcut",
                 "MapStageDataV_003.csv",
                 "mapsn003_00_v_en.png",
                 "mapsn003_00_v_en.imgcut",

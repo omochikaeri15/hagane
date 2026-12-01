@@ -14,11 +14,12 @@ pub struct Asset {
     pub bytes: Vec<u8>,
 }
 
-pub fn blank_plate(name: &str) -> Vec<Asset> {
-    vec![
-        Asset { name: name.to_owned(), bytes: blank_png(PLATE_WIDTH, PLATE_HEIGHT) },
-        Asset { name: cut_name(name), bytes: imgcut(name, PLATE_WIDTH, PLATE_HEIGHT) },
-    ]
+pub fn blank_map_plate(name: &str) -> Asset {
+    Asset { name: name.to_owned(), bytes: blank_png(PLATE_WIDTH, PLATE_HEIGHT) }
+}
+
+pub fn blank_stage_plate(name: &str) -> Vec<Asset> {
+    vec![blank_map_plate(name), Asset { name: cut_name(name), bytes: imgcut(name, PLATE_WIDTH, PLATE_HEIGHT) }]
 }
 
 pub fn cut_name(png: &str) -> String {
@@ -42,7 +43,7 @@ fn imgcut(sheet: &str, width: u32, height: u32) -> Vec<u8> {
 }
 
 pub fn blank_battleground() -> Vec<u8> {
-    b"0,0\n1,1000,30,300,0,10,0,0,0\n2,1,0,300,100,0,100,0,100,0,0,0\n".to_vec()
+    b"0,0\n1,1000,30,300,0,10,0,0,0\n2,1,1,8,15,100,0,9,0,100,0,0\n".to_vec()
 }
 
 pub fn blank_stage_row() -> String {
@@ -231,13 +232,17 @@ mod tests {
         assert!(held.contains("0,0,8,4,"), "{held}");
     }
 
+    // The battle draws a stage plate's first cut unchecked, so a stage plate needs its cut file.
+    // A map plate is drawn as a whole sheet and the game never asks for one.
     #[test]
-    fn a_blank_plate_is_a_readable_transparent_png() {
-        let held = blank_plate("mapsn000_00_v_en.png");
+    fn only_a_stage_plate_carries_a_cut() {
+        let stage = blank_stage_plate("mapsn000_00_v_en.png");
+        let names: Vec<&str> = stage.iter().map(|held| held.name.as_str()).collect();
 
-        assert_eq!(held.len(), 2, "a plate is its sheet and its cut");
+        assert_eq!(names, ["mapsn000_00_v_en.png", "mapsn000_00_v_en.imgcut"]);
+        assert_eq!(blank_map_plate("mapname000_v_en.png").name, "mapname000_v_en.png");
 
-        let decoded = image::load_from_memory(&held[0].bytes).expect("the placeholder should decode");
+        let decoded = image::load_from_memory(&stage[0].bytes).expect("the placeholder should decode");
 
         assert_eq!(decoded.width(), PLATE_WIDTH);
         assert_eq!(decoded.height(), PLATE_HEIGHT);
@@ -249,10 +254,21 @@ mod tests {
     fn a_blank_battleground_loads_with_one_spawn() {
         use codex::chapter::stage::Battleground;
 
+        use codex::chapter::stage::BossType;
+
         let held = Battleground::parse(blank_battleground(), None).expect("the blank should parse");
 
         assert_eq!(held.entries.len(), 1, "a new stage is born with one enemy, not none");
         assert!(held.width > 0, "and a battlefield with a width");
+
+        // The file stores half frames, so these are the frames the editor shows
+        let doge = &held.entries[0];
+
+        assert_eq!(doge.enemy_id, 0);
+        assert_eq!((doge.start_frame, doge.respawn_min, doge.respawn_max), (2, 16, 30));
+        assert_eq!((doge.base_hp_perc, doge.layer_min, doge.layer_max), (100, 0, 9));
+        assert_eq!((doge.magnification, doge.atk_magnification), (100, 100));
+        assert_eq!(doge.boss_type, BossType::None);
     }
 
     #[test]
