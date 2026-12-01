@@ -42,7 +42,7 @@ const ORIGINALS: [(&str, Kind, &str); 38] = [
     ("Len", Kind::Cat, "537"),
     ("Luka", Kind::Cat, "560"),
     ("Ranma", Kind::Cat, "596"),
-    ("Akane", Kind::Cat, "597"),
+    ("Akane", Kind::Cat, "869"),
     ("Genma", Kind::Cat, "672"),
     ("Baki", Kind::Cat, "789"),
     ("Kaioh", Kind::Cat, "790"),
