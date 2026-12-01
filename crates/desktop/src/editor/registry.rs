@@ -439,9 +439,8 @@ fn payloads(context: &Context) -> Vec<Payload<'_>> {
 
     if let Some(target) = context.ground.as_ref() {
         let mount = mount(target.active_mod.as_deref(), target.unlocked);
-        let present = present(&mount, target.mod_copy.as_deref(), Some(&target.game));
-        let scopes =
-            vec![Scope { name: target.file.as_str(), source: Some(target.game.as_path()), present, title: None }];
+        let present = present(&mount, target.mod_copy.as_deref(), target.game.as_deref());
+        let scopes = vec![Scope { name: target.file.as_str(), source: target.game.as_deref(), present, title: None }];
 
         payloads.push(Payload {
             key: target.file.as_str(),
@@ -621,7 +620,8 @@ impl<'a> Payload<'a> {
             Primary::Ground(target) => {
                 let plan = ground::plan(
                     target.label.clone(),
-                    scope.source.or(scope.present).unwrap_or(&target.game),
+                    target.file.clone(),
+                    target.game.clone(),
                     target_mod.clone(),
                     self.values,
                 );

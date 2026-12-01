@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use codex::chapter::stage::{Battleground, BattlegroundEntry};
 use codex::common::Column;
@@ -282,21 +282,26 @@ pub enum Message {
 #[derive(Clone)]
 pub(crate) struct Plan {
     label: String,
-    game: PathBuf,
+    file: String,
+    game: Option<PathBuf>,
     target_mod: Option<String>,
     values: EditorMode,
 }
 
 impl Plan {
     fn matches(&self, other: &Plan) -> bool {
-        self.game == other.game && self.target_mod == other.target_mod && self.values == other.values
+        self.file == other.file
+            && self.game == other.game
+            && self.target_mod == other.target_mod
+            && self.values == other.values
     }
 
-    fn source(&self, vfs: &Vfs) -> PathBuf {
-        self.target_mod
-            .as_deref()
-            .and_then(|name| mods::find(vfs, name, &self.game))
-            .unwrap_or_else(|| self.game.clone())
+    fn held(&self, vfs: &Vfs) -> Option<PathBuf> {
+        self.target_mod.as_deref().and_then(|name| vfs.rooted(name, &self.file))
+    }
+
+    fn source(&self, vfs: &Vfs) -> Option<PathBuf> {
+        self.held(vfs).or_else(|| self.game.clone())
     }
 }
 
@@ -321,7 +326,11 @@ pub(super) struct Draft {
 
 impl Draft {
     fn load(plan: Plan, vfs: &Vfs) -> Option<Draft> {
-        let read_from = plan.source(vfs);
+        let Some(read_from) = plan.source(vfs) else {
+            warn!(file = plan.file, "Stage editor found no copy of the file");
+
+            return None;
+        };
 
         let bytes = fs::read(&read_from)
             .inspect_err(|err| warn!(path = %read_from.display(), "Stage editor could not read the file: {}", err))
@@ -663,7 +672,14 @@ impl Draft {
     }
 
     fn sync(&mut self) {
-        let Ok(bytes) = fs::read(&self.plan.game) else {
+        let Some(game) = self.plan.game.as_deref() else {
+            warn!(file = self.plan.file, "Stage editor has no game copy to sync from");
+            self.failed = true;
+
+            return;
+        };
+
+        let Ok(bytes) = fs::read(game) else {
             self.failed = true;
 
             return;
@@ -698,15 +714,15 @@ impl Draft {
 
     fn destination(&self, vfs: &Vfs) -> Option<(PathBuf, Stamp)> {
         let Some(name) = self.plan.target_mod.as_deref() else {
-            return Some((self.plan.game.clone(), self.stamp));
+            return Some((self.read_from.clone(), self.stamp));
         };
 
-        if self.read_from != self.plan.game {
+        if self.plan.game.as_ref() != Some(&self.read_from) {
             return Some((self.read_from.clone(), self.stamp));
         }
 
-        let path = mods::ensure(vfs, name, &self.plan.game)
-            .inspect_err(|err| warn!(source = %self.plan.game.display(), "Stage editor could not stage the file: {}", err))
+        let path = mods::ensure(vfs, name, &self.read_from)
+            .inspect_err(|err| warn!(source = %self.read_from.display(), "Stage editor could not stage the file: {}", err))
             .ok()?;
 
         let stamp = preview::stamp(&path)?;
@@ -1458,12 +1474,13 @@ impl State {
 
         let armed = self.confirm.armed_for(&Intent::Sync);
         let label = if armed { crate::common::feedback::CONFIRM_LABEL } else { "Sync With \"game\"" };
+        let shipped = self.draft.as_ref().is_some_and(|draft| draft.plan.game.is_some());
 
         let sync = button(crate::app::theme::centered_text(label).size(CELL_SIZE).wrapping(text::Wrapping::None))
             .width(Length::Fixed(SYNC_WIDTH))
             .padding([CELL_INSET + 3.0, 10.0])
             .style(crate::app::theme::danger_button)
-            .on_press(Message::Sync);
+            .on_press_maybe(shipped.then_some(Message::Sync));
 
         container(sync)
             .width(Length::Fill)
@@ -1861,16 +1878,25 @@ fn field<'a>(draft: &'a Draft, row: usize, column: usize) -> iced::Element<'a, M
         .into()
 }
 
-pub(super) fn plan(label: String, game: &Path, target_mod: Option<String>, values: EditorMode) -> Plan {
-    Plan { label, game: game.to_path_buf(), target_mod, values }
+pub(super) fn plan(
+    label: String,
+    file: String,
+    game: Option<PathBuf>,
+    target_mod: Option<String>,
+    values: EditorMode,
+) -> Plan {
+    Plan { label, file, game, target_mod, values }
 }
 
 pub(super) fn mark(plan: &Plan, vfs: &Vfs, reader: &mut Reader) -> Mark {
-    let Some(held) = plan.target_mod.as_deref().and_then(|name| mods::find(vfs, name, &plan.game)) else {
+    let Some(held) = plan.held(vfs) else {
         return Mark::Same;
     };
 
-    Mark::of(reader.text(&held), reader.text(&plan.game))
+    let ours = reader.text(&held);
+    let theirs = plan.game.as_deref().and_then(|game| reader.text(game));
+
+    Mark::of(ours, theirs)
 }
 
 pub(super) fn reset(plan: Plan, vfs: &Vfs) -> bool {
@@ -1896,7 +1922,7 @@ mod tests {
 
     use foundry::domains::settings::EditorMode;
 
-    use super::{Kind, Rule};
+    use super::{Kind, Mark, Reader, Rule};
 
     // The editor writes raw lines, so it has to find the enemy rows itself rather than
     // going through the parser. Agreeing with codex on every shipped stage is what keeps
@@ -2104,7 +2130,7 @@ mod tests {
         let path = scratch_dir(label).join("stage00.csv");
         fs::write(&path, body).expect("failed to seed the temp fixture file");
 
-        let seed = super::plan("test".to_owned(), &path, None, EditorMode::Resolved);
+        let seed = super::plan("test".to_owned(), "stage00.csv".to_owned(), Some(path.clone()), None, EditorMode::Resolved);
         let vfs = foundry::Vfs::with_priority(&[]);
         let state = super::State { draft: super::Draft::load(seed, &vfs), ..super::State::default() };
 
@@ -2135,6 +2161,36 @@ mod tests {
         assert_eq!(lines[2], "7,1,2,2,2,100,9,9,0,200", "the second spawn rose above the first");
         assert_eq!(lines[3], "5,1,2,2,2,100,9,9,0,100 //first", "the dragged row kept its comment");
         assert_eq!(lines[4], "0", "the terminator stays last");
+    }
+
+    // A stage a mod adds has no copy in the game, so the editor has to open and save
+    // the mod's own file instead of giving up on it.
+    #[test]
+    fn a_stage_only_the_mod_ships_is_edited_in_place() {
+        let dir = scratch_dir("modonly");
+        let path = dir.join("stageRN001_08.csv");
+        let body = "0,0\n300,1000,30,90,0,100,9,9,0,100\n5,1,2,2,2,100,9,9,0,100\n7,1,2,2,2,100,9,9,0,200\n0\n";
+        fs::write(&path, body).expect("failed to seed the mod's stage file");
+
+        let vfs = foundry::Vfs::with_priority(&[]);
+        vfs.create(dir.as_path()).expect("failed to mount the temp mod");
+
+        let name = dir.file_name().and_then(|name| name.to_str()).map(str::to_owned);
+        let plan = super::plan("test".to_owned(), "stageRN001_08.csv".to_owned(), None, name, EditorMode::Resolved);
+
+        assert_eq!(super::mark(&plan, &vfs, &mut Reader::default()), Mark::Added);
+
+        let mut state = super::State { draft: super::Draft::load(plan, &vfs), ..super::State::default() };
+        let first = state.draft.as_ref().map(|draft| draft.chrome()).expect("the mod's own file should open");
+
+        let _ = state.update(super::Message::Grabbed(first), &vfs);
+        let _ = state.update(super::Message::Hauled(iced::Point::new(0.0, 0.0)), &vfs);
+        let _ = state.update(super::Message::Hauled(iced::Point::new(0.0, super::ROW_PITCH)), &vfs);
+        let _ = state.update(super::Message::Released, &vfs);
+
+        let written = fs::read_to_string(&path).expect("the mod's file should still be there");
+
+        assert_eq!(written.lines().nth(2), Some("7,1,2,2,2,100,9,9,0,200"), "the edit landed in the mod's own file");
     }
 
     // Eleven distinct ids is where the engine faults, and duplicates do not count towards

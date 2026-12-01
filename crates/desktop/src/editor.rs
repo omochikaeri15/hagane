@@ -146,7 +146,7 @@ pub(crate) struct MakeTarget {
 
 struct GroundTarget {
     file: String,
-    game: PathBuf,
+    game: Option<PathBuf>,
     mod_copy: Option<PathBuf>,
     label: String,
     unlocked: bool,
@@ -2382,7 +2382,13 @@ fn ground_target(app: &HaganeApp, focus: &Focus, reached: bool) -> Option<Ground
 fn ground_source(app: &HaganeApp, focus: &Focus) -> Option<GroundTarget> {
     let chosen = focus.stage.as_ref()?;
     let file = app.stage_state.data.registry.grounds.get(chosen)?.to_string();
-    let game = app.vault.vfs.rooted(architecture::GAME, &file)?;
+    let game = app.vault.vfs.rooted(architecture::GAME, &file);
+    let active_mod = focus.active_mod.clone();
+    let mod_copy = active_mod.as_deref().and_then(|active| app.vault.vfs.rooted(active, &file));
+
+    if game.is_none() && mod_copy.is_none() {
+        return None;
+    }
 
     let registry = &app.stage_state.data.registry;
 
@@ -2401,9 +2407,6 @@ fn ground_source(app: &HaganeApp, focus: &Focus) -> Option<GroundTarget> {
         .chain(std::iter::once(file.as_str()))
         .collect::<Vec<&str>>()
         .join(theme::HEADER_SEPARATOR);
-
-    let active_mod = focus.active_mod.clone();
-    let mod_copy = active_mod.as_deref().and_then(|active| mods::find(&app.vault.vfs, active, &game));
 
     Some(GroundTarget {
         label,
@@ -3301,7 +3304,8 @@ fn current_ground(app: &HaganeApp, focus: &Focus) -> Option<ground::Plan> {
 
     Some(ground::plan(
         target.label,
-        &target.game,
+        target.file,
+        target.game,
         target.active_mod,
         app.settings.files.editor_mode,
     ))
@@ -3499,7 +3503,7 @@ fn pick_plan(app: &HaganeApp, pick: &Pick, values: EditorMode) -> Option<Planned
         Pane::Ground => {
             let target = ground_source(app, focus)?;
 
-            Some(Planned::Ground(ground::plan(target.label, &target.game, target.active_mod, values)))
+            Some(Planned::Ground(ground::plan(target.label, target.file, target.game, target.active_mod, values)))
         }
         Pane::Artwork(_) => {
             let target = focus.active_mod.clone()?;
