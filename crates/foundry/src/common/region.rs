@@ -2,6 +2,8 @@ use codex::combat::Separator;
 use serde::Deserialize;
 use serde::Serialize;
 
+const GAME: &str = "battlecats";
+
 #[derive(PartialEq, Eq, PartialOrd, Ord, Hash, Clone, Copy, Debug, Deserialize, Serialize)]
 pub enum Region {
     Ja,
@@ -38,6 +40,15 @@ impl Region {
         }
     }
 
+    pub(crate) fn from_package(package: &str) -> Option<Self> {
+        let tail = package.rsplit('.').next()?.strip_prefix(GAME)?;
+
+        if tail.is_empty() {
+            return Some(Region::Ja);
+        }
+
+        tail.parse().ok()
+    }
 }
 
 impl std::str::FromStr for Region {
@@ -56,4 +67,18 @@ impl std::str::FromStr for Region {
 
 pub fn text_separator(name: &str) -> Separator {
     Separator::localized(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn packages_name_their_region() {
+        assert_eq!(Region::from_package("jp.co.ponos.battlecats"), Some(Region::Ja));
+        assert_eq!(Region::from_package("jp.co.ponos.battlecatsen"), Some(Region::En));
+        assert_eq!(Region::from_package("jp.co.ponos.battlecatskr"), Some(Region::Ko));
+        assert_eq!(Region::from_package("jp.co.ponos.battlecatsenmod"), None);
+        assert_eq!(Region::from_package("base"), None);
+    }
 }

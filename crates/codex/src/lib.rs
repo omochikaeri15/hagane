@@ -10,6 +10,7 @@ pub mod chapter;
 pub mod common;
 pub mod files;
 pub mod gacha;
+pub mod library;
 
 pub use error::Error;
 

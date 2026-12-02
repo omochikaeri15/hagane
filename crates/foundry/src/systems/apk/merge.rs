@@ -26,7 +26,7 @@ const CODE: &str = "classes";
 const DEX: &str = ".dex";
 const LIBRARY: &str = ".so";
 const PARTS: &str = "parts";
-const PAGE: u16 = 16384;
+pub(super) const PAGE: u16 = 16384;
 const WORD: u16 = 4;
 const TRUNCATED: &str = "A resource file is cut short";
 

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -16,7 +16,6 @@ use crate::domains::settings::ExportBehavior;
 use crate::Vfs;
 
 use crate::systems::apk::{merge, modify, native, sign};
-use crate::systems::apk::native::Abi;
 
 use super::pack;
 
@@ -151,15 +150,13 @@ pub fn run(
 
     debug!("Extracting Manifest & ARSC for look-ahead check...");
     let mut asset_names = Vec::new();
-    let mut shipped_abis = BTreeSet::new();
+    let mut shelf = native::Shelf::default();
 
     for index in 0..archive.len() {
         let Ok(mut archive_file) = archive.by_index(index) else { continue; };
         let file_name = archive_file.name().to_string();
 
-        if let Some(abi) = Abi::from_entry(&file_name) {
-            shipped_abis.insert(abi);
-        }
+        shelf.note(&file_name);
 
         if !archive_file.is_dir()
             && Path::new(&file_name).parent() == Some(Path::new(ASSETS))
@@ -241,9 +238,15 @@ pub fn run(
     let icons = modify::ModIcons::resolve(|name| contents.remove(name));
     contents.remove(METADATA);
 
-    let natives = native::resolve(contents.take(native::is_library), &shipped_abis, &log_callback);
+    let game = native::Game {
+        region: Region::from_package(&current_pkg).unwrap_or(target_region),
+        version: apk_version_info.as_ref().map(|(_, name)| name.as_str()),
+    };
+
+    let natives = native::plan(&working_apk, contents.take(native::is_library), shelf, &game, &log_callback)
+        .inspect_err(|error| error!("Native library planning failed: {}", error))?;
     let has_natives = !natives.is_empty();
-    let mut extra: Vec<(String, PathBuf)> = natives.into_iter().map(|(abi, path)| (abi.entry(), path)).collect();
+    let native::Plan { mut extra, renames, dropped } = natives;
 
     for name in asset_names {
         if GENERATED.contains(&name.as_str()) {
@@ -280,7 +283,7 @@ pub fn run(
         &unsigned_apk_path,
         &assets_dir,
         &icons,
-        &extra,
+        modify::Entries { extra: &extra, renames: &renames, dropped: &dropped },
         if is_update_patch { None } else { Some(manifest_path.as_path()) },
         if is_update_patch || !extracted_arsc { None } else { Some(arsc_path.as_path()) }
     ) {

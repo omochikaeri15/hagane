@@ -19,6 +19,7 @@ use crate::chapter::treasure::{TreasureDataError, TreasureTextError};
 use crate::combat::{AttributeIndexError, DictionaryIndexError, EntityError, GlossaryError, TraitLabelError};
 use crate::files::{CafError, GatyaItemBuyError, GatyaItemNameError, LocalizableError, ParamError};
 use crate::enemy::{EnemyNameError, EnemyPictureBookError};
+use crate::library::LibraryError;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -67,6 +68,7 @@ pub enum Error {
     Caf(CafError),
     GatyaItemBuy(GatyaItemBuyError),
     GatyaItemName(GatyaItemNameError),
+    Library(LibraryError),
     #[cfg(feature = "graphics")]
     Rig(crate::graphics::rig::RigError),
     #[cfg(feature = "graphics")]
@@ -124,6 +126,7 @@ impl Error {
             Self::Caf(source) => source,
             Self::GatyaItemBuy(source) => source,
             Self::GatyaItemName(source) => source,
+            Self::Library(source) => source,
             #[cfg(feature = "graphics")]
             Self::Rig(source) => source,
             #[cfg(feature = "graphics")]
@@ -409,6 +412,12 @@ impl From<GatyaItemBuyError> for Error {
 impl From<GatyaItemNameError> for Error {
     fn from(source: GatyaItemNameError) -> Self {
         Self::GatyaItemName(source)
+    }
+}
+
+impl From<LibraryError> for Error {
+    fn from(source: LibraryError) -> Self {
+        Self::Library(source)
     }
 }
 

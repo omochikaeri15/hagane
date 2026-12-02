@@ -1,25 +1,23 @@
-use std::collections::{BTreeMap, BTreeSet};
-use std::fs::File;
+use std::collections::BTreeMap;
+use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use tracing::{debug, warn};
+use codex::library::{Library, Machine};
+use tracing::{debug, error, info, warn};
+use zip::ZipArchive;
 
-pub(crate) const LIBRARY: &str = "libnative-lib.so";
+use crate::common::region::Region;
+
+use super::patch::{Manifest, Support};
+
+const LIBRARY: &str = "libnative-lib.so";
+const ORIGINAL: &str = "libponos-lib.so";
+const FOLDER: &str = "lib/";
 const EXTENSION: &str = "so";
-const MAGIC: [u8; 4] = [0x7f, b'E', b'L', b'F'];
-const CLASS_32: u8 = 1;
-const CLASS_64: u8 = 2;
-const LITTLE_ENDIAN: u8 = 1;
-const SHARED_OBJECT: u16 = 3;
-const EM_386: u16 = 3;
-const EM_ARM: u16 = 40;
-const EM_X86_64: u16 = 62;
-const EM_AARCH64: u16 = 183;
-const HEADER: usize = 20;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub(crate) enum Abi {
+enum Abi {
     Arm64,
     Arm32,
     X64,
@@ -29,7 +27,7 @@ pub(crate) enum Abi {
 impl Abi {
     const ALL: [Self; 4] = [Self::Arm64, Self::Arm32, Self::X64, Self::X86];
 
-    pub(crate) fn directory(self) -> &'static str {
+    fn directory(self) -> &'static str {
         match self {
             Self::Arm64 => "arm64-v8a",
             Self::Arm32 => "armeabi-v7a",
@@ -38,44 +36,88 @@ impl Abi {
         }
     }
 
-    pub(crate) fn entry(self) -> String {
-        format!("lib/{}/{}", self.directory(), LIBRARY)
-    }
-
-    pub(crate) fn from_entry(name: &str) -> Option<Self> {
-        let (directory, file) = name.strip_prefix("lib/")?.split_once('/')?;
-
-        if file != LIBRARY {
-            return None;
-        }
-
-        Self::ALL.into_iter().find(|abi| abi.directory() == directory)
-    }
-
-    fn sniff(path: &Path) -> Option<Self> {
-        let mut header = [0u8; HEADER];
-
-        File::open(path).and_then(|mut file| file.read_exact(&mut header)).ok()?;
-        Self::from_header(&header)
-    }
-
-    fn from_header(header: &[u8; HEADER]) -> Option<Self> {
-        if header[..4] != MAGIC || header[5] != LITTLE_ENDIAN {
-            return None;
-        }
-
-        if u16::from_le_bytes([header[16], header[17]]) != SHARED_OBJECT {
-            return None;
-        }
-
-        match (u16::from_le_bytes([header[18], header[19]]), header[4]) {
-            (EM_AARCH64, CLASS_64) => Some(Self::Arm64),
-            (EM_ARM, CLASS_32) => Some(Self::Arm32),
-            (EM_X86_64, CLASS_64) => Some(Self::X64),
-            (EM_386, CLASS_32) => Some(Self::X86),
-            _ => None,
+    fn of(machine: Machine) -> Self {
+        match machine {
+            Machine::Aarch64 => Self::Arm64,
+            Machine::Arm => Self::Arm32,
+            Machine::X86_64 => Self::X64,
+            Machine::X86 => Self::X86,
         }
     }
+
+    fn entry(self, file: &str) -> String {
+        format!("{FOLDER}{}/{file}", self.directory())
+    }
+
+    fn folder(name: &str) -> Option<(Self, &str)> {
+        let (directory, file) = name.strip_prefix(FOLDER)?.split_once('/')?;
+
+        Self::ALL.into_iter().find(|abi| abi.directory() == directory).map(|abi| (abi, file))
+    }
+}
+
+#[derive(Default)]
+struct Folder {
+    library: bool,
+    original: bool,
+    entries: Vec<String>,
+}
+
+#[derive(Default)]
+pub(crate) struct Shelf {
+    folders: BTreeMap<Abi, Folder>,
+}
+
+impl Shelf {
+    pub(crate) fn note(&mut self, name: &str) {
+        let Some((abi, file)) = Abi::folder(name) else { return; };
+        let folder = self.folders.entry(abi).or_default();
+
+        match file {
+            LIBRARY => folder.library = true,
+            ORIGINAL => folder.original = true,
+            _ => {}
+        }
+
+        folder.entries.push(name.to_string());
+    }
+
+    fn ships(&self, abi: Abi) -> bool {
+        self.folders.get(&abi).is_some_and(|folder| folder.library)
+    }
+}
+
+pub(crate) struct Game<'a> {
+    pub(crate) region: Region,
+    pub(crate) version: Option<&'a str>,
+}
+
+#[derive(Default, Debug, PartialEq, Eq)]
+pub(crate) struct Plan {
+    pub(crate) extra: Vec<(String, PathBuf)>,
+    pub(crate) renames: Vec<(String, String)>,
+    pub(crate) dropped: Vec<String>,
+}
+
+impl Plan {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.extra.is_empty() && self.renames.is_empty() && self.dropped.is_empty()
+    }
+}
+
+struct Candidate {
+    name: String,
+    path: PathBuf,
+    abi: Abi,
+    manifest: Option<Manifest>,
+}
+
+enum Choice {
+    Patch(Candidate),
+    Replace(Candidate),
+    Vanilla,
+    Unpatched,
+    Drop,
 }
 
 pub(crate) fn is_library(name: &str) -> bool {
@@ -84,78 +126,310 @@ pub(crate) fn is_library(name: &str) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case(EXTENSION))
 }
 
-pub(crate) fn resolve(
+pub(crate) fn plan(
+    apk: &Path,
     candidates: Vec<(String, PathBuf)>,
-    shipped: &BTreeSet<Abi>,
+    shelf: Shelf,
+    game: &Game<'_>,
     log: &impl Fn(String),
-) -> Vec<(Abi, PathBuf)> {
-    let mut chosen: BTreeMap<Abi, (String, PathBuf)> = BTreeMap::new();
+) -> Result<Plan, String> {
+    let mut found: BTreeMap<Abi, Vec<Candidate>> = BTreeMap::new();
 
     for (name, path) in candidates {
-        let Some(abi) = Abi::sniff(&path) else {
-            warn!(file = %name, path = %path.display(), "Not an Android shared library, skipping");
-            log(format!("'{}' is not an Android shared library, skipping.", name));
-            continue;
-        };
-
-        if !shipped.contains(&abi) {
-            warn!(file = %name, abi = abi.directory(), "APK ships no library for this architecture, skipping");
-            log(format!("APK has no {} library, skipping '{}'.", abi.directory(), name));
-            continue;
+        if let Some(candidate) = classify(name, path, log)? {
+            found.entry(candidate.abi).or_default().push(candidate);
         }
-
-        if let Some((kept, _)) = chosen.get(&abi) {
-            warn!(file = %name, kept = %kept, abi = abi.directory(), "Duplicate native library for one architecture, keeping the first by name");
-            log(format!("'{}' and '{}' are both {} libraries, keeping '{}'.", kept, name, abi.directory(), kept));
-            continue;
-        }
-
-        debug!(file = %name, abi = abi.directory(), "Mod file replaces a native library");
-        log(format!("'{}' replaces the {} native library.", name, abi.directory()));
-        chosen.insert(abi, (name, path));
     }
 
-    chosen.into_iter().map(|(abi, (_, path))| (abi, path)).collect()
+    let patching = found.values().flatten().any(|candidate| candidate.manifest.is_some());
+    let required = found.values().flatten().filter_map(|candidate| candidate.manifest.as_ref()).any(|manifest| manifest.required);
+    let mut chosen = choose(found, &shelf, log)?;
+
+    if required && let Some(replacement) = chosen.values().find(|candidate| candidate.manifest.is_none()) {
+        error!(file = %replacement.name, "A replacement library sits beside a required patch");
+        return Err(format!(
+            "'{}' replaces the {} library, but this mod's patch is required on every architecture",
+            replacement.name,
+            replacement.abi.directory(),
+        ));
+    }
+
+    let mut choices = Vec::new();
+
+    for (abi, folder) in shelf.folders {
+        if !folder.library {
+            continue;
+        }
+
+        let choice = match chosen.remove(&abi) {
+            Some(candidate) => {
+                let supported = candidate.manifest.as_ref().map(|manifest| fits(apk, abi, &folder, manifest, &candidate.name, game, log)).transpose()?;
+
+                match supported {
+                    Some(true) => Choice::Patch(candidate),
+                    Some(false) => Choice::Vanilla,
+                    None => Choice::Replace(candidate),
+                }
+            }
+            None if required => Choice::Drop,
+            None if patching => Choice::Unpatched,
+            None => Choice::Vanilla,
+        };
+
+        choices.push((abi, folder, choice));
+    }
+
+    if required && !choices.iter().any(|(_, _, choice)| matches!(choice, Choice::Patch(_))) {
+        let shipped: Vec<&str> = choices.iter().map(|(abi, _, _)| abi.directory()).collect();
+        error!(shipped = ?shipped, "A required patch covers none of the game's architectures");
+        return Err(format!("The patch has no library for any architecture this game ships ({})", shipped.join(", ")));
+    }
+
+    let mut plan = Plan::default();
+
+    for (abi, folder, choice) in choices {
+        apply(choice, abi, folder, &mut plan, log);
+    }
+
+    Ok(plan)
+}
+
+fn classify(name: String, path: PathBuf, log: &impl Fn(String)) -> Result<Option<Candidate>, String> {
+    let parsed = fs::read(&path)
+        .ok()
+        .and_then(|bytes| Library::parse(bytes).ok())
+        .filter(Library::is_shared)
+        .and_then(|library| library.architecture().map(|machine| (library, Abi::of(machine))));
+
+    let Some((library, abi)) = parsed else {
+        warn!(file = %name, path = %path.display(), "Not an Android shared library, skipping");
+        log(format!("'{name}' is not an Android shared library, skipping"));
+        return Ok(None);
+    };
+
+    if !library.needs(ORIGINAL) {
+        return Ok(Some(Candidate { name, path, abi, manifest: None }));
+    }
+
+    let manifest = Manifest::read(&library).map_err(|reason| {
+        error!(file = %name, reason = %reason, "A patch library's note cannot be read");
+        format!("'{name}' is a patch but {reason}")
+    })?;
+
+    debug!(file = %name, abi = abi.directory(), required = manifest.required, builds = manifest.builds.len(), "Found a patch library");
+    Ok(Some(Candidate { name, path, abi, manifest: Some(manifest) }))
+}
+
+fn choose(found: BTreeMap<Abi, Vec<Candidate>>, shelf: &Shelf, log: &impl Fn(String)) -> Result<BTreeMap<Abi, Candidate>, String> {
+    let mut chosen = BTreeMap::new();
+
+    for (abi, list) in found {
+        if !shelf.ships(abi) {
+            for candidate in &list {
+                warn!(file = %candidate.name, abi = abi.directory(), "APK ships no library for this architecture, skipping");
+                log(format!("APK has no {} library, skipping '{}'", abi.directory(), candidate.name));
+            }
+            continue;
+        }
+
+        let mut list = list.into_iter();
+        let Some(first) = list.next() else { continue; };
+
+        for other in list {
+            if first.manifest.is_some() || other.manifest.is_some() {
+                error!(kept = %first.name, file = %other.name, abi = abi.directory(), "Two libraries for one architecture beside a patch");
+                return Err(format!(
+                    "'{}' and '{}' are both {} libraries, a patch needs that folder to itself",
+                    first.name,
+                    other.name,
+                    abi.directory(),
+                ));
+            }
+
+            warn!(file = %other.name, kept = %first.name, abi = abi.directory(), "Duplicate native library for one architecture, keeping the first by name");
+            log(format!("'{}' and '{}' are both {} libraries, keeping '{}'", first.name, other.name, abi.directory(), first.name));
+        }
+
+        chosen.insert(abi, first);
+    }
+
+    Ok(chosen)
+}
+
+fn fits(apk: &Path, abi: Abi, folder: &Folder, manifest: &Manifest, file: &str, game: &Game<'_>, log: &impl Fn(String)) -> Result<bool, String> {
+    let label = manifest.label(file);
+    let directory = abi.directory();
+    let id = read_entry(apk, &abi.entry(if folder.original { ORIGINAL } else { LIBRARY }))
+        .and_then(|bytes| Library::parse(bytes).map_err(|error| error.to_string()))
+        .map_err(|reason| {
+            error!(abi = directory, reason = %reason, "The game's library cannot be read");
+            format!("Could not read the game's {directory} library: {reason}")
+        })?
+        .build_id();
+
+    let region = game.region.metadata().display_name;
+    let version = game.version.unwrap_or("an unknown version");
+
+    let reason = match id.as_deref().map(|id| manifest.support(id, game.region, game.version)) {
+        Some(Support::Exact(build)) => {
+            let built = build.region.metadata().display_name;
+
+            if build.region != game.region {
+                warn!(abi = directory, library = built, apk = region, "The game's library and its package disagree on the region");
+                log(format!("The {directory} library is from {built}, but this APK reads as {region}"));
+            }
+
+            info!(abi = directory, version = %build.version, "Patch supports the game's library");
+            log(format!("'{label}' supports this game's {directory} library ({built} {})", build.version));
+            return Ok(true);
+        }
+        Some(Support::Region(regions)) => {
+            let names: Vec<&str> = regions.iter().map(|place| place.metadata().display_name).collect();
+            format!("'{label}' is made for {}, this game is {region}", names.join(", "))
+        }
+        Some(Support::Version(versions)) => {
+            format!("'{label}' supports {region} {}, this game is {region} {version}", versions.into_iter().collect::<Vec<_>>().join(", "))
+        }
+        Some(Support::Build) => format!("'{label}' does not support this build of {region} {version} ({directory})"),
+        None => format!("The game's {directory} library has no build ID, so '{label}' cannot check it"),
+    };
+
+    if manifest.required {
+        error!(abi = directory, reason = %reason, "A required patch does not support the game");
+        log(format!("'{label}' cannot be left out, so the APK was not built"));
+        return Err(reason);
+    }
+
+    warn!(abi = directory, reason = %reason, "An optional patch does not support the game");
+    log(format!("{reason}, leaving it out"));
+    Ok(false)
+}
+
+fn read_entry(apk: &Path, name: &str) -> Result<Vec<u8>, String> {
+    let file = File::open(apk).map_err(|error| error.to_string())?;
+    let mut archive = ZipArchive::new(file).map_err(|error| error.to_string())?;
+    let mut entry = archive.by_name(name).map_err(|error| error.to_string())?;
+    let mut bytes = Vec::new();
+
+    entry.read_to_end(&mut bytes).map_err(|error| error.to_string())?;
+    Ok(bytes)
+}
+
+fn apply(choice: Choice, abi: Abi, folder: Folder, plan: &mut Plan, log: &impl Fn(String)) {
+    let directory = abi.directory();
+
+    match choice {
+        Choice::Patch(candidate) => {
+            if !folder.original {
+                plan.renames.push((abi.entry(LIBRARY), abi.entry(ORIGINAL)));
+            }
+
+            debug!(file = %candidate.name, abi = directory, "Mod patch goes in front of the game's library");
+            log(format!("'{}' patches the {directory} library", candidate.name));
+            plan.extra.push((abi.entry(LIBRARY), candidate.path));
+        }
+        Choice::Replace(candidate) => {
+            if folder.original {
+                plan.dropped.push(abi.entry(ORIGINAL));
+            }
+
+            debug!(file = %candidate.name, abi = directory, "Mod file replaces a native library");
+            log(format!("'{}' replaces the {directory} native library", candidate.name));
+            plan.extra.push((abi.entry(LIBRARY), candidate.path));
+        }
+        Choice::Vanilla => restore(abi, &folder, plan, log),
+        Choice::Unpatched => {
+            warn!(abi = directory, "The optional patch has no library for this architecture");
+            log(format!("The patch has no {directory} library, that one stays unpatched"));
+            restore(abi, &folder, plan, log);
+        }
+        Choice::Drop => {
+            debug!(abi = directory, files = folder.entries.len(), "Dropping an architecture the required patch does not cover");
+            log(format!("Leaving out {directory}, the patch has no library for it"));
+            plan.dropped.extend(folder.entries);
+        }
+    }
+}
+
+fn restore(abi: Abi, folder: &Folder, plan: &mut Plan, log: &impl Fn(String)) {
+    if !folder.original {
+        return;
+    }
+
+    debug!(abi = abi.directory(), "Restoring the game's own library");
+    log(format!("Removing the old patch from {}", abi.directory()));
+    plan.dropped.push(abi.entry(LIBRARY));
+    plan.renames.push((abi.entry(ORIGINAL), abi.entry(LIBRARY)));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn header(class: u8, kind: u16, machine: u16) -> [u8; HEADER] {
-        let mut bytes = [0u8; HEADER];
-        bytes[..4].copy_from_slice(&MAGIC);
-        bytes[4] = class;
-        bytes[5] = LITTLE_ENDIAN;
-        bytes[16..18].copy_from_slice(&kind.to_le_bytes());
-        bytes[18..20].copy_from_slice(&machine.to_le_bytes());
-        bytes
+    fn shelf(names: &[&str]) -> Shelf {
+        let mut shelf = Shelf::default();
+        names.iter().for_each(|name| shelf.note(name));
+        shelf
+    }
+
+    fn folder(names: &[&str], abi: Abi) -> Folder {
+        shelf(names).folders.remove(&abi).expect("the folder was noted")
+    }
+
+    fn candidate(path: &str) -> Candidate {
+        Candidate { name: path.to_string(), path: PathBuf::from(path), abi: Abi::X64, manifest: None }
+    }
+
+    fn planned(choice: Choice, names: &[&str]) -> Plan {
+        let mut plan = Plan::default();
+        apply(choice, Abi::X64, folder(names, Abi::X64), &mut plan, &|_| {});
+        plan
     }
 
     #[test]
-    fn every_android_abi_is_recognized() {
-        assert_eq!(Abi::from_header(&header(CLASS_64, SHARED_OBJECT, EM_AARCH64)), Some(Abi::Arm64));
-        assert_eq!(Abi::from_header(&header(CLASS_32, SHARED_OBJECT, EM_ARM)), Some(Abi::Arm32));
-        assert_eq!(Abi::from_header(&header(CLASS_64, SHARED_OBJECT, EM_X86_64)), Some(Abi::X64));
-        assert_eq!(Abi::from_header(&header(CLASS_32, SHARED_OBJECT, EM_386)), Some(Abi::X86));
-    }
-
-    #[test]
-    fn executables_and_foreign_files_are_rejected() {
-        // A PIE executable is also ET_DYN-adjacent territory, so test the plain ET_EXEC and a bogus magic.
-        assert_eq!(Abi::from_header(&header(CLASS_64, 2, EM_AARCH64)), None);
-        let mut bogus = header(CLASS_64, SHARED_OBJECT, EM_AARCH64);
-        bogus[0] = b'M';
-        assert_eq!(Abi::from_header(&bogus), None);
-        assert_eq!(Abi::from_header(&header(CLASS_32, SHARED_OBJECT, EM_AARCH64)), None);
-    }
-
-    #[test]
-    fn entry_paths_round_trip() {
+    fn entries_find_their_folder() {
         for abi in Abi::ALL {
-            assert_eq!(Abi::from_entry(&abi.entry()), Some(abi));
+            assert_eq!(Abi::folder(&abi.entry(LIBRARY)), Some((abi, LIBRARY)));
         }
-        assert_eq!(Abi::from_entry("lib/arm64-v8a/libother.so"), None);
-        assert_eq!(Abi::from_entry("assets/libnative-lib.so"), None);
+        assert_eq!(Abi::folder("lib/arm64-v8a/libother.so"), Some((Abi::Arm64, "libother.so")));
+        assert_eq!(Abi::folder("assets/libnative-lib.so"), None);
+
+        let shelf = shelf(&["lib/x86_64/libnative-lib.so", "lib/x86/libtapjoy.so", "lib/arm64-v8a/libponos-lib.so"]);
+        assert!(shelf.ships(Abi::X64));
+        assert!(!shelf.ships(Abi::X86));
+        assert!(!shelf.ships(Abi::Arm64));
+    }
+
+    #[test]
+    fn each_choice_moves_the_right_entries() {
+        let vanilla = ["lib/x86_64/libnative-lib.so", "lib/x86_64/libtapjoy.so"];
+        let patched = ["lib/x86_64/libnative-lib.so", "lib/x86_64/libponos-lib.so", "lib/x86_64/libtapjoy.so"];
+        let library = "lib/x86_64/libnative-lib.so".to_string();
+        let original = "lib/x86_64/libponos-lib.so".to_string();
+
+        // A first patch moves the game's code aside and takes its name.
+        let plan = planned(Choice::Patch(candidate("proxy.so")), &vanilla);
+        assert_eq!(plan.renames, [(library.clone(), original.clone())]);
+        assert_eq!(plan.extra, [(library.clone(), PathBuf::from("proxy.so"))]);
+        assert!(plan.dropped.is_empty());
+
+        // Patching again keeps the original where it is and swaps only the proxy.
+        let plan = planned(Choice::Patch(candidate("proxy.so")), &patched);
+        assert!(plan.renames.is_empty());
+        assert_eq!(plan.extra, [(library.clone(), PathBuf::from("proxy.so"))]);
+
+        // A plain replacement on a patched APK takes the original out with it.
+        let plan = planned(Choice::Replace(candidate("whole.so")), &patched);
+        assert_eq!(plan.dropped, std::slice::from_ref(&original));
+        assert_eq!(plan.extra, [(library.clone(), PathBuf::from("whole.so"))]);
+
+        // No patch any more puts the game's own library back.
+        let plan = planned(Choice::Vanilla, &patched);
+        assert_eq!(plan.dropped, std::slice::from_ref(&library));
+        assert_eq!(plan.renames, [(original, library)]);
+        assert!(planned(Choice::Vanilla, &vanilla).is_empty());
+
+        // An architecture a required patch cannot cover leaves with every file in it.
+        assert_eq!(planned(Choice::Drop, &vanilla).dropped, vanilla);
     }
 }

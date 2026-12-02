@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
@@ -9,6 +9,8 @@ use resand::table::{ResTable, ResTableEntryValue};
 use resand::xmltree::{XMLTree, XMLTreeNode};
 use tracing::{debug, error, info, instrument, trace, warn};
 use zip::{ZipArchive, ZipWriter};
+
+use super::merge::PAGE;
 
 const ICON: &str = "icon.png";
 const ICON_FOREGROUND: &str = "icon_foreground.png";
@@ -399,13 +401,19 @@ impl ModIcons {
     }
 }
 
+pub(crate) struct Entries<'a> {
+    pub(crate) extra: &'a [(String, PathBuf)],
+    pub(crate) renames: &'a [(String, String)],
+    pub(crate) dropped: &'a [String],
+}
+
 #[instrument(skip_all)]
 pub(crate) fn inject_and_build_apk(
     source_apk: &Path,
     output_apk: &Path,
     assets_dir: &Path,
     icons: &ModIcons,
-    extra: &[(String, PathBuf)],
+    entries: Entries<'_>,
     patched_manifest: Option<&Path>,
     patched_arsc: Option<&Path>,
 ) -> Result<usize, String> {
@@ -439,11 +447,14 @@ pub(crate) fn inject_and_build_apk(
         files_to_inject.insert(format!("assets/{}", name));
     }
 
-    for (entry, _) in extra {
+    for (entry, _) in entries.extra {
         files_to_inject.insert(entry.clone());
     }
 
     debug!("Identified {} files to inject or replace.", files_to_inject.len());
+
+    let renamed: HashMap<&str, &str> = entries.renames.iter().map(|(from, to)| (from.as_str(), to.as_str())).collect();
+    let dropped: HashSet<&str> = entries.dropped.iter().map(String::as_str).collect();
 
     let has_custom_icon = icons.icon.is_some();
     let has_custom_foreground = icons.foreground.is_some();
@@ -472,6 +483,20 @@ pub(crate) fn inject_and_build_apk(
         if file_name.starts_with("res/")
             && let Some(parent) = Path::new(&file_name).parent() {
             existing_res_folders.insert(parent.to_string_lossy().replace('\\', "/"));
+        }
+
+        if dropped.contains(file_name.as_str()) {
+            trace!("Dropping {}", file_name);
+            continue;
+        }
+
+        if let Some(target) = renamed.get(file_name.as_str()) {
+            trace!("Moving {} to {}", file_name, target);
+            zip_writer.raw_copy_file_rename(archive_file, *target).map_err(|error| {
+                error!("Failed to move {:?} to {:?} in the new archive: {}", file_name, target, error);
+                error.to_string()
+            })?;
+            continue;
         }
 
         if files_to_inject.contains(&file_name) { continue; }
@@ -524,7 +549,7 @@ pub(crate) fn inject_and_build_apk(
         inject_file(&path, &format!("assets/{}", name), store)?;
     }
 
-    for (entry, path) in extra {
+    for (entry, path) in entries.extra {
         inject_file(path, entry, true)?;
     }
 
@@ -662,7 +687,7 @@ pub(crate) fn normalize_apk(input_apk: &Path, output_apk: &Path, original_apk: &
             format!("Failed reading {}: {}", file_name, error)
         })?;
 
-        let byte_alignment = if file_extension == "so" { 4096 } else { 4 };
+        let byte_alignment = if file_extension == "so" { PAGE } else { 4 };
         trace!("Re-aligning {} to {} bytes (Stored).", file_name, byte_alignment);
 
         let write_options = zip::write::SimpleFileOptions::default()

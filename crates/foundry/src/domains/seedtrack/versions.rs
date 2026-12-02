@@ -9,7 +9,6 @@ use crate::common::region::Region;
 use super::file_code;
 
 const FILE: &str = "game_versions.json";
-const GAME: &str = "battlecats";
 const PLACES: usize = 3;
 const PLACE_SCALE: u32 = 100;
 
@@ -36,16 +35,6 @@ pub(super) fn client(version: &str) -> Option<String> {
     Some((major * PLACE_SCALE * PLACE_SCALE + minor * PLACE_SCALE + patch).to_string())
 }
 
-fn package_region(package: &str) -> Option<Region> {
-    let tail = package.rsplit('.').next()?.strip_prefix(GAME)?;
-
-    if tail.is_empty() {
-        return Some(Region::Ja);
-    }
-
-    tail.parse().ok()
-}
-
 fn load() -> Versions {
     json::load_state(FILE).unwrap_or_default()
 }
@@ -61,7 +50,7 @@ pub fn note<'a>(builds: impl IntoIterator<Item = (&'a str, &'a str)>) {
     let before = versions.clone();
 
     for (package, name) in builds {
-        let (Some(region), true) = (package_region(package), valid(name)) else {
+        let (Some(region), true) = (Region::from_package(package), valid(name)) else {
             continue;
         };
 
@@ -102,13 +91,5 @@ mod tests {
         assert_eq!(client("15.7"), None);
         assert_eq!(client("15.7.1.2"), None);
         assert_eq!(client("v15.7.1"), None);
-    }
-
-    #[test]
-    fn packages_name_their_region() {
-        assert_eq!(package_region("jp.co.ponos.battlecats"), Some(Region::Ja));
-        assert_eq!(package_region("jp.co.ponos.battlecatsen"), Some(Region::En));
-        assert_eq!(package_region("jp.co.ponos.battlecatskr"), Some(Region::Ko));
-        assert_eq!(package_region("base"), None);
     }
 }
