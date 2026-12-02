@@ -1,5 +1,6 @@
 use std::io::Cursor;
 
+use codex::chapter::map::{MapLayout, MapLayoutSection};
 use image::{ImageFormat, RgbaImage};
 
 pub const LAYOUT_CEILING: u32 = 1000;
@@ -271,9 +272,7 @@ pub fn appended(body: &str, delimiter: char, row: &str) -> String {
 }
 
 pub fn section_len(layout: &str, section: usize) -> Option<usize> {
-    let lines: Vec<String> = layout.lines().map(str::to_owned).collect();
-
-    sections(&lines).get(section).map(|held| held.points.len())
+    MapLayout::parse(layout).sections.get(section).map(MapLayoutSection::stage_count)
 }
 
 pub fn crowns_of(options: &str, global: u32) -> u32 {
@@ -536,6 +535,7 @@ mod tests {
         assert_eq!(found[0].points, [2, 3]);
         assert_eq!(found[1].head, 4);
         assert_eq!(found[1].points, [5, 6, 7]);
+        assert_eq!((section_len(LAYOUT, 0), section_len(LAYOUT, 1), section_len(LAYOUT, 2)), (Some(2), Some(3), None));
     }
 
     // A shared section is never edited in place, so a map that gains a stage takes its own

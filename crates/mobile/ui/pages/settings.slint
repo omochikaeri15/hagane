@@ -18,7 +18,7 @@ export struct LangToggle { code: string, enabled: bool }
 export global Settings {
     in-out property <int> tab;
     in-out property <bool> tabs-open;
-    in property <[string]> tabs: ["General", "Sandbox", "Cats", "Enemies", "Mods", "Files", "Import", "Utilities", "Animation", "About"];
+    in property <[string]> tabs: ["General", "Sandbox", "Cats", "Enemies", "Stages", "Mods", "Files", "Import", "Utilities", "Animation", "About"];
 
     in property <bool> logging;
     in property <[LangRow]> languages;
@@ -44,6 +44,7 @@ export global Settings {
     in property <bool> auto-level;
     in property <bool> bump-ultra;
     in property <bool> invalid-enemies;
+    in property <bool> invalid-stages;
     in property <bool> force-names;
     in property <bool> unlock-game;
     in property <int> utf8-mode;
@@ -120,6 +121,7 @@ export global Settings {
     callback toggle-auto-level(bool);
     callback toggle-bump-ultra(bool);
     callback toggle-invalid-enemies(bool);
+    callback toggle-invalid-stages(bool);
     callback toggle-force-names(bool);
     callback toggle-unlock-game(bool);
     callback utf8-mode-set(int);
@@ -473,10 +475,14 @@ export component SettingsPage inherits Rectangle {
                     Toggle { value: Settings.invalid-enemies; label: "Show Invalid Enemies"; changed(value) => { Settings.toggle-invalid-enemies(value); } }
                 }
                 if Settings.tab == 4: Section {
+                    title: "Stage List";
+                    Toggle { value: Settings.invalid-stages; label: "Show Invalid Stages"; changed(value) => { Settings.toggle-invalid-stages(value); } }
+                }
+                if Settings.tab == 5: Section {
                     title: "Behavior";
                     Toggle { value: Settings.force-names; label: "Force Name Fallbacks"; changed(value) => { Settings.toggle-force-names(value); } }
                 }
-                if Settings.tab == 5: VerticalLayout {
+                if Settings.tab == 6: VerticalLayout {
                     spacing: 20px;
                     Section {
                         title: "Disk";
@@ -498,17 +504,17 @@ export component SettingsPage inherits Rectangle {
                         Toggle { value: Settings.unlock-game; label: "Unlock \"game\" Mount"; changed(value) => { Settings.toggle-unlock-game(value); } }
                     }
                 }
-                if Settings.tab == 6: Section {
+                if Settings.tab == 7: Section {
                     title: "Management";
                     Btn { label: "Manage Exceptions"; width: 180px; height: 32px; text-size: 14px; clicked => { Settings.open-exceptions(); } }
                     Row { label: "Import Structure"; Combo { width: 100px; height: 30px; text-size: 13px; options: ["Hagane", "Flat"]; current: Settings.import-structure; selected(index) => { Settings.structure-set(index); } } }
                     Toggle { value: Settings.ignore-modified; label: "Ignore Modified App"; changed(value) => { Settings.toggle-ignore-modified(value); } }
                 }
-                if Settings.tab == 7: Section {
+                if Settings.tab == 8: Section {
                     title: "Animation";
                     Row { label: "Frame Count Handling"; Combo { width: 130px; height: 30px; text-size: 13px; options: ["Automatic", "Continuous"]; current: Settings.frame-count; selected(index) => { Settings.frame-count-set(index); } } }
                 }
-                if Settings.tab == 8: VerticalLayout {
+                if Settings.tab == 9: VerticalLayout {
                     spacing: 20px;
                     Section {
                         title: "Exporter";
@@ -531,7 +537,7 @@ export component SettingsPage inherits Rectangle {
                         for layer[index] in Settings.combat-layers: Toggle { value: layer.enabled; label: layer.code; changed(value) => { Settings.combat-layer-set(index, value); } }
                     }
                 }
-                if Settings.tab == 9: VerticalLayout {
+                if Settings.tab == 10: VerticalLayout {
                     spacing: 15px;
                     Label { text: "About Hagane"; font-size: 32px; wrap: word-wrap; }
                     Label { text: "Suite for a tower-defense cat game. Create custom characters, build unique combat encounters, and share your own grand adventures!"; wrap: word-wrap; }
@@ -549,6 +555,6 @@ export component SettingsPage inherits Rectangle {
         Tabs { width: 100%; height: 100%; }
     }
     KeysDialog { visible: Settings.keys-open && Settings.tab == 0; }
-    ExceptionsDialog { visible: Settings.exceptions-open && Settings.tab == 6; }
-    LanguagesDialog { visible: Settings.languages-open && Settings.tab == 6; }
+    ExceptionsDialog { visible: Settings.exceptions-open && Settings.tab == 7; }
+    LanguagesDialog { visible: Settings.languages-open && Settings.tab == 7; }
 }

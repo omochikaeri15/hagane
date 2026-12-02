@@ -17,7 +17,7 @@ use codex::combat::{Faction, Identity};
 use crate::domains::settings::EditorMode;
 
 use super::tables::*;
-use super::{altar_key, combo_effect, copies, drop_ids, figures, glossary_file, internal_name, item_label, prose, roster, visible_name, Focus, Pane, Pick, Realm, Sources, SEPARATOR};
+use super::{altar_key, combo_effect, drop_ids, figures, glossary_file, internal_name, item_label, prose, roster, visible_name, Focus, Pane, Pick, Realm, Sources, SEPARATOR};
 
 #[derive(Default)]
 pub struct Aim<'a> {
@@ -1094,7 +1094,7 @@ pub struct AssetFile {
 }
 
 pub fn variant_sets(sources: &Sources<'_>, focus: &Focus, bases: &[&str]) -> Vec<Vec<AssetFile>> {
-    let groups: Vec<Vec<String>> = bases.iter().map(|base| copies(&sources.vault.vfs, base)).collect();
+    let groups: Vec<Vec<String>> = bases.iter().map(|base| sources.vault.vfs.copies(base)).collect();
 
     let located: FxHashMap<String, PathBuf> = {
         let names = groups.iter().flatten().map(String::as_str);
@@ -1580,7 +1580,7 @@ pub fn exceptions(sources: &Sources<'_>, focus: &Focus, wanted: Vec<String>) -> 
 
     let internal: Vec<String> = visible.iter().map(|name| internal_name(sources, name)).collect();
 
-    let groups: Vec<Vec<String>> = internal.iter().map(|name| copies(&sources.vault.vfs, name)).collect();
+    let groups: Vec<Vec<String>> = internal.iter().map(|name| sources.vault.vfs.copies(name)).collect();
 
     let located: FxHashMap<String, PathBuf> = {
         let names = internal.iter().map(String::as_str).chain(groups.iter().flatten().map(String::as_str));

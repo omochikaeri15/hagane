@@ -36,7 +36,7 @@ pub(crate) fn lockskipdata(vfs: &Vfs, filename: &str) -> HashMap<u32, LockSkipDa
 }
 
 pub(crate) fn mapstagedata(vfs: &Vfs, filename: &str) -> MapStageData {
-    read(vfs, filename)
+    vfs.load(filename)
         .and_then(|bytes| MapStageData::parse(&bytes, None).ok())
         .unwrap_or_default()
 }

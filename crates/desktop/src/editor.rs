@@ -2316,7 +2316,7 @@ fn make_target(app: &HaganeApp, focus: &Focus, reached: bool) -> Option<MakeTarg
     let add_stage = match survey {
         None => Offer::Hidden,
         Some(Survey { room, .. }) if next_stage >= room => Offer::Barred(Bar::Full),
-        Some(Survey { counted, rows, .. }) if !lined || counted.is_none_or(|counted| counted > taken.len()) || rows < taken.len() => {
+        Some(Survey { counted, rows, .. }) if !lined || counted.is_none_or(|counted| counted > taken.len()) || rows != taken.len() => {
             Offer::Barred(Bar::Tangled)
         }
         Some(_) if drawn => Offer::Barred(Bar::Drawn),
@@ -3284,7 +3284,7 @@ fn name_seat(making: &Making, body: &str, delimiter: char) -> usize {
 }
 
 fn name_seated(making: &Making, vfs: &Vfs, adding: bool) -> bool {
-    let copies = core::copies(vfs, &making.name_file);
+    let copies = vfs.copies(&making.name_file);
 
     if copies.is_empty() {
         return name_seated_in(making, vfs, adding, &making.name_file);

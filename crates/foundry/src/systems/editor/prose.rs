@@ -300,7 +300,7 @@ pub fn entry(plan: &Plan, body: &str) -> Option<Vec<String>> {
 
 fn stage_glossary(vfs: &Vfs, mod_name: &str) {
     for base in GLOSSARY_FILES {
-        for name in super::copies(vfs, base) {
+        for name in vfs.copies(base) {
             let Some(source) = vfs.pristine(name.as_str()) else {
                 continue;
             };

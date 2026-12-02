@@ -3,6 +3,7 @@ pub mod continuation;
 pub mod cost;
 pub mod filter;
 pub mod fixedlineup;
+mod listing;
 pub mod lottery;
 pub mod materials;
 pub mod names;
@@ -16,7 +17,7 @@ pub mod sheet;
 pub mod treasure;
 pub mod waiter;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use codex::cat::unit::UnitBuy;
 use codex::chapter::Category;
@@ -28,6 +29,8 @@ use serde::{Deserialize, Serialize};
 use tracing::{instrument, trace};
 
 use crate::domains::enemy::scanner::EnemyEntry;
+
+pub use listing::hidden;
 
 #[derive(Debug, Clone, Hash, Eq, PartialEq, Deserialize, Serialize)]
 pub struct GlobalMapId {
@@ -54,6 +57,28 @@ pub struct StageRegistry {
     pub stages: HashMap<GlobalStageId, Stage>,
     pub grounds: HashMap<GlobalStageId, Box<str>>,
     pub addresses: HashMap<GlobalMapId, MapAddress>,
+}
+
+impl StageRegistry {
+    pub fn conceal(&mut self, hidden: &HashSet<GlobalStageId>) {
+        if hidden.is_empty() {
+            return;
+        }
+
+        self.stages.retain(|id, _| !hidden.contains(id));
+        self.grounds.retain(|id, _| !hidden.contains(id));
+
+        for (id, map) in &mut self.maps {
+            map.stages.retain(|stage| !hidden.contains(&GlobalStageId { category: id.category.clone(), map: id.map, stage: *stage }));
+        }
+
+        let emptied: Vec<GlobalMapId> = self.maps.iter().filter(|(_, map)| map.stages.is_empty()).map(|(id, _)| id.clone()).collect();
+
+        for id in emptied {
+            self.maps.remove(&id);
+            self.addresses.remove(&id);
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

@@ -4,9 +4,11 @@ mod ex_group;
 mod ex_lottery;
 mod ex_option;
 mod invasion;
+mod listing;
 mod lockskipdata;
 mod map_name;
 mod map_option;
+mod maplayout;
 mod redirect;
 mod roguelikebonus;
 mod roguelikemapsettings;
@@ -24,9 +26,11 @@ pub use ex_group::{ExDraw, ExGroup, ExGroupEntry, ExGroupError};
 pub use ex_lottery::{ExLottery, ExLotteryEntry, ExLotteryError};
 pub use ex_option::{ExOption, ExOptionError};
 pub use invasion::{fixed_invasion_target, InvasionTarget};
+pub use listing::{named_maps, MapCount, StageCount};
 pub use lockskipdata::{LockSkipData, LockSkipDataEntry, LockSkipDataError};
 pub use map_name::{MapName, MapNameError};
 pub use map_option::{MapOption, MapOptionEntry, MapOptionError, ResetType};
+pub use maplayout::{MapLayout, MapLayoutGround, MapLayoutPoint, MapLayoutSection};
 pub use redirect::redirect_map_id;
 pub use roguelikebonus::{
     roguelike_form, roguelike_grant, roguelike_stacks, RoguelikeBonusBuff, RoguelikeBonusBuffSkill, RoguelikeBonusBuffSkills, RoguelikeBonusBuffs, RoguelikeBonusChara, RoguelikeBonusCharas, RoguelikeBonusDraw, RoguelikeBonusEffect,

@@ -50,6 +50,18 @@ impl MapStageDataHeader {
         user_rank_threshold  : 5, Raw, 0;
         cost_type            : 6;
     };
+
+    pub fn parse(bytes: impl AsRef<[u8]>, separator: Option<Separator>) -> Self {
+        Self::parse_inner(bytes.as_ref(), separator)
+    }
+
+    fn parse_inner(bytes: &[u8], separator: Option<Separator>) -> Self {
+        let file_content = file::scrub(bytes);
+        let separator_char = file::resolve(separator, &file_content);
+        let mut lines = file_content.lines();
+
+        extract_header(lines.next(), lines.next(), separator_char)
+    }
 }
 
 impl Default for MapStageDataHeader {
@@ -418,6 +430,15 @@ mod tests {
     use super::*;
 
     const HEADERS: &str = "0,0,0\n0,0,0\n";
+
+    // The game reads a table's layout from its header even when no stage row follows it
+    #[test]
+    fn a_header_reads_without_any_stage_rows() {
+        let header = MapStageDataHeader::parse("16,-1,-1,-1,-1,    //map\n3,\t\t//pattern\n", None);
+
+        assert_eq!((header.map_number, header.map_pattern), (16, 3));
+        assert!(MapStageData::parse("16,-1,-1,-1,-1\n3\n", None).is_err());
+    }
 
     #[test]
     fn blank_rows_do_not_shift_stage_indices() {

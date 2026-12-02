@@ -989,7 +989,7 @@ impl HaganeApp {
 
         self.cat_state.reload_selected(&self.vault, &cat_config);
         self.enemy_state.reload_selected(&self.vault, self.settings.show_invalid_enemies());
-        self.stage_state.reload_selected(&self.vault);
+        self.stage_state.reload_selected(&self.vault, self.settings.stages.show_invalid_stages);
 
         if !enemy_data.is_empty() {
             self.stage_state.sync_enemies(&self.enemy_state.data.enemies, &self.vault);
@@ -1030,7 +1030,7 @@ impl HaganeApp {
         match stage_scanner::touched(&self.stage_state.data.registry, before, &self.vault, tables) {
             Touch::Maps(maps) => {
                 debug!(maps = maps.len(), "Reloading the maps a stage table change reached");
-                self.stage_state.reload_maps(&maps, &self.vault);
+                self.stage_state.reload_maps(&maps, &self.vault, self.settings.stages.show_invalid_stages);
 
                 Task::none()
             }

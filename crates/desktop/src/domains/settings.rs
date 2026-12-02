@@ -81,6 +81,7 @@ pub enum Message {
     ToggleAutoFaults(bool),
     ScrubBehaviorSelected(ScrubBehavior),
     SidebarBehaviorSelected(SidebarBehavior),
+    ToggleInvalidStages(bool),
     UnitOrderSelected(UnitOrder),
     ExportBehaviorSelected(ExportBehavior),
     ToggleForceNames(bool),
@@ -316,6 +317,10 @@ impl State {
 
             Message::SidebarBehaviorSelected(val) => {
                 core_settings.stages.sidebar_behavior = val;
+                Task::none()
+            }
+            Message::ToggleInvalidStages(val) => {
+                core_settings.stages.show_invalid_stages = val;
                 Task::none()
             }
 
@@ -737,20 +742,24 @@ impl State {
             SidebarBehavior::Push => "Push",
         };
 
-        let list_content = row![
-            text("Sidebar Behavior"),
-            pick_list(
-                sidebar_options,
-                Some(current_sidebar),
-                |val| {
-                    let behavior = match val {
-                        "Cover" => SidebarBehavior::Cover,
-                        _ => SidebarBehavior::Push,
-                    };
-                    Message::SidebarBehaviorSelected(behavior)
-                }
-            ).style(theme::combo_box).menu_style(theme::combo_box_menu),
-        ].spacing(10).align_y(Alignment::Center);
+        let list_content = column![
+            row![
+                text("Sidebar Behavior"),
+                pick_list(
+                    sidebar_options,
+                    Some(current_sidebar),
+                    |val| {
+                        let behavior = match val {
+                            "Cover" => SidebarBehavior::Cover,
+                            _ => SidebarBehavior::Push,
+                        };
+                        Message::SidebarBehaviorSelected(behavior)
+                    }
+                ).style(theme::combo_box).menu_style(theme::combo_box_menu),
+            ].spacing(10).align_y(Alignment::Center),
+
+            toggle_row(core_settings.stages.show_invalid_stages, text("Show Invalid Stages"), Some(Message::ToggleInvalidStages)),
+        ].spacing(10);
 
         column![
             header_section(text("Stage List").size(24), list_content),

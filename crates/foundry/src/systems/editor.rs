@@ -253,14 +253,6 @@ pub fn file_reset(vfs: &Vfs, target: &str, file: &str) -> bool {
     })
 }
 
-fn regional(vfs: &Vfs, base: &str, name: &str) -> bool {
-    name == base || vfs.stripped(name).is_some_and(|held| held == base)
-}
-
-pub fn copies(vfs: &Vfs, base: &str) -> Vec<String> {
-    vfs.variants(base).into_iter().filter(|name| regional(vfs, base, name)).collect()
-}
-
 fn internal_name(sources: &Sources<'_>, visible: &str) -> String {
     sources.vault.vfs.stripped(visible).unwrap_or_else(|| visible.to_owned())
 }
@@ -367,22 +359,3 @@ impl Pane {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use crate::Vfs;
-
-    use super::regional;
-
-    #[test]
-    fn only_a_language_copy_counts_as_the_same_table() {
-        let vfs = Vfs::with_priority(&[]);
-
-        assert!(regional(&vfs, "Text_1.csv", "Text_1.csv"));
-        assert!(regional(&vfs, "Text_1.csv", "Text_1_en.csv"));
-        assert!(regional(&vfs, "Text_1_Later.csv", "Text_1_Later_en.csv"));
-
-        // A longer name is another table, with or without a language on its end.
-        assert!(!regional(&vfs, "Text_1.csv", "Text_1_Later_en.csv"));
-        assert!(!regional(&vfs, "Text_1.csv", "Text_1_group.csv"));
-    }
-}

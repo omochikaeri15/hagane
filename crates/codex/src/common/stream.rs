@@ -35,18 +35,24 @@ impl<'a> Reader<'a> {
         Some(&line[..kept(line.as_bytes())])
     }
 
-    pub fn row(&mut self) {
-        let Some(line) = self.line() else { return };
+    pub fn row(&mut self) -> bool {
+        let Some(line) = self.line() else { return false };
 
         self.cells.clear();
         self.values.clear();
 
-        if line.is_empty() { return; }
+        if line.is_empty() { return true; }
 
         for field in line.strip_suffix(DELIMITER).unwrap_or(line).split(DELIMITER) {
             self.cells.push(field);
             self.values.push(scalar(field));
         }
+
+        true
+    }
+
+    pub fn exact(&self, index: usize) -> Option<i32> {
+        self.cells.get(index).and_then(|cell| cell.parse::<i32>().ok().filter(|value| value.to_string() == *cell))
     }
 
     pub fn cells(&self) -> &[&'a str] {
@@ -239,13 +245,25 @@ mod tests {
     fn a_row_past_the_end_leaves_the_last_one_in_place() {
         let mut reader = Reader::new("7,8");
 
-        reader.row();
+        assert!(reader.row());
         assert_eq!(reader.value(0), 7);
 
-        reader.row();
+        assert!(!reader.row(), "a read past the end says so");
         assert_eq!(reader.value(0), 7);
         assert_eq!(reader.value(1), 8);
         assert_eq!(reader.value(2), 0);
+    }
+
+    // The engine only takes a cell as given when printing its number back yields the same text
+    #[test]
+    fn an_exact_cell_is_a_plain_number_and_nothing_else() {
+        let mut reader = Reader::new("1,-4,01, 2,3x,\t//note,");
+
+        reader.row();
+
+        assert_eq!((reader.exact(0), reader.exact(1)), (Some(1), Some(-4)));
+        assert_eq!((reader.exact(2), reader.exact(3), reader.exact(4), reader.exact(5)), (None, None, None, None));
+        assert_eq!(reader.exact(6), None, "a cell past the row is not there at all");
     }
 
     #[test]
@@ -293,7 +311,9 @@ mod tests {
                 let mut reader = Reader::new(text);
                 let mut cursor = Cursor::new(text.as_bytes());
 
-                (0..rows).for_each(|_| reader.row());
+                (0..rows).for_each(|_| {
+                    reader.row();
+                });
                 cursor.skip(rows);
 
                 assert_eq!((reader.value(0), reader.value(1)), (cursor.value(0), cursor.value(1)), "{text:?} after {rows} rows");

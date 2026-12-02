@@ -27,7 +27,7 @@ const NO_MOTION_NOTICE: &str = "Select an animation to add channels";
 const FULL_NOTICE: &str = "Every slot the save can hold is taken\nThe save keeps a fixed number of maps, and of stages per map";
 const SCHEDULED_NOTICE: &str =
     "The game only lists these maps from its event schedule or the stage that leads to them\nA new one would never show up on its own";
-const TANGLED_NOTICE: &str = "The game and the files disagree on how many stages this map has\nLine them up before adding one";
+const TANGLED_NOTICE: &str = "The game and the files disagree on how many stages this map has\nLine them up before adding one\nShow Invalid Stages in Settings lists the ones the game skips";
 const DRAWN_NOTICE: &str = "The game draws this map's art with code tied to its layout\nA copy of the layout would show a blank map";
 const INNER_NOTICE: &str = "Only the last one can go\nThe game counts them by position, so removing one shifts the rest";
 const ALONE_NOTICE: &str = "A map needs at least one stage\nRemove the map instead";

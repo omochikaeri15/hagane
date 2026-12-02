@@ -148,7 +148,7 @@ impl State {
         let settings = context.state.settings();
 
         Self {
-            tab: usize::from(context.memory.get().settings_tab).min(9),
+            tab: usize::from(context.memory.get().settings_tab).min(10),
             folds: HashSet::new(),
             keys: UserKeys::load(),
             validation: None,
@@ -254,7 +254,7 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
     let (held, ctx, weak) = on(&state, context, window);
     settings.on_tab_set(move |index| {
         held.borrow_mut().tab = index.max(0) as usize;
-        ctx.memory.update(|memory| memory.settings_tab = index.clamp(0, 9) as u8);
+        ctx.memory.update(|memory| memory.settings_tab = index.clamp(0, 10) as u8);
 
         if let Some(ui) = weak.upgrade() {
             refresh(&ui, &held, &ctx);
@@ -533,6 +533,17 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
     toggle!(on_toggle_unlock_game, |settings: &mut foundry::domains::settings::Settings, value| settings.files.unlock_game_mount = value);
     toggle!(on_toggle_ignore_modified, |settings: &mut foundry::domains::settings::Settings, value| settings.game_data.ignore_modified_app = value);
     toggle!(on_toggle_auto_camera, |settings: &mut foundry::domains::settings::Settings, value| settings.animation.auto_set_camera_region = value);
+
+    let (held, ctx, weak) = on(&state, context, window);
+    settings.on_toggle_invalid_stages(move |value| {
+        ctx.state.apply(|settings| settings.stages.show_invalid_stages = value);
+
+        if let Some(ui) = weak.upgrade() {
+            ctx.engine.shared().uncache();
+            ctx.catalogs.reset(&ui);
+            refresh(&ui, &held, &ctx);
+        }
+    });
 
     let (held, ctx, weak) = on(&state, context, window);
     settings.on_default_level_edited(move |value| {
@@ -1090,6 +1101,7 @@ fn refresh(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
     settings.set_auto_level(core.cat_data.auto_level_calculations);
     settings.set_bump_ultra(core.cat_data.bump_ultra_60);
     settings.set_invalid_enemies(core.enemy_data.show_invalid_enemies);
+    settings.set_invalid_stages(core.stages.show_invalid_stages);
     settings.set_force_names(core.mods.force_name_fallbacks);
     settings.set_unlock_game(core.files.unlock_game_mount);
     settings.set_utf8_mode(if core.files.utf8_mode == Utf8Mode::Virtual { 1 } else { 0 });

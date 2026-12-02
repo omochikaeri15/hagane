@@ -24,7 +24,7 @@ use super::waiter::{
     battleground, certification_preset, drop_chara, lockskipdata, mapstagedata, scatcpusetting,
     stagename
 };
-use super::{GlobalMapId, GlobalStageId, Map, MapAddress, Stage, StageRegistry};
+use super::{hidden, GlobalMapId, GlobalStageId, Map, MapAddress, Stage, StageRegistry};
 
 const MAP_STAGE_DATA: &str = "MapStageData";
 const STAGE: &str = "stage";
@@ -245,7 +245,12 @@ fn build_dictionaries(vault: &Vault) -> StageDictionaries {
 fn scan(config: &ScannerConfig, vault: &Vault, progress: impl Fn(usize, usize) + Sync) -> Scan<StageBundle> {
     info!("--- STAGE SCANNER INITIATED ---");
     let dictionaries = build_dictionaries(vault);
-    let registry = scan_all(vault, progress);
+    let mut registry = scan_all(vault, progress);
+
+    if !config.show_invalid_stages {
+        registry.conceal(&hidden(&vault.vfs, &registry));
+    }
+
     info!("--- STAGE SCANNER COMPLETE: Found {} maps and {} stages ---", registry.maps.len(), registry.stages.len());
 
     let bundle = StageBundle { registry, dictionaries };
@@ -348,7 +353,7 @@ fn differing_keys<'a, K: Eq + Hash + Copy, V: PartialEq>(before: &'a HashMap<K, 
     before.keys().chain(after.keys()).copied().filter(move |key| before.get(key) != after.get(key))
 }
 
-pub fn scan_single(vault: &Vault, category: &Category, map_id: u32) -> StageRegistry {
+pub fn scan_single(vault: &Vault, category: &Category, map_id: u32, show_invalid: bool) -> Option<StageRegistry> {
     let vfs = &vault.vfs;
     let ctx = context(vault);
     let prefix = category.map_prefix();
@@ -368,7 +373,17 @@ pub fn scan_single(vault: &Vault, category: &Category, map_id: u32) -> StageRegi
 
     process_map(&registry, &info, map_id, &ctx);
 
-    registry.into_inner().unwrap_or_default()
+    let mut registry = registry.into_inner().unwrap_or_default();
+
+    if registry.maps.is_empty() {
+        return None;
+    }
+
+    if !show_invalid {
+        registry.conceal(&hidden(&vault.vfs, &registry));
+    }
+
+    Some(registry)
 }
 
 fn context(vault: &Vault) -> ScanContext<'_> {

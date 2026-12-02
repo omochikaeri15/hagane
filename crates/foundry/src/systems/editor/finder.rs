@@ -34,7 +34,7 @@ use super::records::{self, Book, Named, BOOKS};
 use super::sheet::{Sheet, LOGIN_EXTENSION, LOGIN_PREFIX, SHEETS, STORIES, TREASURE_NAMES, TREASURE_RETOLD, TREASURE_SETS};
 use super::tables::*;
 use super::{
-    altar_key, audio, captions, catfruit, combo_effect, copies, drop_ids, dungeon, evolve, figures, filter, gift, glossary_file, group, internal_name, item_label,
+    altar_key, audio, captions, catfruit, combo_effect, drop_ids, dungeon, evolve, figures, filter, gift, glossary_file, group, internal_name, item_label,
     logins, maplayout, orb_named, preset, prose, registry, roster, treasure, unused, visible_name, Art, Pane, Pick, Sources, SEPARATOR,
 };
 
@@ -474,7 +474,7 @@ impl Hits {
 
 fn medal_names(sources: &Sources<'_>) -> Vec<String> {
     let vfs = &sources.vault.vfs;
-    let named = copies(vfs, MEDAL_NAMES).into_iter().next().unwrap_or_else(|| MEDAL_NAMES.to_owned());
+    let named = vfs.copies(MEDAL_NAMES).into_iter().next().unwrap_or_else(|| MEDAL_NAMES.to_owned());
 
     vfs.find(named.as_str()).and_then(|path| vfs.read(&path).ok()).map_or_else(Vec::new, |bytes| {
         common::scrub(&bytes).lines().map(|line| line.split('\t').next().unwrap_or_default().trim().to_owned()).collect()
@@ -2599,7 +2599,7 @@ impl Builder<'_> {
 
         let text = Sheet::MissionText;
 
-        if !copies(&self.sources.vault.vfs, text.base()).is_empty() {
+        if !self.sources.vault.vfs.copies(text.base()).is_empty() {
             let unit = self.unit(Who::Global, folder, text.base().to_owned(), text.title().to_owned());
 
             self.rows(unit, Pane::Sheet(text), text.base(), Source::Variants);
@@ -2619,7 +2619,7 @@ impl Builder<'_> {
             return;
         }
 
-        let named = copies(vfs, MISSION_NAMES).into_iter().next().unwrap_or_else(|| MISSION_NAMES.to_owned());
+        let named = vfs.copies(MISSION_NAMES).into_iter().next().unwrap_or_else(|| MISSION_NAMES.to_owned());
 
         let names: FxHashMap<u32, String> = vfs.find(named.as_str()).and_then(|path| vfs.read(&path).ok()).map_or_else(FxHashMap::default, |bytes| {
             common::scrub(&bytes)
@@ -2802,7 +2802,7 @@ impl Builder<'_> {
     }
 
     fn text_folder(&mut self, parent: u32, heading: &str, kinds: &[Sheet]) {
-        let present: Vec<Sheet> = kinds.iter().copied().filter(|kind| !copies(&self.sources.vault.vfs, kind.base()).is_empty()).collect();
+        let present: Vec<Sheet> = kinds.iter().copied().filter(|kind| !self.sources.vault.vfs.copies(kind.base()).is_empty()).collect();
 
         if present.is_empty() {
             return;
@@ -2841,7 +2841,7 @@ impl Builder<'_> {
     fn medal_text(&mut self, parent: u32) {
         let kinds = [Sheet::MedalNames, Sheet::MedalDescriptions];
 
-        if copies(&self.sources.vault.vfs, Sheet::MedalNames.base()).is_empty() {
+        if self.sources.vault.vfs.copies(Sheet::MedalNames.base()).is_empty() {
             return;
         }
 
@@ -2857,7 +2857,7 @@ impl Builder<'_> {
     fn combo_text(&mut self, parent: u32) {
         let kinds = [Sheet::ComboEffects, Sheet::ComboBands];
 
-        if kinds.iter().all(|kind| copies(&self.sources.vault.vfs, kind.base()).is_empty()) {
+        if kinds.iter().all(|kind| self.sources.vault.vfs.copies(kind.base()).is_empty()) {
             return;
         }
 
@@ -3233,7 +3233,7 @@ impl Builder<'_> {
         if let Some(holder) = root {
             let labels = Sheet::TreasureLabels;
 
-            if !copies(&sources.vault.vfs, labels.base()).is_empty() {
+            if !sources.vault.vfs.copies(labels.base()).is_empty() {
                 let unit = self.unit(Who::Global, holder, labels.base().to_owned(), labels.title().to_owned());
 
                 self.rows(unit, Pane::Sheet(labels), labels.base(), Source::Languages);
@@ -3312,8 +3312,8 @@ impl Builder<'_> {
         let unlocks = keyed(GAMATOTO_UNLOCK_TABLE);
         let drops = keyed(GAMATOTO_DROP_TABLE);
 
-        let worded = GAMATOTO_SHEETS.iter().any(|kind| !copies(vfs, kind.base()).is_empty())
-            || GAMATOTO_CAPTIONS.iter().any(|layout| !copies(vfs, layout.base()).is_empty());
+        let worded = GAMATOTO_SHEETS.iter().any(|kind| !vfs.copies(kind.base()).is_empty())
+            || GAMATOTO_CAPTIONS.iter().any(|layout| !vfs.copies(layout.base()).is_empty());
 
         let numbered = |table: &str| -> Vec<usize> {
             vfs.load(table).map_or_else(Vec::new, |bytes| {
@@ -3405,13 +3405,13 @@ impl Builder<'_> {
         let messages = Sheet::RankMessages;
         let rewards = captions::Layout::RankRewards;
 
-        if copies(vfs, messages.base()).is_empty() && copies(vfs, rewards.base()).is_empty() {
+        if vfs.copies(messages.base()).is_empty() && vfs.copies(rewards.base()).is_empty() {
             return;
         }
 
         let folder = self.folder(Some(parent), RANK_TEXT.to_owned(), RANK_TEXT.to_owned());
 
-        if !copies(vfs, messages.base()).is_empty() {
+        if !vfs.copies(messages.base()).is_empty() {
             let unit = self.unit(Who::Global, folder, messages.title().to_owned(), messages.title().to_owned());
 
             self.languages(unit, Pane::Sheet(messages), messages.base());
@@ -3423,8 +3423,8 @@ impl Builder<'_> {
     fn interface(&mut self, parent: u32) {
         let vfs = &self.sources.vault.vfs;
 
-        let present = INTERFACE_SHEETS.iter().any(|kind| !copies(vfs, kind.base()).is_empty())
-            || captions::INTERFACE.iter().any(|layout| !copies(vfs, layout.base()).is_empty())
+        let present = INTERFACE_SHEETS.iter().any(|kind| !vfs.copies(kind.base()).is_empty())
+            || captions::INTERFACE.iter().any(|layout| !vfs.copies(layout.base()).is_empty())
             || vfs.find(TIP_RULE_TABLE).is_some();
 
         if !present {
@@ -3434,7 +3434,7 @@ impl Builder<'_> {
         let folder = self.folder(Some(parent), INTERFACE_TEXT.to_owned(), INTERFACE_TEXT.to_owned());
 
         for kind in INTERFACE_SHEETS {
-            if copies(vfs, kind.base()).is_empty() {
+            if vfs.copies(kind.base()).is_empty() {
                 continue;
             }
 
@@ -3453,10 +3453,10 @@ impl Builder<'_> {
     fn story(&mut self, parent: u32) {
         let vfs = &self.sources.vault.vfs;
 
-        let kinds: Vec<Sheet> = STORIES.iter().map(|(file, _)| Sheet::Story(file)).filter(|kind| !copies(vfs, kind.base()).is_empty()).collect();
+        let kinds: Vec<Sheet> = STORIES.iter().map(|(file, _)| Sheet::Story(file)).filter(|kind| !vfs.copies(kind.base()).is_empty()).collect();
         let unlocks = captions::Layout::ChapterUnlocks;
 
-        if kinds.is_empty() && copies(vfs, unlocks.base()).is_empty() {
+        if kinds.is_empty() && vfs.copies(unlocks.base()).is_empty() {
             return;
         }
 
@@ -3956,7 +3956,7 @@ impl Builder<'_> {
     fn shrine(&mut self, parent: u32) {
         let vfs = &self.sources.vault.vfs;
 
-        if captions::SHRINE.iter().all(|layout| copies(vfs, layout.base()).is_empty()) {
+        if captions::SHRINE.iter().all(|layout| vfs.copies(layout.base()).is_empty()) {
             return;
         }
 
@@ -3974,8 +3974,8 @@ impl Builder<'_> {
     fn god(&mut self, parent: u32) {
         let vfs = &self.sources.vault.vfs;
 
-        let present = GOD_SHEETS.iter().any(|kind| !copies(vfs, kind.base()).is_empty())
-            || GOD_CAPTIONS.iter().any(|layout| !copies(vfs, layout.base()).is_empty());
+        let present = GOD_SHEETS.iter().any(|kind| !vfs.copies(kind.base()).is_empty())
+            || GOD_CAPTIONS.iter().any(|layout| !vfs.copies(layout.base()).is_empty());
 
         if !present {
             return;
@@ -3984,7 +3984,7 @@ impl Builder<'_> {
         let folder = self.folder(Some(parent), CAT_GOD.to_owned(), CAT_GOD.to_owned());
 
         for kind in GOD_SHEETS {
-            if copies(vfs, kind.base()).is_empty() {
+            if vfs.copies(kind.base()).is_empty() {
                 continue;
             }
 
@@ -4063,7 +4063,7 @@ impl Builder<'_> {
         let vfs = &self.sources.vault.vfs;
 
         let Some((name, bytes)) =
-            copies(vfs, base).into_iter().next().and_then(|name| vfs.load(&name).map(|bytes| (name, bytes)))
+            vfs.copies(base).into_iter().next().and_then(|name| vfs.load(&name).map(|bytes| (name, bytes)))
         else {
             return;
         };
@@ -4311,7 +4311,7 @@ impl Builder<'_> {
 
         let recipes = captions::Layout::Recipes;
 
-        let mut captioned: BTreeMap<u32, String> = copies(vfs, recipes.base()).first().and_then(|name| vfs.load(name).map(|bytes| (name.clone(), bytes))).map_or_else(
+        let mut captioned: BTreeMap<u32, String> = vfs.copies(recipes.base()).first().and_then(|name| vfs.load(name).map(|bytes| (name.clone(), bytes))).map_or_else(
             BTreeMap::new,
             |(name, bytes)| {
                 let delimiter = captions::delimiter_of(&name);
@@ -4903,7 +4903,7 @@ impl Builder<'_> {
             },
             Source::Image => vec![(internal_name(self.sources, &visible_name(self.sources, base)), heading.to_owned())],
             Source::Variants | Source::Languages => {
-                let names = copies(vfs, base);
+                let names = vfs.copies(base);
                 let shared = names.len() > 1;
 
                 names
@@ -4922,7 +4922,7 @@ impl Builder<'_> {
 
         let regional: Vec<String> = match (source, named.first()) {
             (Source::Image | Source::Exception, Some((internal, _))) => {
-                copies(vfs, internal)
+                vfs.copies(internal)
             }
             _ => Vec::new(),
         };

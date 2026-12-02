@@ -721,6 +721,9 @@ fn Cats(platform: Platform, settings: Signal<GameSettings>) -> Element {
 fn Stages(platform: Platform, settings: Signal<GameSettings>) -> Element {
     let current = settings.read().stages.sidebar_behavior.clone();
     let label = SIDEBAR_BEHAVIORS.iter().find(|(behavior, _)| *behavior == current).map_or("Cover", |(_, label)| label);
+    let show_invalid = settings.read().stages.show_invalid_stages;
+    let mut catalogs = catalog::catalogs();
+    let toggler = platform.clone();
 
     rsx! {
         div { class: "settings-sections",
@@ -740,6 +743,14 @@ fn Stages(platform: Platform, settings: Signal<GameSettings>) -> Element {
                             option { value: "{option}", selected: option == label, "{option}" }
                         }
                     }
+                }
+                Toggle {
+                    value: show_invalid,
+                    label: "Show Invalid Stages",
+                    onchange: move |value| {
+                        apply(&toggler, settings, |next| next.stages.show_invalid_stages = value);
+                        catalogs.reset();
+                    },
                 }
             }
         }

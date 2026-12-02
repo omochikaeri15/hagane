@@ -832,6 +832,10 @@ impl Vfs {
         found.into_iter().map(|(_, name)| name).collect()
     }
 
+    pub fn copies(&self, base: &str) -> Vec<String> {
+        self.variants(base).into_iter().filter(|name| name == base || self.stripped(name).is_some_and(|held| held == base)).collect()
+    }
+
     pub fn glob(&self, prefix: &str) -> Vec<Box<str>> {
         let sorted = self.catalog();
         let start = sorted.partition_point(|name| name.as_ref() < prefix);
@@ -1560,6 +1564,20 @@ mod tests {
         vfs.destroy(Memory { key: "replay", files: Vec::new() });
 
         assert!(vfs.find("held.csv").is_none());
+    }
+
+    #[test]
+    fn only_a_language_copy_counts_as_the_same_table() {
+        let vfs = Vfs::with_priority(&[]);
+        let names = ["Text_1.csv", "Text_1_en.csv", "Text_1_Later.csv", "Text_1_Later_en.csv", "Text_1_group.csv", "Text_1.png"];
+        let files = names.iter().map(|name| (Box::from(*name), Arc::from(&b"x"[..]))).collect();
+
+        vfs.create(Memory { key: "game", files }).expect("mount");
+
+        // A longer name is another table, with or without a language on its end
+        assert_eq!(vfs.copies("Text_1.csv"), ["Text_1.csv", "Text_1_en.csv"]);
+        assert_eq!(vfs.copies("Text_1_Later.csv"), ["Text_1_Later.csv", "Text_1_Later_en.csv"]);
+        assert!(vfs.copies("Text_2.csv").is_empty());
     }
 
     #[test]

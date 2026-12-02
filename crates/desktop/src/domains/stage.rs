@@ -165,28 +165,46 @@ impl State {
         self.refilter(vault);
     }
 
-    pub(crate) fn reload_selected(&mut self, vault: &Vault) {
+    pub(crate) fn reload_selected(&mut self, vault: &Vault, show_invalid: bool) {
         let Some(map_id) = self.data.selected_map.clone() else { return; };
 
-        self.reload_map(&map_id, vault);
+        self.reload_maps(&[map_id], vault, show_invalid);
     }
 
-    pub(crate) fn reload_maps(&mut self, maps: &[GlobalMapId], vault: &Vault) {
+    pub(crate) fn reload_maps(&mut self, maps: &[GlobalMapId], vault: &Vault, show_invalid: bool) {
+        let mut reshaped = false;
+
         for map_id in maps {
-            self.reload_map(map_id, vault);
+            reshaped |= self.reload_map(map_id, vault, show_invalid);
+        }
+
+        if reshaped {
+            self.list.invalidate();
+            self.prune_selection();
+            self.refilter(vault);
         }
     }
 
-    fn reload_map(&mut self, map_id: &GlobalMapId, vault: &Vault) {
-        let rebuilt = scanner::scan_single(vault, &map_id.category, map_id.map);
+    fn reload_map(&mut self, map_id: &GlobalMapId, vault: &Vault, show_invalid: bool) -> bool {
+        let Some(rebuilt) = scanner::scan_single(vault, &map_id.category, map_id.map, show_invalid) else { return false; };
 
-        if rebuilt.maps.is_empty() {
-            return;
-        }
+        let registry = &mut self.data.registry;
+        let held = |id: &GlobalStageId| id.category == map_id.category && id.map == map_id.map;
+        let before: HashSet<GlobalStageId> = registry.stages.keys().filter(|id| held(id)).cloned().collect();
 
-        self.data.registry.stages.retain(|id, _| id.category != map_id.category || id.map != map_id.map);
-        self.data.registry.maps.extend(rebuilt.maps);
-        self.data.registry.stages.extend(rebuilt.stages);
+        registry.stages.retain(|id, _| !held(id));
+        registry.grounds.retain(|id, _| !held(id));
+        registry.maps.remove(map_id);
+        registry.addresses.remove(map_id);
+
+        let reshaped = before.len() != rebuilt.stages.len() || rebuilt.stages.keys().any(|id| !before.contains(id));
+
+        registry.maps.extend(rebuilt.maps);
+        registry.stages.extend(rebuilt.stages);
+        registry.grounds.extend(rebuilt.grounds);
+        registry.addresses.extend(rebuilt.addresses);
+
+        reshaped
     }
 
     pub fn set_indexing(&mut self, hydrating: bool) {

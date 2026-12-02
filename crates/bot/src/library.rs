@@ -1,5 +1,5 @@
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -21,7 +21,7 @@ use foundry::domains::cat::level;
 use foundry::domains::cat::scanner::{self as cat_scanner, CatEntry};
 use foundry::domains::enemy::scanner::{self as enemy_scanner, EnemyEntry};
 use foundry::domains::stage::scanner::{self as stage_scanner, StageBundle};
-use foundry::domains::stage::{GlobalMapId, GlobalStageId, Map, Stage, StageRegistry, navigate};
+use foundry::domains::stage::{self as stage_domain, GlobalMapId, GlobalStageId, Map, Stage, StageRegistry, navigate};
 use foundry::domains::settings::{Settings, lang, source};
 use foundry::systems::combat::NameBook;
 use foundry::systems::treasure::Bonus;
@@ -63,6 +63,8 @@ pub(crate) struct Library {
     pub(crate) stages: StageBundle,
     hosts: HashMap<GlobalStageId, GlobalStageId>,
     filibusters: HashMap<GlobalMapId, GlobalStageId>,
+    hidden: HashSet<GlobalStageId>,
+    concealed: HashSet<GlobalMapId>,
     pub(crate) sheets: Vec<SpriteSheet>,
     pub(crate) icons: [u8; 32],
     pub(crate) coins: Vec<SpriteSheet>,
@@ -205,7 +207,7 @@ impl Library {
         let query = Query::new(name);
         let mut scored: Vec<(Staged<'_>, u32, String)> = Vec::new();
 
-        for (id, stage) in self.stages.registry.stages.iter().filter(|(id, _)| !navigate::is_invasion(&self.stages.registry, id)) {
+        for (id, stage) in self.stages.registry.stages.iter().filter(|(id, _)| !self.hidden.contains(*id) && !navigate::is_invasion(&self.stages.registry, id)) {
             let Some(score) = query.score_within(&stage.name, closeness) else { continue };
 
             for found in std::iter::once(self.staged(id, stage)).chain(self.grafts(id, stage)) {
@@ -251,6 +253,7 @@ impl Library {
         let query = Query::new(name);
         let mut scored: Vec<(Area<'_>, u32, String)> = self
             .areas()
+            .filter(|area| !self.concealed.contains(area.id))
             .filter_map(|area| {
                 let score = [Some(area.name()), area.host.map(|_| area.map.name.as_str())].into_iter().flatten().filter_map(|held| query.score_within(held, closeness)).max()?;
                 let code = area.code();
@@ -275,7 +278,7 @@ impl Library {
 
     pub(crate) fn map_stages(&self, area: &Area<'_>) -> Vec<Staged<'_>> {
         let registry = &self.stages.registry;
-        let mut held: Vec<(&GlobalStageId, &Stage)> = registry.stages.iter().filter(|(id, _)| id.category == area.id.category && id.map == area.id.map && !navigate::is_invasion(registry, id)).collect();
+        let mut held: Vec<(&GlobalStageId, &Stage)> = registry.stages.iter().filter(|(id, _)| id.category == area.id.category && id.map == area.id.map && !self.hidden.contains(*id) && !navigate::is_invasion(registry, id)).collect();
 
         held.sort_by_key(|(id, _)| id.stage);
 
@@ -288,13 +291,13 @@ impl Library {
     pub(crate) fn names_map(&self, name: &str) -> bool {
         let wanted = fuzzy::normalized(name);
 
-        self.areas().any(|area| fuzzy::normalized(area.name()) == wanted)
+        self.areas().filter(|area| !self.concealed.contains(area.id)).any(|area| fuzzy::normalized(area.name()) == wanted)
     }
 
     pub(crate) fn names_stage(&self, name: &str) -> bool {
         let wanted = fuzzy::normalized(name);
 
-        self.stages.registry.stages.values().any(|stage| fuzzy::normalized(&stage.name) == wanted)
+        self.stages.registry.stages.iter().filter(|(id, _)| !self.hidden.contains(*id)).any(|(_, stage)| fuzzy::normalized(&stage.name) == wanted)
     }
 
     pub(crate) fn talent_name(&self, ability: u8) -> String {
@@ -429,6 +432,7 @@ fn load(language: &str, wiki: Arc<Wiki>) -> Library {
     let mut settings = Settings::default();
 
     settings.general.language_priority = lang::led_by(language);
+    settings.stages.show_invalid_stages = true;
 
     let config = settings.scanner_config(None);
     let vault = Vault::with_priority(&config.language_priority);
@@ -448,6 +452,8 @@ fn load(language: &str, wiki: Arc<Wiki>) -> Library {
     let stages = stage_scanner::load(config, Arc::clone(&vault), |_, _| {}).data;
     let foes = enemies.iter().map(|enemy| (enemy.id, enemy.clone())).collect();
     let (hosts, filibusters) = invasions(&stages.registry);
+    let hidden = stage_domain::hidden(&vault.vfs, &stages.registry);
+    let concealed = stages.registry.maps.iter().filter(|(id, map)| map.stages.iter().all(|stage| hidden.contains(&GlobalStageId { category: id.category.clone(), map: id.map, stage: *stage }))).map(|(id, _)| id.clone()).collect();
     let param = game::param(&vault.vfs).unwrap_or_default();
     let localizable = game::localizable(&vault.vfs);
     let names = if vault.vds.names.english(&vault.vfs) { NameBook::default() } else { vault.vds.names.book(&vault.vfs, &localizable) };
@@ -458,9 +464,9 @@ fn load(language: &str, wiki: Arc<Wiki>) -> Library {
     let coins = formats::sheets(&vault.vfs, COINS);
     let coin_mark = drawn_from(&coins);
 
-    info!(language, cats = cats.len(), enemies = enemies.len(), stages = stages.registry.stages.len(), ms = started.elapsed().as_millis(), "Game data loaded");
+    info!(language, cats = cats.len(), enemies = enemies.len(), stages = stages.registry.stages.len(), hidden = hidden.len(), ms = started.elapsed().as_millis(), "Game data loaded");
 
-    Library { language: language.to_owned(), vault, settings, cats, enemies, foes, stages, hosts, filibusters, sheets, icons, coins, coin_mark, param, localizable, names, treasure, wiki }
+    Library { language: language.to_owned(), vault, settings, cats, enemies, foes, stages, hosts, filibusters, hidden, concealed, sheets, icons, coins, coin_mark, param, localizable, names, treasure, wiki }
 }
 
 fn drawn_from(sheets: &[SpriteSheet]) -> [u8; 32] {
