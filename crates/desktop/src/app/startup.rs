@@ -41,7 +41,7 @@ pub(crate) fn clean_saved() -> bool {
     let cleaned = [
         ("settings.json", json::rewrite::<Saved<'static>>(json::config_file("settings.json"))),
         ("state.json", json::rewrite::<AppState>(json::state_file("state.json"))),
-        ("keys.json and exceptions.json", foundry::domains::settings::clean_saved()),
+        ("keys.json, cloud.json and exceptions.json", foundry::domains::settings::clean_saved()),
         ("the account files", foundry::domains::seedtrack::Account::clean_all()),
     ];
 

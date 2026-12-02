@@ -7,6 +7,7 @@ pub mod cat;
 pub mod combat;
 pub mod enemy;
 pub mod chapter;
+pub mod downloads;
 pub mod common;
 pub mod files;
 pub mod gacha;

@@ -1,4 +1,4 @@
-use std::fs::File;
+use std::fs::OpenOptions;
 use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
@@ -36,12 +36,15 @@ pub(crate) enum SignError {
     Encode(#[from] rasn::error::EncodeError),
     #[error("RSA signing failed: {0}")]
     Signing(#[from] rsa::Error),
+    #[error("The APK is {0} bytes, and Android cannot install an APK over 4 GiB")]
+    TooLarge(u64),
 }
 
 const APK_SIGNING_BLOCK_MAGIC: &[u8] = b"APK Sig Block 42";
 const APK_SIGNING_BLOCK_V2_ID: u32 = 0x7109871a;
 const RSA_PKCS1V15_SHA2_256: u32 = 0x0103;
 const MAX_CHUNK_SIZE: usize = 1024 * 1024;
+const BATCH_CHUNKS: usize = 64;
 
 struct ZipInfo {
     pub central_directory_start: u64,
@@ -147,20 +150,23 @@ pub(crate) fn sign(apk_path: &Path, custom_signer: Option<Signer>) -> Result<(),
         Signer::new(&active_pem)
     })?;
 
-    debug!("Reading target APK bytes into memory...");
-    let apk_bytes = std::fs::read(apk_path)?;
-    let mut reader = Cursor::new(&apk_bytes);
+    let mut file = OpenOptions::new().read(true).write(true).open(apk_path)?;
+    let length = file.metadata()?.len();
 
-    let block_info = parse_apk_signing_block(&mut reader)?;
+    if length > u64::from(u32::MAX) {
+        return Err(SignError::TooLarge(length));
+    }
+
+    let block_info = parse_apk_signing_block(&mut file)?;
     trace!("Signing Block Info: start={}, cd_start={}, eocd_start={}",
            block_info.signing_block_start, block_info.central_directory_start, block_info.eocd_start);
 
-    let zip_hash = compute_digest_parallel(
-        &apk_bytes,
-        block_info.signing_block_start,
-        block_info.central_directory_start,
-        block_info.eocd_start
-    )?;
+    let mut tail = Vec::new();
+    file.seek(SeekFrom::Start(block_info.central_directory_start))?;
+    file.read_to_end(&mut tail)?;
+    let (directory, eocd) = tail.split_at((block_info.eocd_start - block_info.central_directory_start) as usize);
+
+    let zip_hash = compute_digest_parallel(&mut file, block_info.signing_block_start, directory, eocd)?;
 
     debug!("Computed master parallel zip hash.");
 
@@ -169,59 +175,57 @@ pub(crate) fn sign(apk_path: &Path, custom_signer: Option<Signer>) -> Result<(),
     write_apk_signing_block(&mut writer, zip_hash, &identity)?;
 
     trace!("Re-assembling signed APK stream...");
-    let mut output_file = File::create(apk_path)?;
+    file.set_len(block_info.signing_block_start)?;
+    file.seek(SeekFrom::Start(block_info.signing_block_start))?;
+    file.write_all(&new_signature_block)?;
+    let new_cd_start_offset = file.stream_position()?;
 
-    output_file.write_all(&apk_bytes[..(block_info.signing_block_start as usize)])?;
-    output_file.write_all(&new_signature_block)?;
-    let new_cd_start_offset = output_file.stream_position()?;
+    file.write_all(directory)?;
+    let new_eocd_offset = file.stream_position()?;
 
-    output_file.write_all(&apk_bytes[(block_info.central_directory_start as usize)..(block_info.eocd_start as usize)])?;
-    let new_eocd_offset = output_file.stream_position()?;
-
-    output_file.write_all(&apk_bytes[(block_info.eocd_start as usize)..])?;
+    file.write_all(eocd)?;
 
     debug!("Patching new EOCD Central Directory offset.");
-    output_file.seek(SeekFrom::Start(new_eocd_offset + 16))?;
-    output_file.write_u32::<LittleEndian>(new_cd_start_offset as u32)?;
+    file.seek(SeekFrom::Start(new_eocd_offset + 16))?;
+    file.write_u32::<LittleEndian>(new_cd_start_offset as u32)?;
 
     info!("APK signature applied successfully.");
     Ok(())
 }
 
 fn compute_digest_parallel(
-    apk_bytes: &[u8],
+    file: &mut (impl Read + Seek),
     signing_block_start: u64,
-    central_directory_start: u64,
-    eocd_start: u64,
+    directory: &[u8],
+    eocd: &[u8],
 ) -> Result<[u8; 32], SignError> {
     trace!("Preparing chunks for parallel hashing...");
     let mut final_hasher = Sha256::new();
 
-    let contents_bytes = &apk_bytes[..signing_block_start as usize];
-    let cd_bytes = &apk_bytes[(central_directory_start as usize)..(eocd_start as usize)];
-
-    let mut eocd_buffer = apk_bytes[(eocd_start as usize)..].to_vec();
+    let mut eocd_buffer = eocd.to_vec();
     let mut eocd_cursor = Cursor::new(&mut eocd_buffer);
     eocd_cursor.seek(SeekFrom::Start(16))?;
     eocd_cursor.write_u32::<LittleEndian>(signing_block_start as u32)?;
 
-    let mut all_chunks: Vec<&[u8]> = Vec::new();
-    all_chunks.extend(contents_bytes.chunks(MAX_CHUNK_SIZE));
-    all_chunks.extend(cd_bytes.chunks(MAX_CHUNK_SIZE));
-    all_chunks.extend(eocd_buffer.chunks(MAX_CHUNK_SIZE));
+    let mut hash_chunks: Vec<[u8; 32]> = Vec::new();
+    let mut batch = vec![0u8; MAX_CHUNK_SIZE * BATCH_CHUNKS];
+    let mut remaining = signing_block_start;
 
-    debug!("Dispatching {} chunks to parallel iterators for hashing.", all_chunks.len());
+    file.seek(SeekFrom::Start(0))?;
 
-    let hash_chunks: Vec<[u8; 32]> = all_chunks
-        .into_par_iter()
-        .map(|chunk| {
-            let mut chunk_hasher = Sha256::new();
-            chunk_hasher.update([0xa5]);
-            chunk_hasher.update((chunk.len() as u32).to_le_bytes());
-            chunk_hasher.update(chunk);
-            chunk_hasher.finalize().into()
-        })
-        .collect();
+    while remaining > 0 {
+        let length = remaining.min(batch.len() as u64) as usize;
+        file.read_exact(&mut batch[..length])?;
+        hash_chunks.extend(hash_chunks_of(batch[..length].chunks(MAX_CHUNK_SIZE).collect()));
+        remaining -= length as u64;
+    }
+
+    let mut trailing: Vec<&[u8]> = Vec::new();
+    trailing.extend(directory.chunks(MAX_CHUNK_SIZE));
+    trailing.extend(eocd_buffer.chunks(MAX_CHUNK_SIZE));
+
+    debug!("Hashed {} content chunks, {} trailing chunks.", hash_chunks.len(), trailing.len());
+    hash_chunks.extend(hash_chunks_of(trailing));
 
     trace!("Combining chunk hashes into final master hash...");
     final_hasher.update([0x5a]);
@@ -232,6 +236,19 @@ fn compute_digest_parallel(
     }
 
     Ok(final_hasher.finalize().into())
+}
+
+fn hash_chunks_of(chunks: Vec<&[u8]>) -> Vec<[u8; 32]> {
+    chunks
+        .into_par_iter()
+        .map(|chunk| {
+            let mut chunk_hasher = Sha256::new();
+            chunk_hasher.update([0xa5]);
+            chunk_hasher.update((chunk.len() as u32).to_le_bytes());
+            chunk_hasher.update(chunk);
+            chunk_hasher.finalize().into()
+        })
+        .collect()
 }
 
 #[derive(Debug, Default)]

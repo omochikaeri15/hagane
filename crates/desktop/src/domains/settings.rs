@@ -1,5 +1,6 @@
 pub(crate) mod account;
 mod addons;
+mod cloud;
 mod disk;
 mod snapshot;
 mod exceptions;
@@ -98,6 +99,7 @@ pub enum Message {
     Disk(disk::Message),
     Snapshot(snapshot::Message),
     Pem(pem::Message),
+    Cloud(cloud::Message),
     Source(source::Message),
     Addons(addons::Message),
     ToggleUnlockGameMount(bool),
@@ -134,6 +136,7 @@ pub struct State {
     account: account::State,
     exceptions: exceptions::State,
     pem: pem::State,
+    cloud: cloud::State,
     addons: addons::State,
     disk: disk::State,
     snapshot: snapshot::State,
@@ -185,6 +188,7 @@ impl Default for State {
             account: account::State::default(),
             exceptions: exceptions::State::default(),
             pem: pem::State::default(),
+            cloud: cloud::State::default(),
             addons: addons::State::default(),
             disk: disk::State::default(),
             snapshot: snapshot::State::default(),
@@ -338,6 +342,7 @@ impl State {
                 Task::none()
             }
             Message::Pem(msg) => self.pem.update(msg).map(Message::Pem),
+            Message::Cloud(msg) => self.cloud.update(msg).map(Message::Cloud),
             Message::Source(msg) => self.source.update(msg, core_settings, &mut app_state.source).map(Message::Source),
 
             Message::ToggleKeyValidation(val) => {
@@ -484,6 +489,10 @@ impl State {
         self.pem.is_open
     }
 
+    pub fn cloud_popup_open(&self) -> bool {
+        self.cloud.is_open
+    }
+
     pub fn source_popup_open(&self) -> bool {
         self.source.popup_open()
     }
@@ -506,6 +515,10 @@ impl State {
 
     pub fn pem_popup_view(&self, window: Size) -> Option<Element<'_, Message>> {
         self.pem.is_open.then(|| self.pem.view(window).map(Message::Pem))
+    }
+
+    pub fn cloud_popup_view(&self, window: Size) -> Option<Element<'_, Message>> {
+        self.cloud.is_open.then(|| self.cloud.view(window).map(Message::Cloud))
     }
 
     pub fn source_popup_view(&self, window: Size) -> Option<Element<'_, Message>> {
@@ -794,6 +807,10 @@ impl State {
 
         let export_content = column![
             theme::sized_button("Manage PEM", theme::MANAGE_BUTTON_WIDTH, theme::primary_button).on_press(Message::Pem(pem::Message::Open)),
+            hover_hint(
+                theme::sized_button("Manage Cloud", theme::MANAGE_BUTTON_WIDTH, theme::primary_button).on_press(Message::Cloud(cloud::Message::Open)),
+                "The signing identity for the game's download server\nOnly needed to export a patch that bundles the game's downloads",
+            ),
             row![
                 hover_hint(
                     text("Export Behavior"),

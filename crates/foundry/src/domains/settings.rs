@@ -1276,7 +1276,42 @@ pub struct RegionKey {
 #[cfg(feature = "disk")]
 pub fn clean_saved() -> std::io::Result<()> {
     json::rewrite::<ExceptionList>(json::config_file("exceptions.json"))?;
-    json::rewrite::<UserKeys>(json::config_file("keys.json"))
+    json::rewrite::<UserKeys>(json::config_file("keys.json"))?;
+    json::rewrite::<CloudIdentity>(json::config_file(CLOUD_FILE))
+}
+
+#[cfg(feature = "disk")]
+const CLOUD_FILE: &str = "cloud.json";
+
+#[derive(Clone, Serialize, Deserialize, Default, PartialEq, Debug)]
+#[serde(default)]
+pub struct CloudIdentity {
+    pub key_pair_id: String,
+    pub private_key: String,
+    pub server_url: String,
+}
+
+#[cfg(feature = "disk")]
+impl CloudIdentity {
+    pub fn load() -> Self {
+        json::salvage(json::config_file(CLOUD_FILE))
+    }
+
+    pub fn save(&self) {
+        if let Err(err) = json::persist(json::config_file(CLOUD_FILE), self) {
+            warn!("Failed to save cloud.json: {}", err);
+        }
+    }
+}
+
+impl CloudIdentity {
+    pub fn missing(&self) -> Vec<&'static str> {
+        [("Key Pair ID", &self.key_pair_id), ("Private Key", &self.private_key), ("Server URL", &self.server_url)]
+            .into_iter()
+            .filter(|(_, value)| value.trim().is_empty())
+            .map(|(label, _)| label)
+            .collect()
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize, Default, PartialEq, Debug)]

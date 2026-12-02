@@ -88,6 +88,7 @@ pub enum Kind {
     UtilityAnimationSettings,
     Keys,
     Pem,
+    Cloud,
     Exceptions,
     Changelog,
     Notice,
@@ -262,7 +263,7 @@ pub enum Kind {
     SeedtrackOdds,
 }
 
-pub(crate) const KIND_COUNT: usize = 185;
+pub(crate) const KIND_COUNT: usize = 186;
 
 const KINDS: [Kind; KIND_COUNT] = [
     Kind::CatFilter,
@@ -277,6 +278,7 @@ const KINDS: [Kind; KIND_COUNT] = [
     Kind::UtilityAnimationExport,
     Kind::Keys,
     Kind::Pem,
+    Kind::Cloud,
     Kind::Exceptions,
     Kind::Changelog,
     Kind::Notice,
@@ -468,6 +470,7 @@ impl Kind {
             Self::EnemyAnimationExport => "enemy_animation_export",
             Self::Keys => "keys",
             Self::Pem => "pem",
+            Self::Cloud => "cloud",
             Self::Exceptions => "exceptions",
             Self::Changelog => "changelog",
             Self::Notice => "notice",

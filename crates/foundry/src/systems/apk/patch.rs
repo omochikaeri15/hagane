@@ -1,5 +1,6 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
+use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use codex::library::Library;
 
 use crate::common::region::Region;
@@ -7,6 +8,9 @@ use crate::common::region::Region;
 const OWNER: &str = "Habaki";
 const KIND: u32 = 1;
 const FORMAT: u32 = 1;
+const DOWNLOADS: &str = "downloads";
+const TABLES: [(&str, u8); 2] = [("tsv", b'\t'), ("csv", b',')];
+const UNSAFE: [char; 3] = ['/', '\\', ','];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Change {
@@ -22,11 +26,51 @@ pub(super) struct Build {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Edit {
+    pub(crate) file: String,
+    pub(crate) key: String,
+    pub(crate) column: usize,
+    pub(crate) value: String,
+    pub(crate) separator: u8,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Lines {
+    pub(crate) permissions: BTreeSet<(Change, String)>,
+    pub(crate) downloads: bool,
+    pub(crate) files: BTreeMap<String, Vec<u8>>,
+    pub(crate) edits: Vec<Edit>,
+    pub(crate) assets: BTreeSet<String>,
+}
+
+impl Lines {
+    pub(crate) fn placed(&self) -> BTreeSet<&str> {
+        self.files.keys().map(String::as_str).chain(self.edits.iter().map(|edit| edit.file.as_str())).collect()
+    }
+
+    pub(super) fn differs(&self, other: &Self) -> Option<&'static str> {
+        if self.permissions != other.permissions {
+            Some("permissions to change")
+        } else if self.downloads != other.downloads {
+            Some("bundle downloads line")
+        } else if self.files != other.files {
+            Some("files to place")
+        } else if self.edits != other.edits {
+            Some("edits")
+        } else if self.assets != other.assets {
+            Some("assets to copy")
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Manifest {
     pub(super) name: Option<String>,
     pub(super) required: bool,
     pub(super) builds: Vec<Build>,
-    pub(super) permissions: BTreeSet<(Change, String)>,
+    pub(super) lines: Lines,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -46,9 +90,9 @@ impl Manifest {
 
     fn parse(descriptor: &[u8]) -> Result<Self, String> {
         let text = std::str::from_utf8(descriptor).map_err(|_| "has an unreadable list of supported game builds".to_string())?;
-        let mut lines = text.trim_end_matches('\0').lines();
+        let mut rows = text.trim_end_matches('\0').lines();
 
-        let format = lines
+        let format = rows
             .next()
             .and_then(|line| line.strip_prefix("format "))
             .and_then(|number| number.trim().parse::<u32>().ok())
@@ -65,10 +109,10 @@ impl Manifest {
         let mut name = None;
         let mut required = None;
         let mut builds = Vec::new();
-        let mut permissions = BTreeSet::new();
+        let mut lines = Lines::default();
 
-        for line in lines {
-            let Some((key, value)) = line.split_once(' ') else { continue; };
+        for row in rows {
+            let Some((key, value)) = row.split_once(' ') else { continue; };
 
             match key {
                 "name" => name = Some(value.trim().to_string()),
@@ -85,7 +129,24 @@ impl Manifest {
                 }
                 "build" => builds.push(Self::build(value)?),
                 "permission" => {
-                    permissions.insert(Self::permission(value)?);
+                    lines.permissions.insert(Self::permission(value)?);
+                }
+                "bundle" => match value.trim() {
+                    DOWNLOADS => lines.downloads = true,
+                    other => return Err(format!("asks to bundle '{other}', which Hagane cannot do")),
+                },
+                "file" => {
+                    let (name, content) = Self::file(value)?;
+
+                    if lines.files.get(&name).is_some_and(|held| *held != content) {
+                        return Err(format!("places two different files called {name}"));
+                    }
+
+                    lines.files.insert(name, content);
+                }
+                "edit" => lines.edits.push(Self::edit(value)?),
+                "asset" => {
+                    lines.assets.insert(Self::asset(value)?);
                 }
                 _ => {}
             }
@@ -97,11 +158,53 @@ impl Manifest {
             return Err("lists no supported game builds".to_string());
         }
 
+        let permissions = &lines.permissions;
+
         if let Some((_, name)) = permissions.iter().find(|(change, name)| *change == Change::Add && permissions.iter().any(|(other, held)| *other == Change::Remove && held == name)) {
             return Err(format!("both adds and removes the permission {name}"));
         }
 
-        Ok(Self { name: name.filter(|name| !name.is_empty()), required, builds, permissions })
+        Ok(Self { name: name.filter(|name| !name.is_empty()), required, builds, lines })
+    }
+
+    fn file(value: &str) -> Result<(String, Vec<u8>), String> {
+        let fields: Vec<&str> = value.split_whitespace().collect();
+        let [name, content] = fields[..] else {
+            return Err(format!("has a file line '{value}' that is not a name and its content"));
+        };
+
+        let content = BASE64_STANDARD.decode(content).map_err(|_| format!("places {name} with content that is not base64"))?;
+
+        Ok((Self::placeable(name, "file")?, content))
+    }
+
+    fn edit(value: &str) -> Result<Edit, String> {
+        let fields: Vec<&str> = value.split_whitespace().collect();
+        let [file, key, column, cell] = fields[..] else {
+            return Err(format!("has an edit line '{value}' that is not a file, a key, a column and a value"));
+        };
+
+        let separator = separator(file).ok_or_else(|| format!("edits {file}, which is not a .tsv or .csv table"))?;
+        let column = column.parse().map_err(|_| format!("edits column '{column}' of {file}, which is not a number"))?;
+
+        Ok(Edit { file: Self::placeable(file, "edit")?, key: key.to_string(), column, value: cell.to_string(), separator })
+    }
+
+    fn asset(value: &str) -> Result<String, String> {
+        let fields: Vec<&str> = value.split_whitespace().collect();
+        let [name] = fields[..] else {
+            return Err(format!("has an asset line '{value}' that is not one file name"));
+        };
+
+        Self::placeable(name, "asset")
+    }
+
+    fn placeable(name: &str, line: &str) -> Result<String, String> {
+        if name.contains(UNSAFE) || name == "." || name == ".." {
+            return Err(format!("has a {line} line for '{name}', which cannot be a file name in the game's data"));
+        }
+
+        Ok(name.to_string())
     }
 
     fn permission(value: &str) -> Result<(Change, String), String> {
@@ -153,11 +256,22 @@ impl Manifest {
     }
 }
 
+fn separator(file: &str) -> Option<u8> {
+    let (_, extension) = file.rsplit_once('.')?;
+
+    TABLES.iter().find(|(kind, _)| extension.eq_ignore_ascii_case(kind)).map(|(_, separator)| *separator)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const NOTE: &[u8] = b"format 1\nname Offline\nrequired true\nbuild 11B681F0 en 15.7.0\nbuild d0fb41f0 en 15.7.0\nbuild 0ff1ce00 jp 15.7.0\npermission remove android.permission.INTERNET\nfuture thing\n\0\0";
+    const NOTE: &[u8] = b"format 1\nname Offline\nrequired true\nbuild 11B681F0 en 15.7.0\nbuild d0fb41f0 en 15.7.0\nbuild 0ff1ce00 jp 15.7.0\npermission remove android.permission.INTERNET\nbundle downloads\nfile key.pem aGVsbG8=\nedit Set.tsv 3 2 99\nedit set.csv 4 0 x\nasset event.tsv\nfuture thing\n\0\0";
+    const HEAD: &str = "format 1\nrequired true\nbuild aa en 1.0.0\n";
+
+    fn with(line: &str) -> Result<Manifest, String> {
+        Manifest::parse(format!("{HEAD}{line}\n").as_bytes())
+    }
 
     #[test]
     fn the_note_is_read() {
@@ -167,7 +281,28 @@ mod tests {
         assert!(manifest.required);
         assert_eq!(manifest.builds.len(), 3);
         assert_eq!(manifest.builds[0], Build { id: "11b681f0".to_string(), region: Region::En, version: "15.7.0".to_string() });
-        assert_eq!(manifest.permissions, BTreeSet::from([(Change::Remove, "android.permission.INTERNET".to_string())]));
+        assert_eq!(manifest.lines.permissions, BTreeSet::from([(Change::Remove, "android.permission.INTERNET".to_string())]));
+        assert!(manifest.lines.downloads);
+        assert_eq!(manifest.lines.files, BTreeMap::from([("key.pem".to_string(), b"hello".to_vec())]));
+        assert_eq!(manifest.lines.edits[0], Edit { file: "Set.tsv".to_string(), key: "3".to_string(), column: 2, value: "99".to_string(), separator: b'\t' });
+        assert_eq!(manifest.lines.edits[1].separator, b',');
+        assert_eq!(manifest.lines.assets, BTreeSet::from(["event.tsv".to_string()]));
+        assert_eq!(manifest.lines.placed(), BTreeSet::from(["key.pem", "Set.tsv", "set.csv"]));
+    }
+
+    #[test]
+    fn a_placing_line_hagane_cannot_apply_refuses_the_patch() {
+        assert!(with("bundle everything").is_err());
+        assert!(with("file a.pem").is_err());
+        assert!(with("file a.pem not*base64").is_err());
+        assert!(with("file a.pem aGVsbG8=\nfile a.pem d29ybGQ=").is_err());
+        assert!(with("file a.pem aGVsbG8=\nfile a.pem aGVsbG8=").is_ok());
+        assert!(with("file ../a.pem aGVsbG8=").is_err());
+        assert!(with("edit a.png 1 2 3").is_err());
+        assert!(with("edit a.tsv 1 two 3").is_err());
+        assert!(with("edit a.tsv 1 2").is_err());
+        assert!(with("asset a,b.tsv").is_err());
+        assert!(with("asset a.tsv b.tsv").is_err());
     }
 
     #[test]

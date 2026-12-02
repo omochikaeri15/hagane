@@ -2,7 +2,7 @@ import { ListView } from "std-widgets.slint";
 import { Updater } from "../widgets/update.slint";
 import { SourcePanel } from "../widgets/source.slint";
 import { Theme } from "../theme.slint";
-import { Btn, Tone, Input, Combo, Toggle, Label, Dialog, Panel, Rule, OutlinedCard, Card } from "../widgets/basics.slint";
+import { Btn, Tone, Input, TextBox, Combo, Toggle, Label, Dialog, Panel, Rule, OutlinedCard, Card } from "../widgets/basics.slint";
 import { Drawer, EdgeGrab } from "../widgets/drawer.slint";
 import { Shell, Tap } from "../shell.slint";
 
@@ -35,6 +35,13 @@ export global Settings {
     in property <string> keys-export-label: "Export Keys";
     in property <Tone> keys-export-tone: Tone.primary;
     in property <string> keys-delete-label: "Delete Keys";
+    in-out property <bool> cloud-open;
+    in property <string> cloud-key-pair;
+    in property <string> cloud-server;
+    in property <string> cloud-key;
+    in property <string> cloud-load-label: "Load Key";
+    in property <Tone> cloud-load-tone: Tone.primary;
+    in property <string> cloud-delete-label: "Delete";
 
     in property <[string]> forms;
     in property <int> banner-form;
@@ -114,6 +121,12 @@ export global Settings {
     callback keys-export();
     callback keys-validate();
     callback keys-delete();
+    callback open-cloud();
+    callback cloud-key-pair-changed(string);
+    callback cloud-server-changed(string);
+    callback cloud-key-changed(string);
+    callback cloud-load();
+    callback cloud-delete();
     callback banner-form-set(int);
     callback toggle-invalid-cats(bool);
     callback toggle-expand-spirit(bool);
@@ -354,6 +367,25 @@ component KeysDialog inherits Dialog {
     }
 }
 
+component CloudDialog inherits Dialog {
+    title: "Manage Cloud";
+    open <=> Settings.cloud-open;
+    panel-width: 380px;
+    VerticalLayout {
+        padding: 16px;
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 8px;
+            Btn { label: Settings.cloud-load-label; tone: Settings.cloud-load-tone; height: 30px; text-size: 12px; horizontal-stretch: 1; pad-x: 4px; clicked => { Settings.cloud-load(); } }
+            Btn { label: Settings.cloud-delete-label; tone: Tone.danger; height: 30px; text-size: 12px; horizontal-stretch: 1; pad-x: 4px; clicked => { Settings.cloud-delete(); } }
+        }
+        Label { text: "Only needed to export a patch that bundles the game's downloads\nKept on this device, never shared"; font-size: 12px; wrap: word-wrap; }
+        Input { height: 30px; text-size: 12px; placeholder: "Key Pair ID"; text: Settings.cloud-key-pair; edited(value) => { Settings.cloud-key-pair-changed(value); } }
+        Input { height: 30px; text-size: 12px; placeholder: "Server URL"; text: Settings.cloud-server; edited(value) => { Settings.cloud-server-changed(value); } }
+        TextBox { height: 200px; text-size: 11px; placeholder: "Private Key"; text: Settings.cloud-key; edited(value) => { Settings.cloud-key-changed(value); } }
+    }
+}
+
 component ExceptionsDialog inherits Dialog {
     title: "Manage Exceptions";
     open <=> Settings.exceptions-open;
@@ -478,9 +510,16 @@ export component SettingsPage inherits Rectangle {
                     title: "Stage List";
                     Toggle { value: Settings.invalid-stages; label: "Show Invalid Stages"; changed(value) => { Settings.toggle-invalid-stages(value); } }
                 }
-                if Settings.tab == 5: Section {
-                    title: "Behavior";
-                    Toggle { value: Settings.force-names; label: "Force Name Fallbacks"; changed(value) => { Settings.toggle-force-names(value); } }
+                if Settings.tab == 5: VerticalLayout {
+                    spacing: 20px;
+                    Section {
+                        title: "Export";
+                        Btn { label: "Manage Cloud"; width: 180px; height: 32px; text-size: 14px; clicked => { Settings.open-cloud(); } }
+                    }
+                    Section {
+                        title: "Behavior";
+                        Toggle { value: Settings.force-names; label: "Force Name Fallbacks"; changed(value) => { Settings.toggle-force-names(value); } }
+                    }
                 }
                 if Settings.tab == 6: VerticalLayout {
                     spacing: 20px;
@@ -555,6 +594,7 @@ export component SettingsPage inherits Rectangle {
         Tabs { width: 100%; height: 100%; }
     }
     KeysDialog { visible: Settings.keys-open && Settings.tab == 0; }
+    CloudDialog { visible: Settings.cloud-open && Settings.tab == 5; }
     ExceptionsDialog { visible: Settings.exceptions-open && Settings.tab == 7; }
     LanguagesDialog { visible: Settings.languages-open && Settings.tab == 7; }
 }

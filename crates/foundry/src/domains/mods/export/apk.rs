@@ -12,12 +12,12 @@ use crate::common::job::JobEvent;
 use crate::common::region::Region;
 use crate::domains::import::engine::keys;
 use crate::domains::mods::METADATA;
-use crate::domains::settings::ExportBehavior;
+use crate::domains::settings::{CloudIdentity, ExportBehavior};
 use crate::Vfs;
 
 use crate::systems::apk::{merge, modify, native, sign};
 
-use super::pack;
+use super::{bundle, lines, pack};
 
 const ASSETS: &str = "assets";
 const DOWNLOAD_LOCAL: &str = "DownloadLocal";
@@ -150,6 +150,7 @@ pub fn run(
 
     debug!("Extracting Manifest & ARSC for look-ahead check...");
     let mut asset_names = Vec::new();
+    let mut stale = Vec::new();
     let mut shelf = native::Shelf::default();
 
     for index in 0..archive.len() {
@@ -157,6 +158,10 @@ pub fn run(
         let file_name = archive_file.name().to_string();
 
         shelf.note(&file_name);
+
+        if lines::is_placed(&file_name) {
+            stale.push(file_name.clone());
+        }
 
         if !archive_file.is_dir()
             && Path::new(&file_name).parent() == Some(Path::new(ASSETS))
@@ -246,25 +251,50 @@ pub fn run(
     let natives = native::plan(&working_apk, contents.take(native::is_library), shelf, &game, &log_callback)
         .inspect_err(|error| error!("Native library planning failed: {}", error))?;
     let has_natives = !natives.is_empty();
-    let native::Plan { mut extra, renames, dropped, permissions } = natives;
+    let native::Plan { mut extra, renames, mut dropped, lines: patch, library } = natives;
+
+    let identity = patch.downloads.then(CloudIdentity::load);
+
+    if let Some(identity) = &identity {
+        bundle::ready(identity)?;
+    }
 
     let mut manifest_editor = modify::ApkEditor::from_paths(&manifest_path, None).map_err(|error| {
         error!("Manifest re-read for permissions failed: {}", error);
         format!("Failed to parse APK binaries: {}", error)
     })?;
 
+    let permissions: Vec<_> = patch.permissions.iter().cloned().collect();
     let permissions_changed = manifest_editor
         .permissions(&permissions, &log_callback)
         .inspect_err(|error| error!("Permission change failed: {}", error))?;
 
-    if permissions_changed {
+    let recorded = manifest_editor
+        .placements(&patch.placed())
+        .inspect_err(|error| error!("Recording the patch's files failed: {}", error))?;
+
+    if permissions_changed || recorded.changed {
         manifest_editor.save_to_paths(&manifest_path, None).map_err(|error| {
             error!("Failed saving the manifest after permission changes: {}", error);
             format!("Failed to save binaries: {}", error)
         })?;
     }
 
-    let manifest_changed = !is_update_patch || permissions_changed;
+    let manifest_changed = !is_update_patch || permissions_changed || recorded.changed;
+
+    if !stale.is_empty() {
+        debug!(files = stale.len(), "Taking out the files an old patch placed");
+        dropped.extend(stale);
+    }
+
+    if let (Some(identity), Some(library)) = (&identity, &library) {
+        let bytes = native::read_entry(&working_apk, library).map_err(|error| {
+            error!(library = %library, "The game's library cannot be read for its downloads: {}", error);
+            format!("Could not read the game's library: {}", error)
+        })?;
+
+        extra.extend(bundle::run(&bytes, identity, &log_callback)?);
+    }
 
     for name in asset_names {
         if GENERATED.contains(&name.as_str()) {
@@ -277,7 +307,23 @@ pub fn run(
         extra.push((format!("{}/{}", ASSETS, name), path));
     }
 
-    let packed: Vec<PathBuf> = contents.into_values();
+    let keys = lines::keys(&user_keys)?;
+    let placement = lines::place(&patch, &mut contents.files, &working_apk, DOWNLOAD_LOCAL, &app_dir.join("placed"), &keys, &log_callback)?;
+    extra.extend(placement.assets);
+
+    let mut packed: Vec<PathBuf> = contents.into_values();
+    packed.extend(placement.packed);
+
+    if packed.is_empty() && !recorded.previous.is_empty() {
+        let kept = lines::strip(&working_apk, DOWNLOAD_LOCAL, &recorded.previous, &app_dir.join("kept"), &keys, &log_callback)?;
+
+        if kept.is_empty() {
+            log_callback(format!("Removing {DOWNLOAD_LOCAL}, it only held the old patch's files"));
+            dropped.extend(GENERATED.iter().map(|name| format!("{ASSETS}/{name}")));
+        }
+
+        packed = kept;
+    }
 
     log_callback("Packing modded game data...".to_string());
 

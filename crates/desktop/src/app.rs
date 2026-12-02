@@ -284,6 +284,7 @@ enum ActivePopup {
     SettingsKeys,
     SettingsExceptions,
     SettingsPem,
+    SettingsCloud,
     SettingsSource,
     SettingsProvider,
     SettingsAccount,
@@ -322,7 +323,7 @@ enum ActivePopup {
 
 impl ActivePopup {
     #[cfg(test)]
-    const ALL: [Self; 51] = [
+    const ALL: [Self; 52] = [
         Self::InitErrors,
         Self::Updater,
         Self::VersionNotice,
@@ -340,6 +341,7 @@ impl ActivePopup {
         Self::SettingsKeys,
         Self::SettingsExceptions,
         Self::SettingsPem,
+        Self::SettingsCloud,
         Self::SettingsSource,
         Self::SettingsProvider,
         Self::SettingsAccount,
@@ -398,6 +400,7 @@ impl ActivePopup {
             Self::SettingsKeys => popup::Kind::Keys,
             Self::SettingsExceptions => popup::Kind::Exceptions,
             Self::SettingsPem => popup::Kind::Pem,
+            Self::SettingsCloud => popup::Kind::Cloud,
             Self::SettingsSource => popup::Kind::Source,
             Self::SettingsProvider => popup::Kind::Provider,
             Self::SettingsAccount => popup::Kind::Account,
@@ -2273,6 +2276,7 @@ impl HaganeApp {
                 self.sync_popup(ActivePopup::SettingsKeys, self.settings_state.keys_popup_open());
                 self.sync_popup(ActivePopup::SettingsExceptions, self.settings_state.exceptions_popup_open());
                 self.sync_popup(ActivePopup::SettingsPem, self.settings_state.pem_popup_open());
+                self.sync_popup(ActivePopup::SettingsCloud, self.settings_state.cloud_popup_open());
                 self.sync_popup(ActivePopup::SettingsSource, self.settings_state.source_popup_open());
                 self.sync_popup(ActivePopup::SettingsProvider, self.settings_state.provider_popup_open());
                 self.sync_popup(ActivePopup::SettingsAccount, self.settings_state.account_popup_open());
@@ -2991,6 +2995,13 @@ impl HaganeApp {
                         }
 
                         self.settings_state.pem_popup_view(self.window_size).map(|view| view.map(Message::Settings))
+                    }
+                    ActivePopup::SettingsCloud => {
+                        if !matches!(self.current_page, Page::Settings) {
+                            return None;
+                        }
+
+                        self.settings_state.cloud_popup_view(self.window_size).map(|view| view.map(Message::Settings))
                     }
                     ActivePopup::SettingsSource => {
                         self.settings_state.source_popup_view(self.window_size).map(|view| view.map(Message::Settings))

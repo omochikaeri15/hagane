@@ -1,6 +1,6 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
-use std::io::{Cursor, Read, Write};
+use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
 
 use resand::res_value::{ResValue, ResValueType};
@@ -13,6 +13,7 @@ use zip::{ZipArchive, ZipWriter};
 use super::merge::PAGE;
 use super::patch::Change;
 use super::permission;
+use super::placement::{self, Recorded};
 
 const ICON: &str = "icon.png";
 const ICON_FOREGROUND: &str = "icon_foreground.png";
@@ -139,6 +140,10 @@ impl ApkEditor {
 
     pub(crate) fn permissions(&mut self, changes: &[(Change, String)], log: &impl Fn(String)) -> Result<bool, String> {
         permission::apply(&mut self.manifest, changes, log)
+    }
+
+    pub(crate) fn placements(&mut self, placed: &BTreeSet<&str>) -> Result<Recorded, String> {
+        placement::record(&mut self.manifest, placed)
     }
 
     #[instrument(skip_all, fields(title = %app_title))]
@@ -534,12 +539,12 @@ pub(crate) fn inject_and_build_apk(
         if !local_path.exists() { return Ok(()); }
         trace!("Injecting file: {} (Store mode: {})", zip_path, store);
 
-        let file_data = fs::read(local_path).map_err(|error| error.to_string())?;
+        let mut source = fs::File::open(local_path).map_err(|error| error.to_string())?;
         let compression = if store { zip::CompressionMethod::Stored } else { zip::CompressionMethod::Deflated };
         let options = zip::write::SimpleFileOptions::default().compression_method(compression);
 
         zip_writer.start_file(zip_path, options).map_err(|error| error.to_string())?;
-        zip_writer.write_all(&file_data).map_err(|error| error.to_string())?;
+        std::io::copy(&mut source, &mut zip_writer).map_err(|error| error.to_string())?;
         injected_count += 1;
         Ok(())
     };
@@ -679,19 +684,13 @@ pub(crate) fn normalize_apk(input_apk: &Path, output_apk: &Path, original_apk: &
         let file_name = archive_file.name().to_string();
         let file_extension = Path::new(&file_name).extension().and_then(|ext| ext.to_str()).unwrap_or("");
 
-        let force_store = UNCOMPRESSED_EXTENSIONS.contains(&file_extension);
+        let force_store = UNCOMPRESSED_EXTENSIONS.contains(&file_extension) || archive_file.compression() == zip::CompressionMethod::Stored;
         let is_already_stored = stored_files_map.contains(&file_name);
 
         if !force_store && !is_already_stored {
             zip_writer.raw_copy_file(archive_file).map_err(|error| error.to_string())?;
             continue;
         }
-
-        let mut file_data = Vec::new();
-        archive_file.read_to_end(&mut file_data).map_err(|error| {
-            error!("Failed reading file for normalization: {}", file_name);
-            format!("Failed reading {}: {}", file_name, error)
-        })?;
 
         let byte_alignment = if file_extension == "so" { PAGE } else { 4 };
         trace!("Re-aligning {} to {} bytes (Stored).", file_name, byte_alignment);
@@ -701,7 +700,10 @@ pub(crate) fn normalize_apk(input_apk: &Path, output_apk: &Path, original_apk: &
             .with_alignment(byte_alignment);
 
         zip_writer.start_file(&file_name, write_options).map_err(|error| error.to_string())?;
-        zip_writer.write_all(&file_data).map_err(|error| error.to_string())?;
+        std::io::copy(&mut archive_file, &mut zip_writer).map_err(|error| {
+            error!("Failed reading file for normalization: {}", file_name);
+            format!("Failed reading {}: {}", file_name, error)
+        })?;
     }
 
     zip_writer.finish().map_err(|error| {

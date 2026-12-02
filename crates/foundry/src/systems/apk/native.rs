@@ -9,7 +9,7 @@ use zip::ZipArchive;
 
 use crate::common::region::Region;
 
-use super::patch::{Change, Manifest, Support};
+use super::patch::{Lines, Manifest, Support};
 
 const LIBRARY: &str = "libnative-lib.so";
 const ORIGINAL: &str = "libponos-lib.so";
@@ -97,7 +97,8 @@ pub(crate) struct Plan {
     pub(crate) extra: Vec<(String, PathBuf)>,
     pub(crate) renames: Vec<(String, String)>,
     pub(crate) dropped: Vec<String>,
-    pub(crate) permissions: Vec<(Change, String)>,
+    pub(crate) lines: Lines,
+    pub(crate) library: Option<String>,
 }
 
 impl Plan {
@@ -143,11 +144,11 @@ pub(crate) fn plan(
     }
 
     let mut manifests = found.values().flatten().filter_map(|candidate| candidate.manifest.as_ref().map(|manifest| (candidate, manifest)));
-    let permissions = manifests.next().map(|(_, manifest)| manifest.permissions.clone()).unwrap_or_default();
+    let lines = manifests.next().map(|(_, manifest)| manifest.lines.clone()).unwrap_or_default();
 
-    if let Some((candidate, _)) = manifests.find(|(_, manifest)| manifest.permissions != permissions) {
-        error!(file = %candidate.name, "Patch libraries disagree on the permissions to change");
-        return Err(format!("'{}' changes different permissions from the patch's other libraries, and an APK has only one set", candidate.name));
+    if let Some((candidate, differs)) = manifests.find_map(|(candidate, manifest)| manifest.lines.differs(&lines).map(|differs| (candidate, differs))) {
+        error!(file = %candidate.name, differs, "Patch libraries disagree on what to change");
+        return Err(format!("'{}' has different {differs} from the patch's other libraries, and an APK has only one set", candidate.name));
     }
 
     let patching = found.values().flatten().any(|candidate| candidate.manifest.is_some());
@@ -196,8 +197,9 @@ pub(crate) fn plan(
 
     let mut plan = Plan::default();
 
-    if choices.iter().any(|(_, _, choice)| matches!(choice, Choice::Patch(_))) {
-        plan.permissions = permissions.into_iter().collect();
+    if let Some((abi, folder, _)) = choices.iter().find(|(_, _, choice)| matches!(choice, Choice::Patch(_))) {
+        plan.lines = lines;
+        plan.library = Some(abi.entry(if folder.original { ORIGINAL } else { LIBRARY }));
     }
 
     for (abi, folder, choice) in choices {
@@ -318,7 +320,7 @@ fn fits(apk: &Path, abi: Abi, folder: &Folder, manifest: &Manifest, file: &str, 
     Ok(false)
 }
 
-fn read_entry(apk: &Path, name: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn read_entry(apk: &Path, name: &str) -> Result<Vec<u8>, String> {
     let file = File::open(apk).map_err(|error| error.to_string())?;
     let mut archive = ZipArchive::new(file).map_err(|error| error.to_string())?;
     let mut entry = archive.by_name(name).map_err(|error| error.to_string())?;
