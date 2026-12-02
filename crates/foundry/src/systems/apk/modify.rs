@@ -11,6 +11,8 @@ use tracing::{debug, error, info, instrument, trace, warn};
 use zip::{ZipArchive, ZipWriter};
 
 use super::merge::PAGE;
+use super::patch::Change;
+use super::permission;
 
 const ICON: &str = "icon.png";
 const ICON_FOREGROUND: &str = "icon_foreground.png";
@@ -133,6 +135,10 @@ impl ApkEditor {
         })?;
 
         Ok(())
+    }
+
+    pub(crate) fn permissions(&mut self, changes: &[(Change, String)], log: &impl Fn(String)) -> Result<bool, String> {
+        permission::apply(&mut self.manifest, changes, log)
     }
 
     #[instrument(skip_all, fields(title = %app_title))]

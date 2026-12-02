@@ -9,7 +9,7 @@ use zip::ZipArchive;
 
 use crate::common::region::Region;
 
-use super::patch::{Manifest, Support};
+use super::patch::{Change, Manifest, Support};
 
 const LIBRARY: &str = "libnative-lib.so";
 const ORIGINAL: &str = "libponos-lib.so";
@@ -97,6 +97,7 @@ pub(crate) struct Plan {
     pub(crate) extra: Vec<(String, PathBuf)>,
     pub(crate) renames: Vec<(String, String)>,
     pub(crate) dropped: Vec<String>,
+    pub(crate) permissions: Vec<(Change, String)>,
 }
 
 impl Plan {
@@ -139,6 +140,14 @@ pub(crate) fn plan(
         if let Some(candidate) = classify(name, path, log)? {
             found.entry(candidate.abi).or_default().push(candidate);
         }
+    }
+
+    let mut manifests = found.values().flatten().filter_map(|candidate| candidate.manifest.as_ref().map(|manifest| (candidate, manifest)));
+    let permissions = manifests.next().map(|(_, manifest)| manifest.permissions.clone()).unwrap_or_default();
+
+    if let Some((candidate, _)) = manifests.find(|(_, manifest)| manifest.permissions != permissions) {
+        error!(file = %candidate.name, "Patch libraries disagree on the permissions to change");
+        return Err(format!("'{}' changes different permissions from the patch's other libraries, and an APK has only one set", candidate.name));
     }
 
     let patching = found.values().flatten().any(|candidate| candidate.manifest.is_some());
@@ -186,6 +195,10 @@ pub(crate) fn plan(
     }
 
     let mut plan = Plan::default();
+
+    if choices.iter().any(|(_, _, choice)| matches!(choice, Choice::Patch(_))) {
+        plan.permissions = permissions.into_iter().collect();
+    }
 
     for (abi, folder, choice) in choices {
         apply(choice, abi, folder, &mut plan, log);

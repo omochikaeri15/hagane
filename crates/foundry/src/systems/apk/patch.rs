@@ -8,6 +8,12 @@ const OWNER: &str = "Habaki";
 const KIND: u32 = 1;
 const FORMAT: u32 = 1;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Change {
+    Add,
+    Remove,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Build {
     pub(super) id: String,
@@ -20,6 +26,7 @@ pub(super) struct Manifest {
     pub(super) name: Option<String>,
     pub(super) required: bool,
     pub(super) builds: Vec<Build>,
+    pub(super) permissions: BTreeSet<(Change, String)>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -58,6 +65,7 @@ impl Manifest {
         let mut name = None;
         let mut required = None;
         let mut builds = Vec::new();
+        let mut permissions = BTreeSet::new();
 
         for line in lines {
             let Some((key, value)) = line.split_once(' ') else { continue; };
@@ -76,6 +84,9 @@ impl Manifest {
                     }
                 }
                 "build" => builds.push(Self::build(value)?),
+                "permission" => {
+                    permissions.insert(Self::permission(value)?);
+                }
                 _ => {}
             }
         }
@@ -86,7 +97,26 @@ impl Manifest {
             return Err("lists no supported game builds".to_string());
         }
 
-        Ok(Self { name: name.filter(|name| !name.is_empty()), required, builds })
+        if let Some((_, name)) = permissions.iter().find(|(change, name)| *change == Change::Add && permissions.iter().any(|(other, held)| *other == Change::Remove && held == name)) {
+            return Err(format!("both adds and removes the permission {name}"));
+        }
+
+        Ok(Self { name: name.filter(|name| !name.is_empty()), required, builds, permissions })
+    }
+
+    fn permission(value: &str) -> Result<(Change, String), String> {
+        let fields: Vec<&str> = value.split_whitespace().collect();
+        let [change, name] = fields[..] else {
+            return Err(format!("has a permission line '{value}' that is not an action and a permission"));
+        };
+
+        let change = match change {
+            "add" => Change::Add,
+            "remove" => Change::Remove,
+            other => return Err(format!("asks to '{other}' a permission, which Hagane cannot do")),
+        };
+
+        Ok((change, name.to_string()))
     }
 
     fn build(value: &str) -> Result<Build, String> {
@@ -127,7 +157,7 @@ impl Manifest {
 mod tests {
     use super::*;
 
-    const NOTE: &[u8] = b"format 1\nname Offline\nrequired true\nbuild 11B681F0 en 15.7.0\nbuild d0fb41f0 en 15.7.0\nbuild 0ff1ce00 jp 15.7.0\nfuture thing\n\0\0";
+    const NOTE: &[u8] = b"format 1\nname Offline\nrequired true\nbuild 11B681F0 en 15.7.0\nbuild d0fb41f0 en 15.7.0\nbuild 0ff1ce00 jp 15.7.0\npermission remove android.permission.INTERNET\nfuture thing\n\0\0";
 
     #[test]
     fn the_note_is_read() {
@@ -137,6 +167,7 @@ mod tests {
         assert!(manifest.required);
         assert_eq!(manifest.builds.len(), 3);
         assert_eq!(manifest.builds[0], Build { id: "11b681f0".to_string(), region: Region::En, version: "15.7.0".to_string() });
+        assert_eq!(manifest.permissions, BTreeSet::from([(Change::Remove, "android.permission.INTERNET".to_string())]));
     }
 
     #[test]
@@ -145,6 +176,10 @@ mod tests {
         assert!(Manifest::parse(b"format 1\nbuild aa en 1.0.0\n").is_err());
         assert!(Manifest::parse(b"format 1\nrequired true\n").is_err());
         assert!(Manifest::parse(b"format 1\nrequired true\nbuild aa xx 1.0.0\n").is_err());
+        // Permission lines are never skipped: a line Hagane cannot apply refuses the patch.
+        assert!(Manifest::parse(b"format 1\nrequired true\nbuild aa en 1.0.0\npermission grant a.B\n").is_err());
+        assert!(Manifest::parse(b"format 1\nrequired true\nbuild aa en 1.0.0\npermission remove\n").is_err());
+        assert!(Manifest::parse(b"format 1\nrequired true\nbuild aa en 1.0.0\npermission add a.B\npermission remove a.B\n").is_err());
     }
 
     #[test]

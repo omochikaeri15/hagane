@@ -246,7 +246,25 @@ pub fn run(
     let natives = native::plan(&working_apk, contents.take(native::is_library), shelf, &game, &log_callback)
         .inspect_err(|error| error!("Native library planning failed: {}", error))?;
     let has_natives = !natives.is_empty();
-    let native::Plan { mut extra, renames, dropped } = natives;
+    let native::Plan { mut extra, renames, dropped, permissions } = natives;
+
+    let mut manifest_editor = modify::ApkEditor::from_paths(&manifest_path, None).map_err(|error| {
+        error!("Manifest re-read for permissions failed: {}", error);
+        format!("Failed to parse APK binaries: {}", error)
+    })?;
+
+    let permissions_changed = manifest_editor
+        .permissions(&permissions, &log_callback)
+        .inspect_err(|error| error!("Permission change failed: {}", error))?;
+
+    if permissions_changed {
+        manifest_editor.save_to_paths(&manifest_path, None).map_err(|error| {
+            error!("Failed saving the manifest after permission changes: {}", error);
+            format!("Failed to save binaries: {}", error)
+        })?;
+    }
+
+    let manifest_changed = !is_update_patch || permissions_changed;
 
     for name in asset_names {
         if GENERATED.contains(&name.as_str()) {
@@ -284,7 +302,7 @@ pub fn run(
         &assets_dir,
         &icons,
         modify::Entries { extra: &extra, renames: &renames, dropped: &dropped },
-        if is_update_patch { None } else { Some(manifest_path.as_path()) },
+        if manifest_changed { Some(manifest_path.as_path()) } else { None },
         if is_update_patch || !extracted_arsc { None } else { Some(arsc_path.as_path()) }
     ) {
         Ok(count) => {
