@@ -1113,7 +1113,7 @@ impl AnimSettings {
     }
 }
 
-#[derive(Clone, Debug, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, Hash, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScannerConfig {
     pub language_priority: Vec<String>,
     pub active_mod: Option<String>,

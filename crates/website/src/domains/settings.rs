@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use dioxus::prelude::*;
-use tracing::warn;
+use tracing::{info, warn};
 
 use codex::chapter::treasure::ARC_SLOTS;
 use foundry::domains::cat::files as cat_files;
@@ -196,6 +196,17 @@ fn typable_percent(entry: &str) -> bool {
 pub(crate) fn apply(platform: &Platform, mut settings: Signal<GameSettings>, change: impl FnOnce(&mut GameSettings)) {
     change(&mut settings.write());
     remember_settings(platform, &settings.read());
+}
+
+fn rescanned(platform: &Platform, settings: Signal<GameSettings>, mut catalogs: catalog::Catalogs, change: impl FnOnce(&mut GameSettings)) {
+    let scanned = settings.peek().scanner_config(None);
+
+    apply(platform, settings, change);
+
+    if settings.peek().scanner_config(None) != scanned {
+        info!("A scanner setting changed, every list scans again");
+        catalogs.reset();
+    }
 }
 
 #[component]
@@ -651,6 +662,7 @@ fn Cats(platform: Platform, settings: Signal<GameSettings>) -> Element {
     let level_fallback = CatDataSettings::default().default_level;
     let mut level_buffer = use_signal(|| if cat_data.default_level == level_fallback { String::new() } else { cat_data.default_level.to_string() });
     let p = [platform.clone(), platform.clone(), platform.clone(), platform.clone(), platform.clone(), platform.clone()];
+    let catalogs = catalog::catalogs();
 
     rsx! {
         div { class: "settings-sections",
@@ -663,7 +675,7 @@ fn Cats(platform: Platform, settings: Signal<GameSettings>) -> Element {
                             let platform = p[0].clone();
                             move |event| {
                                 if let Some(form) = (0..cat_files::FORM_COUNT).find(|form| cat_files::form_name(*form) == event.value()) {
-                                    apply(&platform, settings, |next| next.cat_data.preferred_banner_form = form);
+                                    rescanned(&platform, settings, catalogs, |next| next.cat_data.preferred_banner_form = form);
                                 }
                             }
                         },
@@ -672,7 +684,7 @@ fn Cats(platform: Platform, settings: Signal<GameSettings>) -> Element {
                         }
                     }
                 }
-                Toggle { value: cat_data.show_invalid_cats, label: "Show Invalid Cats", onchange: { let platform = p[1].clone(); move |value| apply(&platform, settings, |next| next.cat_data.show_invalid_cats = value) } }
+                Toggle { value: cat_data.show_invalid_cats, label: "Show Invalid Cats", onchange: { let platform = p[1].clone(); move |value| rescanned(&platform, settings, catalogs, |next| next.cat_data.show_invalid_cats = value) } }
             }
             div { class: "settings-section",
                 div { class: "settings-heading", "Ability Display" }
@@ -722,7 +734,7 @@ fn Stages(platform: Platform, settings: Signal<GameSettings>) -> Element {
     let current = settings.read().stages.sidebar_behavior.clone();
     let label = SIDEBAR_BEHAVIORS.iter().find(|(behavior, _)| *behavior == current).map_or("Cover", |(_, label)| label);
     let show_invalid = settings.read().stages.show_invalid_stages;
-    let mut catalogs = catalog::catalogs();
+    let catalogs = catalog::catalogs();
     let toggler = platform.clone();
 
     rsx! {
@@ -747,10 +759,7 @@ fn Stages(platform: Platform, settings: Signal<GameSettings>) -> Element {
                 Toggle {
                     value: show_invalid,
                     label: "Show Invalid Stages",
-                    onchange: move |value| {
-                        apply(&toggler, settings, |next| next.stages.show_invalid_stages = value);
-                        catalogs.reset();
-                    },
+                    onchange: move |value| rescanned(&toggler, settings, catalogs, |next| next.stages.show_invalid_stages = value),
                 }
             }
         }
@@ -760,12 +769,13 @@ fn Stages(platform: Platform, settings: Signal<GameSettings>) -> Element {
 #[component]
 fn Enemies(platform: Platform, settings: Signal<GameSettings>) -> Element {
     let show_invalid = settings.read().enemy_data.show_invalid_enemies;
+    let catalogs = catalog::catalogs();
 
     rsx! {
         div { class: "settings-sections",
             div { class: "settings-section",
                 div { class: "settings-heading", "Enemy List" }
-                Toggle { value: show_invalid, label: "Show Invalid Enemies", onchange: move |value| apply(&platform, settings, |next| next.enemy_data.show_invalid_enemies = value) }
+                Toggle { value: show_invalid, label: "Show Invalid Enemies", onchange: move |value| rescanned(&platform, settings, catalogs, |next| next.enemy_data.show_invalid_enemies = value) }
             }
         }
     }

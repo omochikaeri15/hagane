@@ -64,6 +64,16 @@ enum Kind {
     Stages,
 }
 
+impl Kind {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Cats => "cats",
+            Self::Enemies => "enemies",
+            Self::Stages => "stages",
+        }
+    }
+}
+
 type Progress = (u32, Kind, usize, usize);
 type Arrival = (u32, Kind, Landed);
 
@@ -169,11 +179,7 @@ impl Catalogs {
             return;
         }
 
-        let label = match kind {
-            Kind::Cats => "cats",
-            Kind::Enemies => "enemies",
-            Kind::Stages => "stages",
-        };
+        let label = kind.label();
 
         match kind {
             Kind::Cats => *self.0.cats.borrow_mut() = Load::Loading(0, 0),
@@ -214,6 +220,7 @@ impl Catalogs {
         let vault: Arc<_> = engine.vault();
 
         engine.run(move |_| {
+            let expected = vault.key(&config);
             let report = move |done: usize, total: usize| {
                 if !quiet {
                     bridge::post(&progress_weak, progress, (round, kind, done, total));
@@ -221,7 +228,7 @@ impl Catalogs {
             };
 
             let landed = match kind {
-                Kind::Cats => Landed::Cats(cached.then(|| cat_scanner::hydrate(&vault)).flatten().map(|(_, cats)| cats).unwrap_or_else(|| {
+                Kind::Cats => Landed::Cats(cached.then(|| cat_scanner::hydrate(&vault)).flatten().and_then(|kept| current(kept, expected, kind)).unwrap_or_else(|| {
                     let scan = cat_scanner::load(config, Arc::clone(&vault), report);
 
                     if let Some(bytes) = scan.key.and_then(|key| cat_scanner::payload(key, &scan.data)) {
@@ -230,7 +237,7 @@ impl Catalogs {
 
                     scan.data
                 })),
-                Kind::Enemies => Landed::Enemies(cached.then(enemy_scanner::hydrate).flatten().map(|(_, enemies)| enemies).unwrap_or_else(|| {
+                Kind::Enemies => Landed::Enemies(cached.then(enemy_scanner::hydrate).flatten().and_then(|kept| current(kept, expected, kind)).unwrap_or_else(|| {
                     let scan = enemy_scanner::load(config, Arc::clone(&vault), report);
 
                     if let Some(bytes) = scan.key.and_then(|key| enemy_scanner::payload(key, &scan.data)) {
@@ -239,7 +246,7 @@ impl Catalogs {
 
                     scan.data
                 })),
-                Kind::Stages => Landed::Stages(Box::new(cached.then(stage_scanner::hydrate).flatten().map(|(_, bundle)| bundle).unwrap_or_else(|| {
+                Kind::Stages => Landed::Stages(Box::new(cached.then(stage_scanner::hydrate).flatten().and_then(|kept| current(kept, expected, kind)).unwrap_or_else(|| {
                     let scan = stage_scanner::load(config, Arc::clone(&vault), report);
 
                     if let Some(bytes) = scan.key.and_then(|key| stage_scanner::payload(key, &scan.data)) {
@@ -277,6 +284,15 @@ impl Catalogs {
 
         self.notify(ui);
     }
+}
+
+fn current<T>((key, data): (u64, T), expected: u64, kind: Kind) -> Option<T> {
+    if key != expected {
+        info!(label = kind.label(), "The kept scan was made under other settings, scanning again");
+        return None;
+    }
+
+    Some(data)
 }
 
 enum Landed {

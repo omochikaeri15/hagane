@@ -17,7 +17,7 @@ use foundry::common::keys::sanitize;
 use foundry::domains::cat::files as cat_files;
 use foundry::domains::import;
 use foundry::domains::settings::{
-    AnimSettings, COMBAT_HEIGHT_FLOOR, COMBAT_OPACITY_CEILING, CatDataSettings, CombatLayer, EditorMode, ExceptionList, ExceptionRule, FrameCount, HitPositions, ImportStructure, ReplaySource, SavedBcvName, RuleHandling, UpdateMode, UserKeys, Utf8Mode, lang,
+    AnimSettings, COMBAT_HEIGHT_FLOOR, COMBAT_OPACITY_CEILING, CatDataSettings, CombatLayer, EditorMode, ExceptionList, ExceptionRule, FrameCount, HitPositions, ImportStructure, ReplaySource, SavedBcvName, RuleHandling, ScannerConfig, UpdateMode, UserKeys, Utf8Mode, lang,
 };
 use foundry::systems::treasure::{self, ARCS, Catalog};
 
@@ -503,9 +503,12 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
 
     let (held, ctx, weak) = on(&state, context, window);
     settings.on_banner_form_set(move |index| {
+        let scanned = scanned_with(&ctx);
+
         ctx.state.apply(|settings| settings.cat_data.preferred_banner_form = index.max(0) as usize);
 
         if let Some(ui) = weak.upgrade() {
+            rescan_if_moved(&ui, &ctx, &scanned);
             refresh(&ui, &held, &ctx);
         }
     });
@@ -515,9 +518,12 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
             let (held, ctx, weak) = on(&state, context, window);
 
             settings.$callback(move |value| {
+                let scanned = scanned_with(&ctx);
+
                 ctx.state.apply(|settings| $field(settings, value));
 
                 if let Some(ui) = weak.upgrade() {
+                    rescan_if_moved(&ui, &ctx, &scanned);
                     refresh(&ui, &held, &ctx);
                 }
             });
@@ -529,21 +535,11 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
     toggle!(on_toggle_auto_level, |settings: &mut foundry::domains::settings::Settings, value| settings.cat_data.auto_level_calculations = value);
     toggle!(on_toggle_bump_ultra, |settings: &mut foundry::domains::settings::Settings, value| settings.cat_data.bump_ultra_60 = value);
     toggle!(on_toggle_invalid_enemies, |settings: &mut foundry::domains::settings::Settings, value| settings.enemy_data.show_invalid_enemies = value);
+    toggle!(on_toggle_invalid_stages, |settings: &mut foundry::domains::settings::Settings, value| settings.stages.show_invalid_stages = value);
     toggle!(on_toggle_force_names, |settings: &mut foundry::domains::settings::Settings, value| settings.mods.force_name_fallbacks = value);
     toggle!(on_toggle_unlock_game, |settings: &mut foundry::domains::settings::Settings, value| settings.files.unlock_game_mount = value);
     toggle!(on_toggle_ignore_modified, |settings: &mut foundry::domains::settings::Settings, value| settings.game_data.ignore_modified_app = value);
     toggle!(on_toggle_auto_camera, |settings: &mut foundry::domains::settings::Settings, value| settings.animation.auto_set_camera_region = value);
-
-    let (held, ctx, weak) = on(&state, context, window);
-    settings.on_toggle_invalid_stages(move |value| {
-        ctx.state.apply(|settings| settings.stages.show_invalid_stages = value);
-
-        if let Some(ui) = weak.upgrade() {
-            ctx.engine.shared().uncache();
-            ctx.catalogs.reset(&ui);
-            refresh(&ui, &held, &ctx);
-        }
-    });
 
     let (held, ctx, weak) = on(&state, context, window);
     settings.on_default_level_edited(move |value| {
@@ -1044,6 +1040,19 @@ fn feedback(face: Option<bool>, idle: &str, done: &str) -> (SharedString, Tone) 
 
 pub fn invalidate(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
     refresh(ui, state, context);
+}
+
+fn scanned_with(context: &Rc<Context>) -> ScannerConfig {
+    context.state.settings().scanner_config(context.engine.mounted())
+}
+
+fn rescan_if_moved(ui: &AppWindow, context: &Rc<Context>, scanned: &ScannerConfig) {
+    if scanned_with(context) == *scanned {
+        return;
+    }
+
+    info!("A scanner setting changed, every list scans again");
+    context.catalogs.reset(ui);
 }
 
 fn refresh(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
