@@ -253,3 +253,36 @@ fn entry(archive: &mut ZipArchive<File>, name: &str) -> Result<Option<Vec<u8>>, 
 
     Ok(Some(bytes))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::systems::apk::patch::Edit;
+
+    // A modder's own table is the one the patch changes, and the file in the mod stays as it was.
+    #[test]
+    fn an_edit_lands_on_the_mods_own_copy() {
+        let root = std::env::temp_dir().join(format!("hagane-mod-edit-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).expect("folder");
+
+        let own = root.join("table.tsv");
+        fs::write(&own, "row\tmodded\r\n").expect("mod file");
+
+        let lines = Lines {
+            edits: vec![Edit { file: "table.tsv".to_string(), key: b"row".to_vec(), column: 1, value: b"patched".to_vec(), separator: b'\t' }],
+            ..Lines::default()
+        };
+        let mut contents = BTreeMap::from([("table.tsv".to_string(), own.clone())]);
+
+        let placed = place(&lines, &mut contents, &root.join("no.apk"), "DownloadLocal", &root.join("placed"), &Keys::default(), &|_| {}).expect("placed");
+        let packed = fs::read(&placed.packed[0]).expect("result");
+        let kept = fs::read(&own).expect("mod file");
+        let _ = fs::remove_dir_all(&root);
+
+        assert_eq!(packed, b"row\tpatched\r\n");
+        assert_eq!(kept, b"row\tmodded\r\n");
+        assert!(contents.is_empty(), "the mod's copy is not packed a second time");
+    }
+}

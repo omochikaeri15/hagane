@@ -714,3 +714,48 @@ pub(crate) fn normalize_apk(input_apk: &Path, output_apk: &Path, original_apk: &
     info!("APK normalization complete.");
     Ok(())
 }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A patch reads these straight out of the installed APK, which Android only allows for stored, aligned entries.
+    #[test]
+    fn an_added_entry_is_stored_and_aligned() {
+        let root = std::env::temp_dir().join(format!("hagane-stored-entry-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("assets")).expect("folder");
+
+        let (source, built, normalized) = (root.join("source.apk"), root.join("built.apk"), root.join("normalized.apk"));
+        let mut writer = ZipWriter::new(fs::File::create(&source).expect("source"));
+        writer.start_file("classes.txt", zip::write::SimpleFileOptions::default()).expect("entry");
+        writer.write_all(b"odd").expect("bytes");
+        writer.finish().expect("archive");
+
+        let payload = root.join("store");
+        fs::write(&payload, "compressible ".repeat(64)).expect("payload");
+
+        let odd = root.join("odd");
+        fs::write(&odd, "1").expect("odd payload");
+
+        // One byte of data and these two name lengths cannot both land on a multiple of 4 by luck.
+        let names = ["assets/habaki/a", "assets/habaki/download/store"];
+        let extra = [(names[0].to_string(), odd), (names[1].to_string(), payload)];
+        let entries = Entries { extra: &extra, renames: &[], dropped: &[] };
+
+        inject_and_build_apk(&source, &built, &root.join("assets"), &ModIcons::default(), entries, None, None).expect("built");
+        normalize_apk(&built, &normalized, &source).expect("normalized");
+
+        let mut archive = ZipArchive::new(fs::File::open(&normalized).expect("output")).expect("archive");
+        let held: Vec<_> = names
+            .iter()
+            .map(|name| {
+                let entry = archive.by_name(name).expect("entry");
+
+                (entry.compression(), entry.data_start().map(|offset| offset % 4))
+            })
+            .collect();
+        let _ = fs::remove_dir_all(&root);
+
+        assert_eq!(held, [(zip::CompressionMethod::Stored, Some(0)); 2]);
+    }
+}

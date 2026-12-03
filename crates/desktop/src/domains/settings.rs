@@ -807,10 +807,7 @@ impl State {
 
         let export_content = column![
             theme::sized_button("Manage PEM", theme::MANAGE_BUTTON_WIDTH, theme::primary_button).on_press(Message::Pem(pem::Message::Open)),
-            hover_hint(
-                theme::sized_button("Manage Cloud", theme::MANAGE_BUTTON_WIDTH, theme::primary_button).on_press(Message::Cloud(cloud::Message::Open)),
-                "The signing identity for the game's download server\nOnly needed to export a patch that bundles the game's downloads",
-            ),
+            theme::sized_button("Manage Cloud", theme::MANAGE_BUTTON_WIDTH, theme::primary_button).on_press(Message::Cloud(cloud::Message::Open)),
             row![
                 hover_hint(
                     text("Export Behavior"),

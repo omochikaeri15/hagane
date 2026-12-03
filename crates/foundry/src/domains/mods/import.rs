@@ -10,7 +10,7 @@ use crate::common::job::JobEvent;
 use crate::common::solid;
 use crate::domains::import::engine::keys;
 
-use super::{taken, ModMetadata};
+use super::{taken, ModMetadata, LIBRARIES};
 
 #[derive(Clone, PartialEq, Default, Debug)]
 pub enum ModImportTab {
@@ -130,6 +130,9 @@ pub fn create_workspace(base_name: Option<&str>, log: &impl Fn(String)) -> std::
 
     log("Creating 'icons' folder".to_string());
     fs::create_dir_all(workspace_dir.join("icons"))?;
+
+    log(format!("Creating '{LIBRARIES}' folder"));
+    fs::create_dir_all(workspace_dir.join(LIBRARIES))?;
 
     trace!("Workspace generated: {}", final_name);
     Ok((workspace_dir, final_name))

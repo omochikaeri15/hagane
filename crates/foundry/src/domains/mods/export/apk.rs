@@ -11,7 +11,7 @@ use crate::common::{architecture, io};
 use crate::common::job::JobEvent;
 use crate::common::region::Region;
 use crate::domains::import::engine::keys;
-use crate::domains::mods::METADATA;
+use crate::domains::mods::{CACHE, METADATA};
 use crate::domains::settings::{CloudIdentity, ExportBehavior};
 use crate::Vfs;
 
@@ -59,6 +59,12 @@ fn index_mod(mod_dir: &Path, log_callback: &impl Fn(String)) -> Result<Indexed, 
 
     for conflict in vfs.conflicts() {
         let places = conflict.paths.len();
+
+        if native::is_library(&conflict.key) {
+            error!(file = %conflict.key, places, "Two libraries in the mod share one name");
+            return Err(format!("'{}' is in {places} places in the mod. Give each library its own name, like arm64-v8a.so", conflict.key));
+        }
+
         let Some(first) = conflict.paths.into_iter().min() else { continue; };
 
         warn!(file = %conflict.key, path = %first.display(), "Duplicate mod file, keeping the shallowest match");
@@ -293,7 +299,7 @@ pub fn run(
             format!("Could not read the game's library: {}", error)
         })?;
 
-        extra.extend(bundle::run(&bytes, identity, &log_callback)?);
+        extra.extend(bundle::run(&bytes, identity, &mod_dir.join(CACHE), &log_callback)?);
     }
 
     for name in asset_names {
@@ -439,4 +445,26 @@ pub fn run(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Keeping one of two same-named libraries would quietly drop an architecture.
+    #[test]
+    fn two_libraries_with_one_name_refuse_the_export() {
+        let root = std::env::temp_dir().join(format!("hagane-twin-libs-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+
+        for folder in ["arm64-v8a", "x86_64"] {
+            fs::create_dir_all(root.join(folder)).expect("folder");
+            fs::write(root.join(folder).join("libnative-lib.so"), folder).expect("library");
+        }
+
+        let refused = index_mod(&root, &|_| {});
+        let _ = fs::remove_dir_all(&root);
+
+        assert!(refused.is_err_and(|error| error.contains("libnative-lib.so")));
+    }
 }

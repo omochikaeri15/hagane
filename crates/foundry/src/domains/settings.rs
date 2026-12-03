@@ -34,6 +34,8 @@ const EXPECTED_HASHES: [(&str, &str); 4] = [
     ("3d22eafdcc4fc2a1379b103970b36217", "4cacdb0839634116caaf0b966638865b"),
 ];
 
+const CLOUD_HASHES: [&str; 3] = ["4218bc07876ca277d1ad239316415e64", "f65c6598151db27851a55c4d4d3265e5", "363cf017fb0ff10e3c8cf167bb0fb018"];
+
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum VideoFormat {
     #[default]
@@ -1287,7 +1289,9 @@ const CLOUD_FILE: &str = "cloud.json";
 #[serde(default)]
 pub struct CloudIdentity {
     pub key_pair_id: String,
+    #[serde(alias = "rsa_private_key")]
     pub private_key: String,
+    #[serde(alias = "ponos_server_url")]
     pub server_url: String,
 }
 
@@ -1311,6 +1315,13 @@ impl CloudIdentity {
             .filter(|(_, value)| value.trim().is_empty())
             .map(|(label, _)| label)
             .collect()
+    }
+
+    pub fn validate(&self) -> [bool; 3] {
+        let key: String = self.private_key.split_whitespace().collect();
+        let held = [self.key_pair_id.trim(), key.as_str(), self.server_url.trim().trim_end_matches('/')];
+
+        std::array::from_fn(|index| format!("{:x}", Md5::digest(held[index].as_bytes())) == CLOUD_HASHES[index])
     }
 }
 

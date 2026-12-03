@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use codex::library::Library;
@@ -11,6 +12,8 @@ const FORMAT: u32 = 1;
 const DOWNLOADS: &str = "downloads";
 const TABLES: [(&str, u8); 2] = [("tsv", b'\t'), ("csv", b',')];
 const UNSAFE: [char; 3] = ['/', '\\', ','];
+const ESCAPE: char = '%';
+const ESCAPED: usize = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Change {
@@ -28,9 +31,9 @@ pub(super) struct Build {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Edit {
     pub(crate) file: String,
-    pub(crate) key: String,
+    pub(crate) key: Vec<u8>,
     pub(crate) column: usize,
-    pub(crate) value: String,
+    pub(crate) value: Vec<u8>,
     pub(crate) separator: u8,
 }
 
@@ -168,7 +171,7 @@ impl Manifest {
     }
 
     fn file(value: &str) -> Result<(String, Vec<u8>), String> {
-        let fields: Vec<&str> = value.split_whitespace().collect();
+        let fields: Vec<&str> = value.split_ascii_whitespace().collect();
         let [name, content] = fields[..] else {
             return Err(format!("has a file line '{value}' that is not a name and its content"));
         };
@@ -179,19 +182,20 @@ impl Manifest {
     }
 
     fn edit(value: &str) -> Result<Edit, String> {
-        let fields: Vec<&str> = value.split_whitespace().collect();
+        let fields: Vec<&str> = value.split_ascii_whitespace().collect();
         let [file, key, column, cell] = fields[..] else {
             return Err(format!("has an edit line '{value}' that is not a file, a key, a column and a value"));
         };
 
-        let separator = separator(file).ok_or_else(|| format!("edits {file}, which is not a .tsv or .csv table"))?;
+        let file = Self::placeable(file, "edit")?;
+        let separator = separator(&file).ok_or_else(|| format!("edits {file}, which is not a .tsv or .csv table"))?;
         let column = column.parse().map_err(|_| format!("edits column '{column}' of {file}, which is not a number"))?;
 
-        Ok(Edit { file: Self::placeable(file, "edit")?, key: key.to_string(), column, value: cell.to_string(), separator })
+        Ok(Edit { file, key: unescape(key)?, column, value: unescape(cell)?, separator })
     }
 
     fn asset(value: &str) -> Result<String, String> {
-        let fields: Vec<&str> = value.split_whitespace().collect();
+        let fields: Vec<&str> = value.split_ascii_whitespace().collect();
         let [name] = fields[..] else {
             return Err(format!("has an asset line '{value}' that is not one file name"));
         };
@@ -199,12 +203,15 @@ impl Manifest {
         Self::placeable(name, "asset")
     }
 
-    fn placeable(name: &str, line: &str) -> Result<String, String> {
-        if name.contains(UNSAFE) || name == "." || name == ".." {
-            return Err(format!("has a {line} line for '{name}', which cannot be a file name in the game's data"));
+    fn placeable(word: &str, line: &str) -> Result<String, String> {
+        let refused = || format!("has a {line} line for '{word}', which cannot be a file name in the game's data");
+        let name = String::from_utf8(unescape(word)?).map_err(|_| refused())?;
+
+        if name.contains(UNSAFE) || name.chars().any(char::is_control) || name == "." || name == ".." {
+            return Err(refused());
         }
 
-        Ok(name.to_string())
+        Ok(name)
     }
 
     fn permission(value: &str) -> Result<(Change, String), String> {
@@ -256,6 +263,49 @@ impl Manifest {
     }
 }
 
+pub(super) fn unescape(word: &str) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::with_capacity(word.len());
+    let mut rest = word.as_bytes();
+
+    while let Some((&first, tail)) = rest.split_first() {
+        if first != ESCAPE as u8 {
+            bytes.push(first);
+            rest = tail;
+            continue;
+        }
+
+        let byte = tail
+            .get(..ESCAPED)
+            .filter(|pair| pair.iter().all(u8::is_ascii_hexdigit))
+            .and_then(|pair| std::str::from_utf8(pair).ok())
+            .and_then(|pair| u8::from_str_radix(pair, 16).ok())
+            .ok_or_else(|| format!("has a '{ESCAPE}' in '{word}' that is not followed by two hex digits"))?;
+
+        bytes.push(byte);
+        rest = &tail[ESCAPED..];
+    }
+
+    Ok(bytes)
+}
+
+pub(super) fn escape(name: &str) -> String {
+    let mut escaped = String::with_capacity(name.len());
+    let mut encoded = [0; 4];
+
+    for mark in name.chars() {
+        if mark != ESCAPE && !mark.is_whitespace() && !mark.is_control() {
+            escaped.push(mark);
+            continue;
+        }
+
+        for byte in mark.encode_utf8(&mut encoded).bytes() {
+            let _ = write!(escaped, "{ESCAPE}{byte:02X}");
+        }
+    }
+
+    escaped
+}
+
 fn separator(file: &str) -> Option<u8> {
     let (_, extension) = file.rsplit_once('.')?;
 
@@ -284,10 +334,40 @@ mod tests {
         assert_eq!(manifest.lines.permissions, BTreeSet::from([(Change::Remove, "android.permission.INTERNET".to_string())]));
         assert!(manifest.lines.downloads);
         assert_eq!(manifest.lines.files, BTreeMap::from([("key.pem".to_string(), b"hello".to_vec())]));
-        assert_eq!(manifest.lines.edits[0], Edit { file: "Set.tsv".to_string(), key: "3".to_string(), column: 2, value: "99".to_string(), separator: b'\t' });
+        assert_eq!(manifest.lines.edits[0], Edit { file: "Set.tsv".to_string(), key: b"3".to_vec(), column: 2, value: b"99".to_vec(), separator: b'\t' });
         assert_eq!(manifest.lines.edits[1].separator, b',');
         assert_eq!(manifest.lines.assets, BTreeSet::from(["event.tsv".to_string()]));
         assert_eq!(manifest.lines.placed(), BTreeSet::from(["key.pem", "Set.tsv", "set.csv"]));
+    }
+
+    // A field cannot hold a space, so a patch writes one as %20 and a percent sign as %25.
+    #[test]
+    fn an_escaped_field_holds_any_byte() {
+        let manifest = with("edit a%20b.tsv row%09one 1 100%25%20off\u{3000}now\nasset my%20notes.tsv").expect("the note parses");
+        let edit = &manifest.lines.edits[0];
+
+        assert_eq!(edit.file, "a b.tsv");
+        assert_eq!(edit.key, b"row\tone");
+        assert_eq!(edit.value, "100% off\u{3000}now".as_bytes());
+        assert_eq!(edit.separator, b'\t');
+        assert!(manifest.lines.assets.contains("my notes.tsv"));
+
+        assert!(with("edit a.tsv 1 2 50%").is_err());
+        assert!(with("edit a.tsv 1 2 50%2").is_err());
+        assert!(with("edit a.tsv 1 2 50%+1").is_err());
+        assert!(with("asset a%2Fb.tsv").is_err());
+        assert!(with("asset a%0Ab.tsv").is_err());
+        assert!(with("asset a%FF.tsv").is_err());
+    }
+
+    #[test]
+    fn a_name_survives_the_trip_through_a_record() {
+        for name in ["plain.tsv", "my notes.tsv", "100%.tsv", "tab\there", "wide\u{3000}space.csv"] {
+            let escaped = escape(name);
+
+            assert_eq!(escaped.split_whitespace().count(), 1);
+            assert_eq!(unescape(&escaped), Ok(name.as_bytes().to_vec()));
+        }
     }
 
     #[test]

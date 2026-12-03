@@ -6,7 +6,7 @@ use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use tracing::debug;
 
-use crate::common::{architecture, io::{self, json}};
+use crate::common::{architecture, junk, io::{self, json}};
 use crate::{Conflict, Vault, Vfs, VfsError};
 
 use super::export::ExportState;
@@ -51,6 +51,10 @@ fn sweep(dir: &Path, filename: &str) -> Sweep {
     for entry in entries.flatten() {
         let path = entry.path();
         let Some(name) = path.file_name().and_then(OsStr::to_str) else { continue };
+
+        if junk::ignored(name) {
+            continue;
+        }
 
         if descends(&entry, &path) {
             next.push(path);
@@ -191,6 +195,10 @@ pub fn adopt(mod_name: &str, source: &Path) -> Result<PathBuf, std::io::Error> {
     };
 
     copy_into(mod_name, source, slot(mod_name, name))
+}
+
+pub fn adopt_as(mod_name: &str, source: &Path, name: &str) -> Result<PathBuf, std::io::Error> {
+    copy_into(mod_name, source, slot(mod_name, OsStr::new(name)))
 }
 
 

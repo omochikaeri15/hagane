@@ -59,6 +59,8 @@ pub struct State {
     keys_confirm: bool,
     cloud: CloudIdentity,
     cloud_load: Option<bool>,
+    cloud_export: Option<bool>,
+    cloud_validation: Option<[bool; 3]>,
     cloud_confirm: bool,
     rules: Vec<ExceptionRule>,
     rules_load: Option<bool>,
@@ -160,6 +162,8 @@ impl State {
             keys_confirm: false,
             cloud: CloudIdentity::default(),
             cloud_load: None,
+            cloud_export: None,
+            cloud_validation: None,
             cloud_confirm: false,
             rules: ExceptionList::load_or_default().rules,
             rules_load: None,
@@ -509,7 +513,12 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
 
     let (held, ctx, weak) = on(&state, context, window);
     settings.on_open_cloud(move || {
-        held.borrow_mut().cloud = CloudIdentity::load();
+        {
+            let mut state = held.borrow_mut();
+
+            state.cloud = CloudIdentity::load();
+            state.cloud_validation = None;
+        }
 
         if let Some(ui) = weak.upgrade() {
             refresh(&ui, &held, &ctx);
@@ -523,6 +532,7 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
             let mut state = held.borrow_mut();
 
             state.cloud.key_pair_id = value.into();
+            state.cloud_validation = None;
             state.cloud.save();
         }
 
@@ -537,6 +547,7 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
             let mut state = held.borrow_mut();
 
             state.cloud.server_url = value.into();
+            state.cloud_validation = None;
             state.cloud.save();
         }
 
@@ -551,6 +562,7 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
             let mut state = held.borrow_mut();
 
             state.cloud.private_key = value.into();
+            state.cloud_validation = None;
             state.cloud.save();
         }
 
@@ -568,16 +580,20 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
             picker::open(
                 &ui,
                 &ctx,
-                "Select a Private Key",
-                &["pem", "key", "txt"],
+                "Select a Cloud File",
+                &["json"],
                 Box::new(move |ui, ctx, path| {
-                    let loaded = std::fs::read_to_string(&path).ok().filter(|content| content.contains("PRIVATE KEY"));
+                    let loaded = std::fs::read_to_string(&path)
+                        .ok()
+                        .and_then(|data| serde_json::from_str::<CloudIdentity>(&data).ok())
+                        .filter(|parsed| *parsed != CloudIdentity::default());
                     let success = loaded.is_some();
 
-                    if let Some(content) = loaded {
+                    if let Some(parsed) = loaded {
                         let mut state = landing.borrow_mut();
 
-                        state.cloud.private_key = content.trim().to_string();
+                        state.cloud = parsed;
+                        state.cloud_validation = None;
                         state.cloud.save();
                     }
 
@@ -587,6 +603,37 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
                     refresh(ui, &landing, ctx);
                 }),
             );
+        }
+    });
+
+    let (held, ctx, weak) = on(&state, context, window);
+    settings.on_cloud_export(move || {
+        let Some(ui) = weak.upgrade() else {
+            return;
+        };
+        let export_dir = Path::new("exports");
+        let _ = std::fs::create_dir_all(export_dir);
+        let success = serde_json::to_string_pretty(&held.borrow().cloud).ok().is_some_and(|json| std::fs::write(export_dir.join("cloud.json"), json).is_ok());
+
+        if success {
+            delivery::announce(&ui, &ctx);
+        }
+
+        held.borrow_mut().cloud_export = Some(success);
+        later(&held, &ui, &ctx, FEEDBACK_MS, |state| state.cloud_export = None);
+        refresh(&ui, &held, &ctx);
+    });
+
+    let (held, ctx, weak) = on(&state, context, window);
+    settings.on_cloud_validate(move || {
+        {
+            let mut state = held.borrow_mut();
+
+            state.cloud_validation = Some(state.cloud.validate());
+        }
+
+        if let Some(ui) = weak.upgrade() {
+            refresh(&ui, &held, &ctx);
         }
     });
 
@@ -601,6 +648,7 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
             let mut state = held.borrow_mut();
 
             state.cloud = CloudIdentity::default();
+            state.cloud_validation = None;
             state.cloud.save();
             state.cloud_confirm = false;
         } else {
@@ -1213,14 +1261,23 @@ fn refresh(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
     settings.set_keys_export_tone(export_tone);
     settings.set_keys_delete_label(if held.keys_confirm { "Continue?".into() } else { "Delete Keys".into() });
 
-    let (cloud_label, cloud_tone) = feedback(held.cloud_load, "Load Key", "Loaded!");
+    let (cloud_label, cloud_tone) = feedback(held.cloud_load, "Load Cloud", "Loaded!");
+    let (cloud_export_label, cloud_export_tone) = feedback(held.cloud_export, "Export Cloud", "Exported!");
+    let [key_pair_valid, key_valid, server_valid] = held.cloud_validation.unwrap_or([true; 3]);
+
+    settings.set_cloud_validated(held.cloud_validation.is_some());
+    settings.set_cloud_key_pair_valid(key_pair_valid);
+    settings.set_cloud_key_valid(key_valid);
+    settings.set_cloud_server_valid(server_valid);
+    settings.set_cloud_export_label(cloud_export_label);
+    settings.set_cloud_export_tone(cloud_export_tone);
 
     settings.set_cloud_key_pair(held.cloud.key_pair_id.as_str().into());
     settings.set_cloud_server(held.cloud.server_url.as_str().into());
     settings.set_cloud_key(held.cloud.private_key.as_str().into());
     settings.set_cloud_load_label(cloud_label);
     settings.set_cloud_load_tone(cloud_tone);
-    settings.set_cloud_delete_label(if held.cloud_confirm { "Continue?".into() } else { "Delete".into() });
+    settings.set_cloud_delete_label(if held.cloud_confirm { "Continue?".into() } else { "Delete Cloud".into() });
 
     settings.set_banner_form(core.cat_data.preferred_banner_form as i32);
     settings.set_invalid_cats(core.cat_data.show_invalid_cats);

@@ -39,9 +39,15 @@ export global Settings {
     in property <string> cloud-key-pair;
     in property <string> cloud-server;
     in property <string> cloud-key;
-    in property <string> cloud-load-label: "Load Key";
+    in property <bool> cloud-validated;
+    in property <bool> cloud-key-pair-valid;
+    in property <bool> cloud-server-valid;
+    in property <bool> cloud-key-valid;
+    in property <string> cloud-load-label: "Load Cloud";
     in property <Tone> cloud-load-tone: Tone.primary;
-    in property <string> cloud-delete-label: "Delete";
+    in property <string> cloud-export-label: "Export Cloud";
+    in property <Tone> cloud-export-tone: Tone.primary;
+    in property <string> cloud-delete-label: "Delete Cloud";
 
     in property <[string]> forms;
     in property <int> banner-form;
@@ -126,6 +132,8 @@ export global Settings {
     callback cloud-server-changed(string);
     callback cloud-key-changed(string);
     callback cloud-load();
+    callback cloud-export();
+    callback cloud-validate();
     callback cloud-delete();
     callback banner-form-set(int);
     callback toggle-invalid-cats(bool);
@@ -377,12 +385,16 @@ component CloudDialog inherits Dialog {
         HorizontalLayout {
             spacing: 8px;
             Btn { label: Settings.cloud-load-label; tone: Settings.cloud-load-tone; height: 30px; text-size: 12px; horizontal-stretch: 1; pad-x: 4px; clicked => { Settings.cloud-load(); } }
+            Btn { label: Settings.cloud-export-label; tone: Settings.cloud-export-tone; height: 30px; text-size: 12px; horizontal-stretch: 1; pad-x: 4px; clicked => { Settings.cloud-export(); } }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Btn { label: "Validate Cloud"; height: 30px; text-size: 12px; horizontal-stretch: 1; pad-x: 4px; clicked => { Settings.cloud-validate(); } }
             Btn { label: Settings.cloud-delete-label; tone: Tone.danger; height: 30px; text-size: 12px; horizontal-stretch: 1; pad-x: 4px; clicked => { Settings.cloud-delete(); } }
         }
-        Label { text: "Only needed to export a patch that bundles the game's downloads\nKept on this device, never shared"; font-size: 12px; wrap: word-wrap; }
-        Input { height: 30px; text-size: 12px; placeholder: "Key Pair ID"; text: Settings.cloud-key-pair; edited(value) => { Settings.cloud-key-pair-changed(value); } }
-        Input { height: 30px; text-size: 12px; placeholder: "Server URL"; text: Settings.cloud-server; edited(value) => { Settings.cloud-server-changed(value); } }
-        TextBox { height: 200px; text-size: 11px; placeholder: "Private Key"; text: Settings.cloud-key; edited(value) => { Settings.cloud-key-changed(value); } }
+        Input { height: 30px; text-size: 12px; placeholder: "Key Pair ID"; text: Settings.cloud-key-pair; fill: Settings.cloud-validated ? (Settings.cloud-key-pair-valid ? #1e5028 : #781e1e) : Theme.input-bg; edited(value) => { Settings.cloud-key-pair-changed(value); } }
+        Input { height: 30px; text-size: 12px; placeholder: "Server URL"; text: Settings.cloud-server; fill: Settings.cloud-validated ? (Settings.cloud-server-valid ? #1e5028 : #781e1e) : Theme.input-bg; edited(value) => { Settings.cloud-server-changed(value); } }
+        TextBox { height: 200px; text-size: 11px; placeholder: "Private Key"; text: Settings.cloud-key; fill: Settings.cloud-validated ? (Settings.cloud-key-valid ? #1e5028 : #781e1e) : Theme.input-bg; edited(value) => { Settings.cloud-key-changed(value); } }
     }
 }
 

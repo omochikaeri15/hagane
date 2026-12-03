@@ -12,7 +12,7 @@ use std::path::{Component, Path};
 use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "mods")]
-pub use disk::{ModData, ModDataState, adopt, create, disable, enable, ensure, ensure_as, find, find_all, locate, patch_root, place, reserved, taken};
+pub use disk::{ModData, ModDataState, adopt, adopt_as, create, disable, enable, ensure, ensure_as, find, find_all, locate, patch_root, place, reserved, taken};
 #[cfg(feature = "bcm")]
 pub use package::Package;
 
@@ -21,6 +21,11 @@ pub const METADATA: &str = "metadata.json";
 pub const ICON: &str = "icon.png";
 
 pub const PATCH: &str = "patch";
+
+#[cfg(feature = "mods")]
+pub(crate) const LIBRARIES: &str = "libraries";
+#[cfg(feature = "mods")]
+pub(crate) const CACHE: &str = ".cache";
 
 const LOOSE: &str = "loose";
 const NESTED: [&str; 3] = ["patch/", "loose/", "icons/"];

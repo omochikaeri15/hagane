@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use resand::xmltree::XMLTree;
 
-use super::patch::Edit;
+use super::patch::{self, Edit};
 use super::record;
 
 const RECORD: &str = "hagane.files";
@@ -16,16 +16,21 @@ pub(crate) struct Recorded {
 
 pub(crate) fn record(tree: &mut XMLTree, placed: &BTreeSet<&str>) -> Result<Recorded, String> {
     let held = record::take(tree, RECORD);
-    let previous = held.as_deref().unwrap_or_default().split_whitespace().map(str::to_string).collect();
+    let previous = held.as_deref().unwrap_or_default().split_whitespace().map(named).collect();
 
     if !placed.is_empty() {
-        record::put(tree, RECORD, &placed.iter().copied().collect::<Vec<_>>().join(" "))?;
+        record::put(tree, RECORD, &placed.iter().map(|name| patch::escape(name)).collect::<Vec<_>>().join(" "))?;
     }
 
     Ok(Recorded { previous, changed: held.is_some() || !placed.is_empty() })
 }
 
+fn named(token: &str) -> String {
+    patch::unescape(token).ok().and_then(|bytes| String::from_utf8(bytes).ok()).unwrap_or_else(|| token.to_string())
+}
+
 pub(crate) fn edit(bytes: &[u8], edit: &Edit) -> Result<Vec<u8>, String> {
+    let key = String::from_utf8_lossy(&edit.key);
     let mut output = Vec::with_capacity(bytes.len() + edit.value.len());
     let mut done = false;
 
@@ -34,23 +39,23 @@ pub(crate) fn edit(bytes: &[u8], edit: &Edit) -> Result<Vec<u8>, String> {
         let body = body.strip_suffix(&[RETURN]).unwrap_or(body);
         let mut fields: Vec<&[u8]> = body.split(|byte| *byte == edit.separator).collect();
 
-        if done || fields.first() != Some(&edit.key.as_bytes()) {
+        if done || fields.first() != Some(&edit.key.as_slice()) {
             output.extend_from_slice(line);
             continue;
         }
 
         let Some(cell) = fields.get_mut(edit.column) else {
-            return Err(format!("{}'s row {} has no column {}", edit.file, edit.key, edit.column));
+            return Err(format!("{}'s row {key} has no column {}", edit.file, edit.column));
         };
 
-        *cell = edit.value.as_bytes();
+        *cell = edit.value.as_slice();
         output.extend_from_slice(&fields.join(&edit.separator));
         output.extend_from_slice(&line[body.len()..]);
         done = true;
     }
 
     if !done {
-        return Err(format!("{} has no row {}", edit.file, edit.key));
+        return Err(format!("{} has no row {key}", edit.file));
     }
 
     Ok(output)
@@ -61,7 +66,7 @@ mod tests {
     use super::*;
 
     fn change(key: &str, column: usize, value: &str, separator: u8) -> Edit {
-        Edit { file: "table".to_string(), key: key.to_string(), column, value: value.to_string(), separator }
+        Edit { file: "table".to_string(), key: key.as_bytes().to_vec(), column, value: value.as_bytes().to_vec(), separator }
     }
 
     #[test]

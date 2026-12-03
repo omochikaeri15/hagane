@@ -39,6 +39,7 @@ use codex::combat::{Faction, Identity};
 use foundry::domains::cat::files as cat_files;
 use foundry::domains::enemy::animation as enemy_animation;
 use foundry::common::architecture;
+use foundry::domains::import::engine::rules;
 use foundry::domains::mods;
 use foundry::domains::sandbox::base;
 use foundry::domains::stage::files as stage_files;
@@ -333,6 +334,7 @@ struct FileTarget {
     source: PathBuf,
     game: Option<PathBuf>,
     name: String,
+    placed: String,
     mount: String,
     folder: bool,
     unlocked: bool,
@@ -441,7 +443,7 @@ fn shared_hint(children: &[Item]) -> Option<String> {
 }
 
 enum Action {
-    Add { source: PathBuf, target_mod: String },
+    Add { source: PathBuf, name: String, target_mod: String },
     Delete { source: PathBuf },
     AddChannel { part: usize, kind: i32 },
     DropChannel { track: usize },
@@ -1881,7 +1883,7 @@ impl State {
 
     fn perform(&mut self, seat: Seat, action: &Action, vfs: &Vfs, studio: &mut studio::State) -> Outcome {
         match action {
-            Action::Add { source, target_mod } => match mods::adopt(target_mod, source) {
+            Action::Add { source, name, target_mod } => match mods::adopt_as(target_mod, source, name) {
                 Ok(path) => {
                     info!(path = %path.display(), "Added a file to a mod");
 
@@ -4235,7 +4237,8 @@ fn file_target(app: &HaganeApp, focus: &Focus, target: Option<Target>) -> Option
     let name = relative.file_name()?.to_string_lossy().into_owned();
     let active_mod = focus.active_mod.clone();
 
-    let mod_copy = active_mod.as_deref().and_then(|active| mods::find(&app.vault.vfs, active, Path::new(&name)));
+    let placed = Some(mount).filter(|held| *held == architecture::GAME).and_then(|_| rules::game_name(&name)).unwrap_or_else(|| name.clone());
+    let mod_copy = active_mod.as_deref().and_then(|active| mods::find(&app.vault.vfs, active, Path::new(&placed)));
 
     let game = app.vault.vfs.rooted(architecture::GAME, &name);
 
@@ -4243,6 +4246,7 @@ fn file_target(app: &HaganeApp, focus: &Focus, target: Option<Target>) -> Option
         source,
         game,
         name,
+        placed,
         mount: mount.to_owned(),
         folder,
         unlocked: focus.unlocked,

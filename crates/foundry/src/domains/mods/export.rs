@@ -3,6 +3,7 @@ pub mod bcm;
 mod bundle;
 mod lines;
 pub mod pack;
+mod store;
 
 use std::path::PathBuf;
 

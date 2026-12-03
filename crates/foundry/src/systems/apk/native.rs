@@ -122,6 +122,14 @@ enum Choice {
     Drop,
 }
 
+pub(crate) fn patched<'a>(names: impl Iterator<Item = &'a str>) -> Vec<(&'static str, String)> {
+    names
+        .filter_map(Abi::folder)
+        .filter(|(_, file)| *file == ORIGINAL)
+        .map(|(abi, _)| (abi.directory(), abi.entry(LIBRARY)))
+        .collect()
+}
+
 pub(crate) fn is_library(name: &str) -> bool {
     Path::new(name)
         .extension()
@@ -413,6 +421,13 @@ mod tests {
         assert!(shelf.ships(Abi::X64));
         assert!(!shelf.ships(Abi::X86));
         assert!(!shelf.ships(Abi::Arm64));
+    }
+
+    #[test]
+    fn only_a_folder_holding_the_renamed_original_counts_as_patched() {
+        let names = ["lib/x86_64/libponos-lib.so", "lib/x86_64/libnative-lib.so", "lib/arm64-v8a/libnative-lib.so", "assets/libponos-lib.so"];
+
+        assert_eq!(patched(names.into_iter()), [("x86_64", "lib/x86_64/libnative-lib.so".to_string())]);
     }
 
     #[test]

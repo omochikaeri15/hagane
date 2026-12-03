@@ -19,12 +19,14 @@ use rsa::{Pkcs1v15Sign, RsaPrivateKey};
 use sha1::{Digest, Sha1};
 use tracing::{debug, error, info, warn};
 
-use crate::common::{dirs, http};
+use crate::common::http;
 use crate::domains::settings::CloudIdentity;
 
-const FOLDER: &str = "assets/habaki/download";
-const CACHE: &str = "downloads";
+use super::store;
+
 const STAGED: &str = "part";
+const KEPT: &str = "downloads";
+const BUILT: &str = "bundle";
 const WHERE: &str = "Settings > Mods > Manage Cloud";
 const AGENT: &str = "Dalvik/2.1.0 (Linux; U; Android 9; Pixel 2 Build/PQ3A.190801.002)";
 const LEGACY_KEY: &str = "BEGIN RSA PRIVATE KEY";
@@ -38,7 +40,7 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 enum Fetched {
-    Kept(PathBuf),
+    Kept,
     Absent,
 }
 
@@ -59,7 +61,7 @@ pub(super) fn ready(identity: &CloudIdentity) -> Result<(), String> {
     Err(format!("The patch bundles the game's downloads, which needs a cloud identity. Add its {listed} at {WHERE}"))
 }
 
-pub(super) fn run(library: &[u8], identity: &CloudIdentity, log: &(impl Fn(String) + Sync)) -> Result<Vec<(String, PathBuf)>, String> {
+pub(super) fn run(library: &[u8], identity: &CloudIdentity, store: &Path, log: &(impl Fn(String) + Sync)) -> Result<Vec<(String, PathBuf)>, String> {
     ready(identity)?;
 
     let downloads = Downloads::parse(library).map_err(|reason| {
@@ -68,19 +70,16 @@ pub(super) fn run(library: &[u8], identity: &CloudIdentity, log: &(impl Fn(Strin
     })?;
 
     let names = downloads.names();
-    let cache = dirs::cache().map(|root| root.join(CACHE).join(downloads.project())).ok_or_else(|| {
-        error!("No cache folder to keep the game's downloads in");
-        "No cache folder to keep the game's downloads in".to_string()
-    })?;
+    let cache = &store.join(KEPT);
 
-    fs::create_dir_all(&cache).map_err(|reason| {
+    fs::create_dir_all(cache).map_err(|reason| {
         error!(path = %cache.display(), reason = %reason, "Could not create the downloads cache");
         format!("Could not create {}: {reason}", cache.display())
     })?;
 
     let (kept, wanted): (Vec<&String>, Vec<&String>) = names.iter().partition(|name| cache.join(name).is_file());
     info!(total = names.len(), cached = kept.len(), "Bundling the game's downloads");
-    log(format!("Bundling {} downloads, {} already on this computer", names.len(), kept.len()));
+    log(format!("Bundling {} downloads, {} already kept in the mod", names.len(), kept.len()));
 
     let mut fetched = HashMap::new();
 
@@ -105,10 +104,10 @@ pub(super) fn run(library: &[u8], identity: &CloudIdentity, log: &(impl Fn(Strin
             wanted
                 .par_iter()
                 .map(|name| {
-                    let outcome = fetch(&client, &link(name), name, &cache)?;
+                    let outcome = fetch(&client, &link(name), name, cache)?;
                     let count = done.fetch_add(1, Ordering::Relaxed) + 1;
 
-                    if matches!(outcome, Fetched::Kept(_)) {
+                    if matches!(outcome, Fetched::Kept) {
                         log(format!("Downloaded {name} ({count}/{})", wanted.len()));
                     }
 
@@ -122,16 +121,10 @@ pub(super) fn run(library: &[u8], identity: &CloudIdentity, log: &(impl Fn(Strin
     let mut absent = 0;
 
     for name in &names {
-        let path = match fetched.remove(name.as_str()) {
-            Some(Fetched::Kept(path)) => path,
-            Some(Fetched::Absent) => {
-                absent += 1;
-                continue;
-            }
-            None => cache.join(name),
-        };
-
-        bundled.push((format!("{FOLDER}/{name}"), path));
+        match fetched.remove(name.as_str()) {
+            Some(Fetched::Absent) => absent += 1,
+            Some(Fetched::Kept) | None => bundled.push(name.as_str()),
+        }
     }
 
     if bundled.is_empty() {
@@ -145,7 +138,7 @@ pub(super) fn run(library: &[u8], identity: &CloudIdentity, log: &(impl Fn(Strin
     }
 
     info!(bundled = bundled.len(), "The game's downloads are ready to bundle");
-    Ok(bundled)
+    store::build(cache, &bundled, &store.join(BUILT), log)
 }
 
 fn client(identity: &CloudIdentity, base: &str) -> Result<Client, String> {
@@ -231,7 +224,7 @@ fn fetch(client: &Client, link: &str, name: &str, cache: &Path) -> Result<Fetche
     drop(file);
     fs::rename(&staged, &path).map_err(|reason| failed(reason.to_string()))?;
 
-    Ok(Fetched::Kept(path))
+    Ok(Fetched::Kept)
 }
 
 fn settled(send: impl Fn() -> reqwest::Result<Response>) -> Result<Response, String> {

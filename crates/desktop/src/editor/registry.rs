@@ -807,7 +807,7 @@ fn files(items: &mut Vec<Item>, file: &FileTarget) {
 
         items.push(mount.item(
             Verb::Add.flat(&file.name, active),
-            Action::Add { source: file.source.clone(), target_mod: active.to_owned() },
+            Action::Add { source: file.source.clone(), name: file.placed.clone(), target_mod: active.to_owned() },
             confirm,
         ));
     }

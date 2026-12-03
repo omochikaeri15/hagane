@@ -220,6 +220,7 @@ export component TextBox inherits Rectangle {
     in property <string> placeholder;
     in property <bool> read-only;
     in property <length> text-size: 14px;
+    in property <color> fill: Theme.input-bg;
     callback edited(string);
     property <string> told;
     init => { root.told = root.text; field.text = root.text; }
@@ -241,7 +242,7 @@ export component TextBox inherits Rectangle {
     }
 
     border-radius: Theme.radius-sm;
-    background: Theme.input-bg;
+    background: root.fill;
     border-width: 1px;
     border-color: field.has-focus ? Theme.primary-strong : Theme.bg-strong;
     clip: true;

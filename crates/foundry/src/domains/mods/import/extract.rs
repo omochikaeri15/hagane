@@ -6,8 +6,9 @@ use tracing::{error, info, trace};
 use zip::ZipArchive;
 
 use crate::common::solid;
-use crate::domains::mods;
+use crate::domains::mods::{self, LIBRARIES};
 use crate::domains::settings::UserKeys;
+use crate::systems::apk::native;
 
 use super::decrypt;
 
@@ -78,6 +79,22 @@ pub(crate) fn run_archive(archive_path: &Path, workspace_dir: &Path, emit_log: &
             if extracted_count % log_interval == 0 || i == total_entries - 1 {
                 log_extracted(&name, extracted_count, emit_log);
             }
+        }
+    }
+
+    let patched = native::patched(archive.file_names());
+
+    for (folder, entry) in patched {
+        let Ok(mut library) = archive.by_name(&entry) else {
+            error!(entry = %entry, "A patched folder has no patch library");
+            continue;
+        };
+
+        let relative = format!("{LIBRARIES}/{folder}.so");
+
+        if write_out(&workspace_dir.join(&relative), &mut library) {
+            info!(folder, "Copied a patch library out of the APK");
+            emit_log(format!("Copied the {folder} patch to {relative}"));
         }
     }
 
