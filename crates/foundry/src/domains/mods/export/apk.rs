@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -11,71 +10,16 @@ use crate::common::{architecture, io};
 use crate::common::job::JobEvent;
 use crate::common::region::Region;
 use crate::domains::import::engine::keys;
-use crate::domains::mods::{CACHE, METADATA};
+use crate::domains::mods::CACHE;
 use crate::domains::settings::{CloudIdentity, ExportBehavior};
-use crate::Vfs;
 
-use crate::systems::apk::{merge, modify, native, sign};
+use crate::systems::apk::{bcx, merge, modify, native, sign};
 
-use super::{bundle, lines, pack};
+use super::{bundle, contents::{Contents, Kept}, lines, pack};
 
 const ASSETS: &str = "assets";
 const DOWNLOAD_LOCAL: &str = "DownloadLocal";
 const GENERATED: [&str; 2] = ["DownloadLocal.pack", "DownloadLocal.list"];
-
-struct Indexed {
-    files: BTreeMap<String, PathBuf>,
-}
-
-impl Indexed {
-    fn remove(&mut self, name: &str) -> Option<PathBuf> {
-        self.files.remove(name)
-    }
-
-    fn take(&mut self, matches: impl Fn(&str) -> bool) -> Vec<(String, PathBuf)> {
-        self.files.extract_if(.., |name, _| matches(name)).collect()
-    }
-
-    fn into_values(self) -> Vec<PathBuf> {
-        self.files.into_values().collect()
-    }
-}
-
-fn index_mod(mod_dir: &Path, log_callback: &impl Fn(String)) -> Result<Indexed, String> {
-    let Some(mount) = mod_dir.file_name().and_then(OsStr::to_str) else {
-        return Err("Mod folder has no usable name".to_string());
-    };
-
-    let vfs = Vfs::detached();
-    vfs.create(mod_dir).map_err(|error| error.to_string())?;
-
-    let mut files = BTreeMap::new();
-
-    for key in vfs.keys(mount) {
-        if let Some(path) = vfs.locate(&key) {
-            files.insert(String::from(key), path);
-        }
-    }
-
-    for conflict in vfs.conflicts() {
-        let places = conflict.paths.len();
-
-        if native::is_library(&conflict.key) {
-            error!(file = %conflict.key, places, "Two libraries in the mod share one name");
-            return Err(format!("'{}' is in {places} places in the mod. Give each library its own name, like arm64-v8a.so", conflict.key));
-        }
-
-        let Some(first) = conflict.paths.into_iter().min() else { continue; };
-
-        warn!(file = %conflict.key, path = %first.display(), "Duplicate mod file, keeping the shallowest match");
-        log_callback(format!("'{}' found in {} places, keeping one.", conflict.key, places));
-
-        files.insert(String::from(conflict.key), first);
-    }
-
-    debug!(mount = mount, files = files.len(), "Mod indexed for export");
-    Ok(Indexed { files })
-}
 
 #[allow(clippy::too_many_arguments)]
 pub fn run(
@@ -243,18 +187,18 @@ pub fn run(
     };
 
     log_callback("Indexing mod contents...".to_string());
-    let mut contents = index_mod(&mod_dir, &log_callback)
+    let mut contents = Contents::index(&mod_dir, &log_callback)
         .inspect_err(|error| error!("Mod indexing failed: {}", error))?;
 
-    let icons = modify::ModIcons::resolve(|name| contents.remove(name));
-    contents.remove(METADATA);
+    let Kept { icons, libraries, patch_files } = contents.split();
 
     let game = native::Game {
         region: Region::from_package(&current_pkg).unwrap_or(target_region),
         version: apk_version_info.as_ref().map(|(_, name)| name.as_str()),
     };
 
-    let natives = native::plan(&working_apk, contents.take(native::is_library), shelf, &game, &log_callback)
+    let patch_file = bcx::open(patch_files, &app_dir.join("bcx"), &log_callback)?;
+    let natives = native::plan(&working_apk, libraries, patch_file, shelf, &game, &log_callback)
         .inspect_err(|error| error!("Native library planning failed: {}", error))?;
     let has_natives = !natives.is_empty();
     let native::Plan { mut extra, renames, mut dropped, lines: patch, library } = natives;
@@ -445,26 +389,4 @@ pub fn run(
     }
 
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // Keeping one of two same-named libraries would quietly drop an architecture.
-    #[test]
-    fn two_libraries_with_one_name_refuse_the_export() {
-        let root = std::env::temp_dir().join(format!("hagane-twin-libs-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-
-        for folder in ["arm64-v8a", "x86_64"] {
-            fs::create_dir_all(root.join(folder)).expect("folder");
-            fs::write(root.join(folder).join("libnative-lib.so"), folder).expect("library");
-        }
-
-        let refused = index_mod(&root, &|_| {});
-        let _ = fs::remove_dir_all(&root);
-
-        assert!(refused.is_err_and(|error| error.contains("libnative-lib.so")));
-    }
 }

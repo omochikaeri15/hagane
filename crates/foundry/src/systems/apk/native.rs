@@ -9,10 +9,11 @@ use zip::ZipArchive;
 
 use crate::common::region::Region;
 
+use super::bcx::Bcx;
 use super::patch::{Lines, Manifest, Support};
 
 const LIBRARY: &str = "libnative-lib.so";
-const ORIGINAL: &str = "libponos-lib.so";
+pub(super) const ORIGINAL: &str = "libponos-lib.so";
 const FOLDER: &str = "lib/";
 const EXTENSION: &str = "so";
 
@@ -139,6 +140,7 @@ pub(crate) fn is_library(name: &str) -> bool {
 pub(crate) fn plan(
     apk: &Path,
     candidates: Vec<(String, PathBuf)>,
+    patch_file: Option<Bcx>,
     shelf: Shelf,
     game: &Game<'_>,
     log: &impl Fn(String),
@@ -146,8 +148,18 @@ pub(crate) fn plan(
     let mut found: BTreeMap<Abi, Vec<Candidate>> = BTreeMap::new();
 
     for (name, path) in candidates {
-        if let Some(candidate) = classify(name, path, log)? {
+        if let Some(candidate) = classify(name, path, patch_file.as_ref(), log)? {
             found.entry(candidate.abi).or_default().push(candidate);
+        }
+    }
+
+    if let Some(Bcx { name, members }) = patch_file {
+        for member in members {
+            let abi = Abi::of(member.machine);
+            let entry = format!("{name} ({})", member.name);
+
+            debug!(file = %entry, abi = abi.directory(), required = member.manifest.required, builds = member.manifest.builds.len(), "Found a patch library in a patch file");
+            found.entry(abi).or_default().push(Candidate { name: entry, path: member.path, abi, manifest: Some(member.manifest) });
         }
     }
 
@@ -217,7 +229,7 @@ pub(crate) fn plan(
     Ok(plan)
 }
 
-fn classify(name: String, path: PathBuf, log: &impl Fn(String)) -> Result<Option<Candidate>, String> {
+fn classify(name: String, path: PathBuf, patch_file: Option<&Bcx>, log: &impl Fn(String)) -> Result<Option<Candidate>, String> {
     let parsed = fs::read(&path)
         .ok()
         .and_then(|bytes| Library::parse(bytes).ok())
@@ -232,6 +244,12 @@ fn classify(name: String, path: PathBuf, log: &impl Fn(String)) -> Result<Option
 
     if !library.needs(ORIGINAL) {
         return Ok(Some(Candidate { name, path, abi, manifest: None }));
+    }
+
+    if let Some(file) = patch_file {
+        warn!(file = %name, patch = %file.name, "A patch file takes priority over a loose patch library");
+        log(format!("Leaving out '{name}', '{}' patches this mod", file.name));
+        return Ok(None);
     }
 
     let manifest = Manifest::read(&library).map_err(|reason| {
@@ -388,6 +406,7 @@ fn restore(abi: Abi, folder: &Folder, plan: &mut Plan, log: &impl Fn(String)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::systems::apk::bcx::tests::library;
 
     fn shelf(names: &[&str]) -> Shelf {
         let mut shelf = Shelf::default();
@@ -407,6 +426,30 @@ mod tests {
         let mut plan = Plan::default();
         apply(choice, Abi::X64, folder(names, Abi::X64), &mut plan, &|_| {});
         plan
+    }
+
+    // A patch file wins: a loose patch library steps aside, any other loose library stays.
+    #[test]
+    fn a_patch_file_leaves_loose_patches_out() {
+        let root = std::env::temp_dir().join(format!("hagane-loose-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).expect("folder");
+
+        let patch = root.join("patch.so");
+        let plain = root.join("plain.so");
+        fs::write(&patch, library(183, ORIGINAL, "format 1\nrequired false\nbuild aa en 1.0.0\n")).expect("patch");
+        fs::write(&plain, library(183, "libc.so", "")).expect("plain");
+
+        let file = Bcx { name: "demo.bcx".to_string(), members: Vec::new() };
+        let lines = std::sync::Mutex::new(Vec::new());
+        let log = |line: String| lines.lock().expect("log").push(line);
+
+        assert!(classify("patch.so".to_string(), patch.clone(), Some(&file), &log).is_ok_and(|kept| kept.is_none()));
+        assert!(classify("plain.so".to_string(), plain, Some(&file), &log).is_ok_and(|kept| kept.is_some_and(|candidate| candidate.manifest.is_none())));
+        assert!(classify("patch.so".to_string(), patch, None, &log).is_ok_and(|kept| kept.is_some_and(|candidate| candidate.manifest.is_some())));
+        assert!(lines.lock().expect("log").iter().any(|line| line.contains("'patch.so'") && line.contains("'demo.bcx'")));
+
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

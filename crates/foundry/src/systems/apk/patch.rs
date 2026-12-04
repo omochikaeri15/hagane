@@ -21,7 +21,7 @@ pub(crate) enum Change {
     Remove,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Build {
     pub(super) id: String,
     pub(super) region: Region,
@@ -91,7 +91,7 @@ impl Manifest {
         Self::parse(&note.descriptor)
     }
 
-    fn parse(descriptor: &[u8]) -> Result<Self, String> {
+    pub(super) fn parse(descriptor: &[u8]) -> Result<Self, String> {
         let text = std::str::from_utf8(descriptor).map_err(|_| "has an unreadable list of supported game builds".to_string())?;
         let mut rows = text.trim_end_matches('\0').lines();
 
@@ -238,6 +238,13 @@ impl Manifest {
         let region = region.parse().map_err(|_| format!("has a build for an unknown region '{region}'"))?;
 
         Ok(Build { id: id.to_ascii_lowercase(), region, version: version.to_string() })
+    }
+
+    pub(super) fn matches(&self, other: &Self) -> bool {
+        let ours: BTreeSet<&Build> = self.builds.iter().collect();
+        let theirs: BTreeSet<&Build> = other.builds.iter().collect();
+
+        self.name == other.name && self.required == other.required && self.lines == other.lines && ours == theirs
     }
 
     pub(super) fn label<'a>(&'a self, file: &'a str) -> &'a str {

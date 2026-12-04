@@ -106,8 +106,8 @@ mod tests {
         compress_slice_to_vec(&builder.into_inner().expect("archived"), CompressionLevel::from_level(3))
     }
 
-    // A desktop BCM keeps its patch, loose and icon files flat by name, and a name that appears twice is
-    // left out entirely, the way the desktop mount excludes every copy.
+    // A desktop BCM opens flat by name wherever its files sat, and a name that appears twice is left
+    // out entirely, the way the desktop mount excludes every copy.
     #[test]
     fn a_bcm_opens_into_flat_files_with_its_metadata() {
         let packed = bcm(&[
@@ -117,7 +117,7 @@ mod tests {
             ("icons/icon.png", b"icon"),
             ("patch/twice.csv", b"a"),
             ("loose/twice.csv", b"b"),
-            ("elsewhere/ignored.csv", b"x"),
+            ("elsewhere/deep/kept.csv", b"x"),
         ]);
         let mut reported = Vec::new();
         let package = Package::open(&packed, |share| reported.push(share)).expect("opened");
@@ -125,7 +125,7 @@ mod tests {
 
         assert_eq!(package.metadata.title, "Neko");
         assert_eq!(package.metadata.author, "Someone");
-        assert_eq!(names, ["icon.png", "img015.png", "metadata.json", "unit001.csv"]);
+        assert_eq!(names, ["icon.png", "img015.png", "kept.csv", "metadata.json", "unit001.csv"]);
         assert_eq!(package.conflicts, [Box::from("twice.csv")]);
         assert_eq!(reported.last().copied(), Some(1.0));
     }

@@ -2,6 +2,7 @@ use codex::combat::Separator;
 use serde::Deserialize;
 use serde::Serialize;
 
+#[cfg(any(feature = "mods", feature = "seedtrack"))]
 const GAME: &str = "battlecats";
 
 #[derive(PartialEq, Eq, PartialOrd, Ord, Hash, Clone, Copy, Debug, Deserialize, Serialize)]
@@ -40,6 +41,7 @@ impl Region {
         }
     }
 
+    #[cfg(any(feature = "mods", feature = "seedtrack"))]
     pub(crate) fn from_package(package: &str) -> Option<Self> {
         let tail = package.rsplit('.').next()?.strip_prefix(GAME)?;
 
@@ -69,7 +71,7 @@ pub fn text_separator(name: &str) -> Separator {
     Separator::localized(name)
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(feature = "mods", feature = "seedtrack")))]
 mod tests {
     use super::*;
 

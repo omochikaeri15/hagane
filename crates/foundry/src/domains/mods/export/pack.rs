@@ -9,6 +9,8 @@ use crate::common::{io, job::JobEvent, region::Region};
 use crate::domains::import::engine::keys;
 use crate::domains::settings::RegionKey;
 
+use super::contents::Contents;
+
 pub fn run(mod_folder: String, pack_name: String, target_region: Region, enforce_validation: bool, emit: impl Fn(JobEvent) + Sync) -> Result<(), String> {
     info!("Initializing Pack Export for mod: {}", mod_folder);
 
@@ -32,8 +34,11 @@ pub fn run(mod_folder: String, pack_name: String, target_region: Region, enforce
     let mod_path = base_dir.join("mods").join(&mod_folder);
     let export_dir = base_dir.join("exports");
 
-    let patch_dir = mod_path.join("patch");
     let _ = fs::create_dir_all(&export_dir);
+
+    let mut contents = Contents::index(&mod_path, &log_callback).inspect_err(|error| error!("Mod indexing failed: {}", error))?;
+    contents.split();
+    let files = contents.into_values();
 
     let region_key = match target_region {
         Region::En => &user_keys.en,
@@ -43,7 +48,7 @@ pub fn run(mod_folder: String, pack_name: String, target_region: Region, enforce
     };
 
     debug!("Starting stream pack and list build targeting region: {:?}", target_region);
-    if let Err(error) = stream_pack_and_list(&patch_dir, &export_dir, &pack_name, region_key, &log_callback) {
+    if let Err(error) = stream_files(&files, &export_dir, &pack_name, region_key, &log_callback) {
         error!("Pack and list streaming failed: {}", error);
         return Err(error);
     }
@@ -51,34 +56,6 @@ pub fn run(mod_folder: String, pack_name: String, target_region: Region, enforce
     info!("Pack Export successfully finished: {}.pack", pack_name);
     log_callback(format!("\nSuccessfully Created {}.pack!", pack_name));
     Ok(())
-}
-
-pub(crate) fn stream_pack_and_list(
-    source_dir: &Path,
-    dest_dir: &Path,
-    pack_name: &str,
-    region_key: &RegionKey,
-    log_callback: &impl Fn(String)
-) -> Result<(), String> {
-
-    debug!("Scanning source directory for pack: {:?}", source_dir);
-    let mut files = Vec::new();
-
-    if let Ok(entries) = fs::read_dir(source_dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_file() {
-                files.push(path);
-            }
-        }
-    }
-
-    if files.is_empty() {
-        warn!("No files found in the patch directory.");
-        return Err("No files found in the patch directory.".to_string());
-    }
-
-    stream_files(&files, dest_dir, pack_name, region_key, log_callback)
 }
 
 pub(crate) fn stream_files(

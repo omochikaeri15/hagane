@@ -1,9 +1,11 @@
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use tracing::{debug, error, info, info_span, trace, warn};
 
 use crate::common::{io, job::JobEvent, solid};
+use crate::Vfs;
 
 pub const BCM_COMPRESSION_MIN: i64 = solid::MIN_LEVEL as i64;
 pub const BCM_COMPRESSION_MAX: i64 = solid::MAX_LEVEL as i64;
@@ -53,7 +55,9 @@ pub fn run(mod_folder: String, app_title: String, compression: i64, emit: impl F
     debug!("Target BCM package path: {}", bcm_path.display());
     log_callback("Packaging mod...".to_string());
 
-    match build_bcm_archive(&mod_dir, &bcm_path, compression, &log_callback) {
+    let files = gather(&mod_dir).inspect_err(|error| error!("Indexing the mod for its BCM failed: {}", error))?;
+
+    match build_bcm_archive(&files, &bcm_path, compression, &log_callback) {
         Ok(_) => {
             let success_message = format!("\nSuccessfully Created {}!", bcm_filename);
             info!("{}", success_message);
@@ -67,24 +71,32 @@ pub fn run(mod_folder: String, app_title: String, compression: i64, emit: impl F
     }
 }
 
-fn count_target_files(source_dir: &Path, target_directories: &[&str]) -> usize {
-    let mut count = 0;
-    for dir_name in target_directories {
-        let dir_path = source_dir.join(dir_name);
-        if dir_path.is_dir()
-            && let Ok(entries) = fs::read_dir(&dir_path) {
-            for entry in entries.flatten() {
-                if entry.path().is_file() {
-                    count += 1;
-                }
-            }
-        }
-    }
-    count
+fn gather(mod_dir: &Path) -> Result<Vec<(String, PathBuf)>, String> {
+    let Some(mount) = mod_dir.file_name().and_then(OsStr::to_str) else {
+        return Err("Mod folder has no usable name".to_string());
+    };
+
+    let vfs = Vfs::detached();
+    let conflicts = vfs.create(mod_dir).map_err(|error| error.to_string())?;
+
+    let mut files: Vec<(String, PathBuf)> = vfs
+        .keys(mount)
+        .iter()
+        .filter_map(|key| vfs.locate(key))
+        .chain(conflicts.into_iter().flat_map(|conflict| conflict.paths))
+        .filter_map(|path| {
+            let parts: Option<Vec<&str>> = path.strip_prefix(mod_dir).ok()?.components().map(|part| part.as_os_str().to_str()).collect();
+
+            Some((parts?.join("/"), path))
+        })
+        .collect();
+
+    files.sort();
+    Ok(files)
 }
 
 fn build_bcm_archive(
-    source_dir: &Path,
+    files: &[(String, PathBuf)],
     output_file: &Path,
     compression_level: i64,
     log_callback: &impl Fn(String)
@@ -92,8 +104,7 @@ fn build_bcm_archive(
     let clamped_level = compression_level.clamp(BCM_COMPRESSION_MIN, BCM_COMPRESSION_MAX);
     trace!("Using compression level: {}", clamped_level);
 
-    let target_directories = ["", "patch", "loose", "icons"];
-    let total_files = count_target_files(source_dir, &target_directories);
+    let total_files = files.len();
 
     if total_files == 0 {
         return Err("No files found to package.".to_string());
@@ -101,52 +112,20 @@ fn build_bcm_archive(
 
     let mut archive = solid::Writer::create(output_file, clamped_level as i32).map_err(|e| format!("Failed to create BCM file: {}", e))?;
     let log_interval = (total_files / 10).max(1);
-    let mut processed_files = 0usize;
 
-    for dir_name in target_directories {
-        let dir_path = source_dir.join(dir_name);
+    for (index, (name, path)) in files.iter().enumerate() {
+        trace!("Packing file into archive: {}", name);
 
-        if !dir_path.exists() || !dir_path.is_dir() {
-            debug!("Skipping missing target directory: '{}'", dir_name);
-            continue;
+        if let Err(e) = archive.add(name, path) {
+            warn!("Packaging '{}' encountered an error: {}", name, e);
+            return Err(format!("Failed writing archive data {}: {}", name, e));
         }
 
-        trace!("Indexing target directory: '{}'", if dir_name.is_empty() { "Mod Root" } else { dir_name });
+        let processed_files = index + 1;
 
-        let entries = fs::read_dir(&dir_path).map_err(|e| format!("Failed to read dir {}: {}", dir_path.display(), e))?;
-
-        for entry_result in entries {
-            let Ok(entry) = entry_result else {
-                warn!("Skipped unreadable entry in {}", dir_path.display());
-                continue;
-            };
-
-            let path = entry.path();
-
-            if !path.is_file() {
-                trace!("Ignoring subfolder to enforce flat structure: {}", path.display());
-                continue;
-            }
-
+        if processed_files.is_multiple_of(log_interval) || processed_files == total_files {
             let file_name = path.file_name().unwrap_or_default().to_string_lossy();
-            let archive_path = if dir_name.is_empty() {
-                file_name.to_string()
-            } else {
-                format!("{}/{}", dir_name, file_name)
-            };
-
-            trace!("Packing file into archive: {}", archive_path);
-
-            if let Err(e) = archive.add(&archive_path, &path) {
-                warn!("Directory '{}' packaging encountered an error: {}", dir_name, e);
-                return Err(format!("Failed writing archive data {}: {}", archive_path, e));
-            }
-
-            processed_files += 1;
-
-            if processed_files.is_multiple_of(log_interval) || processed_files == total_files {
-                log_callback(format!("Packed {} files | Streaming: {}", processed_files, file_name));
-            }
+            log_callback(format!("Packed {} files | Streaming: {}", processed_files, file_name));
         }
     }
 
@@ -156,5 +135,29 @@ fn build_bcm_archive(
         return Err(format!("Archive finalization failed: {}", e));
     }
 
-    Ok(processed_files)
+    Ok(total_files)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Libraries and patch files can sit anywhere in a mod, so the BCM takes every file from every
+    // folder, both copies of a repeated name included. Only the cache stays home.
+    #[test]
+    fn every_file_in_every_folder_is_packed() {
+        let root = std::env::temp_dir().join(format!("hagane-bcm-gather-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+
+        for file in ["patch/metadata.json", "libraries/x86.so", "deep/er/patch.bcx", "top.png", "a/twice.csv", "b/twice.csv", ".cache/downloads/big.zip"] {
+            let path = root.join(file);
+            fs::create_dir_all(path.parent().expect("parent")).expect("folder");
+            fs::write(path, file).expect("file");
+        }
+
+        let packed: Vec<String> = gather(&root).expect("gathered").into_iter().map(|(name, _)| name).collect();
+        let _ = fs::remove_dir_all(&root);
+
+        assert_eq!(packed, ["a/twice.csv", "b/twice.csv", "deep/er/patch.bcx", "libraries/x86.so", "patch/metadata.json", "top.png"]);
+    }
 }
