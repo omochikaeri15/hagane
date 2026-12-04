@@ -3,3 +3,4 @@ Changes:
 
 Bug Fixes:
 - Fixed a bug where rescans wouldnt occur for visibility changes on mobile and web.
+- Fixed a bug that caused Talent badges to appear for level 0 Talents.
