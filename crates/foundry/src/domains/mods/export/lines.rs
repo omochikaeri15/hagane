@@ -22,9 +22,10 @@ const HABAKI: &str = "assets/habaki/";
 const IMAGE_DATA: &str = "imagedata";
 
 #[derive(Default)]
-pub(super) struct Placement {
+pub(super) struct Placement<'a> {
     pub(super) packed: Vec<PathBuf>,
     pub(super) assets: Vec<(String, PathBuf)>,
+    pub(super) deferred: BTreeMap<&'a str, Vec<&'a Edit>>,
 }
 
 pub(super) fn is_placed(entry: &str) -> bool {
@@ -41,15 +42,15 @@ pub(super) fn keys(user_keys: &UserKeys) -> Result<Keys, String> {
     })
 }
 
-pub(super) fn place(
-    lines: &Lines,
+pub(super) fn place<'a>(
+    lines: &'a Lines,
     contents: &mut BTreeMap<String, PathBuf>,
     apk: &Path,
     own: &str,
     into: &Path,
     keys: &Keys,
     log: &impl Fn(String),
-) -> Result<Placement, String> {
+) -> Result<Placement<'a>, String> {
     if lines.files.is_empty() && lines.edits.is_empty() && lines.assets.is_empty() {
         return Ok(Placement::default());
     }
@@ -69,12 +70,20 @@ pub(super) fn place(
     }
 
     let mut tables: BTreeMap<&str, Vec<&Edit>> = BTreeMap::new();
+    let mut placement = Placement::default();
 
     for edit in &lines.edits {
         tables.entry(edit.file.as_str()).or_default().push(edit);
     }
 
     for (file, edits) in tables {
+        if lines.editable && !held.contains_key(file) && !contents.contains_key(file) {
+            debug!(file, "The patch edits every pack copy of a file in place");
+            log(format!("The patch edits {file} in every pack that holds it"));
+            placement.deferred.insert(file, edits);
+            continue;
+        }
+
         let source = if let Some(placed) = held.remove(file) {
             placed.into_owned()
         } else if let Some(path) = contents.remove(file) {
@@ -97,8 +106,6 @@ pub(super) fn place(
     }
 
     fs::create_dir_all(into).map_err(|reason| format!("Could not create {}: {reason}", into.display()))?;
-
-    let mut placement = Placement::default();
 
     for (name, bytes) in &held {
         let path = into.join(name);
@@ -126,13 +133,13 @@ pub(super) fn place(
     Ok(placement)
 }
 
-pub(super) fn strip(apk: &Path, own: &str, placed: &[String], into: &Path, keys: &Keys, log: &impl Fn(String)) -> Result<Vec<PathBuf>, String> {
+pub(super) fn strip(apk: &Path, own: &str, placed: &[&str], into: &Path, keys: &Keys, log: &impl Fn(String)) -> Result<Option<Vec<PathBuf>>, String> {
     let mut archive = open(apk)?;
     let Some(list) = entry(&mut archive, &format!("{ASSETS}{own}{LIST}"))? else {
-        return Ok(Vec::new());
+        return Ok(None);
     };
     let Some(pack) = entry(&mut archive, &format!("{ASSETS}{own}{PACK}"))? else {
-        return Ok(Vec::new());
+        return Ok(None);
     };
 
     let text = cryptology::decrypt_list(&list).map_err(|reason| {
@@ -140,14 +147,20 @@ pub(super) fn strip(apk: &Path, own: &str, placed: &[String], into: &Path, keys:
         format!("Could not read the APK's {own} list: {reason}")
     })?;
 
-    log(format!("Taking the old patch's files out of {own}"));
+    let items = PackEntry::parse(&text);
+
+    if !items.iter().any(|item| placed.contains(&item.name.as_str())) {
+        return Ok(None);
+    }
+
+    log(format!("Taking files placed elsewhere out of {own}"));
     fs::create_dir_all(into).map_err(|reason| format!("Could not create {}: {reason}", into.display()))?;
 
     let mut kept = Vec::new();
 
-    for item in PackEntry::parse(&text) {
-        if placed.contains(&item.name) {
-            debug!(file = %item.name, "Leaving out a file an old patch placed");
+    for item in items {
+        if placed.contains(&item.name.as_str()) {
+            debug!(file = %item.name, "Leaving out a file placed elsewhere");
             continue;
         }
 
@@ -158,7 +171,7 @@ pub(super) fn strip(apk: &Path, own: &str, placed: &[String], into: &Path, keys:
         kept.push(path);
     }
 
-    Ok(kept)
+    Ok(Some(kept))
 }
 
 fn game_file(apk: &Path, name: &str, own: &str, keys: &Keys) -> Result<Vec<u8>, String> {
@@ -222,16 +235,20 @@ fn decrypted(item: &PackEntry, pack: &[u8], stem: &str, keys: &Keys) -> Result<V
     };
 
     match item.extract(pack, keys) {
-        Some((bytes, origin)) if origin != Decrypted::Passthrough || stem.to_ascii_lowercase().contains(IMAGE_DATA) => Ok(bytes),
+        Some((bytes, origin)) if origin != Decrypted::Passthrough || raw(stem) => Ok(bytes),
         _ => Err(failed()),
     }
+}
+
+pub(super) fn raw(stem: &str) -> bool {
+    stem.to_ascii_lowercase().contains(IMAGE_DATA)
 }
 
 fn regional(stem: &str) -> bool {
     stem.rsplit_once('_').is_some_and(|(_, code)| APP_LANGUAGES.iter().any(|(language, _)| *language == code))
 }
 
-fn open(apk: &Path) -> Result<ZipArchive<File>, String> {
+pub(super) fn open(apk: &Path) -> Result<ZipArchive<File>, String> {
     File::open(apk)
         .map_err(|reason| reason.to_string())
         .and_then(|file| ZipArchive::new(file).map_err(|reason| reason.to_string()))
@@ -241,7 +258,7 @@ fn open(apk: &Path) -> Result<ZipArchive<File>, String> {
         })
 }
 
-fn entry(archive: &mut ZipArchive<File>, name: &str) -> Result<Option<Vec<u8>>, String> {
+pub(super) fn entry(archive: &mut ZipArchive<File>, name: &str) -> Result<Option<Vec<u8>>, String> {
     let mut file = match archive.by_name(name) {
         Ok(file) => file,
         Err(ZipError::FileNotFound) => return Ok(None),

@@ -107,7 +107,7 @@ fn clamped(level: u32, plus: u32, altar_cap: Option<i32>) -> (u32, u32) {
     }
 }
 
-fn tile(unit: &Unit, save: &Save, slot: usize) -> Tile {
+fn tile(unit: &Unit, save: &Save, slot: usize, cat: Option<&CatEntry>) -> Tile {
     let (level, plus) = clamped(unit.level, unit.plus, save.altar_cap);
     let mut worn = unit.orbs.clone();
 
@@ -132,7 +132,7 @@ fn tile(unit: &Unit, save: &Save, slot: usize) -> Tile {
         cost: save.costs.get(slot).copied().filter(|cost| *cost >= 0).map(|cost| format!("{cost}\u{00a2}")),
         inspected: if plus == 0 { level.to_string() } else { format!("{level}+{plus}") },
         talents: unit.talents.clone(),
-        talented: !unit.talents.is_empty(),
+        talented: unit.talented(cat.and_then(|cat| cat.talent_data.as_ref())),
         orbs: worn.into_iter().filter_map(|(_, orb)| u32::try_from(orb).ok()).collect(),
         slots,
         icon: save.icons.get(slot).filter(|name| !name.is_empty()).cloned(),
@@ -278,9 +278,11 @@ pub(crate) fn Replays(globals: Shared, cats: Option<Cats>) -> Element {
     let vault = globals.0.vault();
     let vfs = &vault.vfs;
     let save = latest.as_ref().map(|recorded| &recorded.save);
-    let tiles: Vec<Tile> = save.map_or_else(Vec::new, |save| save.setup.lineup.iter().enumerate().map(|(slot, unit)| tile(unit, save, slot)).collect());
     let roster = cats.as_ref().map(|cats| Rc::clone(&cats.0));
     let cat_of = |id: u32| roster.as_ref().and_then(|roster| roster.iter().find(|cat| cat.id == id));
+    let tiles: Vec<Tile> = save.map_or_else(Vec::new, |save| {
+        save.setup.lineup.iter().enumerate().map(|(slot, unit)| tile(unit, save, slot, u32::try_from(unit.unit).ok().and_then(cat_of))).collect()
+    });
     let icon_of = |tile: &Tile| -> Option<Rc<str>> {
         let drawn = tile.icon.as_deref().and_then(|name| vfs.find(name));
         let scanned = cat_of(tile.id).and_then(|cat| scanner::deploy_icon(vfs, cat, tile.form));

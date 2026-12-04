@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
@@ -14,6 +14,7 @@ use super::merge::PAGE;
 use super::patch::Change;
 use super::permission;
 use super::placement::{self, Recorded};
+use super::strings::{self, Retitled};
 
 const ICON: &str = "icon.png";
 const ICON_FOREGROUND: &str = "icon_foreground.png";
@@ -144,6 +145,10 @@ impl ApkEditor {
 
     pub(crate) fn placements(&mut self, placed: &BTreeSet<&str>) -> Result<Recorded, String> {
         placement::record(&mut self.manifest, placed)
+    }
+
+    pub(crate) fn strings(&mut self, table: Option<&Path>, wanted: &BTreeMap<String, String>, log: &impl Fn(String)) -> Result<Retitled, String> {
+        strings::apply(&mut self.manifest, table, wanted, log)
     }
 
     #[instrument(skip_all, fields(title = %app_title))]

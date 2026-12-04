@@ -1,6 +1,6 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -13,11 +13,19 @@ const FOLDER: &str = "assets/habaki/download";
 const STORE: &str = "store";
 const RECIPE: &str = "recipe";
 const STAMP: &str = "stamp";
+const BASE: &str = "base";
 const FORMAT: u32 = 1;
 const PACK: &str = ".pack";
 const LIST: &str = ".list";
 const MEGABYTE: u64 = 1024 * 1024;
 const STEPS: usize = 10;
+
+struct Change {
+    size: u64,
+    crc: u32,
+    pieces: Vec<Piece>,
+    keep: bool,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Piece {
@@ -52,17 +60,134 @@ impl Store {
     }
 }
 
-pub(super) fn build(cache: &Path, names: &[&str], into: &Path, log: &impl Fn(String)) -> Result<Vec<(String, PathBuf)>, String> {
-    let entries: Vec<(String, PathBuf)> = std::iter::once((format!("{FOLDER}/{STORE}"), into.join(STORE)))
-        .chain(names.iter().map(|name| (format!("{FOLDER}/{name}.{RECIPE}"), into.join(format!("{name}.{RECIPE}")))))
-        .collect();
+pub(super) struct Amend {
+    pub(super) zip: String,
+    pub(super) pack: String,
+    pub(super) tail: Vec<u8>,
+    pub(super) pack_size: u64,
+    pub(super) pack_crc: u32,
+    pub(super) list: String,
+    pub(super) listed: Vec<u8>,
+    pub(super) list_crc: u32,
+}
 
+pub(super) struct Built {
+    cache: PathBuf,
+    dir: PathBuf,
+    names: Vec<String>,
+    base: u64,
+}
+
+impl Built {
+    pub(super) fn payloads(&self) -> impl Iterator<Item = (&str, PathBuf)> {
+        self.names.iter().map(|name| (name.as_str(), self.cache.join(name)))
+    }
+
+    pub(super) fn finish(self, amends: &[Amend], into: &Path, log: &impl Fn(String)) -> Result<Vec<(String, PathBuf)>, String> {
+        let failed = |reason: String| {
+            error!(path = %self.dir.display(), reason = %reason, "Could not edit the download store");
+            reason
+        };
+
+        let store = self.dir.join(STORE);
+        let mut file = OpenOptions::new().append(true).open(&store).map_err(|reason| failed(format!("Could not open the download store: {reason}")))?;
+
+        file.set_len(self.base).map_err(|reason| failed(format!("Could not reset the download store: {reason}")))?;
+
+        let mut recipes: HashMap<&str, PathBuf> = HashMap::new();
+        let mut written = self.base;
+
+        if !amends.is_empty() {
+            fs::create_dir_all(into).map_err(|reason| failed(format!("Could not create {}: {reason}", into.display())))?;
+            log(format!("Editing {} bundled downloads in place", amends.iter().map(|amend| amend.zip.as_str()).collect::<BTreeSet<_>>().len()));
+        }
+
+        let mut grouped: HashMap<&str, Vec<&Amend>> = HashMap::new();
+
+        for amend in amends {
+            grouped.entry(amend.zip.as_str()).or_default().push(amend);
+        }
+
+        for (zip, edits) in grouped {
+            let base = fs::read_to_string(self.dir.join(format!("{zip}.{RECIPE}"))).map_err(|reason| failed(format!("Could not read the recipe for {zip}: {reason}")))?;
+            let mut changed: HashMap<&str, Change> = HashMap::new();
+
+            for edit in edits {
+                let tail = Piece { offset: written, length: edit.tail.len() as u64 };
+                file.write_all(&edit.tail).map_err(|reason| failed(format!("Could not write the download store: {reason}")))?;
+                written += tail.length;
+
+                let listed = Piece { offset: written, length: edit.listed.len() as u64 };
+                file.write_all(&edit.listed).map_err(|reason| failed(format!("Could not write the download store: {reason}")))?;
+                written += listed.length;
+
+                changed.insert(edit.pack.as_str(), Change { size: edit.pack_size, crc: edit.pack_crc, pieces: vec![tail], keep: true });
+                changed.insert(edit.list.as_str(), Change { size: listed.length, crc: edit.list_crc, pieces: vec![listed], keep: false });
+            }
+
+            let path = into.join(format!("{zip}.{RECIPE}"));
+            fs::write(&path, amended(&base, &changed)?).map_err(|reason| failed(format!("Could not write the recipe for {zip}: {reason}")))?;
+            recipes.insert(zip, path);
+        }
+
+        file.flush().map_err(|reason| failed(format!("Could not write the download store: {reason}")))?;
+        debug!(edited = recipes.len(), "The download store is ready");
+
+        Ok(std::iter::once((format!("{FOLDER}/{STORE}"), store))
+            .chain(self.names.iter().map(|name| {
+                let path = recipes.remove(name.as_str()).unwrap_or_else(|| self.dir.join(format!("{name}.{RECIPE}")));
+
+                (format!("{FOLDER}/{name}.{RECIPE}"), path)
+            }))
+            .collect())
+    }
+}
+
+fn amended(recipe: &str, changed: &HashMap<&str, Change>) -> Result<String, String> {
+    let mut text = String::with_capacity(recipe.len());
+    let mut skipping = false;
+    let mut appending: Option<&Vec<Piece>> = None;
+
+    let flush = |text: &mut String, appending: &mut Option<&Vec<Piece>>| {
+        for piece in appending.take().into_iter().flatten() {
+            let _ = writeln!(text, "piece {} {}", piece.offset, piece.length);
+        }
+    };
+
+    for line in recipe.lines() {
+        if let Some(rest) = line.strip_prefix("entry ") {
+            flush(&mut text, &mut appending);
+            skipping = false;
+
+            let name = rest.splitn(3, ' ').nth(2).ok_or_else(|| format!("A download recipe has a broken line: {line}"))?;
+
+            if let Some(change) = changed.get(name) {
+                let _ = writeln!(text, "entry {} {:08x} {name}", change.size, change.crc);
+                skipping = !change.keep;
+                appending = Some(&change.pieces);
+                continue;
+            }
+        } else if line.starts_with("piece ") && skipping {
+            continue;
+        }
+
+        let _ = writeln!(text, "{line}");
+    }
+
+    flush(&mut text, &mut appending);
+    Ok(text)
+}
+
+pub(super) fn build(cache: &Path, names: &[&str], into: &Path, log: &impl Fn(String)) -> Result<Built, String> {
+    let built = |base: u64| Built { cache: cache.to_path_buf(), dir: into.to_path_buf(), names: names.iter().map(|name| (*name).to_string()).collect(), base };
     let stamp = stamp(cache, names)?;
+    let kept = fs::read_to_string(into.join(BASE)).ok().and_then(|held| held.trim().parse::<u64>().ok());
 
-    if fs::read_to_string(into.join(STAMP)).is_ok_and(|held| held == stamp) {
+    if let Some(base) = kept
+        && fs::read_to_string(into.join(STAMP)).is_ok_and(|held| held == stamp) {
         debug!(path = %into.display(), "The download store is current, reusing it");
         log("Reusing the bundled downloads".to_string());
-        return Ok(entries);
+        return Ok(built(base));
     }
 
     let failed = |reason: String| {
@@ -90,12 +215,13 @@ pub(super) fn build(cache: &Path, names: &[&str], into: &Path, log: &impl Fn(Str
     }
 
     store.writer.flush().map_err(|reason| failed(format!("Could not write the download store: {reason}")))?;
+    fs::write(into.join(BASE), store.written.to_string()).map_err(|reason| failed(format!("Could not write the store's size: {reason}")))?;
     fs::write(into.join(STAMP), stamp).map_err(|reason| failed(format!("Could not write the store's stamp: {reason}")))?;
 
     info!(read = store.read, written = store.written, pieces = store.seen.len(), "Built the download store");
     log(format!("Bundled downloads take {} MB, down from {} MB", store.written / MEGABYTE, store.read / MEGABYTE));
 
-    Ok(entries)
+    Ok(built(store.written))
 }
 
 fn stamp(cache: &Path, names: &[&str]) -> Result<String, String> {
@@ -206,6 +332,38 @@ mod tests {
         assert_eq!(tiles(&[item(16, 8), item(0, 16)], 24), Some(vec![(0, 16), (16, 24)]));
         assert_eq!(tiles(&[item(0, 16), item(20, 4)], 24), None);
         assert_eq!(tiles(&[item(0, 16)], 24), None);
+    }
+
+    // The edited pack keeps its pieces and gains the new tail, its list is replaced outright, and an
+    // earlier export's leftovers are cut off the store before anything is added.
+    #[test]
+    fn an_edit_appends_to_the_store_and_rewrites_only_its_recipe_lines() {
+        let root = std::env::temp_dir().join(format!("hagane-amend-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).expect("root");
+
+        fs::write(root.join(STORE), b"0123456789stale").expect("store");
+        fs::write(root.join(format!("z.zip.{RECIPE}")), "recipe 1\nentry 6 0000aaaa a.pack\npiece 0 6\nentry 4 0000bbbb a.list\npiece 6 4\nentry 1 0000cccc note\npiece 2 1\n").expect("recipe");
+
+        let built = Built { cache: root.clone(), dir: root.clone(), names: vec!["z.zip".to_string()], base: 10 };
+        let amend = Amend {
+            zip: "z.zip".to_string(),
+            pack: "a.pack".to_string(),
+            tail: b"TAIL".to_vec(),
+            pack_size: 10,
+            pack_crc: 0x1234,
+            list: "a.list".to_string(),
+            listed: b"LIST".to_vec(),
+            list_crc: 0x5678,
+        };
+
+        let entries = built.finish(&[amend], &root.join("out"), &|_| {}).expect("finished");
+        let store = fs::read(root.join(STORE)).expect("store");
+        let recipe = fs::read_to_string(&entries[1].1).expect("recipe");
+        let _ = fs::remove_dir_all(&root);
+
+        assert_eq!(store, b"0123456789TAILLIST");
+        assert_eq!(recipe, "recipe 1\nentry 10 00001234 a.pack\npiece 0 6\npiece 10 4\nentry 4 00005678 a.list\npiece 14 4\nentry 1 0000cccc note\npiece 2 1\n");
     }
 
     // A repeated piece is written once and both recipes point at it.

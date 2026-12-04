@@ -12,7 +12,7 @@ pub const LINEUP_SLOTS: usize = 10;
 pub const BENCH_SLOTS: usize = 5;
 pub const TOP_ROW: usize = 5;
 
-const FIRST_TALENT_FORM: usize = 2;
+pub(super) const FIRST_TALENT_FORM: usize = 2;
 const ULTRA_FORM: usize = 3;
 const ULTRA_LEVEL: u32 = 60;
 pub(crate) const UNNAMED: &str = "New Lineup";

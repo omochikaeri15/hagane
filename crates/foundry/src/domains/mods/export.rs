@@ -2,6 +2,7 @@ pub mod apk;
 pub mod bcm;
 mod bundle;
 mod contents;
+mod inplace;
 mod lines;
 pub mod pack;
 mod store;

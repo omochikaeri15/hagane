@@ -13,7 +13,8 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use manifest::Identity;
-use table::Table;
+
+pub(super) use table::Table;
 
 const EXTENSIONS: [&str; 3] = ["xapk", "apkm", "apks"];
 const APK: &str = ".apk";

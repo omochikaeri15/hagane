@@ -2,6 +2,10 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use codex::cat::unit::Talent;
+
+use crate::domains::sandbox::lineup::FIRST_TALENT_FORM;
+
 const NOTCH_SHARE: f32 = 0.04;
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -102,6 +106,14 @@ pub struct Unit {
     pub orbs: Vec<(i32, i32)>,
 }
 
+impl Unit {
+    pub fn talented(&self, talent: Option<&Talent>) -> bool {
+        let known = |ability: i32| talent.is_some_and(|talent| talent.groups.iter().any(|group| i32::from(group.ability_id) == ability));
+
+        usize::try_from(self.form).is_ok_and(|form| form >= FIRST_TALENT_FORM) && self.talents.iter().any(|(ability, level)| *level > 0 && known(*ability))
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Level {
     pub level: u32,
@@ -192,5 +204,20 @@ mod tests {
 
         assert_eq!(Insets::in_force(Some(known), true, 2340.0), known);
         assert_eq!(Insets::in_force(Some(known), false, 2340.0), Insets { window_ratio: 0.5, tablet: true, ..Insets::default() });
+    }
+
+    // The sandbox records every talent a member holds, so the badge has to ask what the engine would apply.
+    #[test]
+    fn only_a_live_talent_on_a_true_form_counts() {
+        use codex::cat::unit::TalentGroup;
+
+        let talent = Talent { groups: vec![TalentGroup { ability_id: 16, ..TalentGroup::default() }], ..Talent::default() };
+        let unit = Unit { form: 2, talents: vec![(16, 1)], ..Unit::default() };
+
+        assert!(unit.talented(Some(&talent)));
+        assert!(!Unit { talents: vec![(16, 0)], ..unit.clone() }.talented(Some(&talent)), "a talent left at level 0");
+        assert!(!Unit { form: 1, ..unit.clone() }.talented(Some(&talent)), "kept from a higher form");
+        assert!(!Unit { talents: vec![(17, 1)], ..unit.clone() }.talented(Some(&talent)), "not in this unit's table");
+        assert!(!unit.talented(None));
     }
 }

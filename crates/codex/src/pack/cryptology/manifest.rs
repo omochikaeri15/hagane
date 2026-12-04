@@ -1,3 +1,5 @@
+use std::fmt::Write as _;
+
 use super::{Decrypted, Keys, decrypt_chunk};
 
 const BLOCK_SIZE: usize = 16;
@@ -27,6 +29,25 @@ impl PackEntry {
 
     pub fn parse<B: AsRef<[u8]>>(manifest: B) -> Vec<Self> {
         parse_inner(manifest.as_ref())
+    }
+
+    pub fn relist(manifest: &str, moved: impl Fn(&str) -> Option<(u64, usize)>) -> String {
+        let mut relisted = String::with_capacity(manifest.len());
+
+        for line in manifest.split_inclusive('\n') {
+            let body = line.trim_end_matches(['\n', '\r']);
+            let ending = &line[body.len()..];
+            let shifted = read_entry(body).and_then(|entry| moved(&entry.name).map(|(offset, size)| (entry.name, offset, size)));
+
+            match shifted {
+                Some((name, offset, size)) => {
+                    let _ = write!(relisted, "{name},{offset},{size}{ending}");
+                }
+                None => relisted.push_str(line),
+            }
+        }
+
+        relisted
     }
 }
 
@@ -102,6 +123,16 @@ mod tests {
 
         assert_eq!(origin, Decrypted::Regional(Region::En));
         assert_eq!(plaintext, payload);
+    }
+
+    // Only the moved entries change; the count line, the other rows and every line ending stay put.
+    #[test]
+    fn relisting_moves_only_the_named_entries() {
+        let manifest = "3\r\nunit001.csv,0,1520\r\nunit002.csv,1536,880\r\nimgcut_001.imgcut,2432,64";
+        let moved = PackEntry::relist(manifest, |name| (name == "unit002.csv").then_some((4096, 896)));
+
+        assert_eq!(moved, "3\r\nunit001.csv,0,1520\r\nunit002.csv,4096,896\r\nimgcut_001.imgcut,2432,64");
+        assert_eq!(PackEntry::relist(manifest, |_| None), manifest);
     }
 
     #[test]

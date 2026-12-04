@@ -247,6 +247,29 @@ impl Pool {
         Ok(())
     }
 
+    pub(super) fn position(&self, text: &str) -> Result<Option<usize>, String> {
+        for index in 0..self.items.len() {
+            if self.text(index)? == text {
+                return Ok(Some(index));
+            }
+        }
+
+        Ok(None)
+    }
+
+    pub(super) fn intern(&mut self, text: &str) -> Result<usize, String> {
+        let item = self.encode(&text.encode_utf16().collect::<Vec<_>>())?;
+
+        if let Some(index) = (0..self.items.len()).find(|index| self.plain(*index) && self.items[*index] == item) {
+            return Ok(index);
+        }
+
+        self.items.push(item);
+        self.flags &= !SORTED;
+
+        Ok(self.items.len() - 1)
+    }
+
     fn plain(&self, index: usize) -> bool {
         self.styles.get(index).is_none_or(Vec::is_empty)
     }

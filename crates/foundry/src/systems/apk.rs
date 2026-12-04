@@ -8,3 +8,4 @@ pub(crate) mod placement;
 mod permission;
 mod record;
 pub(crate) mod sign;
+mod strings;

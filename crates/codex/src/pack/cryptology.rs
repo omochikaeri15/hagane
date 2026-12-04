@@ -49,6 +49,12 @@ pub enum PackType {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ListKey {
+    Pack,
+    Server,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Decrypted {
     Regional(Region),
     Server,
@@ -119,20 +125,43 @@ pub fn encrypt_chunk(data: &[u8], pack_type: PackType, key: Option<&[u8; 16]>, i
     }
 }
 
-pub fn decrypt_list(data: &[u8]) -> Result<String, PackError> {
-    let pack_key = get_md5_key("pack");
-    if let Ok(bytes) = decrypt_ecb(data, &pack_key)
-        && let Ok(manifest_text) = String::from_utf8(bytes) { return Ok(manifest_text); }
+pub fn seal_chunk(data: &[u8], origin: Decrypted, keys: &Keys) -> Result<Vec<u8>, PackError> {
+    match origin {
+        Decrypted::Regional(region) => {
+            let cipher = keys.ciphers.iter().find(|cipher| cipher.region == region).ok_or(PackError::MissingCipherParameters)?;
+            encrypt_cbc(data, &cipher.key, &cipher.iv)
+        }
+        Decrypted::Server => encrypt_ecb(data, &get_md5_key("battlecats")),
+        Decrypted::Passthrough => Ok(data.to_vec()),
+    }
+}
 
-    let bc_key = get_md5_key("battlecats");
-    if let Ok(bytes) = decrypt_ecb(data, &bc_key)
-        && let Ok(manifest_text) = String::from_utf8(bytes) { return Ok(manifest_text); }
+const fn list_secret(key: ListKey) -> &'static str {
+    match key {
+        ListKey::Pack => "pack",
+        ListKey::Server => "battlecats",
+    }
+}
+
+pub fn open_list(data: &[u8]) -> Result<(String, ListKey), PackError> {
+    for key in [ListKey::Pack, ListKey::Server] {
+        if let Ok(bytes) = decrypt_ecb(data, &get_md5_key(list_secret(key)))
+            && let Ok(manifest_text) = String::from_utf8(bytes) { return Ok((manifest_text, key)); }
+    }
 
     Err(PackError::ListDecryptionFailed)
 }
 
+pub fn seal_list(data: &str, key: ListKey) -> Result<Vec<u8>, PackError> {
+    encrypt_ecb(data.as_bytes(), &get_md5_key(list_secret(key)))
+}
+
+pub fn decrypt_list(data: &[u8]) -> Result<String, PackError> {
+    open_list(data).map(|(text, _)| text)
+}
+
 pub fn encrypt_list(data: &str) -> Result<Vec<u8>, PackError> {
-    encrypt_ecb(data.as_bytes(), &get_md5_key("pack"))
+    seal_list(data, ListKey::Pack)
 }
 
 #[cfg(test)]
@@ -142,6 +171,27 @@ mod tests {
 
     const KEY_HEX: &str = "0123456789abcdef0123456789abcdef";
     const IV_HEX: &str = "fedcba9876543210fedcba9876543210";
+
+    // A list goes back under the key it came with, and a chunk under the cipher it was found in.
+    #[test]
+    fn lists_and_chunks_are_sealed_the_way_they_were_found() {
+        let keys = Keys::parse(&[(Region::En, KEY_HEX, IV_HEX)]).expect("keys");
+
+        for key in [ListKey::Pack, ListKey::Server] {
+            let sealed = seal_list("1\nunit_01.csv,0,32\n", key).expect("sealed");
+            assert_eq!(open_list(&sealed), Ok(("1\nunit_01.csv,0,32\n".to_string(), key)));
+        }
+
+        let payload = b"HP,ATK,RANGE\n100,50,250";
+
+        for origin in [Decrypted::Regional(Region::En), Decrypted::Server] {
+            let sealed = seal_chunk(payload, origin, &keys).expect("sealed");
+            assert_eq!(decrypt_chunk(&sealed, "unit_01.csv", &keys), (payload.to_vec(), origin));
+        }
+
+        assert_eq!(seal_chunk(payload, Decrypted::Passthrough, &keys), Ok(payload.to_vec()));
+        assert_eq!(seal_chunk(payload, Decrypted::Regional(Region::Ja), &keys), Err(PackError::MissingCipherParameters));
+    }
 
     #[test]
     fn test_list_manifest_roundtrip() {

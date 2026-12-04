@@ -493,7 +493,7 @@ impl State {
                 (level, plus) => format!("{level}+{plus}"),
             },
             talents,
-            talented: !unit.talents.is_empty(),
+            talented: unit.talented(groups),
             orbs: worn.into_iter().filter_map(|(_, orb)| u32::try_from(orb).ok()).collect(),
             slots,
         }

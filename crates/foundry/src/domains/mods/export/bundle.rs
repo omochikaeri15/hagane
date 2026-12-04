@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -61,7 +61,7 @@ pub(super) fn ready(identity: &CloudIdentity) -> Result<(), String> {
     Err(format!("The patch bundles the game's downloads, which needs a cloud identity. Add its {listed} at {WHERE}"))
 }
 
-pub(super) fn run(library: &[u8], identity: &CloudIdentity, store: &Path, log: &(impl Fn(String) + Sync)) -> Result<Vec<(String, PathBuf)>, String> {
+pub(super) fn run(library: &[u8], identity: &CloudIdentity, store: &Path, log: &(impl Fn(String) + Sync)) -> Result<store::Built, String> {
     ready(identity)?;
 
     let downloads = Downloads::parse(library).map_err(|reason| {

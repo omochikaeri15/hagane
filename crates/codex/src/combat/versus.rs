@@ -55,11 +55,9 @@ const DEALT_AND_TAKEN: [Identity; 6] = [
     Identity::SageSlayer,
 ];
 
-const ON_LABEL: [(Identity, Identity); 9] = [
+const ON_LABEL: [(Identity, Identity); 7] = [
     (Identity::TraitMetal, Identity::CriticalHit),
     (Identity::TraitMetal, Identity::MetalKiller),
-    (Identity::TraitZombie, Identity::ZombieKiller),
-    (Identity::TraitZombie, Identity::Soulstrike),
     (Identity::TraitWitch, Identity::WitchKiller),
     (Identity::TraitEva, Identity::EvaKiller),
     (Identity::TraitColossus, Identity::ColossusSlayer),
@@ -522,6 +520,12 @@ mod tests {
         assert!(!unit.answers(Identity::TraitRed) && !unit.answers(Identity::TraitEva));
         assert!(Entity { trait_red: 1, ..Entity::default() }.answers(Identity::TraitRed));
         assert_eq!(Entity { trait_red: 1, ..unit.clone() }.answered().labels().collect::<Vec<_>>(), [Identity::TraitRed, Identity::TraitWitch, Identity::TraitColossus, Identity::TraitBehemoth, Identity::TraitSage]);
+
+        // Not every zombie leaves a corpse, so these two say nothing about a Zombie on their own.
+        let reaper = Entity { zombie_killer: 1, soulstrike: 2, ..Entity::default() };
+
+        assert!(!reaper.answers(Identity::TraitZombie));
+        assert_eq!(reaper.touched(foe(&[Identity::TraitZombie])), []);
     }
 
     // Against Metal without a crit every hit deals 1, so a boost that only adds damage does nothing,

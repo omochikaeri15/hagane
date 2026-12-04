@@ -26,13 +26,16 @@ const STRING: u8 = 3;
 const MAP: usize = 12;
 const VALUE_KIND: usize = 3;
 const VALUE_DATA: usize = 4;
+const CONFIG: usize = 20;
+const CONFIG_FIELDS: usize = 4;
+const STRING_TYPE: &str = "string";
 
 enum Part {
     Package(Package),
     Other(Vec<u8>),
 }
 
-pub(super) struct Table {
+pub(in crate::systems::apk) struct Table {
     values: Pool,
     parts: Vec<Part>,
 }
@@ -308,8 +311,89 @@ impl Package {
     }
 }
 
+fn plain_config(chunk: &[u8]) -> Result<bool, String> {
+    let size = span(chunk, CONFIG)?;
+    let fields = chunk.get(CONFIG + CONFIG_FIELDS..CONFIG + size).ok_or("A resource type chunk is cut short")?;
+
+    Ok(fields.iter().all(|byte| *byte == 0))
+}
+
+fn text_at(chunk: &[u8], at: usize, key: u32) -> Result<Option<usize>, String> {
+    let flags = half(chunk, at + 2)?;
+
+    let (named, kind, data) = if flags & COMPACT != 0 {
+        (u32::from(half(chunk, at)?), Some(flags.to_le_bytes()[1]), at + VALUE_DATA)
+    } else if flags & COMPLEX == 0 {
+        let from = at + usize::from(half(chunk, at)?);
+
+        (word(chunk, at + 4)?, chunk.get(from + VALUE_KIND).copied(), from + VALUE_DATA)
+    } else {
+        (word(chunk, at + 4)?, None, 0)
+    };
+
+    if named != key {
+        return Ok(None);
+    }
+
+    match kind {
+        Some(STRING) => Ok(Some(data)),
+        _ => Err("is not plain text".to_string()),
+    }
+}
+
 impl Table {
-    pub(super) fn parse(bytes: &[u8]) -> Result<Self, String> {
+    pub(in crate::systems::apk) fn set_string(&mut self, name: &str, text: &str) -> Result<Option<String>, String> {
+        let mut found = Vec::new();
+
+        for (part_index, part) in self.parts.iter().enumerate() {
+            let Part::Package(held) = part else {
+                continue;
+            };
+            let (Some(kind), Some(key)) = (held.types.position(STRING_TYPE)?, held.keys.position(name)?) else {
+                continue;
+            };
+            let kind = u8::try_from(kind + 1).map_err(|_| "A resource package has too many types")?;
+            let key = fit(key)?;
+
+            for (chunk_index, chunk) in held.chunks.iter().enumerate() {
+                if kind_of(chunk) != Some((TYPE, kind)) || !plain_config(chunk)? {
+                    continue;
+                }
+
+                let mut seen = HashSet::new();
+
+                for (_, at) in slots(chunk)? {
+                    if !seen.insert(at) {
+                        continue;
+                    }
+
+                    if let Some(data) = text_at(chunk, at, key).map_err(|reason| format!("The string {name} {reason}"))? {
+                        found.push((part_index, chunk_index, data, word(chunk, data)?));
+                    }
+                }
+            }
+        }
+
+        let Some((_, _, _, first)) = found.first() else {
+            return Ok(None);
+        };
+
+        let previous = self.values.text(usize::try_from(*first).map_err(|_| "A resource points at a string outside its pool")?)?;
+        let placed = fit(self.values.intern(text)?)?;
+
+        for (part_index, chunk_index, data, _) in found {
+            let chunk = match self.parts.get_mut(part_index) {
+                Some(Part::Package(held)) => held.chunks.get_mut(chunk_index),
+                _ => None,
+            };
+
+            put_word(chunk.ok_or("A resource chunk moved while it was edited")?, data, placed)?;
+        }
+
+        Ok(Some(previous))
+    }
+
+    pub(in crate::systems::apk) fn parse(bytes: &[u8]) -> Result<Self, String> {
         if half(bytes, 0)? != TABLE {
             return Err("resources.arsc is not a resource table".to_string());
         }
@@ -385,7 +469,7 @@ impl Table {
         Ok(texts)
     }
 
-    pub(super) fn write(&self) -> Result<Vec<u8>, String> {
+    pub(in crate::systems::apk) fn write(&self) -> Result<Vec<u8>, String> {
         let mut body = self.values.write()?;
         let mut packages = 0u32;
 
@@ -536,6 +620,33 @@ mod tests {
         assert_eq!(entries(&merged, &held[4]), [(0, "app_name".to_string(), "Cats".to_string())]);
         assert_eq!((word(&held[0], 16).unwrap(), word(&held[0], 20).unwrap()), (DENSITY, DENSITY | LOCALE), "spec flags are the union");
         assert_eq!(package(&merged).types.text(1).unwrap(), "string");
+    }
+
+    // Only the default text moves; a translation is left alone, and putting the old text back finds
+    // it still in the pool instead of adding it again.
+    #[test]
+    fn a_string_takes_new_default_text_and_gives_back_the_old() {
+        let mut translated = kind(2, false, &[Some((1, 2))]);
+        translated[CONFIG + CONFIG_FIELDS] = b'f';
+
+        let mut held = table(
+            &["res/xml/x.xml", "Old", "Ancien"],
+            &["xml", "string"],
+            &["x", "popup"],
+            vec![spec(1, &[0]), kind(1, false, &[Some((0, 0))]), spec(2, &[LOCALE]), kind(2, false, &[Some((1, 1))]), translated],
+        );
+
+        assert_eq!(held.set_string("popup", "New\nline").unwrap().as_deref(), Some("Old"));
+        assert_eq!(held.set_string("missing", "x").unwrap(), None);
+
+        let mut after = Table::parse(&held.write().unwrap()).unwrap();
+        assert_eq!(entries(&after, &package(&after).chunks[3]), [(0, "popup".to_string(), "New\nline".to_string())]);
+        assert_eq!(entries(&after, &package(&after).chunks[4]), [(0, "popup".to_string(), "Ancien".to_string())]);
+
+        let size = after.values.len();
+        assert_eq!(after.set_string("popup", "Old").unwrap().as_deref(), Some("New\nline"));
+        assert_eq!(after.values.len(), size);
+        assert_eq!(entries(&after, &package(&after).chunks[3])[0].2, "Old");
     }
 
     #[test]

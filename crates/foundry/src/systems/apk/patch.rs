@@ -10,6 +10,7 @@ const OWNER: &str = "Habaki";
 const KIND: u32 = 1;
 const FORMAT: u32 = 1;
 const DOWNLOADS: &str = "downloads";
+const EDITABLE: &str = "editable";
 const TABLES: [(&str, u8); 2] = [("tsv", b'\t'), ("csv", b',')];
 const UNSAFE: [char; 3] = ['/', '\\', ','];
 const ESCAPE: char = '%';
@@ -44,6 +45,8 @@ pub(crate) struct Lines {
     pub(crate) files: BTreeMap<String, Vec<u8>>,
     pub(crate) edits: Vec<Edit>,
     pub(crate) assets: BTreeSet<String>,
+    pub(crate) editable: bool,
+    pub(crate) strings: BTreeMap<String, String>,
 }
 
 impl Lines {
@@ -62,6 +65,10 @@ impl Lines {
             Some("edits")
         } else if self.assets != other.assets {
             Some("assets to copy")
+        } else if self.editable != other.editable {
+            Some("packs editable line")
+        } else if self.strings != other.strings {
+            Some("strings to set")
         } else {
             None
         }
@@ -151,6 +158,16 @@ impl Manifest {
                 "asset" => {
                     lines.assets.insert(Self::asset(value)?);
                 }
+                "packs" => lines.editable |= value.trim() == EDITABLE,
+                "string" => {
+                    let (name, text) = Self::string(value)?;
+
+                    if lines.strings.get(&name).is_some_and(|held| *held != text) {
+                        return Err(format!("sets the string {name} twice to different text"));
+                    }
+
+                    lines.strings.insert(name, text);
+                }
                 _ => {}
             }
         }
@@ -201,6 +218,22 @@ impl Manifest {
         };
 
         Self::placeable(name, "asset")
+    }
+
+    fn string(value: &str) -> Result<(String, String), String> {
+        let fields: Vec<&str> = value.split_ascii_whitespace().collect();
+        let [name, text] = fields[..] else {
+            return Err(format!("has a string line '{value}' that is not a resource name and its text"));
+        };
+
+        let decoded = |word: &str| unescape(word).and_then(|bytes| String::from_utf8(bytes).map_err(|_| format!("has a string line for '{name}' that is not UTF-8 text")));
+        let name = decoded(name)?;
+
+        if name.is_empty() || name.chars().any(|mark| mark.is_whitespace() || mark.is_control()) {
+            return Err(format!("has a string line for '{name}', which cannot be a resource name"));
+        }
+
+        Ok((name, decoded(text)?))
     }
 
     fn placeable(word: &str, line: &str) -> Result<String, String> {
@@ -375,6 +408,22 @@ mod tests {
             assert_eq!(escaped.split_whitespace().count(), 1);
             assert_eq!(unescape(&escaped), Ok(name.as_bytes().to_vec()));
         }
+    }
+
+    // The popup text the offline patch sets: escaped spaces and line breaks, with the mark left as is.
+    #[test]
+    fn a_string_line_carries_any_text_and_packs_editable_is_a_flag() {
+        let manifest = with("string language_popup_en ※Can%20change.%0A※Second%20line.\npacks editable").expect("the note parses");
+
+        assert_eq!(manifest.lines.strings, BTreeMap::from([("language_popup_en".to_string(), "※Can change.\n※Second line.".to_string())]));
+        assert!(manifest.lines.editable);
+        assert!(!with("packs something").expect("an unknown packs line is ignored").lines.editable);
+
+        assert!(with("string a.b one\nstring a.b one").is_ok());
+        assert!(with("string a.b one\nstring a.b two").is_err());
+        assert!(with("string only_a_name").is_err());
+        assert!(with("string a%20b text").is_err());
+        assert!(with("string name bad%FF").is_err());
     }
 
     #[test]

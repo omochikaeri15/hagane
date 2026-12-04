@@ -891,7 +891,7 @@ fn tile(context: &Rc<Context>, cats: &[CatEntry], book: Option<&Rc<super::orbs::
         cost: cost.map_or_else(String::new, |cost| format!("{cost}\u{00a2}")).into(),
         has_cost: cost.is_some(),
         barred: false,
-        talented: !unit.talents.is_empty(),
+        talented: unit.talented(cat.and_then(|cat| cat.talent_data.as_ref())),
         has_np: np.is_some(),
         np: np.unwrap_or_default(),
         orbs: ModelRc::new(VecModel::from(orbs)),
