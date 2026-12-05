@@ -223,6 +223,18 @@ mod tests {
 
     use crate::systems::apk::patch::Edit;
 
+    // Packs and loose web files alike are a language's copy only when their last suffix is a language code.
+    #[test]
+    fn only_an_unbundled_language_suffix_is_culled() {
+        let english = ["en"];
+
+        assert!(culled(&english, "DataLocal_fr"));
+        assert!(culled(&english, "bottom_bg01_de"));
+        assert!(!culled(&english, "DataLocal"));
+        assert!(!culled(&english, "charaname_en"));
+        assert!(!culled(&english, "kisyuhen_00_top"));
+    }
+
     // A modder's own table is the one the patch changes, and the file in the mod stays as it was.
     #[test]
     fn an_edit_lands_on_the_mods_own_copy() {

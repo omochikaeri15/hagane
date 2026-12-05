@@ -309,22 +309,17 @@ pub fn run(
     };
 
     let languages = bundled.as_ref().map(|bundle| bundle.languages.as_slice());
+    let culling = languages.filter(|_| patch.cull);
+    let culls = |name: &str| culling.is_some_and(|languages| Path::new(name).file_stem().and_then(OsStr::to_str).is_some_and(|stem| lines::culled(languages, stem)));
+    let culled: Vec<String> = asset_names.iter().filter(|name| culls(name)).map(|name| format!("{ASSETS}/{name}")).collect();
 
-    if patch.cull
-        && let Some(languages) = languages
-    {
-        let culled: Vec<String> = asset_names
-            .iter()
-            .filter(|name| [PACK, LIST].iter().any(|suffix| name.strip_suffix(suffix).is_some_and(|stem| lines::culled(languages, stem))))
-            .map(|name| format!("{ASSETS}/{name}"))
-            .collect();
-
-        info!(files = culled.len(), languages = ?languages, "Leaving out the packs of languages the patch does not bundle");
+    if !culled.is_empty() {
+        info!(files = culled.len(), languages = ?languages, "Leaving out the assets of languages the patch does not bundle");
         dropped.extend(culled);
     }
 
     for name in asset_names {
-        if generated(&name) {
+        if generated(&name) || culls(&name) {
             continue;
         }
 
