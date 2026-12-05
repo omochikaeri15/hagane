@@ -19,6 +19,7 @@ const POPUP: popup::Spec = popup::Spec::new(popup::Kind::Account, Size::new(700.
 const LABEL_WIDTH: f32 = 110.0;
 const VERSION_WIDTH: f32 = 90.0;
 const SCARCE: &str = "Insufficient game data!";
+const EXISTS: &str = "Account already exists!";
 const VERSION_HINT: &str = "X.Y.Z";
 const AREA_WIDTH: f32 = 160.0;
 
@@ -33,7 +34,6 @@ pub enum Message {
     Export,
     ExportExpired,
     Create,
-    CreateExpired,
     Created(bool),
     Validate,
     Validated(Result<(), Option<Refusal>>),
@@ -56,7 +56,6 @@ pub struct State {
     region: Region,
     import_feedback: Slot<bool>,
     export_feedback: Slot<bool>,
-    confirm_create: Slot<()>,
     confirm_delete: Slot<()>,
 }
 
@@ -74,7 +73,6 @@ impl Default for State {
             region: Region::En,
             import_feedback: Slot::default(),
             export_feedback: Slot::default(),
-            confirm_create: Slot::default(),
             confirm_delete: Slot::default(),
         }
     }
@@ -97,7 +95,6 @@ impl State {
         self.checked = (None, None);
         self.asked = None;
         self.foreign = false;
-        self.confirm_create.clear();
         self.confirm_delete.clear();
     }
 
@@ -178,15 +175,10 @@ impl State {
                 Task::none()
             }
             Message::Create => {
-                if !self.creatable || self.working {
+                if !self.creatable || self.working || !self.account.is_empty() {
                     return Task::none();
                 }
 
-                if !self.account.is_empty() && !self.confirm_create.is_set() {
-                    return self.confirm_create.set((), Message::CreateExpired);
-                }
-
-                self.confirm_create.clear();
                 self.working = true;
 
                 let region = self.region;
@@ -201,10 +193,6 @@ impl State {
                     }),
                     |made| Message::Created(made.unwrap_or(false)),
                 )
-            }
-            Message::CreateExpired => {
-                self.confirm_create.expire();
-                Task::none()
             }
             Message::Created(made) => {
                 self.working = false;
@@ -303,28 +291,35 @@ impl State {
 
     fn content_view<'a>(&'a self) -> Element<'a, Message> {
         let import_label = match self.import_feedback.get().copied() {
-            Some(true) => "Loaded!",
-            Some(false) => "Failed!",
+            Some(true) => "Account\nLoaded!",
+            Some(false) => "Load\nFailed!",
             None => "Load\nAccount",
         };
 
         let export_label = match self.export_feedback.get().copied() {
-            Some(true) => "Exported!",
-            Some(false) => "Failed!",
-            None => "Export Account",
+            Some(true) => "Account\nExported!",
+            Some(false) => "Export\nFailed!",
+            None => "Export\nAccount",
         };
 
-        let create = theme::sized_button(self.confirm_create.confirm_label("Create Account"), theme::POPUP_ACTION_BUTTON_WIDTH, theme::primary_button)
-            .on_press_maybe((self.creatable && !self.working).then_some(Message::Create));
+        let delete_label = if self.confirm_delete.is_set() { "Confirm\nDelete" } else { "Delete\nAccount" };
 
-        let create: Element<'a, Message> = if self.creatable { create.into() } else { hover_hint(create, SCARCE) };
+        let exists = !self.account.is_empty();
+        let create = theme::sized_button("Create\nAccount", theme::POPUP_ACTION_BUTTON_WIDTH, theme::primary_button)
+            .on_press_maybe((self.creatable && !exists && !self.working).then_some(Message::Create));
+
+        let create: Element<'a, Message> = match (exists, self.creatable) {
+            (true, _) => hover_hint(create, EXISTS),
+            (false, false) => hover_hint(create, SCARCE),
+            (false, true) => create.into(),
+        };
 
         let actions = row![
             theme::sized_button(import_label, theme::POPUP_ACTION_BUTTON_WIDTH, theme::feedback_button_style(self.import_feedback.get().copied())).on_press(Message::Import),
             theme::sized_button(export_label, theme::POPUP_ACTION_BUTTON_WIDTH, theme::feedback_button_style(self.export_feedback.get().copied())).on_press(Message::Export),
             create,
-            theme::sized_button("Validate Account", theme::POPUP_ACTION_BUTTON_WIDTH, theme::primary_button).on_press_maybe((!self.working).then_some(Message::Validate)),
-            theme::sized_button(self.confirm_delete.confirm_label("Delete Account"), theme::POPUP_ACTION_BUTTON_WIDTH, theme::danger_button).on_press(Message::DeleteRequested),
+            theme::sized_button("Validate\nAccount", theme::POPUP_ACTION_BUTTON_WIDTH, theme::primary_button).on_press_maybe((!self.working).then_some(Message::Validate)),
+            theme::sized_button(delete_label, theme::POPUP_ACTION_BUTTON_WIDTH, theme::danger_button).on_press(Message::DeleteRequested),
         ]
         .spacing(10);
 
@@ -368,7 +363,7 @@ impl State {
                 row![
                     text("Game Version").size(13),
                     text_input(VERSION_HINT, typed).on_input(Message::VersionTyped).on_submit(Message::VersionRetry).size(12).width(Length::Fixed(VERSION_WIDTH)).style(theme::rounded_input),
-                    theme::sized_button("Retry", theme::POPUP_ACTION_BUTTON_WIDTH, theme::primary_button).on_press_maybe((!self.working).then_some(Message::VersionRetry)),
+                    theme::sized_button("Try\nAgain", theme::POPUP_ACTION_BUTTON_WIDTH, theme::primary_button).on_press_maybe((!self.working).then_some(Message::VersionRetry)),
                 ]
                 .spacing(10)
                 .align_y(Alignment::Center),
