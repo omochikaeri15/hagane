@@ -24,6 +24,7 @@ use foundry::domains::sandbox::keybind::Bind;
 use foundry::domains::sandbox::altar::Altars;
 use foundry::domains::sandbox::jailbreak::Board;
 use foundry::domains::sandbox::vintage;
+use foundry::domains::sandbox::purpose;
 use foundry::domains::sandbox::{TECHS, TERMS};
 use foundry::domains::sandbox::replay as replay_tape;
 use foundry::domains::settings::{CombatLook, ReplaySource, SavedBcvName, ScannerConfig, Settings};
@@ -34,7 +35,7 @@ use codex::files::Localizable;
 use crate::app::state::{AppState, SandboxDevice, SandboxState, SandboxTab, SandboxVolume};
 use crate::app::theme;
 use crate::domains::{cat, stage};
-use crate::systems::host::{Action, Diagnostics, Frame as EmuFrame, Label, Occupant, Session, Vitals};
+use crate::systems::host::{Action, Diagnostics, Frame as EmuFrame, Guard, Label, Occupant, Session, Vitals};
 use crate::systems::host::SheetCache;
 use crate::common::feedback::Slot;
 use crate::widget::{headline, popup, smooth_scroll, toast, Tone};
@@ -42,6 +43,7 @@ use crate::widget::{headline, popup, smooth_scroll, toast, Tone};
 const BULLET: &str = "- ";
 const ACKNOWLEDGE_POPUP: popup::Spec = popup::Spec::new(popup::Kind::Acknowledgment, Size::new(560.0, 485.0));
 const FAULT_POPUP: popup::Spec = popup::Spec::new(popup::Kind::Fault, Size::new(460.0, 260.0));
+const PURPOSE_POPUP: popup::Spec = popup::Spec::new(popup::Kind::Purpose, Size::new(520.0, 420.0));
 const DIAGNOSTICS_POPUP: popup::Spec = popup::Spec::new(popup::Kind::Diagnostics, Size::new(520.0, 360.0));
 const VERSION_POPUP: popup::Spec = popup::Spec::new(popup::Kind::ReplayVersion, Size::new(460.0, 372.0));
 const BODY_SIZE: f32 = 14.0;
@@ -86,6 +88,9 @@ pub enum Message {
     Config(config::Message),
     Stage(stage::Message),
     FaultPopup(popup::Message),
+    PurposePopup(popup::Message),
+    PurposeOkay,
+    PurposeIgnore,
     DiagnosticsPopup(popup::Message),
     Terminate,
     Continue,
@@ -112,6 +117,10 @@ pub struct State {
     prompt_open: bool,
     prompt: popup::State,
     fault: popup::State,
+    purpose: popup::State,
+    notice: Vec<markdown::Item>,
+    noticed: Option<std::time::Instant>,
+    unlocks_in: u32,
     diagnostics: popup::State,
     diagnosing: bool,
     probe: Option<Diagnostics>,
@@ -147,6 +156,10 @@ impl Default for State {
             prompt_open: false,
             prompt: popup::State::default(),
             fault: popup::State::default(),
+            purpose: popup::State::default(),
+            notice: Vec::new(),
+            noticed: None,
+            unlocks_in: purpose::WAIT_SECONDS,
             diagnostics: popup::State::default(),
             diagnosing: false,
             probe: None,
@@ -705,6 +718,10 @@ impl State {
         Task::perform(smol::unblock(move || replay::gather_keepsakes(&vault, save, &config)), move |files| Message::Keepsakes(ticket, files))
     }
 
+    pub(crate) fn guard(&mut self, guard: Option<Guard>) {
+        self.session.get_or_insert_with(Session::new).guard(guard);
+    }
+
     pub(crate) fn start(&mut self, width: f32, height: f32, options: &SandboxState, setup: Setup, label: Option<Label>, auto_save: Option<SavedBcvName>) {
         let density = self.density;
         let session = self.session.get_or_insert_with(Session::new);
@@ -826,6 +843,35 @@ impl State {
             Message::Continue => {
                 if let Some(session) = self.session.as_mut() {
                     session.resume();
+                }
+
+                Task::none()
+            }
+            Message::PurposePopup(msg) => {
+                if self.purpose.update(msg, PURPOSE_POPUP)
+                    && let Some(session) = self.session.as_mut()
+                {
+                    session.abandon();
+                }
+
+                Task::none()
+            }
+            Message::PurposeOkay => {
+                if let Some(session) = self.session.as_mut() {
+                    session.halt();
+                }
+
+                Task::none()
+            }
+            Message::PurposeIgnore => {
+                if self.unlocks_in > 0 {
+                    return Task::none();
+                }
+
+                app_state.sandbox.purpose = purpose::agreement();
+
+                if let Some(session) = self.session.as_mut() {
+                    session.proceed();
                 }
 
                 Task::none()
@@ -993,6 +1039,23 @@ impl State {
 
                     session.tick(&ctx.vault.vfs, self.settled);
 
+                    match session.purpose() {
+                        Some(reason) => {
+                            if self.noticed.is_none() {
+                                self.notice = crate::common::markdown::parse(&reason.text());
+                                self.noticed = Some(std::time::Instant::now());
+                            }
+
+                            let waited = self.noticed.map_or(0, |noticed| u32::try_from(noticed.elapsed().as_secs()).unwrap_or(u32::MAX));
+
+                            self.unlocks_in = purpose::WAIT_SECONDS.saturating_sub(waited);
+                        }
+                        None => {
+                            self.noticed = None;
+                            self.unlocks_in = purpose::WAIT_SECONDS;
+                        }
+                    }
+
                     match session.diagnose().filter(|_| self.diagnosing) {
                         Some(probe) => {
                             if self.probe.as_ref() != Some(&probe) {
@@ -1126,6 +1189,46 @@ impl State {
 
     pub fn frozen(&self) -> bool {
         self.fault_open()
+    }
+
+    pub fn purpose_open(&self) -> bool {
+        self.session.as_ref().and_then(Session::purpose).is_some()
+    }
+
+    pub fn purpose_view(&self, window: Size, ui_theme: Theme) -> Option<Element<'_, Message>> {
+        self.purpose_open().then(|| {
+            self.purpose.view(purpose::TITLE, PURPOSE_POPUP, window, Message::PurposePopup, move || self.purpose_content(&ui_theme), None)
+        })
+    }
+
+    fn purpose_content(&self, ui_theme: &Theme) -> Element<'_, Message> {
+        let ignore = match self.unlocks_in {
+            0 => theme::sized_button(purpose::IGNORE, theme::POPUP_ACTION_BUTTON_WIDTH, theme::danger_button).on_press(Message::PurposeIgnore),
+            left => theme::sized_button(format!("{left}s"), theme::POPUP_ACTION_BUTTON_WIDTH, theme::danger_button),
+        };
+
+        column![
+            smooth_scroll(
+                scrollable(
+                    markdown::view(&self.notice, markdown::Settings::with_text_size(BODY_SIZE, theme::markdown_style(ui_theme)))
+                        .map(Message::OpenUrl)
+                )
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .spacing(SCROLLBAR_GAP)
+            ),
+            Space::new().height(CHOICE_GAP),
+            row![
+                theme::sized_button(purpose::OKAY, theme::POPUP_ACTION_BUTTON_WIDTH, theme::success_button).on_press(Message::PurposeOkay),
+                ignore,
+            ]
+                .spacing(CHOICE_SPACING),
+        ]
+            .align_x(Alignment::Center)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding(BODY_PADDING)
+            .into()
     }
 
     pub fn fault_view(&self, window: Size) -> Option<Element<'_, Message>> {

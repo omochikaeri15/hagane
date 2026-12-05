@@ -177,6 +177,7 @@ pub enum SandboxPanel {
 #[serde(default)]
 pub(crate) struct SandboxState {
     pub agreement: String,
+    pub purpose: String,
     pub tab: SandboxTab,
     pub panel: SandboxPanel,
     pub roster: foundry::domains::sandbox::Roster,
@@ -199,6 +200,7 @@ impl Default for SandboxState {
     fn default() -> Self {
         Self {
             agreement: String::new(),
+            purpose: String::new(),
             tab: SandboxTab::default(),
             panel: SandboxPanel::default(),
             roster: foundry::domains::sandbox::Roster::default(),

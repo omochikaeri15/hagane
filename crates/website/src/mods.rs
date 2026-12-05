@@ -22,6 +22,10 @@ thread_local! {
 
 pub(crate) const STORED: [&str; 2] = [MOD_FILE, MOD_INFO];
 
+pub(crate) fn enabled() -> bool {
+    MOUNTED.with(|mounted| mounted.borrow().is_some())
+}
+
 pub(crate) async fn command(engine: &Rc<Engine>, command: ModCommand) -> Reply {
     let outcome = match command {
         ModCommand::Held => Ok(()),

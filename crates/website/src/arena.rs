@@ -13,9 +13,10 @@ use wasm_bindgen_futures::spawn_local;
 
 use foundry::domains::sandbox::replay::{self as tape, Footage, Opened};
 use foundry::domains::settings::{CombatLook, ReplaySource};
-use crate::systems::host::{Backend, Clip, Clock, Equipment, Files, Label, Phase, Playing, Session, VERSION};
+use crate::systems::host::{Backend, Clip, Clock, Equipment, Files, Guard, Label, Phase, Playing, Session, VERSION};
 use crate::platform::battle::{AudioCommand, BattleCommand, BattleEvent, Launch, Recorded, ReelWire, SheetWire, Standing};
 
+use crate::mods;
 use crate::protocol::{Answer, HELLO, Reply};
 use crate::worker::{self, ChunkLoader, Engine};
 
@@ -180,6 +181,13 @@ impl Files for WorkerFiles {
         names.extend(overlay.files.keys().cloned());
         names.extend(overlay.pinned.iter().filter(|(_, stored)| self.loader.has_vanilla(stored)).map(|(name, _)| name.clone()));
         names.into_iter().collect()
+    }
+
+    fn modded(&self, name: &str) -> bool {
+        let overlay = self.overlay.borrow();
+        let layered = !overlay.files.contains_key(name) && !overlay.pinned.contains_key(name) && overlay.falls_back(name);
+
+        layered && self.loader.in_layer(name)
     }
 }
 
@@ -369,6 +377,9 @@ pub(crate) fn command(engine: &Rc<Engine>, command: BattleCommand) {
             }
         }),
         BattleCommand::Resume => with(|arena| arena.session.resume()),
+        BattleCommand::Proceed => with(|arena| arena.session.proceed()),
+        BattleCommand::Abandon => with(|arena| arena.session.abandon()),
+        BattleCommand::Halt => with(|arena| arena.session.halt()),
         BattleCommand::Restart => with(|arena| arena.session.restart()),
         BattleCommand::Touches(touches) => with(|arena| arena.session.touches().borrow_mut().extend(touches)),
         BattleCommand::Key(action, pressed) => with(|arena| arena.session.key(action, pressed)),
@@ -438,7 +449,8 @@ fn ensure(engine: &Rc<Engine>, priority: Vec<String>) {
 }
 
 fn start(engine: &Rc<Engine>, launch: Launch) {
-    let Launch { setup, options, phone, width, height, prefixes, pools, priority, record, app, map, stage, collision } = launch;
+    let Launch { setup, options, phone, width, height, prefixes, pools, priority, record, app, map, stage, collision, guarded } = launch;
+    let guard = guarded.then(|| if mods::enabled() { Guard::Modded } else { Guard::Unmodded });
     let frames = engine.loader.warmable(&prefixes, &pools);
 
     ensure(engine, priority);
@@ -449,6 +461,7 @@ fn start(engine: &Rc<Engine>, launch: Launch) {
         arena.session.resize(width, height);
         arena.session.configure(options.into());
         arena.session.set_recording(record);
+        arena.session.guard(guard);
         arena.session.label(Label { app, map, stage });
         arena.session.expect_warmth();
         arena.session.begin();
@@ -782,7 +795,7 @@ fn tick(engine: &Rc<Engine>) {
             return;
         };
         let drawn = arena.session.tick();
-        let standing = Standing { phase: arena.session.phase(), covered: arena.session.covered(), surfaced: arena.session.surfaced(), watching: arena.session.watching() };
+        let standing = Standing { phase: arena.session.phase(), covered: arena.session.covered(), surfaced: arena.session.surfaced(), watching: arena.session.watching(), purpose: arena.session.purpose() };
 
         if standing.phase == Phase::Loading {
             pending = arena.warming.take();

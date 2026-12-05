@@ -139,8 +139,14 @@ impl Pool {
     fn read(&self, path: &[u8]) -> Option<(String, Vec<u8>)> {
         let name = Self::name(path);
         let bytes = self.files.read(&name)?;
+        let modded = self.ledger.borrow().heeds() && self.files.modded(&name);
+        let mut ledger = self.ledger.borrow_mut();
 
-        self.ledger.borrow_mut().note(&name, &name);
+        if modded {
+            ledger.witness();
+        }
+
+        ledger.note(&name, &name);
 
         Some((name, bytes))
     }

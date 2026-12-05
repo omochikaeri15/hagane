@@ -13,7 +13,7 @@ use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{AudioBuffer, AudioBufferSourceNode, AudioContext, AudioContextOptions, GainNode, HtmlCanvasElement};
 
-use crate::systems::host::{Bounds, Canvas, Frame, Scene, Vertex, paint};
+use crate::systems::host::{Bounds, Canvas, Frame, Phase, Scene, Vertex, paint};
 use crate::platform::battle::{AudioCommand, BattleEvent, SheetWire};
 
 const SHADER_SOURCE: &str = r"
@@ -125,6 +125,7 @@ struct Speaker {
     buffers: HashMap<Box<str>, AudioBuffer>,
     decoding: HashMap<Box<str>, Vec<(u32, bool, f32)>>,
     voices: HashMap<u32, Voice>,
+    held: bool,
 }
 
 #[derive(Default)]
@@ -745,8 +746,9 @@ impl Screen {
             }
             BattleEvent::Standing(standing) => {
                 self.surfaced = standing.surfaced;
+                self.speaker.hold(standing.phase == Phase::Waiting);
 
-                if standing.phase == crate::systems::host::Phase::Idle {
+                if standing.phase == Phase::Idle {
                     self.frame = None;
                     self.speaker.silence();
                     self.dirty = true;
@@ -831,12 +833,37 @@ impl Speaker {
             options.set_sample_rate(OUTPUT_RATE);
 
             match AudioContext::new_with_context_options(&options).or_else(|_| AudioContext::new()) {
-                Ok(context) => self.context = Some(context),
+                Ok(context) => {
+                    if self.held
+                        && let Err(err) = context.suspend()
+                    {
+                        warn!("The battle's sound could not be held: {}", describe(err));
+                    }
+
+                    self.context = Some(context);
+                }
                 Err(err) => warn!("The battle has no audio output: {}", describe(err)),
             }
         }
 
         self.context.as_ref()
+    }
+
+    fn hold(&mut self, held: bool) {
+        if self.held == held {
+            return;
+        }
+
+        self.held = held;
+
+        let Some(context) = &self.context else {
+            return;
+        };
+        let applied = if held { context.suspend() } else { context.resume() };
+
+        if let Err(err) = applied {
+            warn!("The battle's sound could not be held or released: {}", describe(err));
+        }
     }
 
     fn silence(&mut self) {

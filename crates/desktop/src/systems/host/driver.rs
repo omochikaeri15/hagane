@@ -26,7 +26,7 @@ use super::input::{Touch, TouchQueue};
 use super::keys::{Action, Keys, LEAVE_AFTER};
 use super::replay;
 use super::sink::{Frame, Recorder};
-use super::sound::{Backend, Pool, SharedOutput, Speaker};
+use super::sound::{Backend, Choir, Pool, SharedOutput, Speaker};
 use super::soundtrack::{SharedLog, SoundTape};
 use super::text::{Formatter, LABEL_PREFIX};
 
@@ -88,6 +88,7 @@ pub struct Driver {
     reason: String,
     ledger: SharedLedger,
     stash: SharedStash,
+    choir: Choir,
     saver: Option<JoinHandle<()>>,
     seeds: Seeds,
     tape: Tape,
@@ -216,6 +217,7 @@ impl Driver {
             reason: String::new(),
             ledger: Rc::new(RefCell::new(Ledger::default())),
             stash: Rc::new(RefCell::new(Stash::default())),
+            choir: Choir::default(),
             saver: None,
             seeds: Seeds::draw(),
             tape: Tape::Off,
@@ -259,7 +261,7 @@ impl Driver {
             None => Rc::new(Speaker(self.output.share())),
         };
 
-        ctx.set_audio(Box::new(Pool::new(Rc::clone(&self.files), Rc::clone(&self.ledger), Rc::clone(&self.stash), backend)));
+        ctx.set_audio(Box::new(Pool::new(Rc::clone(&self.files), Rc::clone(&self.ledger), Rc::clone(&self.stash), backend, self.choir.share())));
         ctx.set_meta(Box::new(InertMeta));
         ctx.set_scene_host(Box::new(InertScene {
             returning: Rc::clone(&self.returning),
@@ -1332,6 +1334,18 @@ impl Driver {
         if let Err(fault) = dimmed {
             warn!("emu: frame could not be dimmed: {fault}");
         }
+    }
+
+    pub fn hold_sound(&self, held: bool) {
+        self.choir.hold(held);
+    }
+
+    pub fn watch_mod(&mut self, root: Option<PathBuf>) {
+        self.ledger.borrow_mut().watch(root);
+    }
+
+    pub fn touched_mod(&self) -> bool {
+        self.ledger.borrow().touched()
     }
 
     pub fn silence(&mut self) {

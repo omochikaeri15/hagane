@@ -19,7 +19,7 @@ pub use film::Film;
 pub use emulator::runtime::VERSION;
 pub use input::Touch;
 pub use keys::Action;
-pub use session::{Lag, Phase, Session};
+pub use session::{Guard, Lag, Phase, Session};
 pub use sink::Frame;
 pub use sound::{Backend, Clip, Playing};
 pub use viewport::{Bounds, Canvas, Scene, Vertex, paint};

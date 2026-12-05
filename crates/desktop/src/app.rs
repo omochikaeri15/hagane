@@ -24,6 +24,7 @@ use foundry::domains::cat::files as cat_files;
 use foundry::domains::cat::scanner as cat_scanner;
 use foundry::domains::enemy::scanner as enemy_scanner;
 use foundry::domains::mods as foundry_mods;
+use foundry::domains::sandbox::purpose;
 use foundry::common::architecture;
 use foundry::domains::seedtrack::{has_game_data, region_of};
 use foundry::domains::settings::{GraphicsBackend, Settings, UpdateMode};
@@ -296,6 +297,7 @@ enum ActivePopup {
     StudioExport,
     SandboxAcknowledge,
     SandboxFault,
+    SandboxPurpose,
     SandboxFilter,
     SandboxUnit,
     SandboxOrb,
@@ -323,7 +325,7 @@ enum ActivePopup {
 
 impl ActivePopup {
     #[cfg(test)]
-    const ALL: [Self; 52] = [
+    const ALL: [Self; 53] = [
         Self::InitErrors,
         Self::Updater,
         Self::VersionNotice,
@@ -353,6 +355,7 @@ impl ActivePopup {
         Self::StudioExport,
         Self::SandboxAcknowledge,
         Self::SandboxFault,
+        Self::SandboxPurpose,
         Self::SandboxFilter,
         Self::SandboxUnit,
         Self::SandboxOrb,
@@ -419,6 +422,7 @@ impl ActivePopup {
             Self::StudioExport => popup::Kind::Animator,
             Self::SandboxAcknowledge => popup::Kind::Acknowledgment,
             Self::SandboxFault => popup::Kind::Fault,
+            Self::SandboxPurpose => popup::Kind::Purpose,
             Self::SandboxFilter => popup::Kind::SandboxFilter,
             Self::SandboxUnit => popup::Kind::SandboxUnit,
             Self::SandboxOrb => popup::Kind::SandboxOrb,
@@ -2084,6 +2088,7 @@ impl HaganeApp {
             }
             Message::Sandbox(msg) => {
                 let disagreed = matches!(msg, sandbox::Message::Disagree);
+                let redirected = matches!(msg, sandbox::Message::PurposeOkay);
 
                 if let sandbox::Message::Stage(staged) = msg {
                     return self.update(Message::Stage(staged));
@@ -2113,8 +2118,10 @@ impl HaganeApp {
                     let auto_save = self.settings.sandbox.auto_save_bcv.then_some(self.settings.sandbox.saved_bcv_name);
 
                     let look = self.app_state.sandbox.show_collision.then(|| self.settings.animation.combat_look());
+                    let guard = (self.app_state.sandbox.purpose != purpose::agreement()).then(|| self.mods_state.active_mod().map_or(host::Guard::Unmodded, host::Guard::Mod));
 
                     self.sandbox_state.set_collision(look);
+                    self.sandbox_state.guard(guard);
                     self.sandbox_state.start(self.window_size.width, self.window_size.height, &self.app_state.sandbox, setup, label, auto_save);
 
                     if recording {
@@ -2146,6 +2153,10 @@ impl HaganeApp {
 
                 if disagreed {
                     return Task::batch([task, self.navigate(Page::Home)]);
+                }
+
+                if redirected {
+                    return Task::batch([task, self.navigate(Page::Mods)]);
                 }
 
                 task
@@ -2384,6 +2395,7 @@ impl HaganeApp {
         let above: Vec<Element<'_, Message>> = [
             self.sandbox_state.diagnostics_view(self.window_size),
             self.sandbox_state.fault_view(self.window_size),
+            self.sandbox_state.purpose_view(self.window_size, self.theme()),
             Some(self.sandbox_state.cut_toast()),
             Some(self.sandbox_state.quality_toast()),
         ]
@@ -2555,6 +2567,7 @@ impl HaganeApp {
     fn sync_sandbox_popups(&mut self) {
         self.sync_popup(ActivePopup::SandboxAcknowledge, self.sandbox_state.prompt_open());
         self.sync_popup(ActivePopup::SandboxFault, self.sandbox_state.fault_open());
+        self.sync_popup(ActivePopup::SandboxPurpose, self.sandbox_state.purpose_open());
         self.sync_popup(ActivePopup::SandboxDiagnostics, self.sandbox_state.diagnostics_open());
         self.sync_popup(ActivePopup::SandboxFilter, self.sandbox_state.filter_popup_open());
         self.sync_popup(ActivePopup::SandboxUnit, self.sandbox_state.unit_popup_open());
@@ -2858,7 +2871,7 @@ impl HaganeApp {
 
                         self.studio_state.export_popup_view(self.window_size).map(|view| view.map(Message::Studio))
                     }
-                    ActivePopup::SandboxFault | ActivePopup::SandboxDiagnostics => None,
+                    ActivePopup::SandboxFault | ActivePopup::SandboxPurpose | ActivePopup::SandboxDiagnostics => None,
                     ActivePopup::SandboxFilter => {
                         if !matches!(self.current_page, Page::Sandbox)
                             || self.app_state.sandbox.tab != crate::app::state::SandboxTab::Lineup

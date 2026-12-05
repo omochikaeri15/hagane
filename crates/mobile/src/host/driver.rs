@@ -2,6 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::mem;
 use std::ops::Range;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
@@ -1187,6 +1188,14 @@ impl Driver {
         if matches!(self.tape, Tape::Recording(_)) {
             self.pending.push(Cue::Focus(focused));
         }
+    }
+
+    pub(super) fn watch_mod(&mut self, root: Option<PathBuf>) {
+        self.ledger.borrow_mut().watch(root);
+    }
+
+    pub(super) fn touched_mod(&self) -> bool {
+        self.ledger.borrow().touched()
     }
 
     pub(super) fn hold_sound(&self, held: bool) {

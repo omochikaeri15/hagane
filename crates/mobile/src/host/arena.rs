@@ -9,6 +9,7 @@ use tracing::{error, info};
 
 use emulator::runtime::{BattleOptions, Setup};
 use foundry::Vault;
+use foundry::domains::sandbox::purpose::Reason;
 use foundry::domains::sandbox::replay::Insets;
 use foundry::domains::settings::{CombatLook, ReplaySource, SavedBcvName};
 
@@ -18,7 +19,7 @@ use super::diagnostics::Diagnostics;
 use super::driver::Label;
 use super::gpu::{self, Scene};
 use super::input::Touch;
-use super::session::{Lag, Phase, Reel, Session, Shelved};
+use super::session::{Guard, Lag, Phase, Reel, Session, Shelved};
 use super::viewport::{self, Canvas};
 
 const TICK: Duration = Duration::from_millis(16);
@@ -34,6 +35,7 @@ pub struct Launch {
     pub label: Label,
     pub record: bool,
     pub auto_save: Option<SavedBcvName>,
+    pub guard: Option<Guard>,
 }
 
 pub enum Command {
@@ -41,6 +43,9 @@ pub enum Command {
     Watch { reel: Reel, source: ReplaySource, phone: bool, lag: Lag, width: f32, height: f32 },
     Stop,
     Resume,
+    Proceed,
+    Abandon,
+    Halt,
     Turned(bool),
     Touches(Vec<Touch>),
     Resize(f32, f32),
@@ -70,11 +75,12 @@ pub struct Standing {
     pub covered: bool,
     pub surfaced: bool,
     pub watching: bool,
+    pub purpose: Option<Reason>,
 }
 
 impl Default for Standing {
     fn default() -> Self {
-        Self { phase: Phase::Idle, covered: false, surfaced: false, watching: false }
+        Self { phase: Phase::Idle, covered: false, surfaced: false, watching: false, purpose: None }
     }
 }
 
@@ -128,7 +134,7 @@ impl Stage {
     fn handle(&mut self, command: Command) -> bool {
         match command {
             Command::Start(launch) => {
-                let Launch { setup, options, phone, lag, width, height, label, record, auto_save } = *launch;
+                let Launch { setup, options, phone, lag, width, height, label, record, auto_save, guard } = *launch;
                 let (weak, ticket) = (self.weak.clone(), self.ticket);
                 let shelved: Shelved = Arc::new(move || bridge::post(&weak, ticket, Event::Shelved));
 
@@ -138,6 +144,7 @@ impl Stage {
                 let insets = self.insets;
                 let session = self.session();
 
+                session.guard(guard);
                 session.set_recording(record);
                 session.set_auto_save(auto_save.map(|naming| (naming, shelved)));
                 session.label(label);
@@ -172,6 +179,21 @@ impl Stage {
             Command::Resume => {
                 if let Some(session) = self.session.as_mut() {
                     session.resume();
+                }
+            }
+            Command::Proceed => {
+                if let Some(session) = self.session.as_mut() {
+                    session.proceed();
+                }
+            }
+            Command::Abandon => {
+                if let Some(session) = self.session.as_mut() {
+                    session.abandon();
+                }
+            }
+            Command::Halt => {
+                if let Some(session) = self.session.as_mut() {
+                    session.halt();
                 }
             }
             Command::Touches(touches) => {
@@ -257,7 +279,7 @@ impl Stage {
         };
         let settled = self.shared.settled() && Arc::ptr_eq(&self.vault, &self.shared.vault());
         let changed = session.tick(&self.vault.vfs, settled);
-        let standing = Standing { phase: session.phase(), covered: session.covered(), surfaced: session.surfaced(), watching: session.watching() };
+        let standing = Standing { phase: session.phase(), covered: session.covered(), surfaced: session.surfaced(), watching: session.watching(), purpose: session.purpose() };
         let failure = session.failure().map(str::to_owned);
         let options = session.take_options();
         let cut = session.take_cut();

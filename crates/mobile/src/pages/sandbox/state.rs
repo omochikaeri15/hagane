@@ -95,6 +95,7 @@ impl Tab {
 #[serde(default)]
 pub struct Saved {
     pub agreement: String,
+    pub purpose: String,
     pub tab: Tab,
     pub panel: u8,
     pub roster: Roster,
@@ -117,6 +118,7 @@ impl Default for Saved {
     fn default() -> Self {
         Self {
             agreement: String::new(),
+            purpose: String::new(),
             tab: Tab::default(),
             panel: 0,
             roster: Roster::default(),

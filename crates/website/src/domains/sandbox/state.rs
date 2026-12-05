@@ -120,6 +120,7 @@ pub(crate) enum Panel {
 #[serde(default)]
 pub(crate) struct SandboxState {
     pub(crate) agreement: String,
+    pub(crate) purpose: String,
     pub(crate) tab: Tab,
     pub(crate) panel: Panel,
     pub(crate) roster: Roster,
@@ -143,6 +144,7 @@ impl Default for SandboxState {
     fn default() -> Self {
         Self {
             agreement: String::new(),
+            purpose: String::new(),
             tab: Tab::default(),
             panel: Panel::default(),
             roster: Roster::default(),

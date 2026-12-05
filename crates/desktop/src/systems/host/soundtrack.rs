@@ -102,6 +102,8 @@ impl Playing for Taped {
     fn busy(&self) -> bool {
         self.looped || self.log.borrow().frame.saturating_sub(self.started) < self.frames
     }
+
+    fn hold(&self, _held: bool) {}
 }
 
 impl Backend for SoundTape {

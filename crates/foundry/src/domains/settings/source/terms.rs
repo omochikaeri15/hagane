@@ -9,6 +9,6 @@ const MANIFEST: &str = "Providers wipe the import manifest, so the next import h
 const STALE: &str = "Providers may not keep recent or up to date game data.";
 const CLOSING: &str = "You can accept the agreement by selecting the \"Agree\" button below. Selecting \"Disagree\" will close this pop-up.";
 
-pub const TERMS: Terms = Terms { intro: INTRO, facts: &[MANIFEST, STALE], closing: CLOSING };
+pub const TERMS: Terms = Terms { intro: INTRO, facts: &[MANIFEST, STALE], closing: &[CLOSING] };
 
-pub const MINING_TERMS: Terms = Terms { intro: INTRO, facts: &[MINING, MANIFEST, STALE], closing: CLOSING };
+pub const MINING_TERMS: Terms = Terms { intro: INTRO, facts: &[MINING, MANIFEST, STALE], closing: &[CLOSING] };

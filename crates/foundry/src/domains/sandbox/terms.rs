@@ -12,5 +12,8 @@ pub const TERMS: Terms = Terms {
         "Sandbox is not an avenue that replaces the appeal and purpose of the game in any capacity, whether that be vanilla or modded.",
         "Sandbox does not guarantee backwards compatibility with older game versions and replays created in said versions will drift.",
     ],
-    closing: "You can accept the agreement by selecting the \"Agree\" button below. Selecting \"Disagree\" will return you to the Home page.",
+    closing: &[
+        "You can accept the agreement by selecting the \"Agree\" button below. Selecting \"Disagree\" will return you to the Home page.",
+        "This agreement will appear again post-acceptance if its content changes.",
+    ],
 };

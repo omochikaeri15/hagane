@@ -233,7 +233,7 @@ impl Battle {
 
 pub(crate) fn provide(platform: &Platform) -> Battle {
     let battle = use_context_provider(|| Battle {
-        standing: Signal::new(Standing { phase: Phase::Idle, covered: false, surfaced: false, watching: false }),
+        standing: Signal::new(Standing { phase: Phase::Idle, covered: false, surfaced: false, watching: false, purpose: None }),
         failure: Signal::new(None),
         status: Signal::new(None),
         warming: Signal::new(None),

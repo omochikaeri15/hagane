@@ -172,6 +172,12 @@ export global Sandbox {
     in property <string> hint;
     in-out property <bool> fault-open;
     in property <string> fault-reason;
+    in-out property <bool> purpose-open;
+    in property <string> purpose-title;
+    in property <styled-text> purpose-text;
+    in property <string> purpose-okay;
+    in property <string> purpose-ignore;
+    in-out property <int> purpose-left;
     in-out property <bool> diagnostics-open;
     in property <string> seed;
     in property <[VitalRow]> vital-cats;
@@ -257,6 +263,9 @@ export global Sandbox {
     callback resized(length, length);
     callback resume();
     callback terminate();
+    callback purpose-redirect();
+    callback purpose-dismiss();
+    callback purpose-close();
     callback close-diagnostics();
     callback tapped();
     callback version-close();
@@ -1414,6 +1423,35 @@ export component SandboxDialogs {
                 Btn { tone: Tone.success; label: "Continue"; width: 110px; height: 30px; text-size: 13px; clicked => { Sandbox.resume(); } }
                 Btn { tone: Tone.danger; label: "Terminate"; width: 110px; height: 30px; text-size: 13px; clicked => { Sandbox.terminate(); } }
             }
+        }
+    }
+    Dialog {
+        open <=> Sandbox.purpose-open;
+        title: Sandbox.purpose-title;
+        panel-width: 420px;
+        body-height: 400px;
+        closed => { Sandbox.purpose-close(); }
+        VerticalLayout {
+            padding: 20px;
+            spacing: 14px;
+            Flickable { interactive: !Shell.swiping && !Shell.sliding;
+                mouse-drag-pan-enabled: true;
+                vertical-stretch: 1;
+                max-height: 100000px;
+                content-height: notice.preferred-height;
+                notice := StyledText { text: Sandbox.purpose-text; width: parent.width; }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: center;
+                Btn { tone: Tone.success; label: Sandbox.purpose-okay; width: 110px; height: 30px; text-size: 13px; clicked => { Sandbox.purpose-redirect(); } }
+                Btn { tone: Tone.danger; label: Sandbox.purpose-left > 0 ? Sandbox.purpose-left + "s" : Sandbox.purpose-ignore; enabled: Sandbox.purpose-left == 0; width: 110px; height: 30px; text-size: 13px; clicked => { Sandbox.purpose-dismiss(); } }
+            }
+        }
+        Timer {
+            interval: 1s;
+            running: Sandbox.purpose-open && Sandbox.purpose-left > 0;
+            triggered => { Sandbox.purpose-left -= 1; }
         }
     }
     Dialog {

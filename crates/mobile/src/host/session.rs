@@ -13,6 +13,7 @@ use tracing::{error, info, trace, warn};
 use emulator::runtime::{BattleOptions, Setup};
 use foundry::Vfs;
 use foundry::common::job::JobOutcome;
+use foundry::domains::sandbox::purpose::Reason;
 use foundry::domains::sandbox::replay as tape;
 use foundry::domains::settings::{ReplaySource, SavedBcvName};
 
@@ -95,11 +96,18 @@ pub enum Reel {
     Bundle(PathBuf),
 }
 
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Guard {
+    Unmodded,
+    Mod(String),
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Phase {
     Idle,
     Covering,
     Loading,
+    Waiting,
     Running,
     Faulted,
     Closing,
@@ -143,6 +151,8 @@ pub(super) struct Session {
     auto_save: Option<(SavedBcvName, Shelved)>,
     saver: Option<Saver>,
     cut: bool,
+    guard: Option<Guard>,
+    purpose: Option<Reason>,
 }
 
 impl Session {
@@ -173,6 +183,8 @@ impl Session {
             auto_save: None,
             saver: None,
             cut: false,
+            guard: None,
+            purpose: None,
         }
     }
 
@@ -243,14 +255,14 @@ impl Session {
     }
 
     pub(super) fn surfaced(&self) -> bool {
-        matches!(self.phase, Phase::Loading | Phase::Running | Phase::Faulted | Phase::Closing | Phase::Saving)
+        matches!(self.phase, Phase::Loading | Phase::Waiting | Phase::Running | Phase::Faulted | Phase::Closing | Phase::Saving)
     }
 
     pub(super) fn covered(&self) -> bool {
         match self.phase {
             Phase::Idle | Phase::Faulted => false,
             Phase::Running => self.driver.fading(),
-            Phase::Closing | Phase::Saving => true,
+            Phase::Waiting | Phase::Closing | Phase::Saving => true,
             Phase::Covering | Phase::Loading | Phase::Leaving => (BLACK_FROM..=CLOSED_FRAME).contains(&self.sweep),
         }
     }
@@ -260,7 +272,7 @@ impl Session {
     }
 
     fn in_transition(&self) -> bool {
-        matches!(self.phase, Phase::Covering | Phase::Loading | Phase::Closing | Phase::Saving | Phase::Leaving)
+        matches!(self.phase, Phase::Covering | Phase::Loading | Phase::Waiting | Phase::Closing | Phase::Saving | Phase::Leaving)
     }
 
     pub(super) fn watching(&self) -> bool {
@@ -278,6 +290,52 @@ impl Session {
 
         self.begin();
         self.reel = Some((reel, source));
+        self.guard = None;
+    }
+
+    pub(super) fn guard(&mut self, guard: Option<Guard>) {
+        self.guard = guard;
+    }
+
+    pub(super) fn purpose(&self) -> Option<Reason> {
+        self.purpose
+    }
+
+    pub(super) fn proceed(&mut self) {
+        if self.phase != Phase::Waiting {
+            return;
+        }
+
+        self.purpose = None;
+        self.driver.hold_sound(self.held_since.is_some());
+        self.phase = Phase::Running;
+        self.due = None;
+    }
+
+    pub(super) fn abandon(&mut self) {
+        if self.phase != Phase::Waiting {
+            return;
+        }
+
+        self.purpose = None;
+        self.entered = false;
+        self.discard = true;
+        self.driver.silence();
+        self.phase = Phase::Leaving;
+        self.sweep = CLOSED_FRAME;
+        self.opens_at = Some(Instant::now() + TURN_PATIENCE);
+        self.started = Instant::now();
+    }
+
+    pub(super) fn halt(&mut self) {
+        if self.phase != Phase::Waiting {
+            return;
+        }
+
+        self.purpose = None;
+        self.entered = false;
+        self.discard = true;
+        self.rest();
     }
 
     pub(super) fn begin(&mut self) {
@@ -346,7 +404,7 @@ impl Session {
     }
 
     pub(super) fn hold(&mut self, held: bool) {
-        self.driver.hold_sound(held);
+        self.driver.hold_sound(held || self.phase == Phase::Waiting);
 
         if held {
             if self.held_since.is_none() && self.phase == Phase::Running {
@@ -415,7 +473,7 @@ impl Session {
         let elapsed = self.started.elapsed().div_duration_f32(FRAME_TIME) as i32;
 
         match self.phase {
-            Phase::Idle | Phase::Faulted => false,
+            Phase::Idle | Phase::Waiting | Phase::Faulted => false,
             Phase::Closing => {
                 self.sweep = elapsed.min(CLOSED_FRAME);
                 self.frame.borrow_mut().quads.truncate(self.frozen);
@@ -517,6 +575,12 @@ impl Session {
                         }
                     },
                     None => {
+                        let root = match &self.guard {
+                            Some(Guard::Mod(mount)) => vfs.root(mount),
+                            Some(Guard::Unmodded) | None => None,
+                        };
+
+                        self.driver.watch_mod(root);
                         self.driver.reindex(vfs);
                         self.driver.stock(vfs, settled);
 
@@ -525,6 +589,8 @@ impl Session {
                         }
 
                         self.load();
+                        self.purpose = self.guard.take().and_then(|guard| Reason::of(matches!(guard, Guard::Mod(_)), self.driver.touched_mod()));
+                        self.driver.watch_mod(None);
                         self.driver.stamp_deck();
                         self.driver.keep_assets();
                     }
@@ -535,9 +601,14 @@ impl Session {
                 trace!(entered = self.entered, failure = ?self.failure, "emu: battle load finished");
 
                 if self.entered {
-                    self.phase = Phase::Running;
+                    self.phase = if self.purpose.is_some() { Phase::Waiting } else { Phase::Running };
                     self.due = None;
+
+                    if self.purpose.is_some() {
+                        self.driver.hold_sound(true);
+                    }
                 } else {
+                    self.purpose = None;
                     self.phase = Phase::Leaving;
                     self.opens_at = Some(Instant::now() + TURN_PATIENCE);
                     self.started = Instant::now();
@@ -575,20 +646,7 @@ impl Session {
                 self.sweep += 1;
 
                 if self.sweep > LAST_FRAME {
-                    self.phase = Phase::Idle;
-                    self.driver.release_curtain();
-                    self.frame.borrow_mut().clear();
-
-                    if self.discard {
-                        self.discard = false;
-                        self.failure = None;
-                    }
-
-                    self.driver.renew();
-
-                    if std::mem::take(&mut self.stale) {
-                        self.driver.forget_assets();
-                    }
+                    self.rest();
 
                     return true;
                 }
@@ -597,6 +655,23 @@ impl Session {
 
                 true
             }
+        }
+    }
+
+    fn rest(&mut self) {
+        self.phase = Phase::Idle;
+        self.driver.release_curtain();
+        self.frame.borrow_mut().clear();
+
+        if self.discard {
+            self.discard = false;
+            self.failure = None;
+        }
+
+        self.driver.renew();
+
+        if std::mem::take(&mut self.stale) {
+            self.driver.forget_assets();
         }
     }
 

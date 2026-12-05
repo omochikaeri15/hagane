@@ -23,6 +23,7 @@ use foundry::domains::sandbox::altar::Altars;
 use foundry::domains::sandbox::base::Parts;
 use foundry::domains::sandbox::config::{self as sandbox_config, CatGod, Gimmicks};
 use foundry::domains::sandbox::jailbreak::{Board, Grants};
+use foundry::domains::sandbox::purpose;
 use foundry::domains::sandbox::replay::VANILLA_APP;
 use foundry::domains::sandbox::rules::Rules;
 use foundry::domains::sandbox::{Arrangement, Cell, Member, TECHS, TERMS, scored};
@@ -32,7 +33,7 @@ use foundry::domains::stage::{GlobalMapId, GlobalStageId, StageRegistry, navigat
 use foundry::systems::treasure::Bonus;
 
 use crate::catalog::Load;
-use crate::host::{Arena, Command, Label, Launch, Standing};
+use crate::host::{Arena, Command, Guard, Label, Launch, Standing};
 use crate::images::Images;
 use crate::pages::Context;
 use crate::platform;
@@ -350,6 +351,9 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
     }
 
     sandbox.set_terms(TERMS.text(BULLET).into());
+    sandbox.set_purpose_title(purpose::TITLE.into());
+    sandbox.set_purpose_okay(purpose::OKAY.into());
+    sandbox.set_purpose_ignore(purpose::IGNORE.into());
     sandbox.set_fullscreen(state.borrow().saved().fullscreen);
     sandbox.set_roster(slint::ModelRc::from(Rc::clone(&state.borrow().roster) as Rc<dyn slint::Model<Data = crate::RosterRow>>));
 
@@ -611,6 +615,7 @@ fn play(ui: &AppWindow, state: &Shared, context: &Rc<Context>, checked: bool) {
             label: Label { app: context.engine.mounted().unwrap_or_else(|| VANILLA_APP.to_owned()), map: staging.map, stage: staging.stage },
             record: !settings.sandbox.disable_replays,
             auto_save: settings.sandbox.auto_save_bcv.then_some(settings.sandbox.saved_bcv_name),
+            guard: (saved.purpose != purpose::agreement()).then(|| context.engine.mounted().map_or(Guard::Unmodded, Guard::Mod)),
         }
     };
 

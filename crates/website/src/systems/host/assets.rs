@@ -34,6 +34,7 @@ pub trait Files {
     fn read(&self, name: &str) -> Option<Vec<u8>>;
     fn contains(&self, name: &str) -> bool;
     fn names(&self) -> Vec<Box<str>>;
+    fn modded(&self, name: &str) -> bool;
 }
 
 #[derive(Clone)]
@@ -151,6 +152,8 @@ pub struct Ledger {
     armed: bool,
     seen: BTreeSet<Box<str>>,
     fresh: Vec<(Box<str>, Box<str>)>,
+    watching: bool,
+    touched: bool,
 }
 
 impl Ledger {
@@ -177,6 +180,23 @@ impl Ledger {
         self.armed && !self.seen.contains(name)
     }
 
+    pub fn watch(&mut self, watching: bool) {
+        self.watching = watching;
+        self.touched = false;
+    }
+
+    pub fn touched(&self) -> bool {
+        self.touched
+    }
+
+    pub fn heeds(&self) -> bool {
+        self.watching && !self.touched
+    }
+
+    pub fn witness(&mut self) {
+        self.touched |= self.watching;
+    }
+
     pub fn drain(&mut self) -> Vec<(Box<str>, Box<str>)> {
         std::mem::take(&mut self.fresh)
     }
@@ -199,12 +219,25 @@ impl Assets {
     }
 
     fn note(&self, name: &str) {
-        if !self.ledger.borrow().wants(name) {
+        let (wanted, heeded) = {
+            let ledger = self.ledger.borrow();
+
+            (ledger.wants(name), ledger.heeds())
+        };
+
+        if !wanted && !heeded {
             return;
         }
 
         if let Some(resolved) = self.resolve(name) {
-            self.ledger.borrow_mut().note(name, &resolved);
+            let modded = heeded && self.files.modded(&resolved);
+            let mut ledger = self.ledger.borrow_mut();
+
+            if modded {
+                ledger.witness();
+            }
+
+            ledger.note(name, &resolved);
         }
     }
 
@@ -567,6 +600,10 @@ mod tests {
 
         fn names(&self) -> Vec<Box<str>> {
             self.0.keys().map(|name| Box::from(*name)).collect()
+        }
+
+        fn modded(&self, _name: &str) -> bool {
+            false
         }
     }
 

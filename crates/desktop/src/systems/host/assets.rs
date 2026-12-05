@@ -157,6 +157,8 @@ pub struct Ledger {
     armed: bool,
     seen: BTreeSet<Box<str>>,
     fresh: Vec<(Box<str>, PathBuf)>,
+    watched: Option<PathBuf>,
+    touched: bool,
 }
 
 impl Ledger {
@@ -181,6 +183,25 @@ impl Ledger {
 
     fn wants(&self, name: &str) -> bool {
         self.armed && !self.seen.contains(name)
+    }
+
+    pub fn watch(&mut self, root: Option<PathBuf>) {
+        self.watched = root;
+        self.touched = false;
+    }
+
+    pub fn touched(&self) -> bool {
+        self.touched
+    }
+
+    fn watching(&self) -> bool {
+        !self.touched && self.watched.is_some()
+    }
+
+    pub fn witness(&mut self, path: &Path) {
+        if self.watched.as_ref().is_some_and(|root| path.starts_with(root)) {
+            self.touched = true;
+        }
     }
 
     pub fn drain(&mut self) -> Vec<(Box<str>, PathBuf)> {
@@ -212,12 +233,21 @@ impl DiskAssets {
     }
 
     fn note(&self, name: &str) {
-        if !self.ledger.borrow().wants(name) {
+        let heeded = {
+            let ledger = self.ledger.borrow();
+
+            ledger.wants(name) || ledger.watching()
+        };
+
+        if !heeded {
             return;
         }
 
         if let Some(source) = self.resolve(name).filter(|source| !source.in_memory()) {
-            self.ledger.borrow_mut().note(name, &source.path);
+            let mut ledger = self.ledger.borrow_mut();
+
+            ledger.witness(&source.path);
+            ledger.note(name, &source.path);
         }
     }
 

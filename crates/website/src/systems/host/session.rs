@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use tracing::{trace, warn};
 
 use emulator::runtime::{BattleOptions, Setup};
+use foundry::domains::sandbox::purpose::Reason;
 use foundry::domains::sandbox::replay::Footage;
 
 use super::assets::SheetCache;
@@ -54,11 +55,18 @@ impl fmt::Display for Lag {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Guard {
+    Unmodded,
+    Modded,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Phase {
     Idle,
     Covering,
     Loading,
+    Waiting,
     Running,
     Faulted,
     Closing,
@@ -90,6 +98,8 @@ pub struct Session {
     reel: Option<Footage>,
     recording: bool,
     cut: bool,
+    guard: Option<Guard>,
+    purpose: Option<Reason>,
 }
 
 impl Session {
@@ -124,6 +134,8 @@ impl Session {
             reel: None,
             recording: true,
             cut: false,
+            guard: None,
+            purpose: None,
         }
     }
 
@@ -145,7 +157,7 @@ impl Session {
 
     pub fn surfaced(&self) -> bool {
         match self.phase {
-            Phase::Loading | Phase::Running | Phase::Faulted | Phase::Closing => true,
+            Phase::Loading | Phase::Waiting | Phase::Running | Phase::Faulted | Phase::Closing => true,
             Phase::Leaving => self.opens_at.is_some() || self.veiled,
             Phase::Idle | Phase::Covering => false,
         }
@@ -155,13 +167,13 @@ impl Session {
         match self.phase {
             Phase::Idle | Phase::Faulted => false,
             Phase::Running => self.driver.fading(),
-            Phase::Closing => true,
+            Phase::Waiting | Phase::Closing => true,
             Phase::Covering | Phase::Loading | Phase::Leaving => (BLACK_FROM..=CLOSED_FRAME).contains(&self.sweep),
         }
     }
 
     fn in_transition(&self) -> bool {
-        matches!(self.phase, Phase::Covering | Phase::Loading | Phase::Closing | Phase::Leaving)
+        matches!(self.phase, Phase::Covering | Phase::Loading | Phase::Waiting | Phase::Closing | Phase::Leaving)
     }
 
     pub fn set_recording(&mut self, recording: bool) {
@@ -183,6 +195,44 @@ impl Session {
 
         self.begin();
         self.reel = Some(footage);
+        self.guard = None;
+    }
+
+    pub fn guard(&mut self, guard: Option<Guard>) {
+        self.guard = guard;
+    }
+
+    pub fn purpose(&self) -> Option<Reason> {
+        self.purpose
+    }
+
+    pub fn proceed(&mut self) {
+        if self.phase == Phase::Waiting {
+            self.purpose = None;
+        }
+    }
+
+    pub fn abandon(&mut self) {
+        if self.phase != Phase::Waiting {
+            return;
+        }
+
+        self.purpose = None;
+        self.entered = false;
+        self.discard = true;
+        self.driver.silence();
+        self.leave();
+    }
+
+    pub fn halt(&mut self) {
+        if self.phase != Phase::Waiting {
+            return;
+        }
+
+        self.purpose = None;
+        self.entered = false;
+        self.discard = true;
+        self.rest();
     }
 
     pub fn take_cut(&mut self) -> bool {
@@ -349,6 +399,16 @@ impl Session {
 
         match self.phase {
             Phase::Idle | Phase::Faulted => false,
+            Phase::Waiting => {
+                if self.purpose.is_some() {
+                    return false;
+                }
+
+                self.phase = Phase::Loading;
+                self.prime();
+
+                true
+            }
             Phase::Closing => {
                 self.paced(now);
                 self.sweep = self.sweep.min(CLOSED_FRAME);
@@ -464,7 +524,10 @@ impl Session {
                             self.driver.arm_recording();
                         }
 
+                        self.driver.watch_mod(self.guard == Some(Guard::Modded));
                         self.load();
+                        self.purpose = self.guard.take().and_then(|guard| Reason::of(guard == Guard::Modded, self.driver.touched_mod()));
+                        self.driver.watch_mod(false);
                         self.driver.stamp_deck();
                         self.driver.keep_assets();
                     }
@@ -474,15 +537,12 @@ impl Session {
 
                 trace!(entered = self.entered, ms = (self.clock.now_ms() - mark) as u32, failure = ?self.failure, "emu: battle load finished");
 
-                if self.entered {
-                    self.step();
-
-                    if self.phase == Phase::Loading {
-                        self.primed = true;
-                        self.presented = false;
-                        self.started = self.clock.now_ms();
-                    }
+                if self.entered && self.purpose.is_some() {
+                    self.phase = Phase::Waiting;
+                } else if self.entered {
+                    self.prime();
                 } else {
+                    self.purpose = None;
                     self.leave();
                     self.driver.end_playback();
                     self.driver.draw_curtain(self.sweep);
@@ -519,20 +579,7 @@ impl Session {
                 self.paced(now);
 
                 if self.sweep > LAST_FRAME {
-                    self.phase = Phase::Idle;
-                    self.driver.release_curtain();
-                    self.frame.borrow_mut().clear();
-
-                    if self.discard {
-                        self.discard = false;
-                        self.failure = None;
-                    }
-
-                    self.driver.renew();
-
-                    if std::mem::take(&mut self.stale) {
-                        self.driver.forget_assets();
-                    }
+                    self.rest();
 
                     return true;
                 }
@@ -563,6 +610,33 @@ impl Session {
         self.sweep = 0;
         self.started = self.clock.now_ms();
         self.swept = self.started;
+    }
+
+    fn prime(&mut self) {
+        self.step();
+
+        if self.phase == Phase::Loading {
+            self.primed = true;
+            self.presented = false;
+            self.started = self.clock.now_ms();
+        }
+    }
+
+    fn rest(&mut self) {
+        self.phase = Phase::Idle;
+        self.driver.release_curtain();
+        self.frame.borrow_mut().clear();
+
+        if self.discard {
+            self.discard = false;
+            self.failure = None;
+        }
+
+        self.driver.renew();
+
+        if std::mem::take(&mut self.stale) {
+            self.driver.forget_assets();
+        }
     }
 
     fn paced(&mut self, now: f64) {

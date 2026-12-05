@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use emulator::runtime::{BATTLE_ITEMS, BattleOptions, CatGod, PartLevels, RoguelikePicks, RosterPick, Setup, SetupUnit, StageEntry, StageVariant, TECH_COUNT, TREASURE_CHAPTERS, TREASURE_STAGES, TechLevel, TutorialFlags};
 
+use foundry::domains::sandbox::purpose::Reason;
 use foundry::domains::sandbox::replay::Save;
 use foundry::domains::settings::{CombatLook, ReplaySource};
 
@@ -247,6 +248,7 @@ pub struct Launch {
     pub map: String,
     pub stage: String,
     pub collision: Option<CombatLook>,
+    pub guarded: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -270,6 +272,9 @@ pub enum BattleCommand {
     Stop,
     Forget,
     Resume,
+    Proceed,
+    Abandon,
+    Halt,
     Restart,
     Touches(Vec<Touch>),
     Key(Action, bool),
@@ -346,6 +351,7 @@ pub struct Standing {
     pub covered: bool,
     pub surfaced: bool,
     pub watching: bool,
+    pub purpose: Option<Reason>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

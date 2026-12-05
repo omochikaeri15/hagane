@@ -1275,6 +1275,14 @@ impl Driver {
         }
     }
 
+    pub fn watch_mod(&mut self, watching: bool) {
+        self.ledger.borrow_mut().watch(watching);
+    }
+
+    pub fn touched_mod(&self) -> bool {
+        self.ledger.borrow().touched()
+    }
+
     pub fn silence(&mut self) {
         if let Err(fault) = sound_manager(&mut self.ctx).and_then(sound_pause_all) {
             warn!("emu: sound could not be paused: {fault}");

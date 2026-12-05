@@ -10,6 +10,8 @@ pub mod keybind;
 #[cfg(feature = "sandbox")]
 pub mod lineup;
 #[cfg(feature = "sandbox")]
+pub mod purpose;
+#[cfg(feature = "sandbox")]
 pub mod rules;
 #[cfg(feature = "sandbox")]
 pub mod replay;

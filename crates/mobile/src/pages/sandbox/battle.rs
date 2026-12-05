@@ -1,17 +1,18 @@
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode, VecModel};
+use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, StyledText, Timer, TimerMode, VecModel};
 use tracing::{info, warn};
 
 use emulator::runtime::phone_activity;
+use foundry::domains::sandbox::purpose::{self, Reason};
 use foundry::domains::sandbox::replay::Insets;
 
 use crate::platform;
 use crate::host::{self, Canvas, Command, Diagnostics, Event, Launch, Occupant, Phase, Standing, Touch};
 use crate::pages::Context;
 use crate::settings::Orientation;
-use crate::{AppWindow, Sandbox, Shell, VitalRow};
+use crate::{AppWindow, Page, Sandbox, Shell, VitalRow};
 
 use super::state::Volume;
 use super::{Shared, refresh, report};
@@ -106,9 +107,54 @@ pub fn launch(ui: &AppWindow, state: &Shared, context: &Rc<Context>, launch: Lau
     refresh(ui, state, context);
 }
 
+fn answer(state: &Shared, command: Command) {
+    let mut held = state.borrow_mut();
+
+    held.battle.standing.purpose = None;
+
+    if let Some(arena) = &held.arena {
+        arena.send(command);
+    }
+}
+
+fn styled(reason: Reason) -> StyledText {
+    let text = reason.text();
+
+    StyledText::from_markdown(&text).unwrap_or_else(|_| StyledText::from_plain_text(&text))
+}
+
 pub fn wire(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
     let sandbox = window.global::<Sandbox>();
     let on = |state: &Shared, context: &Rc<Context>, window: &AppWindow| (Rc::clone(state), Rc::clone(context), window.as_weak());
+
+    let (held, _, weak) = on(state, context, window);
+    sandbox.on_purpose_redirect(move || {
+        answer(&held, Command::Halt);
+
+        if let Some(ui) = weak.upgrade() {
+            sync(&ui, &held);
+            ui.global::<Shell>().invoke_navigate(Page::Mods);
+        }
+    });
+
+    let (held, _, weak) = on(state, context, window);
+    sandbox.on_purpose_dismiss(move || {
+        held.borrow().store.update(|saved| saved.purpose = purpose::agreement());
+        answer(&held, Command::Proceed);
+
+        if let Some(ui) = weak.upgrade() {
+            sync(&ui, &held);
+        }
+    });
+
+    let (held, _, weak) = on(state, context, window);
+    sandbox.on_purpose_close(move || {
+        answer(&held, Command::Abandon);
+
+        if let Some(ui) = weak.upgrade() {
+            sync(&ui, &held);
+        }
+    });
 
     let (held, _, _) = on(state, context, window);
     platform::on_shown(move |shown| {
@@ -371,6 +417,13 @@ pub fn event(ui: &AppWindow, state: &Shared, context: &Rc<Context>, event: Event
                 }
             }
 
+            if let Some(reason) = standing.purpose.filter(|_| state.borrow().battle.standing.purpose.is_none()) {
+                let sandbox = ui.global::<Sandbox>();
+
+                sandbox.set_purpose_text(styled(reason));
+                sandbox.set_purpose_left(i32::try_from(purpose::WAIT_SECONDS).unwrap_or(i32::MAX));
+            }
+
             state.borrow_mut().battle.standing = standing;
             refresh(ui, state, context);
         }
@@ -485,6 +538,7 @@ pub fn sync(ui: &AppWindow, state: &Shared) {
     sandbox.set_watching(standing.watching && standing.phase == Phase::Running);
     sandbox.set_hint(battle.hint.as_str().into());
     sandbox.set_fault_open(standing.phase == Phase::Faulted);
+    sandbox.set_purpose_open(standing.purpose.is_some());
     sandbox.set_fault_reason(battle.failure.clone().unwrap_or_default().into());
     sandbox.set_diagnostics_open(battle.diagnosing && battle.probe.is_some());
 

@@ -19,6 +19,7 @@ use foundry::domains::sandbox::jailbreak::Board;
 use foundry::domains::sandbox::altar::Altars;
 use foundry::domains::sandbox::base::Parts;
 use foundry::domains::sandbox::config::{self as sandbox_config, CatGod, Gimmicks};
+use foundry::domains::sandbox::purpose::{self, Reason};
 use foundry::domains::sandbox::rules::Rules;
 use foundry::domains::sandbox::{TECHS, TERMS, scored};
 use foundry::domains::stage::lottery::Lottery;
@@ -43,6 +44,8 @@ use self::state::{Device, Tab, Volume};
 
 const ACKNOWLEDGE_WIDTH: f32 = 560.0;
 const FAULT_WIDTH: f32 = 460.0;
+const PURPOSE_WIDTH: f32 = 520.0;
+const SECOND_MS: u32 = 1000;
 const VERSION_WIDTH: f32 = 460.0;
 const OUTBREAK_TAG: &str = "Outbreak";
 const INVASION_TAG: &str = "Invasion";
@@ -473,6 +476,7 @@ pub(crate) fn Sandbox() -> Element {
             map,
             stage,
             collision: held.show_collision.then(|| held_settings.animation.combat_look()),
+            guarded: held.purpose != purpose::agreement(),
         })));
     };
     let watch_size = size;
@@ -541,7 +545,9 @@ pub(crate) fn Sandbox() -> Element {
                             li { "{fact}" }
                         }
                     }
-                    p { {TERMS.closing} }
+                    for line in TERMS.closing {
+                        p { "{line}" }
+                    }
                 }
                 div { class: "sandbox-choices",
                     button { class: "btn btn-success btn-popup-action", onclick: move |_| state::apply(&agree_platform, sandbox, |next| next.agreement = agreement()), "Agree" }
@@ -552,6 +558,7 @@ pub(crate) fn Sandbox() -> Element {
         arena::Arena {}
         VersionDialog { battle, size: watch_size }
         FaultDialog { battle }
+        PurposeDialog { battle }
         DiagnosticsDialog { battle }
         QualityToast { battle }
         CutToast { battle }
@@ -655,6 +662,75 @@ fn FaultDialog(battle: Battle) -> Element {
                         button { class: "btn btn-success btn-popup-action", onclick: move |_| resumer.host().battle(BattleCommand::Resume), "Continue" }
                         button { class: "btn btn-danger btn-popup-action", onclick: move |_| stopper.host().battle(BattleCommand::Stop), "Terminate" }
                     }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn PurposeDialog(battle: Battle) -> Element {
+    let Some(reason) = (battle.standing)().purpose else {
+        return rsx! {};
+    };
+
+    rsx! { PurposeNotice { reason } }
+}
+
+#[component]
+fn PurposeNotice(reason: Reason) -> Element {
+    let platform = use_context::<Platform>();
+    let navigator = use_navigator();
+    let sandbox = state::state();
+    let mut left = use_signal(|| purpose::WAIT_SECONDS);
+    let sleeper = platform.clone();
+
+    use_hook(move || {
+        spawn(async move {
+            while *left.peek() > 0 {
+                sleeper.host().sleep(SECOND_MS).await;
+
+                let next = left.peek().saturating_sub(1);
+
+                left.set(next);
+            }
+        });
+    });
+
+    let abandoner = platform.clone();
+    let halter = platform.clone();
+    let proceeder = platform.clone();
+    let remaining = left();
+
+    rsx! {
+        Dialog { title: purpose::TITLE, width: PURPOSE_WIDTH, over_battle: true, onclose: move |()| abandoner.host().battle(BattleCommand::Abandon),
+            div { class: "sandbox-terms scroll",
+                for paragraph in reason.paragraphs() {
+                    p {
+                        if let Some(lead) = paragraph.lead {
+                            strong { "{lead}" }
+                        }
+                        "{paragraph.body}"
+                    }
+                }
+            }
+            div { class: "sandbox-choices",
+                button {
+                    class: "btn btn-success btn-popup-action",
+                    onclick: move |_| {
+                        halter.host().battle(BattleCommand::Halt);
+                        navigator.push(Route::Mods {});
+                    },
+                    "{purpose::OKAY}"
+                }
+                button {
+                    class: "btn btn-danger btn-popup-action",
+                    disabled: remaining > 0,
+                    onclick: move |_| {
+                        state::apply(&proceeder, sandbox, |next| next.purpose = purpose::agreement());
+                        proceeder.host().battle(BattleCommand::Proceed);
+                    },
+                    if remaining > 0 { "{remaining}s" } else { "{purpose::IGNORE}" }
                 }
             }
         }

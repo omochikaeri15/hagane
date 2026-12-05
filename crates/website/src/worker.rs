@@ -1247,6 +1247,10 @@ impl ChunkLoader {
         self.index.get(name).map(|place| place.size)
     }
 
+    pub(crate) fn in_layer(&self, name: &str) -> bool {
+        self.layer().files.contains_key(name)
+    }
+
     pub(crate) fn modded<'a>(&self, names: impl IntoIterator<Item = &'a str>) -> Vec<(Box<str>, Arc<[u8]>)> {
         let layer = self.layer();
 

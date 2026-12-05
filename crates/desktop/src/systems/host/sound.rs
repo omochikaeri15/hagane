@@ -60,6 +60,7 @@ pub(super) trait Playing {
     fn set_level(&self, level: f32);
     fn stop(&self);
     fn busy(&self) -> bool;
+    fn hold(&self, held: bool);
 }
 
 pub(super) trait Backend {
@@ -203,6 +204,14 @@ impl Playing for Playback {
     fn busy(&self) -> bool {
         !self.player.empty()
     }
+
+    fn hold(&self, held: bool) {
+        if held {
+            self.player.pause();
+        } else {
+            self.player.play();
+        }
+    }
 }
 
 impl Backend for Speaker {
@@ -310,6 +319,23 @@ impl Drop for Voice {
     }
 }
 
+#[derive(Default)]
+pub(super) struct Choir(Rc<RefCell<Vec<Weak<Voice>>>>);
+
+impl Choir {
+    pub(super) fn share(&self) -> Self {
+        Self(Rc::clone(&self.0))
+    }
+
+    pub(super) fn hold(&self, held: bool) {
+        for voice in self.0.borrow().iter().filter_map(Weak::upgrade) {
+            if let Some(playing) = voice.playing.borrow().as_ref() {
+                playing.hold(held);
+            }
+        }
+    }
+}
+
 pub struct Pool {
     files: Rc<RefCell<FileIndex>>,
     ledger: SharedLedger,
@@ -317,11 +343,11 @@ pub struct Pool {
     backend: Rc<dyn Backend>,
     buffers: Rc<Cell<i32>>,
     streams: Rc<Cell<i32>>,
-    voices: Vec<Weak<Voice>>,
+    choir: Choir,
 }
 
 impl Pool {
-    pub fn new(files: Rc<RefCell<FileIndex>>, ledger: SharedLedger, stash: SharedStash, backend: Rc<dyn Backend>) -> Self {
+    pub(super) fn new(files: Rc<RefCell<FileIndex>>, ledger: SharedLedger, stash: SharedStash, backend: Rc<dyn Backend>, choir: Choir) -> Self {
         Self {
             files,
             ledger,
@@ -329,7 +355,7 @@ impl Pool {
             backend,
             buffers: Rc::new(Cell::new(0)),
             streams: Rc::new(Cell::new(0)),
-            voices: Vec::new(),
+            choir,
         }
     }
 
@@ -344,7 +370,10 @@ impl Pool {
         let source = self.files.borrow().get(name.as_str()).cloned()?;
 
         if !source.in_memory() {
-            self.ledger.borrow_mut().note(&name, &source.path);
+            let mut ledger = self.ledger.borrow_mut();
+
+            ledger.witness(&source.path);
+            ledger.note(&name, &source.path);
         }
 
         let bytes = self
@@ -377,8 +406,11 @@ impl Pool {
             claims: Rc::clone(claims),
         });
 
-        self.voices.retain(|held| held.strong_count() > 0);
-        self.voices.push(Rc::downgrade(&voice));
+        let mut voices = self.choir.0.borrow_mut();
+
+        voices.retain(|held| held.strong_count() > 0);
+        voices.push(Rc::downgrade(&voice));
+        drop(voices);
 
         Some(voice)
     }
@@ -388,7 +420,7 @@ impl AudioHost for Pool {
     fn resume_all(&mut self) {}
 
     fn active_sources(&mut self) -> i32 {
-        self.voices.iter().filter_map(Weak::upgrade).filter(|voice| voice.is_playing()).count() as i32
+        self.choir.0.borrow().iter().filter_map(Weak::upgrade).filter(|voice| voice.is_playing()).count() as i32
     }
 
     fn source_capacity(&mut self) -> i32 {
