@@ -249,7 +249,7 @@ pub fn run(
                 format!("Could not read the game's library: {}", error)
             })?;
 
-            Some(bundle::run(&bytes, identity, &mod_dir.join(CACHE), &log_callback)?)
+            Some(bundle::run(&bytes, apk_version_info.as_ref().map(|(_, name)| name.as_str()), identity, &mod_dir.join(CACHE), &log_callback)?)
         }
         _ => None,
     };

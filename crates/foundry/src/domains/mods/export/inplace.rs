@@ -166,9 +166,9 @@ pub(super) fn run(
     }
 
     if let Some(bundled) = bundled {
-        for (zip, path) in bundled.payloads() {
+        for zip in bundled.names() {
             if let Some(stems) = payloads.remove(zip) {
-                edited.amends.extend(rework_payload(zip, &path, &stems, keys, log)?);
+                edited.amends.extend(rework_payload(zip, bundled, &stems, keys, log)?);
             }
         }
     }
@@ -242,25 +242,22 @@ fn index_local(archive: &mut ZipArchive<File>, own: &str, kept: &BTreeMap<String
 }
 
 fn index_payloads(bundled: &Built, listings: &mut BTreeMap<Home, Listing>) {
-    for (zip, path) in bundled.payloads() {
-        let Ok(mut archive) = File::open(&path).map_err(|reason| reason.to_string()).and_then(|file| ZipArchive::new(file).map_err(|reason| reason.to_string())) else {
-            warn!(zip, "A bundled download cannot be opened to read its lists");
+    for zip in bundled.names() {
+        let Ok(payload) = bundled.payload(zip).inspect_err(|reason| warn!(zip, reason = %reason, "A bundled download cannot be opened to read its lists")) else {
             continue;
         };
 
-        let stems: Vec<String> = archive.file_names().filter_map(|entry| entry.strip_suffix(LIST)).map(str::to_string).collect();
-
-        for stem in stems {
-            if archive.index_for_name(&format!("{stem}{PACK}")).is_none() {
+        for stem in payload.names().filter_map(|entry| entry.strip_suffix(LIST)) {
+            if !payload.holds(&format!("{stem}{PACK}")) {
                 continue;
             }
 
-            let Some(found) = lines::entry(&mut archive, &format!("{stem}{LIST}")).ok().flatten().and_then(|raw| listing(&raw)) else {
+            let Some(found) = payload.read(&format!("{stem}{LIST}")).ok().flatten().and_then(|raw| listing(&raw)) else {
                 debug!(zip, pack = %stem, "Skipping a download's pack list that does not decrypt");
                 continue;
             };
 
-            listings.insert(Home::Payload(zip.to_string(), stem), found);
+            listings.insert(Home::Payload(zip.to_string(), stem.to_string()), found);
         }
     }
 }
@@ -429,21 +426,18 @@ fn rework(
     Ok((tail, sealed))
 }
 
-fn rework_payload(zip: &str, path: &Path, stems: &[Work<'_>], keys: &Keys, log: &impl Fn(String)) -> Result<Vec<Amend>, String> {
+fn rework_payload(zip: &str, bundled: &Built, stems: &[Work<'_>], keys: &Keys, log: &impl Fn(String)) -> Result<Vec<Amend>, String> {
     let failed = |reason: String| {
         error!(zip, reason = %reason, "Could not edit a bundled download in place");
         format!("Could not edit the bundled download {zip}: {reason}")
     };
 
-    let mut archive = File::open(path)
-        .map_err(|reason| reason.to_string())
-        .and_then(|file| ZipArchive::new(file).map_err(|reason| reason.to_string()))
-        .map_err(failed)?;
+    let payload = bundled.payload(zip).map_err(failed)?;
     let mut amends = Vec::new();
 
     for Work { stem, listing, planned } in stems {
         let pack_name = format!("{stem}{PACK}");
-        let pack = lines::entry(&mut archive, &pack_name).map_err(failed)?.ok_or_else(|| failed(format!("{pack_name} is missing")))?;
+        let pack = payload.read(&pack_name).map_err(failed)?.ok_or_else(|| failed(format!("{pack_name} is missing")))?;
         let originals: HashMap<&str, &[u8]> = planned
             .iter()
             .filter_map(|(name, _)| {

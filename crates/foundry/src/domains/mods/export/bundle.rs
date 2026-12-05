@@ -1,7 +1,7 @@
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{self, BufWriter, Read};
+use std::io::{self, BufWriter, ErrorKind, Read};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -19,7 +19,7 @@ use rsa::{Pkcs1v15Sign, RsaPrivateKey};
 use sha1::{Digest, Sha1};
 use tracing::{debug, error, info, warn};
 
-use crate::common::http;
+use crate::common::{http, io::filename};
 use crate::domains::settings::CloudIdentity;
 
 use super::store;
@@ -134,7 +134,7 @@ pub(super) fn ready(identity: &CloudIdentity) -> Result<(), String> {
     Err(format!("The patch bundles the game's downloads, which needs a cloud identity. Add its {listed} at {WHERE}"))
 }
 
-pub(super) fn run(library: &[u8], identity: &CloudIdentity, store: &Path, log: &(impl Fn(String) + Sync)) -> Result<store::Built, String> {
+pub(super) fn run(library: &[u8], version: Option<&str>, identity: &CloudIdentity, store: &Path, log: &(impl Fn(String) + Sync)) -> Result<store::Built, String> {
     ready(identity)?;
 
     let downloads = Downloads::parse(library).map_err(|reason| {
@@ -142,21 +142,29 @@ pub(super) fn run(library: &[u8], identity: &CloudIdentity, store: &Path, log: &
         format!("Could not read the game's list of downloads: {reason}")
     })?;
 
-    let names = downloads.names();
-    let cache = &store.join(KEPT);
-
-    fs::create_dir_all(cache).map_err(|reason| {
-        error!(path = %cache.display(), reason = %reason, "Could not create the downloads cache");
-        format!("Could not create {}: {reason}", cache.display())
+    let version = version.ok_or_else(|| {
+        error!("The game's version cannot be read, and its bundled downloads are kept by version");
+        "Could not read the game's version, which its bundled downloads are kept by".to_string()
     })?;
 
-    let (kept, wanted): (Vec<&String>, Vec<&String>) = names.iter().partition(|name| cache.join(name).is_file());
+    let names = downloads.names();
+    let key = filename(&format!("{}-{version}", downloads.region.metadata().internal_code));
+    let cache = &store.join(KEPT);
+    let shelf = &store.join(BUILT);
+    let held = store::held(shelf);
+
+    let (kept, wanted): (Vec<&String>, Vec<&String>) = names.iter().partition(|name| held.contains(name.as_str()) || cache.join(name).is_file());
     info!(total = names.len(), cached = kept.len(), "Bundling the game's downloads");
     log(format!("Bundling {} downloads, {} already kept in the mod", names.len(), kept.len()));
 
     let mut fetched = HashMap::new();
 
     if !wanted.is_empty() {
+        fs::create_dir_all(cache).map_err(|reason| {
+            error!(path = %cache.display(), reason = %reason, "Could not create the downloads cache");
+            format!("Could not create {}: {reason}", cache.display())
+        })?;
+
         let base = identity.server_url.trim().trim_end_matches('/');
         let client = client(identity, base)?;
         let link = |name: &str| format!("{base}/iphone/{}/download/{name}", downloads.project());
@@ -194,7 +202,27 @@ pub(super) fn run(library: &[u8], identity: &CloudIdentity, store: &Path, log: &
     }
 
     info!(bundled = bundled.len(), "The game's downloads are ready to bundle");
-    store::build(cache, &bundled, &store.join(BUILT), log)
+
+    let built = store::build(cache, &bundled, shelf, &key, log)?;
+    discard(cache, log);
+
+    Ok(built)
+}
+
+fn discard(cache: &Path, log: &impl Fn(String)) {
+    let size: u64 = fs::read_dir(cache).into_iter().flatten().flatten().filter_map(|entry| entry.metadata().ok()).map(|meta| meta.len()).sum();
+
+    match fs::remove_dir_all(cache) {
+        Ok(()) => {
+            info!(bytes = size, "Removed the downloaded files, the bundle holds them");
+            log(format!("Removed {} MB of downloaded files, the bundle holds what the export needs", size / MEGABYTE));
+        }
+        Err(reason) if reason.kind() == ErrorKind::NotFound => {}
+        Err(reason) => {
+            warn!(path = %cache.display(), reason = %reason, "Could not remove the downloaded files");
+            log(format!("Could not remove the downloaded files in {}: {reason}", cache.display()));
+        }
+    }
 }
 
 fn client(identity: &CloudIdentity, base: &str) -> Result<Client, String> {

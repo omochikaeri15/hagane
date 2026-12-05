@@ -1,12 +1,14 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
+use std::io::{self, BufWriter, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use codex::pack::cryptology::{self, PackEntry};
+use flate2::Crc;
 use sha2::{Digest, Sha256};
-use tracing::{debug, error, info};
+use tracing::{debug, error, info, warn};
 use zip::ZipArchive;
 
 const FOLDER: &str = "assets/habaki/download";
@@ -14,6 +16,7 @@ const STORE: &str = "store";
 const RECIPE: &str = "recipe";
 const STAMP: &str = "stamp";
 const BASE: &str = "base";
+const NEXT: &str = "next";
 const FORMAT: u32 = 1;
 const PACK: &str = ".pack";
 const LIST: &str = ".list";
@@ -61,6 +64,111 @@ impl Store {
     }
 }
 
+struct Entry {
+    name: String,
+    size: u64,
+    crc: u32,
+    pieces: Vec<Piece>,
+}
+
+pub(super) struct Payload {
+    store: File,
+    entries: Vec<Entry>,
+}
+
+impl Payload {
+    fn open(dir: &Path, name: &str) -> Result<Self, String> {
+        let text = fs::read_to_string(dir.join(format!("{name}.{RECIPE}"))).map_err(|reason| format!("could not read its recipe: {reason}"))?;
+        let entries = parse(&text).ok_or_else(|| "its recipe is broken".to_string())?;
+        let store = File::open(dir.join(STORE)).map_err(|reason| format!("could not open the download store: {reason}"))?;
+
+        Ok(Self { store, entries })
+    }
+
+    pub(super) fn names(&self) -> impl Iterator<Item = &str> {
+        self.entries.iter().map(|entry| entry.name.as_str())
+    }
+
+    pub(super) fn holds(&self, name: &str) -> bool {
+        self.entries.iter().any(|entry| entry.name == name)
+    }
+
+    pub(super) fn read(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
+        self.entries
+            .iter()
+            .find(|entry| entry.name == name)
+            .map(|entry| self.bytes(entry))
+            .transpose()
+            .map_err(|reason| format!("could not read {name} from the download store: {reason}"))
+    }
+
+    fn bytes(&self, entry: &Entry) -> io::Result<Vec<u8>> {
+        let mut store = &self.store;
+        let mut bytes = Vec::with_capacity(usize::try_from(entry.size).unwrap_or_default());
+
+        for piece in &entry.pieces {
+            store.seek(SeekFrom::Start(piece.offset))?;
+            store.take(piece.length).read_to_end(&mut bytes)?;
+        }
+
+        if bytes.len() as u64 != entry.size {
+            return Err(io::Error::new(ErrorKind::UnexpectedEof, "the store is shorter than its recipe"));
+        }
+
+        let mut crc = Crc::new();
+        crc.update(&bytes);
+
+        if crc.sum() != entry.crc {
+            return Err(io::Error::new(ErrorKind::InvalidData, "its bytes do not match the recipe's checksum"));
+        }
+
+        Ok(bytes)
+    }
+}
+
+trait Archive {
+    fn entries(&self) -> usize;
+    fn entry(&mut self, index: usize) -> Result<(String, u32, Vec<u8>), String>;
+    fn named(&mut self, name: &str) -> Option<Vec<u8>>;
+}
+
+impl Archive for ZipArchive<File> {
+    fn entries(&self) -> usize {
+        self.len()
+    }
+
+    fn entry(&mut self, index: usize) -> Result<(String, u32, Vec<u8>), String> {
+        let mut file = self.by_index(index).map_err(|reason| reason.to_string())?;
+        let mut bytes = Vec::with_capacity(usize::try_from(file.size()).unwrap_or_default());
+
+        file.read_to_end(&mut bytes).map_err(|reason| reason.to_string())?;
+        Ok((file.name().to_string(), file.crc32(), bytes))
+    }
+
+    fn named(&mut self, name: &str) -> Option<Vec<u8>> {
+        let mut bytes = Vec::new();
+        self.by_name(name).ok()?.read_to_end(&mut bytes).ok()?;
+        Some(bytes)
+    }
+}
+
+impl Archive for Payload {
+    fn entries(&self) -> usize {
+        self.entries.len()
+    }
+
+    fn entry(&mut self, index: usize) -> Result<(String, u32, Vec<u8>), String> {
+        let entry = self.entries.get(index).ok_or_else(|| format!("entry {index} is missing"))?;
+        let bytes = self.bytes(entry).map_err(|reason| reason.to_string())?;
+
+        Ok((entry.name.clone(), entry.crc, bytes))
+    }
+
+    fn named(&mut self, name: &str) -> Option<Vec<u8>> {
+        self.read(name).ok().flatten()
+    }
+}
+
 pub(super) struct Amend {
     pub(super) zip: String,
     pub(super) pack: String,
@@ -73,15 +181,18 @@ pub(super) struct Amend {
 }
 
 pub(super) struct Built {
-    cache: PathBuf,
     dir: PathBuf,
     names: Vec<String>,
     base: u64,
 }
 
 impl Built {
-    pub(super) fn payloads(&self) -> impl Iterator<Item = (&str, PathBuf)> {
-        self.names.iter().map(|name| (name.as_str(), self.cache.join(name)))
+    pub(super) fn names(&self) -> impl Iterator<Item = &str> {
+        self.names.iter().map(String::as_str)
+    }
+
+    pub(super) fn payload(&self, name: &str) -> Result<Payload, String> {
+        Payload::open(&self.dir, name)
     }
 
     pub(super) fn finish(self, amends: &[Amend], into: &Path, log: &impl Fn(String)) -> Result<Vec<(String, PathBuf)>, String> {
@@ -180,16 +291,84 @@ fn amended(recipe: &str, changed: &HashMap<&str, Change>) -> Result<String, Stri
     Ok(text)
 }
 
-pub(super) fn build(cache: &Path, names: &[&str], into: &Path, log: &impl Fn(String)) -> Result<Built, String> {
-    let built = |base: u64| Built { cache: cache.to_path_buf(), dir: into.to_path_buf(), names: names.iter().map(|name| (*name).to_string()).collect(), base };
-    let stamp = stamp(cache, names)?;
-    let kept = fs::read_to_string(into.join(BASE)).ok().and_then(|held| held.trim().parse::<u64>().ok());
+fn parse(text: &str) -> Option<Vec<Entry>> {
+    let mut lines = text.lines();
+    let mut entries: Vec<Entry> = Vec::new();
 
-    if let Some(base) = kept
+    if lines.next()? != format!("{RECIPE} {FORMAT}") {
+        return None;
+    }
+
+    for line in lines {
+        if let Some(rest) = line.strip_prefix("entry ") {
+            let mut parts = rest.splitn(3, ' ');
+            let size = parts.next()?.parse().ok()?;
+            let crc = u32::from_str_radix(parts.next()?, 16).ok()?;
+
+            entries.push(Entry { name: parts.next()?.to_string(), size, crc, pieces: Vec::new() });
+        } else {
+            let (offset, length) = line.strip_prefix("piece ")?.split_once(' ')?;
+            entries.last_mut()?.pieces.push(Piece { offset: offset.parse().ok()?, length: length.parse().ok()? });
+        }
+    }
+
+    Some(entries)
+}
+
+fn based(dir: &Path) -> Option<u64> {
+    fs::read_to_string(dir.join(BASE)).ok().and_then(|held| held.trim().parse::<u64>().ok())
+}
+
+fn bundle(path: &Path) -> bool {
+    path.is_dir() && path.extension() != Some(OsStr::new(NEXT)) && based(path).is_some()
+}
+
+fn bundles(shelf: &Path) -> Vec<PathBuf> {
+    fs::read_dir(shelf).into_iter().flatten().flatten().map(|entry| entry.path()).filter(|path| bundle(path)).collect()
+}
+
+fn recipes(dir: &Path) -> HashSet<String> {
+    let suffix = format!(".{RECIPE}");
+
+    fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str()?.strip_suffix(suffix.as_str()).map(str::to_string))
+        .collect()
+}
+
+pub(super) fn held(shelf: &Path) -> HashSet<String> {
+    bundles(shelf).iter().flat_map(|dir| recipes(dir)).collect()
+}
+
+fn sweep(shelf: &Path) {
+    for path in fs::read_dir(shelf).into_iter().flatten().flatten().map(|entry| entry.path()).filter(|path| !bundle(path)) {
+        let removed = if path.is_dir() { fs::remove_dir_all(&path) } else { fs::remove_file(&path) };
+
+        match removed {
+            Ok(()) => debug!(path = %path.display(), "Cleared something that is not a finished download bundle"),
+            Err(reason) => warn!(path = %path.display(), reason = %reason, "Could not clear something that is not a finished download bundle"),
+        }
+    }
+}
+
+fn built(dir: PathBuf, names: &[&str], base: u64) -> Built {
+    Built { dir, names: names.iter().map(|name| (*name).to_string()).collect(), base }
+}
+
+pub(super) fn build(cache: &Path, names: &[&str], shelf: &Path, key: &str, log: &impl Fn(String)) -> Result<Built, String> {
+    let into = shelf.join(key);
+    let next = shelf.join(format!("{key}.{NEXT}"));
+    let stamp = stamp(names);
+
+    sweep(shelf);
+
+    if let Some(base) = based(&into)
         && fs::read_to_string(into.join(STAMP)).is_ok_and(|held| held == stamp) {
         debug!(path = %into.display(), "The download store is current, reusing it");
-        log("Reusing the bundled downloads".to_string());
-        return Ok(built(base));
+        log(format!("Reusing the bundled downloads for {key}"));
+        return Ok(built(into, names, base));
     }
 
     let failed = |reason: String| {
@@ -197,67 +376,88 @@ pub(super) fn build(cache: &Path, names: &[&str], into: &Path, log: &impl Fn(Str
         reason
     };
 
-    let _ = fs::remove_dir_all(into);
-    fs::create_dir_all(into).map_err(|reason| failed(format!("Could not create {}: {reason}", into.display())))?;
+    let mut sources: Vec<(PathBuf, HashSet<String>)> = bundles(shelf).into_iter().map(|dir| { let held = recipes(&dir); (dir, held) }).collect();
+    sources.sort_by_key(|(dir, _)| *dir != into);
 
-    let file = File::create(into.join(STORE)).map_err(|reason| failed(format!("Could not create the download store: {reason}")))?;
+    let source = |name: &str| sources.iter().find(|(_, held)| held.contains(name)).map(|(dir, _)| dir.as_path());
+    let reused = names.iter().filter(|name| source(name).is_some()).count();
+
+    fs::create_dir_all(&next).map_err(|reason| failed(format!("Could not create {}: {reason}", next.display())))?;
+
+    let file = File::create(next.join(STORE)).map_err(|reason| failed(format!("Could not create the download store: {reason}")))?;
     let mut store = Store { writer: BufWriter::with_capacity(BUFFER, file), seen: HashMap::new(), written: 0, read: 0 };
     let step = (names.len() / STEPS).max(1);
 
-    log(format!("Packing {} downloads without repeats", names.len()));
+    info!(key, downloads = names.len(), reused, "Building the download store");
+    log(format!("Packing {} downloads for {key} without repeats, {reused} from bundles already kept", names.len()));
 
     for (index, name) in names.iter().enumerate() {
-        let recipe = recipe(&cache.join(name), name, &mut store).map_err(failed)?;
+        let recipe = match source(name) {
+            Some(dir) => {
+                let damaged = |reason: String| format!("The bundled {name} is damaged ({reason}). Delete {} so it downloads again", dir.display());
 
-        fs::write(into.join(format!("{name}.{RECIPE}")), recipe).map_err(|reason| failed(format!("Could not write the recipe for {name}: {reason}")))?;
+                Payload::open(dir, name).map_err(damaged).and_then(|mut payload| recipe(&mut payload, &damaged, &mut store))
+            }
+            None => {
+                let damaged = |reason: String| format!("{name} in the mod's cache is damaged ({reason}). Delete it so it downloads again");
+
+                File::open(cache.join(name))
+                    .map_err(|reason| reason.to_string())
+                    .and_then(|file| ZipArchive::new(file).map_err(|reason| reason.to_string()))
+                    .map_err(damaged)
+                    .and_then(|mut archive| recipe(&mut archive, &damaged, &mut store))
+            }
+        }
+        .map_err(failed)?;
+
+        fs::write(next.join(format!("{name}.{RECIPE}")), recipe).map_err(|reason| failed(format!("Could not write the recipe for {name}: {reason}")))?;
 
         if (index + 1) % step == 0 {
             log(format!("Packed {} of {} downloads", index + 1, names.len()));
         }
     }
 
-    store.writer.flush().map_err(|reason| failed(format!("Could not write the download store: {reason}")))?;
-    fs::write(into.join(BASE), store.written.to_string()).map_err(|reason| failed(format!("Could not write the store's size: {reason}")))?;
-    fs::write(into.join(STAMP), stamp).map_err(|reason| failed(format!("Could not write the store's stamp: {reason}")))?;
+    let Store { writer, seen, written, read } = store;
 
-    info!(read = store.read, written = store.written, pieces = store.seen.len(), "Built the download store");
-    log(format!("Bundled downloads take {} MB, down from {} MB", store.written / MEGABYTE, store.read / MEGABYTE));
+    writer.into_inner().map_err(|reason| failed(format!("Could not write the download store: {}", reason.error())))?;
+    fs::write(next.join(BASE), written.to_string()).map_err(|reason| failed(format!("Could not write the store's size: {reason}")))?;
+    fs::write(next.join(STAMP), stamp).map_err(|reason| failed(format!("Could not write the store's stamp: {reason}")))?;
 
-    Ok(built(store.written))
-}
-
-fn stamp(cache: &Path, names: &[&str]) -> Result<String, String> {
-    let mut stamp = format!("{RECIPE} {FORMAT}\n");
-
-    for name in names {
-        let size = fs::metadata(cache.join(name)).map_err(|reason| format!("Could not read {name} in the mod's cache: {reason}"))?.len();
-        let _ = writeln!(stamp, "{name} {size}");
+    match fs::remove_dir_all(&into) {
+        Err(reason) if reason.kind() != ErrorKind::NotFound => return Err(failed(format!("Could not replace the old download store: {reason}"))),
+        _ => {}
     }
 
-    Ok(stamp)
+    fs::rename(&next, &into).map_err(|reason| failed(format!("Could not put the download store in place: {reason}")))?;
+
+    info!(read, written, pieces = seen.len(), "Built the download store");
+    log(format!("Bundled downloads take {} MB, down from {} MB", written / MEGABYTE, read / MEGABYTE));
+
+    Ok(built(into, names, written))
 }
 
-fn recipe(path: &Path, name: &str, store: &mut Store) -> Result<String, String> {
-    let damaged = |reason: String| format!("{name} in the mod's cache is damaged ({reason}). Delete it so it downloads again");
-    let file = File::open(path).map_err(|reason| damaged(reason.to_string()))?;
-    let mut archive = ZipArchive::new(file).map_err(|reason| damaged(reason.to_string()))?;
+fn stamp(names: &[&str]) -> String {
+    let mut stamp = format!("{STAMP} {FORMAT}\n");
+
+    for name in names {
+        let _ = writeln!(stamp, "{name}");
+    }
+
+    stamp
+}
+
+fn recipe(archive: &mut impl Archive, damaged: &impl Fn(String) -> String, store: &mut Store) -> Result<String, String> {
     let mut text = format!("{RECIPE} {FORMAT}\n");
 
-    for index in 0..archive.len() {
-        let (entry, crc, bytes) = {
-            let mut file = archive.by_index(index).map_err(|reason| damaged(reason.to_string()))?;
-            let mut bytes = Vec::with_capacity(usize::try_from(file.size()).unwrap_or_default());
-
-            file.read_to_end(&mut bytes).map_err(|reason| damaged(reason.to_string()))?;
-            (file.name().to_string(), file.crc32(), bytes)
-        };
+    for index in 0..archive.entries() {
+        let (entry, crc, bytes) = archive.entry(index).map_err(damaged)?;
 
         if entry.contains(['\n', '\r']) {
             return Err(damaged(format!("an entry name holds a line break: {entry:?}")));
         }
 
         let cuts = match entry.strip_suffix(PACK) {
-            Some(stem) => listed(&mut archive, stem, bytes.len()),
+            Some(stem) => listed(archive, stem, bytes.len()),
             None => None,
         };
 
@@ -286,9 +486,8 @@ fn recipe(path: &Path, name: &str, store: &mut Store) -> Result<String, String> 
     Ok(text)
 }
 
-fn listed(archive: &mut ZipArchive<File>, stem: &str, length: usize) -> Option<Vec<(usize, usize)>> {
-    let mut list = Vec::new();
-    archive.by_name(&format!("{stem}{LIST}")).ok()?.read_to_end(&mut list).ok()?;
+fn listed(archive: &mut impl Archive, stem: &str, length: usize) -> Option<Vec<(usize, usize)>> {
+    let list = archive.named(&format!("{stem}{LIST}"))?;
 
     let text = cryptology::decrypt_list(&list).ok()?;
     let cuts = tiles(&PackEntry::parse(&text), length);
@@ -323,10 +522,76 @@ fn tiles(items: &[PackEntry], length: usize) -> Option<Vec<(usize, usize)>> {
 
 #[cfg(test)]
 mod tests {
+    use std::{env, process};
+
+    use zip::ZipWriter;
+    use zip::write::SimpleFileOptions;
+
     use super::*;
 
     fn item(offset: u64, size: usize) -> PackEntry {
         PackEntry { name: String::new(), offset, size }
+    }
+
+    fn zip(path: &Path, entries: &[(&str, &[u8])]) {
+        let mut writer = ZipWriter::new(File::create(path).expect("zip"));
+
+        for (name, bytes) in entries {
+            writer.start_file(*name, SimpleFileOptions::default()).expect("entry");
+            writer.write_all(bytes).expect("bytes");
+        }
+
+        writer.finish().expect("finished");
+    }
+
+    fn downloads(cache: &Path) {
+        zip(&cache.join("a.zip"), &[("one", b"shared bytes"), ("two", b"only in a")]);
+        zip(&cache.join("b.zip"), &[("one", b"shared bytes")]);
+        zip(&cache.join("c.zip"), &[("three", b"new in c"), ("one", b"shared bytes")]);
+    }
+
+    fn snapshot(dir: &Path) -> Vec<(String, Vec<u8>)> {
+        let mut files: Vec<(String, Vec<u8>)> = fs::read_dir(dir)
+            .expect("bundle")
+            .flatten()
+            .map(|entry| (entry.file_name().to_string_lossy().into_owned(), fs::read(entry.path()).expect("file")))
+            .collect();
+
+        files.sort();
+        files
+    }
+
+    // A newer version's bundle takes what the older one already holds, so the old zips can be gone,
+    // and it still comes out byte for byte what a build from every zip would make.
+    #[test]
+    fn a_new_version_builds_from_the_kept_bundle_without_the_old_downloads() {
+        let root = env::temp_dir().join(format!("hagane-shelf-{}", process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let cache = root.join("downloads");
+        fs::create_dir_all(&cache).expect("cache");
+        downloads(&cache);
+
+        let quiet = |_: String| {};
+        let shelf = root.join("kept");
+
+        build(&cache, &["a.zip", "b.zip"], &shelf, "en-1", &quiet).expect("first version");
+        fs::remove_file(cache.join("a.zip")).expect("drop a");
+        fs::remove_file(cache.join("b.zip")).expect("drop b");
+
+        let second = build(&cache, &["a.zip", "b.zip", "c.zip"], &shelf, "en-2", &quiet).expect("second version");
+        let added = second.payload("c.zip").expect("payload").read("three").expect("read");
+
+        downloads(&cache);
+        build(&cache, &["a.zip", "b.zip", "c.zip"], &root.join("fresh"), "en-2", &quiet).expect("fresh");
+
+        let kept = snapshot(&shelf.join("en-2"));
+        let fresh = snapshot(&root.join("fresh").join("en-2"));
+        let versions = fs::read_dir(&shelf).expect("shelf").count();
+        let _ = fs::remove_dir_all(&root);
+
+        assert_eq!(kept, fresh);
+        assert_eq!(versions, 2);
+        assert_eq!(added.as_deref(), Some(&b"new in c"[..]));
     }
 
     #[test]
@@ -347,7 +612,7 @@ mod tests {
         fs::write(root.join(STORE), b"0123456789stale").expect("store");
         fs::write(root.join(format!("z.zip.{RECIPE}")), "recipe 1\nentry 6 0000aaaa a.pack\npiece 0 6\nentry 4 0000bbbb a.list\npiece 6 4\nentry 1 0000cccc note\npiece 2 1\n").expect("recipe");
 
-        let built = Built { cache: root.clone(), dir: root.clone(), names: vec!["z.zip".to_string()], base: 10 };
+        let built = Built { dir: root.clone(), names: vec!["z.zip".to_string()], base: 10 };
         let amend = Amend {
             zip: "z.zip".to_string(),
             pack: "a.pack".to_string(),
