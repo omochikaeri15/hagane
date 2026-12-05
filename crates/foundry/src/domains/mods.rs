@@ -21,7 +21,7 @@ use tracing::error;
 use crate::domains::settings::UserKeys;
 
 #[cfg(feature = "mods")]
-pub use disk::{ModData, ModDataState, adopt, adopt_as, assets_root, create, disable, enable, ensure, ensure_as, find, find_all, locate, place, reserved, settle_metadata, taken};
+pub use disk::{ModData, ModDataState, adopt, adopt_as, assets_root, create, disable, enable, ensure, ensure_as, find, find_all, locate, place, reserved, taken};
 #[cfg(feature = "bcm")]
 pub use package::Package;
 
