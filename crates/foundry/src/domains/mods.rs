@@ -9,56 +9,45 @@ mod package;
 
 use std::path::{Component, Path};
 
+#[cfg(feature = "mods")]
+use codex::common::Region;
+#[cfg(feature = "mods")]
+use codex::pack::cryptology::Keys;
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "mods")]
+use tracing::error;
 
 #[cfg(feature = "mods")]
-pub use disk::{ModData, ModDataState, adopt, adopt_as, create, disable, enable, ensure, ensure_as, find, find_all, locate, patch_root, place, reserved, taken};
+use crate::domains::settings::UserKeys;
+
+#[cfg(feature = "mods")]
+pub use disk::{ModData, ModDataState, adopt, adopt_as, assets_root, create, disable, enable, ensure, ensure_as, find, find_all, locate, place, reserved, settle_metadata, taken};
 #[cfg(feature = "bcm")]
 pub use package::Package;
 
-pub const METADATA: &str = "metadata.json";
+pub const METADATA: &str = ".meta";
 
 pub const ICON: &str = "icon.png";
 
-pub const PATCH: &str = "patch";
+#[cfg(feature = "mods")]
+pub(crate) const ASSETS: &str = "assets";
 
 #[cfg(feature = "mods")]
-pub(crate) const LIBRARIES: &str = "libraries";
+pub(crate) const FILES: &str = ".files";
 #[cfg(feature = "mods")]
 pub(crate) const CACHE: &str = ".cache";
 
-const LOOSE: &str = "loose";
-const NESTED: [&str; 3] = ["patch/", "loose/", "icons/"];
 const PACK_PARTS: [&str; 2] = ["assets/DownloadLocal.list", "assets/DownloadLocal.pack"];
-const ASSETS: &str = "assets";
-const JUNK: [&str; 5] = [".dat", ".lock", ".pack", ".list", ".dex"];
 
-pub fn placement(name: &str) -> Option<(String, bool)> {
-    let path = Path::new(name);
-    let file = path.file_name()?.to_string_lossy().into_owned();
+#[cfg(feature = "mods")]
+pub(crate) fn ciphers(user_keys: &UserKeys) -> Result<Keys, String> {
+    let owned = user_keys.as_tuples();
+    let tuples: Vec<(Region, &str, &str)> = owned.iter().map(|(key, iv, region)| (*region, key.as_str(), iv.as_str())).collect();
 
-    if NESTED.iter().any(|nested| name.starts_with(nested)) {
-        let nested = path.components().all(|part| matches!(part, Component::Normal(_)));
-
-        return nested.then(|| (name.to_owned(), false));
-    }
-
-    if PACK_PARTS.contains(&name) {
-        return Some((file, true));
-    }
-
-    if file == METADATA {
-        return Some((format!("{PATCH}/{file}"), false));
-    }
-
-    if path.parent() != Some(Path::new(ASSETS)) {
-        return None;
-    }
-
-    let is_download_tsv = file.starts_with("download") && file.ends_with(".tsv");
-    let is_junk = JUNK.iter().any(|junk| file.ends_with(junk));
-
-    (!is_download_tsv && !is_junk).then(|| (format!("{LOOSE}/{file}"), false))
+    Keys::parse(&tuples).map_err(|reason| {
+        error!(reason = %reason, "The decryption keys cannot be read");
+        reason.to_string()
+    })
 }
 
 pub fn kept_placement(name: &str) -> Option<(String, bool)> {
@@ -71,10 +60,6 @@ pub fn kept_placement(name: &str) -> Option<(String, bool)> {
 
     if !path.components().all(|part| matches!(part, Component::Normal(_))) {
         return None;
-    }
-
-    if name == METADATA {
-        return Some((format!("{PATCH}/{METADATA}"), false));
     }
 
     Some((name.to_owned(), false))
@@ -121,21 +106,12 @@ mod tests {
     #[test]
     fn a_file_anywhere_in_a_bcm_survives_the_round_trip() {
         assert_eq!(kept_placement("269_c.maanim"), Some(("269_c.maanim".to_owned(), false)));
-        assert_eq!(kept_placement("patch/udi038_f.png"), Some(("patch/udi038_f.png".to_owned(), false)));
+        assert_eq!(kept_placement("assets/udi038_f.png"), Some(("assets/udi038_f.png".to_owned(), false)));
         assert_eq!(kept_placement("other/deep/udi038_f.png"), Some(("other/deep/udi038_f.png".to_owned(), false)));
-        assert_eq!(kept_placement("libraries/x86.so"), Some(("libraries/x86.so".to_owned(), false)));
-        assert_eq!(kept_placement("metadata.json"), Some(("patch/metadata.json".to_owned(), false)));
+        assert_eq!(kept_placement(".meta"), Some((".meta".to_owned(), false)));
         assert_eq!(kept_placement("assets/DownloadLocal.pack"), Some(("DownloadLocal.pack".to_owned(), true)));
         assert_eq!(kept_placement("../escape.png"), None);
         assert_eq!(kept_placement("other/../../escape.png"), None);
         assert_eq!(kept_placement("/rooted.png"), None);
-    }
-
-    // An APK is a zip with its own files at the top, and none of those are mod files.
-    #[test]
-    fn the_top_of_an_apk_is_not_mod_content() {
-        assert_eq!(placement("classes.dex"), None);
-        assert_eq!(placement("AndroidManifest.xml"), None);
-        assert_eq!(placement("assets/udi038_f.png"), Some(("loose/udi038_f.png".to_owned(), false)));
     }
 }

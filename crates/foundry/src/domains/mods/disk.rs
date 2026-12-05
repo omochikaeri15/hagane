@@ -4,16 +4,17 @@ use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
-use tracing::debug;
+use tracing::{debug, info, warn};
 
 use crate::common::{architecture, junk, io::{self, json}};
 use crate::{Conflict, Vault, Vfs, VfsError};
 
 use super::export::ExportState;
 use super::import::ModImportState;
-use super::{METADATA, ModMetadata, PATCH};
+use super::{ASSETS, METADATA, ModMetadata};
 
 const MODS_ROOT: &str = "mods";
+const OLD_METADATA: &str = "metadata.json";
 
 pub fn reserved(name: &str) -> bool {
     [architecture::GAME, architecture::REPLAY].iter().any(|key| name.eq_ignore_ascii_case(key))
@@ -137,18 +138,38 @@ pub fn find_all<'a>(vfs: &Vfs, mod_name: &str, names: impl IntoIterator<Item = &
         .collect()
 }
 
-pub fn patch_root(mod_name: &str) -> PathBuf {
+pub fn assets_root(mod_name: &str) -> PathBuf {
     let root = Path::new(MODS_ROOT).join(mod_name);
-    let patch = root.join(PATCH);
+    let assets = root.join(ASSETS);
 
-    if patch.is_dir() { patch } else { root }
+    if assets.is_dir() { assets } else { root }
 }
 
 fn slot(mod_name: &str, name: &OsStr) -> PathBuf {
-    let root = Path::new(MODS_ROOT).join(mod_name);
-    let patch = root.join(PATCH);
+    assets_root(mod_name).join(name)
+}
 
-    if patch.is_dir() { patch.join(name) } else { root.join(name) }
+pub fn settle_metadata() {
+    let Ok(entries) = fs::read_dir(MODS_ROOT) else {
+        return;
+    };
+
+    for root in entries.flatten().map(|entry| entry.path()).filter(|path| path.is_dir()) {
+        let target = root.join(METADATA);
+
+        if target.exists() {
+            continue;
+        }
+
+        let Some(old) = locate(&root, OLD_METADATA) else {
+            continue;
+        };
+
+        match fs::rename(&old, &target) {
+            Ok(()) => info!(from = %old.display(), to = %target.display(), "Moved a mod's details to its root"),
+            Err(reason) => warn!(from = %old.display(), reason = %reason, "Could not move a mod's details to its root"),
+        }
+    }
 }
 
 fn copy_into(mod_name: &str, source: &Path, destination: PathBuf) -> Result<PathBuf, std::io::Error> {
@@ -204,13 +225,11 @@ pub fn adopt_as(mod_name: &str, source: &Path, name: &str) -> Result<PathBuf, st
 
 impl ModMetadata {
     pub fn load<P: AsRef<Path>>(mod_folder_path: P) -> Self {
-        json::salvage(locate(mod_folder_path.as_ref(), METADATA))
+        json::salvage(Some(Self::destination(mod_folder_path)))
     }
 
     pub fn destination<P: AsRef<Path>>(mod_folder_path: P) -> PathBuf {
-        let root = mod_folder_path.as_ref();
-
-        locate(root, METADATA).unwrap_or_else(|| root.join(METADATA))
+        mod_folder_path.as_ref().join(METADATA)
     }
 
     pub fn write(&self, meta_path: &Path) -> Result<(), std::io::Error> {

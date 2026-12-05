@@ -90,7 +90,7 @@ pub fn run(config: CloneConfig, emit: impl Fn(JobEvent) + Sync) -> Result<PathBu
         &unsigned,
         &assets_dir,
         &icons,
-        modify::Entries { extra: &[], renames: &[], dropped: &[] },
+        modify::Entries { extra: &[], tails: &[], renames: &[], dropped: &[] },
         Some(manifest_path.as_path()),
         extracted_arsc.then_some(arsc_path.as_path()),
     )

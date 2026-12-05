@@ -11,6 +11,10 @@ use std::path::PathBuf;
 
 use crate::common::region::Region;
 
+const DOWNLOAD_LOCAL: &str = "DownloadLocal";
+const SERVER_LOCAL: &str = "ServerLocal";
+const PATCH_LOCAL: &str = "PatchLocal";
+
 #[derive(Clone, PartialEq, Default, Debug)]
 pub enum ExportType {
     #[default]

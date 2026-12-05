@@ -134,7 +134,7 @@ pub(super) fn ready(identity: &CloudIdentity) -> Result<(), String> {
     Err(format!("The patch bundles the game's downloads, which needs a cloud identity. Add its {listed} at {WHERE}"))
 }
 
-pub(super) fn run(library: &[u8], version: Option<&str>, identity: &CloudIdentity, store: &Path, log: &(impl Fn(String) + Sync)) -> Result<store::Built, String> {
+pub(super) fn run(library: &[u8], version: Option<&str>, identity: &CloudIdentity, mod_cache: &Path, work: &Path, log: &(impl Fn(String) + Sync)) -> Result<store::Built, String> {
     ready(identity)?;
 
     let downloads = Downloads::parse(library).map_err(|reason| {
@@ -149,11 +149,11 @@ pub(super) fn run(library: &[u8], version: Option<&str>, identity: &CloudIdentit
 
     let names = downloads.names();
     let key = filename(&format!("{}-{version}", downloads.region.metadata().internal_code));
-    let cache = &store.join(KEPT);
-    let shelf = &store.join(BUILT);
+    let cache = &work.join(KEPT);
+    let shelf = &mod_cache.join(BUILT);
     let held = store::held(shelf);
 
-    let (kept, wanted): (Vec<&String>, Vec<&String>) = names.iter().partition(|name| held.contains(name.as_str()) || cache.join(name).is_file());
+    let (kept, wanted): (Vec<&String>, Vec<&String>) = names.iter().partition(|name| held.contains(name.as_str()));
     info!(total = names.len(), cached = kept.len(), "Bundling the game's downloads");
     log(format!("Bundling {} downloads, {} already kept in the mod", names.len(), kept.len()));
 
@@ -203,7 +203,7 @@ pub(super) fn run(library: &[u8], version: Option<&str>, identity: &CloudIdentit
 
     info!(bundled = bundled.len(), "The game's downloads are ready to bundle");
 
-    let built = store::build(cache, &bundled, shelf, &key, log)?;
+    let built = store::build(cache, &bundled, shelf, &key, &work.join(BUILT), log)?;
     discard(cache, log);
 
     Ok(built)

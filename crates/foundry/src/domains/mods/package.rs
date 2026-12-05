@@ -49,26 +49,22 @@ impl Package {
             placed.insert(relative, Arc::from(held));
         }
 
-        if placed.is_empty() {
-            return Err("the mod holds no files".to_owned());
-        }
-
-        let metadata = placed
-            .iter()
-            .filter(|(relative, _)| Path::new(relative.as_str()).file_name().is_some_and(|name| name == METADATA))
-            .min_by_key(|(relative, _)| (Path::new(relative.as_str()).components().count(), relative.as_str()))
-            .map_or_else(ModMetadata::default, |(relative, bytes)| {
-                serde_json::from_slice(bytes).unwrap_or_else(|error| {
-                    warn!("{relative} could not be read, the mod shows no details: {error}");
-                    ModMetadata::default()
-                })
-            });
+        let metadata = placed.get(METADATA).map_or_else(ModMetadata::default, |bytes| {
+            serde_json::from_slice(bytes).unwrap_or_else(|error| {
+                warn!("{METADATA} could not be read, the mod shows no details: {error}");
+                ModMetadata::default()
+            })
+        });
         let mut named: BTreeMap<Box<str>, Vec<Arc<[u8]>>> = BTreeMap::new();
 
         for (relative, bytes) in placed {
-            if let Some(name) = Path::new(&relative).file_name().map(|name| name.to_string_lossy()) {
+            if let Some(name) = Path::new(&relative).file_name().map(|name| name.to_string_lossy()).filter(|name| !name.starts_with('.')) {
                 named.entry(Box::from(name.as_ref())).or_default().push(bytes);
             }
+        }
+
+        if named.is_empty() {
+            return Err("the mod holds no files".to_owned());
         }
 
         let mut files = Vec::new();
@@ -107,17 +103,18 @@ mod tests {
     }
 
     // A desktop BCM opens flat by name wherever its files sat, and a name that appears twice is left
-    // out entirely, the way the desktop mount excludes every copy.
+    // out entirely, the way the desktop mount excludes every copy. Dot files are the mod's own, never game files.
     #[test]
     fn a_bcm_opens_into_flat_files_with_its_metadata() {
         let packed = bcm(&[
-            ("metadata.json", br#"{"title":"Neko","author":"Someone"}"#),
-            ("patch/unit001.csv", b"1,2,3"),
-            ("loose/img015.png", b"png"),
-            ("icons/icon.png", b"icon"),
-            ("patch/twice.csv", b"a"),
-            ("loose/twice.csv", b"b"),
+            (".meta", br#"{"title":"Neko","author":"Someone"}"#),
+            ("assets/unit001.csv", b"1,2,3"),
+            ("assets/img015.png", b"png"),
+            ("assets/icon.png", b"icon"),
+            ("assets/twice.csv", b"a"),
+            ("other/twice.csv", b"b"),
             ("elsewhere/deep/kept.csv", b"x"),
+            ("elsewhere/.meta", br#"{"title":"Not this one"}"#),
         ]);
         let mut reported = Vec::new();
         let package = Package::open(&packed, |share| reported.push(share)).expect("opened");
@@ -125,7 +122,7 @@ mod tests {
 
         assert_eq!(package.metadata.title, "Neko");
         assert_eq!(package.metadata.author, "Someone");
-        assert_eq!(names, ["icon.png", "img015.png", "kept.csv", "metadata.json", "unit001.csv"]);
+        assert_eq!(names, ["icon.png", "img015.png", "kept.csv", "unit001.csv"]);
         assert_eq!(package.conflicts, [Box::from("twice.csv")]);
         assert_eq!(reported.last().copied(), Some(1.0));
     }

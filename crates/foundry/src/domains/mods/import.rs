@@ -1,4 +1,5 @@
 pub mod decrypt;
+mod dump;
 pub(crate) mod extract;
 
 use std::fs;
@@ -10,7 +11,7 @@ use crate::common::job::JobEvent;
 use crate::common::solid;
 use crate::domains::import::engine::keys;
 
-use super::{taken, ModMetadata, LIBRARIES};
+use super::{taken, ModMetadata, ASSETS, METADATA};
 
 #[derive(Clone, PartialEq, Default, Debug)]
 pub enum ModImportTab {
@@ -122,17 +123,8 @@ pub fn create_workspace(base_name: Option<&str>, log: &impl Fn(String)) -> std::
     log("Creating root folder".to_string());
     fs::create_dir_all(&workspace_dir)?;
 
-    log("Creating 'patch' folder".to_string());
-    fs::create_dir_all(workspace_dir.join("patch"))?;
-
-    log("Creating 'loose' folder".to_string());
-    fs::create_dir_all(workspace_dir.join("loose"))?;
-
-    log("Creating 'icons' folder".to_string());
-    fs::create_dir_all(workspace_dir.join("icons"))?;
-
-    log(format!("Creating '{LIBRARIES}' folder"));
-    fs::create_dir_all(workspace_dir.join(LIBRARIES))?;
+    log(format!("Creating '{ASSETS}' folder"));
+    fs::create_dir_all(workspace_dir.join(ASSETS))?;
 
     trace!("Workspace generated: {}", final_name);
     Ok((workspace_dir, final_name))
@@ -140,7 +132,7 @@ pub fn create_workspace(base_name: Option<&str>, log: &impl Fn(String)) -> std::
 
 pub fn apply_metadata_rename(mods_root: &Path, target_dir: &Path) -> String {
     let mut final_name = target_dir.file_name().unwrap_or_default().to_string_lossy().to_string();
-    let meta_path = target_dir.join("patch").join("metadata.json");
+    let meta_path = target_dir.join(METADATA);
 
     if meta_path.exists() {
         let meta = ModMetadata::load(target_dir);

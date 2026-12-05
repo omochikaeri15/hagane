@@ -4,9 +4,20 @@ use std::path::{Path, PathBuf};
 
 use tracing::{debug, error, warn};
 
-use crate::domains::mods::METADATA;
+use crate::domains::mods::{METADATA, ModMetadata};
 use crate::systems::apk::{bcx, modify::ModIcons, native};
 use crate::Vfs;
+
+pub(super) fn meta(mod_dir: &Path, into: &Path) -> Result<PathBuf, String> {
+    let path = into.join(METADATA);
+
+    ModMetadata::load(mod_dir).write(&path).map_err(|reason| {
+        error!(path = %path.display(), reason = %reason, "Could not write the mod's details");
+        format!("Could not write the mod's details: {reason}")
+    })?;
+
+    Ok(path)
+}
 
 pub(super) struct Contents {
     pub(super) files: BTreeMap<String, PathBuf>,
@@ -62,7 +73,6 @@ impl Contents {
 
     pub(super) fn split(&mut self) -> Kept {
         let icons = ModIcons::resolve(|name| self.files.remove(name));
-        self.files.remove(METADATA);
 
         Kept { icons, libraries: self.take(native::is_library), patch_files: self.take(bcx::is_bcx) }
     }
@@ -109,7 +119,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("hagane-split-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
 
-        for file in ["patch/metadata.json", "icons/icon.png", "deep/x86.so", "offline.bcx", "patch/unit001.csv", "anywhere/else/img015.png"] {
+        for file in [".meta", "icons/icon.png", "deep/x86.so", "offline.bcx", "assets/unit001.csv", "anywhere/else/img015.png"] {
             let path = root.join(file);
             fs::create_dir_all(path.parent().expect("parent")).expect("folder");
             fs::write(path, file).expect("file");

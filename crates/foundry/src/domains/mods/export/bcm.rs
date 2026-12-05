@@ -4,8 +4,11 @@ use std::path::{Path, PathBuf};
 
 use tracing::{debug, error, info, info_span, trace, warn};
 
-use crate::common::{io, job::JobEvent, solid};
+use crate::common::{architecture, io, job::JobEvent, solid};
+use crate::domains::mods::METADATA;
 use crate::Vfs;
+
+use super::contents;
 
 pub const BCM_COMPRESSION_MIN: i64 = solid::MIN_LEVEL as i64;
 pub const BCM_COMPRESSION_MAX: i64 = solid::MAX_LEVEL as i64;
@@ -55,7 +58,10 @@ pub fn run(mod_folder: String, app_title: String, compression: i64, emit: impl F
     debug!("Target BCM package path: {}", bcm_path.display());
     log_callback("Packaging mod...".to_string());
 
-    let files = gather(&mod_dir).inspect_err(|error| error!("Indexing the mod for its BCM failed: {}", error))?;
+    let mut files = gather(&mod_dir).inspect_err(|error| error!("Indexing the mod for its BCM failed: {}", error))?;
+    let work = architecture::Workspace::claim("bcm").map_err(|error| format!("Could not prepare the work folder: {error}"))?;
+
+    files.push((METADATA.to_string(), contents::meta(&mod_dir, work.path())?));
 
     match build_bcm_archive(&files, &bcm_path, compression, &log_callback) {
         Ok(_) => {
@@ -104,7 +110,7 @@ fn build_bcm_archive(
     let clamped_level = compression_level.clamp(BCM_COMPRESSION_MIN, BCM_COMPRESSION_MAX);
     trace!("Using compression level: {}", clamped_level);
 
-    let total_files = files.len();
+    let total_files = files.iter().filter(|(name, _)| !name.starts_with('.')).count();
 
     if total_files == 0 {
         return Err("No files found to package.".to_string());
@@ -113,7 +119,9 @@ fn build_bcm_archive(
     let mut archive = solid::Writer::create(output_file, clamped_level as i32).map_err(|e| format!("Failed to create BCM file: {}", e))?;
     let log_interval = (total_files / 10).max(1);
 
-    for (index, (name, path)) in files.iter().enumerate() {
+    let mut processed_files: usize = 0;
+
+    for (name, path) in files {
         trace!("Packing file into archive: {}", name);
 
         if let Err(e) = archive.add(name, path) {
@@ -121,7 +129,11 @@ fn build_bcm_archive(
             return Err(format!("Failed writing archive data {}: {}", name, e));
         }
 
-        let processed_files = index + 1;
+        if name.starts_with('.') {
+            continue;
+        }
+
+        processed_files += 1;
 
         if processed_files.is_multiple_of(log_interval) || processed_files == total_files {
             let file_name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -143,13 +155,13 @@ mod tests {
     use super::*;
 
     // Libraries and patch files can sit anywhere in a mod, so the BCM takes every file from every
-    // folder, both copies of a repeated name included. Only the cache stays home.
+    // folder, both copies of a repeated name included. Dot files stay home; the details are written fresh.
     #[test]
     fn every_file_in_every_folder_is_packed() {
         let root = std::env::temp_dir().join(format!("hagane-bcm-gather-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
 
-        for file in ["patch/metadata.json", "libraries/x86.so", "deep/er/patch.bcx", "top.png", "a/twice.csv", "b/twice.csv", ".cache/downloads/big.zip"] {
+        for file in [".meta", "assets/x86.so", "deep/er/patch.bcx", "top.png", "a/twice.csv", "b/twice.csv", ".cache/downloads/big.zip"] {
             let path = root.join(file);
             fs::create_dir_all(path.parent().expect("parent")).expect("folder");
             fs::write(path, file).expect("file");
@@ -158,6 +170,6 @@ mod tests {
         let packed: Vec<String> = gather(&root).expect("gathered").into_iter().map(|(name, _)| name).collect();
         let _ = fs::remove_dir_all(&root);
 
-        assert_eq!(packed, ["a/twice.csv", "b/twice.csv", "deep/er/patch.bcx", "libraries/x86.so", "patch/metadata.json", "top.png"]);
+        assert_eq!(packed, ["a/twice.csv", "assets/x86.so", "b/twice.csv", "deep/er/patch.bcx", "top.png"]);
     }
 }

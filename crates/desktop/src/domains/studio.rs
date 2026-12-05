@@ -3108,7 +3108,7 @@ impl Session {
 impl State {
     fn ship(&mut self, aim: sets::Aim) -> Task<Message> {
         let set = self.manage.set().clone();
-        let Some(root) = self.mounted.as_deref().map(sets::patch_root) else {
+        let Some(root) = self.mounted.as_deref().map(sets::assets_root) else {
             return self.zip(set);
         };
 

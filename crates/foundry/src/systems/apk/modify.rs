@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
@@ -13,12 +13,17 @@ use zip::{ZipArchive, ZipWriter};
 use super::merge::PAGE;
 use super::patch::Change;
 use super::permission;
-use super::placement::{self, Recorded};
 use super::strings::{self, Retitled};
 
 const ICON: &str = "icon.png";
 const ICON_FOREGROUND: &str = "icon_foreground.png";
 const PUSH_ICON: &str = "push_icon.png";
+const DENSITY_FOLDERS: [(&str, usize); 12] = [
+    ("drawable-xxxhdpi", 0), ("drawable-xxhdpi", 1), ("drawable-xhdpi", 2),
+    ("drawable-xxxhdpi-v4", 0), ("drawable-xxhdpi-v4", 1), ("drawable-xhdpi-v4", 2),
+    ("mipmap-xxxhdpi", 0), ("mipmap-xxhdpi", 1), ("mipmap-xhdpi", 2),
+    ("mipmap-xxxhdpi-v4", 0), ("mipmap-xxhdpi-v4", 1), ("mipmap-xhdpi-v4", 2),
+];
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ResError {
@@ -141,10 +146,6 @@ impl ApkEditor {
 
     pub(crate) fn permissions(&mut self, changes: &[(Change, String)], log: &impl Fn(String)) -> Result<bool, String> {
         permission::apply(&mut self.manifest, changes, log)
-    }
-
-    pub(crate) fn placements(&mut self, placed: &BTreeSet<&str>) -> Result<Recorded, String> {
-        placement::record(&mut self.manifest, placed)
     }
 
     pub(crate) fn strings(&mut self, table: Option<&Path>, wanted: &BTreeMap<String, String>, log: &impl Fn(String)) -> Result<Retitled, String> {
@@ -415,10 +416,26 @@ impl ModIcons {
     fn fallback_foreground(&self) -> bool {
         self.icon.is_some() && self.foreground.is_none()
     }
+
+    pub(crate) fn entries(&self, folders: &HashSet<String>) -> Vec<String> {
+        let own = [(ICON, self.icon.is_some()), (ICON_FOREGROUND, self.foreground.is_some()), (PUSH_ICON, self.push.is_some())];
+
+        own.into_iter()
+            .filter(|(_, held)| *held)
+            .flat_map(|(name, _)| {
+                DENSITY_FOLDERS
+                    .iter()
+                    .map(|(folder, _)| format!("res/{folder}"))
+                    .filter(|folder| folders.contains(folder))
+                    .map(move |folder| format!("{folder}/{name}"))
+            })
+            .collect()
+    }
 }
 
 pub(crate) struct Entries<'a> {
     pub(crate) extra: &'a [(String, PathBuf)],
+    pub(crate) tails: &'a [(String, PathBuf)],
     pub(crate) renames: &'a [(String, String)],
     pub(crate) dropped: &'a [String],
 }
@@ -540,6 +557,8 @@ pub(crate) fn inject_and_build_apk(
         })?;
     }
 
+    let tails: HashMap<&str, &Path> = entries.tails.iter().map(|(entry, path)| (entry.as_str(), path.as_path())).collect();
+
     let mut inject_file = |local_path: &Path, zip_path: &str, store: bool| -> Result<(), String> {
         if !local_path.exists() { return Ok(()); }
         trace!("Injecting file: {} (Store mode: {})", zip_path, store);
@@ -550,6 +569,12 @@ pub(crate) fn inject_and_build_apk(
 
         zip_writer.start_file(zip_path, options).map_err(|error| error.to_string())?;
         std::io::copy(&mut source, &mut zip_writer).map_err(|error| error.to_string())?;
+
+        if let Some(tail) = tails.get(zip_path) {
+            let mut tail = fs::File::open(tail).map_err(|error| error.to_string())?;
+            std::io::copy(&mut tail, &mut zip_writer).map_err(|error| error.to_string())?;
+        }
+
         injected_count += 1;
         Ok(())
     };
@@ -598,13 +623,6 @@ fn inject_scaled_icons<W: Write + std::io::Seek>(
         (PUSH_ICON, icons.push.as_deref(), 96, 72, 48, false),
     ];
 
-    let target_resolutions = [
-        ("drawable-xxxhdpi", 0), ("drawable-xxhdpi", 1), ("drawable-xhdpi", 2),
-        ("drawable-xxxhdpi-v4", 0), ("drawable-xxhdpi-v4", 1), ("drawable-xhdpi-v4", 2),
-        ("mipmap-xxxhdpi", 0), ("mipmap-xxhdpi", 1), ("mipmap-xhdpi", 2),
-        ("mipmap-xxxhdpi-v4", 0), ("mipmap-xxhdpi-v4", 1), ("mipmap-xhdpi-v4", 2),
-    ];
-
     for (dest_name, source_path, xxxhdpi, xxhdpi, xhdpi, is_fallback) in icon_blueprints {
         let Some(source_path) = source_path else { continue; };
 
@@ -613,7 +631,7 @@ fn inject_scaled_icons<W: Write + std::io::Seek>(
             continue;
         };
 
-        for (folder, resolution_idx) in target_resolutions {
+        for (folder, resolution_idx) in DENSITY_FOLDERS {
             let res_folder = format!("res/{}", folder);
             if !existing_res_folders.contains(&res_folder) { continue; }
 
@@ -743,9 +761,9 @@ mod tests {
         fs::write(&odd, "1").expect("odd payload");
 
         // One byte of data and these two name lengths cannot both land on a multiple of 4 by luck.
-        let names = ["assets/habaki/a", "assets/habaki/download/store"];
+        let names = ["assets/extra/a1", "assets/extra/sub/folder/data"];
         let extra = [(names[0].to_string(), odd), (names[1].to_string(), payload)];
-        let entries = Entries { extra: &extra, renames: &[], dropped: &[] };
+        let entries = Entries { extra: &extra, tails: &[], renames: &[], dropped: &[] };
 
         inject_and_build_apk(&source, &built, &root.join("assets"), &ModIcons::default(), entries, None, None).expect("built");
         normalize_apk(&built, &normalized, &source).expect("normalized");

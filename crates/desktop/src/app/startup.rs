@@ -118,6 +118,7 @@ impl HaganeApp {
         }
 
         architecture::work_cleanup();
+        mods::settle_metadata();
 
         info!(settings_ms, "Starting initialization sequence...");
         app.boot = Some(boot);

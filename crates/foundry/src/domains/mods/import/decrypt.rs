@@ -1,13 +1,16 @@
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
 
-use codex::common::Region;
 use codex::pack::cryptology;
 use rayon::prelude::*;
 use tracing::{error, info, trace};
 
+use crate::domains::mods;
 use crate::domains::settings::UserKeys;
+
+use super::dump::Dump;
 
 fn format_log_name(name: &str, path: &Path) -> String {
     let cleaned = name.trim_start_matches("...\\").trim_start_matches(".../");
@@ -34,12 +37,6 @@ pub fn run(pack_file: &Path, workspace_dir: &Path, emit_log: &(dyn Fn(String) + 
         return Err("Missing required .pack or .list files.".to_string());
     }
 
-    let patch_dir = workspace_dir.join("patch");
-    fs::create_dir_all(&patch_dir).map_err(|error| {
-        error!("Failed to create patch directory: {}", error);
-        error.to_string()
-    })?;
-
     let list_data = fs::read(&list_path).map_err(|error| error.to_string())?;
     let content = cryptology::decrypt_list(&list_data).map_err(|error| error.to_string())?;
 
@@ -49,23 +46,19 @@ pub fn run(pack_file: &Path, workspace_dir: &Path, emit_log: &(dyn Fn(String) + 
     let log_interval = (total_entries / 10).max(1);
 
     let pack_data = fs::read(pack_file).map_err(|error| error.to_string())?;
-    let owned_tuples = user_keys.as_tuples();
-    let ref_tuples: Vec<(Region, &str, &str)> = owned_tuples.iter()
-        .map(|(key_string, iv, region_enum)| (*region_enum, key_string.as_str(), iv.as_str()))
-        .collect();
-
-    let nyanko_keys = cryptology::Keys::parse(&ref_tuples).map_err(|error| error.to_string())?;
+    let keys = mods::ciphers(user_keys)?;
+    let dump = Mutex::new(Dump::new(workspace_dir));
 
     let extracted_count = AtomicUsize::new(0);
 
     entries.into_par_iter().for_each(|entry| {
-        let Some((final_data, _)) = entry.extract(&pack_data, &nyanko_keys) else {
+        let Some((final_data, _)) = entry.extract(&pack_data, &keys) else {
             return;
         };
 
-        let out_file = patch_dir.join(&entry.name);
-        if let Some(parent) = out_file.parent() { let _ = fs::create_dir_all(parent); }
-        let _ = fs::write(out_file, final_data);
+        if !dump.lock().unwrap_or_else(PoisonError::into_inner).place(&entry.name, &final_data) {
+            return;
+        }
 
         let current = extracted_count.fetch_add(1, Ordering::Relaxed) + 1;
 

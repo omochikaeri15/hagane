@@ -1,28 +1,27 @@
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
-use codex::pack::cryptology::{self, Decrypted, Keys, ListKey, PackEntry};
+use codex::pack::cryptology::{self, Decrypted, Keys, ListKey, PackEntry, PackType};
 use flate2::Crc;
-use tracing::{debug, error, info, warn};
+use tracing::{debug, error, info};
 use zip::ZipArchive;
+use zip::result::ZipError;
 
+use crate::domains::mods::FILES;
 use crate::systems::apk::patch::Edit;
 use crate::systems::apk::placement;
 
 use super::lines;
 use super::store::{Amend, Built};
+use super::{PATCH_LOCAL, SERVER_LOCAL};
 
 const ASSETS: &str = "assets/";
 const LIST: &str = ".list";
 const PACK: &str = ".pack";
-const RECORDS: &str = "assets/hagane/";
-const RECORD: &str = "packs";
-const RECORD_HEAD: &str = "packs 1";
-const ORIGINAL: &str = ".original";
+const EMPTY_LIST: &str = "0\n";
 const ALIGN: u64 = 16;
 const BLOCK: usize = 1 << 20;
 
@@ -31,11 +30,17 @@ pub(super) enum Source<'a> {
     Edits(Vec<&'a Edit>),
 }
 
+pub(super) struct Order<'a> {
+    pub(super) own: &'a str,
+    pub(super) editable: bool,
+    pub(super) cipher: &'a ([u8; 16], [u8; 16]),
+    pub(super) unlisted: &'a BTreeSet<String>,
+    pub(super) elsewhere: &'a [String],
+}
+
 #[derive(Default)]
 pub(super) struct Edited {
     pub(super) extra: Vec<(String, PathBuf)>,
-    pub(super) unlisted: Vec<PathBuf>,
-    pub(super) placed: Vec<String>,
     pub(super) amends: Vec<Amend>,
 }
 
@@ -51,18 +56,7 @@ struct Listing {
     entries: Vec<PackEntry>,
 }
 
-struct Original {
-    length: u64,
-    list: Vec<u8>,
-}
-
 type Planned<'a> = Vec<(&'a str, &'a Source<'a>)>;
-
-struct Local<'a> {
-    stem: &'a str,
-    kept: Option<&'a Original>,
-    listing: Option<&'a Listing>,
-}
 
 struct Work<'a> {
     stem: &'a str,
@@ -70,13 +64,20 @@ struct Work<'a> {
     planned: &'a [(&'a str, &'a Source<'a>)],
 }
 
-pub(super) fn is_record(entry: &str) -> bool {
-    entry.starts_with(RECORDS)
+struct Local<'a> {
+    stem: &'a str,
+    listing: Option<&'a Listing>,
+    planned: &'a [(&'a str, &'a Source<'a>)],
+    appended: &'a [(&'a str, &'a Path)],
+}
+
+fn shown(names: impl Iterator<Item = impl AsRef<str>>) -> usize {
+    names.filter(|name| !name.as_ref().starts_with('.')).count()
 }
 
 pub(super) fn run(
     apk: &Path,
-    own: &str,
+    order: &Order<'_>,
     wanted: &BTreeMap<String, Source<'_>>,
     keys: &Keys,
     bundled: Option<&Built>,
@@ -84,21 +85,14 @@ pub(super) fn run(
     log: &impl Fn(String),
 ) -> Result<Edited, String> {
     let mut archive = lines::open(apk)?;
-    let kept = recorded(&mut archive)?;
-
-    if wanted.is_empty() && kept.is_empty() {
-        return Ok(Edited::default());
-    }
-
     let mut listings: BTreeMap<Home, Listing> = BTreeMap::new();
-    let mut edited = Edited::default();
 
-    if !wanted.is_empty() {
-        index_local(&mut archive, own, &kept, &mut listings)?;
+    index_local(&mut archive, order, &mut listings)?;
 
-        if let Some(bundled) = bundled {
-            index_payloads(bundled, &mut listings);
-        }
+    if order.editable
+        && let Some(bundled) = bundled
+    {
+        index_payloads(bundled, &mut listings);
     }
 
     let mut homes: HashMap<&str, BTreeSet<&Home>> = HashMap::new();
@@ -110,14 +104,29 @@ pub(super) fn run(
     }
 
     let mut plans: BTreeMap<&Home, Planned<'_>> = BTreeMap::new();
+    let mut appended: Vec<(&str, &Path)> = Vec::new();
+    let mut located: BTreeSet<String> = order.elsewhere.iter().cloned().collect();
 
     for (name, source) in wanted {
+        let listed = !order.unlisted.contains(name);
+
         match (homes.get(name.as_str()), source) {
             (Some(found), _) => {
-                found.iter().for_each(|home| plans.entry(home).or_default().push((name.as_str(), source)));
-                edited.placed.push(name.clone());
+                for home in found {
+                    plans.entry(home).or_default().push((name.as_str(), source));
+
+                    if listed {
+                        located.insert(location(home, name));
+                    }
+                }
             }
-            (None, Source::File(path)) => edited.unlisted.push(path.clone()),
+            (None, Source::File(path)) => {
+                appended.push((name.as_str(), path.as_path()));
+
+                if listed {
+                    located.insert(format!("{ASSETS}{}{PACK}/{name}", order.own));
+                }
+            }
             (None, Source::Edits(_)) => {
                 error!(file = %name, "An edited file is in none of the game's packs");
                 return Err(format!("The patch edits {name}, which is not in this game's data"));
@@ -125,35 +134,47 @@ pub(super) fn run(
         }
     }
 
-    if !edited.unlisted.is_empty() {
-        info!(files = edited.unlisted.len(), "Mod files no pack lists go to DownloadLocal");
-        log(format!("{} files are in no pack list, they go to {own}", edited.unlisted.len()));
+    let added = shown(appended.iter().map(|(name, _)| *name));
+
+    if added > 0 {
+        info!(files = added, pack = order.own, "Mod files no pack lists are added to the APK's own pack");
+        log(format!("{added} files are in no pack list, they go to {}", order.own));
     }
 
-    let stems: BTreeSet<&str> = plans
+    fs::create_dir_all(into).map_err(|reason| format!("Could not create {}: {reason}", into.display()))?;
+
+    let manifest = into.join(FILES);
+    let text: String = located.iter().map(|path| format!("{path}\n")).collect();
+
+    fs::write(&manifest, text).map_err(|reason| {
+        error!(path = %manifest.display(), reason = %reason, "Could not write the list of changed files");
+        format!("Could not write the list of changed files: {reason}")
+    })?;
+    appended.push((FILES, manifest.as_path()));
+
+    let mut stems: BTreeSet<&str> = plans
         .keys()
         .filter_map(|home| match home {
             Home::Local(stem) => Some(stem.as_str()),
             Home::Payload(..) => None,
         })
-        .chain(kept.keys().map(String::as_str))
         .collect();
 
-    let mut record = Vec::new();
+    stems.insert(order.own);
+
+    let mut edited = Edited::default();
 
     for stem in stems {
         let home = Home::Local(stem.to_string());
-        let planned = plans.get(&home).map_or(&[][..], Vec::as_slice);
-        let local = Local { stem, kept: kept.get(stem), listing: listings.get(&home) };
-        let saved = rebuild_local(&mut archive, &local, planned, keys, &into.join("packs"), log)?;
+        let local = Local {
+            stem,
+            listing: listings.get(&home),
+            planned: plans.get(&home).map_or(&[][..], Vec::as_slice),
+            appended: if stem == order.own { appended.as_slice() } else { &[] },
+        };
+        let (pack, list) = rebuild_local(&mut archive, &local, order.cipher, keys, &into.join("packs"), log)?;
 
-        edited.extra.extend([(format!("{ASSETS}{stem}{PACK}"), saved.pack), (format!("{ASSETS}{stem}{LIST}"), saved.list)]);
-
-        record.extend(saved.original);
-    }
-
-    if !record.is_empty() {
-        edited.extra.extend(write_record(&record, &into.join("record"))?);
+        edited.extra.extend([(format!("{ASSETS}{stem}{PACK}"), pack), (format!("{ASSETS}{stem}{LIST}"), list)]);
     }
 
     let mut payloads: BTreeMap<&str, Vec<Work<'_>>> = BTreeMap::new();
@@ -176,33 +197,11 @@ pub(super) fn run(
     Ok(edited)
 }
 
-fn recorded(archive: &mut ZipArchive<File>) -> Result<BTreeMap<String, Original>, String> {
-    let Some(bytes) = lines::entry(archive, &format!("{RECORDS}{RECORD}"))? else {
-        return Ok(BTreeMap::new());
-    };
-
-    let text = String::from_utf8_lossy(&bytes);
-    let mut rows = text.lines();
-
-    if rows.next() != Some(RECORD_HEAD) {
-        warn!("The APK's record of edited packs has an unknown format, leaving it");
-        return Ok(BTreeMap::new());
+fn location(home: &Home, name: &str) -> String {
+    match home {
+        Home::Local(stem) => format!("{ASSETS}{stem}{PACK}/{name}"),
+        Home::Payload(..) => format!("{ASSETS}{SERVER_LOCAL}{PACK}/{name}"),
     }
-
-    let mut kept = BTreeMap::new();
-
-    for row in rows {
-        let Some((stem, length)) = row.rsplit_once(' ') else { continue; };
-        let Ok(length) = length.parse() else { continue; };
-        let Some(list) = lines::entry(archive, &format!("{RECORDS}{stem}{ORIGINAL}"))? else {
-            warn!(pack = stem, "An edited pack's original list is missing from the APK");
-            continue;
-        };
-
-        kept.insert(stem.to_string(), Original { length, list });
-    }
-
-    Ok(kept)
 }
 
 fn listing(raw: &[u8]) -> Option<Listing> {
@@ -212,11 +211,11 @@ fn listing(raw: &[u8]) -> Option<Listing> {
     Some(Listing { text, key, entries })
 }
 
-fn index_local(archive: &mut ZipArchive<File>, own: &str, kept: &BTreeMap<String, Original>, listings: &mut BTreeMap<Home, Listing>) -> Result<(), String> {
+fn index_local(archive: &mut ZipArchive<File>, order: &Order<'_>, listings: &mut BTreeMap<Home, Listing>) -> Result<(), String> {
     let stems: Vec<String> = archive
         .file_names()
         .filter_map(|entry| entry.strip_prefix(ASSETS)?.strip_suffix(LIST))
-        .filter(|stem| !stem.contains('/') && *stem != own)
+        .filter(|stem| !stem.contains('/') && ![SERVER_LOCAL, PATCH_LOCAL].contains(stem) && (order.editable || *stem == order.own))
         .map(str::to_string)
         .collect();
 
@@ -225,12 +224,7 @@ fn index_local(archive: &mut ZipArchive<File>, own: &str, kept: &BTreeMap<String
             continue;
         }
 
-        let found = match kept.get(&stem) {
-            Some(held) => listing(&held.list),
-            None => lines::entry(archive, &format!("{ASSETS}{stem}{LIST}"))?.and_then(|raw| listing(&raw)),
-        };
-
-        match found {
+        match lines::entry(archive, &format!("{ASSETS}{stem}{LIST}"))?.and_then(|raw| listing(&raw)) {
             Some(found) => {
                 listings.insert(Home::Local(stem), found);
             }
@@ -243,7 +237,7 @@ fn index_local(archive: &mut ZipArchive<File>, own: &str, kept: &BTreeMap<String
 
 fn index_payloads(bundled: &Built, listings: &mut BTreeMap<Home, Listing>) {
     for zip in bundled.names() {
-        let Ok(payload) = bundled.payload(zip).inspect_err(|reason| warn!(zip, reason = %reason, "A bundled download cannot be opened to read its lists")) else {
+        let Ok(payload) = bundled.payload(zip).inspect_err(|reason| debug!(zip, reason = %reason, "A bundled download cannot be opened to read its lists")) else {
             continue;
         };
 
@@ -262,27 +256,8 @@ fn index_payloads(bundled: &Built, listings: &mut BTreeMap<Home, Listing>) {
     }
 }
 
-struct Recorded<'a> {
-    stem: &'a str,
-    length: u64,
-    list: Cow<'a, [u8]>,
-}
-
-struct Saved<'a> {
-    pack: PathBuf,
-    list: PathBuf,
-    original: Option<Recorded<'a>>,
-}
-
-fn rebuild_local<'a>(
-    archive: &mut ZipArchive<File>,
-    local: &Local<'a>,
-    planned: &[(&str, &Source<'_>)],
-    keys: &Keys,
-    into: &Path,
-    log: &impl Fn(String),
-) -> Result<Saved<'a>, String> {
-    let Local { stem, kept, listing } = *local;
+fn rebuild_local(archive: &mut ZipArchive<File>, local: &Local<'_>, cipher: &([u8; 16], [u8; 16]), keys: &Keys, into: &Path, log: &impl Fn(String)) -> Result<(PathBuf, PathBuf), String> {
+    let Local { stem, listing, planned, appended } = *local;
 
     let failed = |reason: String| {
         error!(pack = stem, reason = %reason, "Could not edit a pack in place");
@@ -291,46 +266,41 @@ fn rebuild_local<'a>(
 
     fs::create_dir_all(into).map_err(|reason| failed(reason.to_string()))?;
 
-    let original_list: Cow<'a, [u8]> = match kept {
-        Some(held) => Cow::Borrowed(held.list.as_slice()),
-        None => Cow::Owned(lines::entry(archive, &format!("{ASSETS}{stem}{LIST}")).map_err(failed)?.unwrap_or_default()),
-    };
-
-    let mut entry = archive.by_name(&format!("{ASSETS}{stem}{PACK}")).map_err(|reason| failed(reason.to_string()))?;
-    let length = kept.map_or(entry.size(), |held| held.length);
-    let ranges = grabs(listing, planned, length);
     let pack = into.join(format!("{stem}{PACK}"));
     let mut out = BufWriter::new(File::create(&pack).map_err(|reason| failed(reason.to_string()))?);
-    let grabbed = copy_prefix(&mut entry, &mut out, length, &ranges).map_err(|reason| failed(reason.to_string()))?;
 
-    drop(entry);
+    let (length, ranges, grabbed) = match archive.by_name(&format!("{ASSETS}{stem}{PACK}")) {
+        Ok(mut entry) => {
+            let length = entry.size();
+            let ranges = grabs(listing, planned, length);
+            let grabbed = copy_prefix(&mut entry, &mut out, length, &ranges).map_err(|reason| failed(reason.to_string()))?;
 
-    let list = into.join(format!("{stem}{LIST}"));
-
-    let original = match (listing, planned.is_empty()) {
-        (Some(found), false) => {
-            let originals: HashMap<&str, &[u8]> = ranges.iter().zip(&grabbed).map(|((name, _, _), bytes)| (*name, bytes.as_slice())).collect();
-            let (tail, sealed) = rework(stem, lines::raw(stem), length, found, planned, &originals, keys).map_err(failed)?;
-
-            out.write_all(&tail).map_err(|reason| failed(reason.to_string()))?;
-            fs::write(&list, sealed).map_err(|reason| failed(reason.to_string()))?;
-
-            debug!(pack = stem, files = planned.len(), "Edited a pack in place");
-            log(format!("Editing {} files in place in {stem}", planned.len()));
-            Some(Recorded { stem, length, list: original_list })
+            (length, ranges, grabbed)
         }
-        _ => {
-            fs::write(&list, &original_list).map_err(|reason| failed(reason.to_string()))?;
-
-            debug!(pack = stem, "Restoring a pack an old patch edited");
-            log(format!("Restoring {stem}, an old patch edited it"));
-            None
-        }
+        Err(ZipError::FileNotFound) => (0, Vec::new(), Vec::new()),
+        Err(reason) => return Err(failed(reason.to_string())),
     };
 
-    out.flush().map_err(|reason| failed(reason.to_string()))?;
+    let empty = Listing { text: EMPTY_LIST.to_string(), key: ListKey::Pack, entries: Vec::new() };
+    let listing = listing.unwrap_or(&empty);
+    let originals: HashMap<&str, &[u8]> = ranges.iter().zip(&grabbed).map(|((name, _, _), bytes)| (*name, bytes.as_slice())).collect();
+    let reworked = Rework { label: stem, raw: lines::raw(stem), base: length, listing, planned, appended, cipher: Some(cipher) };
+    let (tail, sealed) = rework(&reworked, &originals, keys).map_err(failed)?;
+    let list = into.join(format!("{stem}{LIST}"));
 
-    Ok(Saved { pack, list, original })
+    out.write_all(&tail).map_err(|reason| failed(reason.to_string()))?;
+    out.flush().map_err(|reason| failed(reason.to_string()))?;
+    fs::write(&list, sealed).map_err(|reason| failed(reason.to_string()))?;
+
+    let changed = shown(planned.iter().map(|(name, _)| *name).chain(appended.iter().map(|(name, _)| *name)));
+
+    debug!(pack = stem, edited = planned.len(), added = appended.len(), "Edited a pack in place");
+
+    if changed > 0 {
+        log(format!("Writing {changed} files into {stem}"));
+    }
+
+    Ok((pack, list))
 }
 
 fn grabs<'a>(listing: Option<&Listing>, planned: &[(&'a str, &Source<'_>)], length: u64) -> Vec<(&'a str, u64, usize)> {
@@ -359,7 +329,7 @@ fn copy_prefix(reader: &mut impl Read, out: &mut impl Write, length: u64, ranges
         let read = reader.read(&mut buffer[..want])?;
 
         if read == 0 {
-            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "the pack is shorter than its record says"));
+            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "the pack is shorter than its entry says"));
         }
 
         let block = &buffer[..read];
@@ -381,27 +351,38 @@ fn copy_prefix(reader: &mut impl Read, out: &mut impl Write, length: u64, ranges
     Ok(grabbed)
 }
 
-fn rework(
-    label: &str,
+struct Rework<'a> {
+    label: &'a str,
     raw: bool,
     base: u64,
-    listing: &Listing,
-    planned: &[(&str, &Source<'_>)],
-    originals: &HashMap<&str, &[u8]>,
-    keys: &Keys,
-) -> Result<(Vec<u8>, Vec<u8>), String> {
+    listing: &'a Listing,
+    planned: &'a [(&'a str, &'a Source<'a>)],
+    appended: &'a [(&'a str, &'a Path)],
+    cipher: Option<&'a ([u8; 16], [u8; 16])>,
+}
+
+fn place(tail: &mut Vec<u8>, base: u64, sealed: Vec<u8>) -> u64 {
+    tail.resize(usize::try_from((base + tail.len() as u64).next_multiple_of(ALIGN) - base).unwrap_or(tail.len()), 0);
+
+    let at = base + tail.len() as u64;
+
+    tail.extend(sealed);
+    at
+}
+
+fn rework(work: &Rework<'_>, originals: &HashMap<&str, &[u8]>, keys: &Keys) -> Result<(Vec<u8>, Vec<u8>), String> {
     let mut tail = Vec::new();
     let mut moved: HashMap<&str, (u64, usize)> = HashMap::new();
 
-    for (name, source) in planned {
-        let (Some(entry), Some(chunk)) = (listing.entries.iter().find(|entry| entry.name == *name), originals.get(name)) else {
+    for (name, source) in work.planned {
+        let (Some(entry), Some(chunk)) = (work.listing.entries.iter().find(|entry| entry.name == *name), originals.get(name)) else {
             continue;
         };
 
         let (mut plain, origin) = cryptology::decrypt_chunk(chunk, name, keys);
         plain.truncate(entry.size);
 
-        if origin == Decrypted::Passthrough && !raw {
+        if origin == Decrypted::Passthrough && !work.raw {
             return Err(format!("{name} does not decrypt. Check the keys"));
         }
 
@@ -414,16 +395,54 @@ fn rework(
         };
 
         let sealed = cryptology::seal_chunk(&content, origin, keys).map_err(|reason| format!("could not encrypt {name}: {reason}"))?;
+        let size = sealed.len();
 
-        tail.resize(usize::try_from((base + tail.len() as u64).next_multiple_of(ALIGN) - base).unwrap_or(tail.len()), 0);
-        moved.insert(name, (base + tail.len() as u64, sealed.len()));
-        tail.extend(sealed);
+        moved.insert(name, (place(&mut tail, work.base, sealed), size));
     }
 
-    let text = PackEntry::relist(&listing.text, |name| moved.get(name).copied());
-    let sealed = cryptology::seal_list(&text, listing.key).map_err(|reason| format!("could not encrypt the list of {label}: {reason}"))?;
+    let mut added = Vec::new();
+
+    for (name, path) in work.appended {
+        let content = fs::read(path).map_err(|reason| format!("could not read the mod's {name}: {reason}"))?;
+        let (key, iv) = work.cipher.ok_or_else(|| format!("{name} has no pack to go to"))?;
+        let sealed = cryptology::encrypt_chunk(&content, PackType::Standard, Some(key), Some(iv)).map_err(|reason| format!("could not encrypt {name}: {reason}"))?;
+        let size = sealed.len();
+        let at = place(&mut tail, work.base, sealed);
+
+        if work.listing.entries.iter().any(|entry| entry.name == *name) {
+            moved.insert(name, (at, size));
+        } else {
+            added.push((*name, at, size));
+        }
+    }
+
+    let mut text = PackEntry::relist(&work.listing.text, |name| moved.get(name).copied());
+
+    if !added.is_empty() {
+        text = recount(&text, added.len());
+
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+
+        for (name, at, size) in added {
+            let _ = writeln!(text, "{name},{at},{size}");
+        }
+    }
+
+    let sealed = cryptology::seal_list(&text, work.listing.key).map_err(|reason| format!("could not encrypt the list of {}: {reason}", work.label))?;
 
     Ok((tail, sealed))
+}
+
+fn recount(text: &str, added: usize) -> String {
+    let (first, rest) = text.split_once('\n').unwrap_or((text, ""));
+    let body = first.trim_end_matches('\r');
+
+    match body.trim().parse::<usize>() {
+        Ok(count) => format!("{}{}\n{rest}", count + added, &first[body.len()..]),
+        Err(_) => text.to_string(),
+    }
 }
 
 fn rework_payload(zip: &str, bundled: &Built, stems: &[Work<'_>], keys: &Keys, log: &impl Fn(String)) -> Result<Vec<Amend>, String> {
@@ -448,7 +467,8 @@ fn rework_payload(zip: &str, bundled: &Built, stems: &[Work<'_>], keys: &Keys, l
             })
             .collect();
 
-        let (tail, listed) = rework(stem, lines::raw(stem), pack.len() as u64, listing, planned, &originals, keys).map_err(failed)?;
+        let work = Rework { label: stem, raw: lines::raw(stem), base: pack.len() as u64, listing, planned, appended: &[], cipher: None };
+        let (tail, listed) = rework(&work, &originals, keys).map_err(failed)?;
 
         let mut pack_crc = Crc::new();
         pack_crc.update(&pack);
@@ -458,7 +478,7 @@ fn rework_payload(zip: &str, bundled: &Built, stems: &[Work<'_>], keys: &Keys, l
         list_crc.update(&listed);
 
         debug!(zip, pack = stem, files = planned.len(), "Edited a bundled download's pack in place");
-        log(format!("Editing {} files in place in {stem} ({zip})", planned.len()));
+        log(format!("Writing {} files into {stem} ({zip})", shown(planned.iter().map(|(name, _)| *name))));
 
         amends.push(Amend {
             zip: zip.to_string(),
@@ -475,32 +495,6 @@ fn rework_payload(zip: &str, bundled: &Built, stems: &[Work<'_>], keys: &Keys, l
     Ok(amends)
 }
 
-fn write_record(record: &[Recorded<'_>], into: &Path) -> Result<Vec<(String, PathBuf)>, String> {
-    let failed = |reason: io::Error| {
-        error!(path = %into.display(), reason = %reason, "Could not write the record of edited packs");
-        format!("Could not write the record of edited packs: {reason}")
-    };
-
-    fs::create_dir_all(into).map_err(failed)?;
-
-    let mut text = format!("{RECORD_HEAD}\n");
-    let mut entries = Vec::new();
-
-    for Recorded { stem, length, list } in record {
-        let _ = writeln!(text, "{stem} {length}");
-        let path = into.join(format!("{stem}{ORIGINAL}"));
-
-        fs::write(&path, list).map_err(failed)?;
-        entries.push((format!("{RECORDS}{stem}{ORIGINAL}"), path));
-    }
-
-    let path = into.join(RECORD);
-    fs::write(&path, text).map_err(failed)?;
-    entries.push((format!("{RECORDS}{RECORD}"), path));
-
-    Ok(entries)
-}
-
 #[cfg(test)]
 mod tests {
     use codex::common::Region;
@@ -514,6 +508,13 @@ mod tests {
 
     fn keys() -> Keys {
         Keys::parse(&[(Region::En, KEY_HEX, IV_HEX)]).expect("keys")
+    }
+
+    fn cipher() -> ([u8; 16], [u8; 16]) {
+        let key: [u8; 16] = hex::decode(KEY_HEX).expect("key").try_into().expect("key");
+        let iv: [u8; 16] = hex::decode(IV_HEX).expect("iv").try_into().expect("iv");
+
+        (key, iv)
     }
 
     fn pack(files: &[(&str, &[u8])], origin: Decrypted) -> (Vec<u8>, Vec<u8>) {
@@ -565,7 +566,7 @@ mod tests {
         let names: Vec<String> = archive.file_names().map(str::to_string).collect();
         let mut entries: BTreeMap<String, Vec<u8>> = BTreeMap::new();
 
-        for name in names.iter().filter(|name| !is_record(name)) {
+        for name in &names {
             entries.insert(name.clone(), lines::entry(&mut archive, name).expect("entry").expect("entry"));
         }
 
@@ -577,74 +578,98 @@ mod tests {
     }
 
     #[test]
-    fn a_mod_lands_in_every_copy_and_comes_back_out_exactly() {
+    fn a_mod_lands_in_every_copy_and_downloadlocal_keeps_what_it_had() {
         let root = std::env::temp_dir().join(format!("hagane-inplace-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).expect("root");
 
         let (data, data_list) = pack(&[("unit001.csv", b"1,2,3\n"), ("text.tsv", b"row\tEnglish\n")], Decrypted::Regional(Region::En));
         let (french, french_list) = pack(&[("text.tsv", b"row\tFrancais\n")], Decrypted::Regional(Region::En));
-        let (images, images_list) = pack(&[("img.png", b"\x89PNGold")], Decrypted::Passthrough);
-        let (own, own_list) = pack(&[("unit001.csv", b"stale\n")], Decrypted::Regional(Region::En));
+        let (own, own_list) = pack(&[("unit001.csv", b"stale\n"), ("kept.csv", b"shipped\n")], Decrypted::Regional(Region::En));
         let original = root.join("original.apk");
 
         apk(&original, &[
             ("assets/DataLocal.pack".into(), data.clone()),
-            ("assets/DataLocal.list".into(), data_list.clone()),
+            ("assets/DataLocal.list".into(), data_list),
             ("assets/resLocal_fr.pack".into(), french),
             ("assets/resLocal_fr.list".into(), french_list),
-            ("assets/ImageDataLocal.pack".into(), images),
-            ("assets/ImageDataLocal.list".into(), images_list),
             ("assets/DownloadLocal.pack".into(), own),
             ("assets/DownloadLocal.list".into(), own_list),
         ]);
 
         let modded = root.join("unit001.csv");
-        let picture = root.join("img.png");
         let loose = root.join("event.tsv");
         fs::write(&modded, "9,9,9\n").expect("mod file");
-        fs::write(&picture, b"\x89PNGnew picture").expect("mod file");
         fs::write(&loose, "schedule\n").expect("mod file");
 
         let edit = Edit { file: "text.tsv".to_string(), key: b"row".to_vec(), column: 1, value: b"Patched".to_vec(), separator: b'\t' };
         let wanted = BTreeMap::from([
             ("unit001.csv".to_string(), Source::File(modded)),
-            ("img.png".to_string(), Source::File(picture)),
-            ("event.tsv".to_string(), Source::File(loose.clone())),
+            ("event.tsv".to_string(), Source::File(loose)),
             ("text.tsv".to_string(), Source::Edits(vec![&edit])),
         ]);
+        let unlisted = BTreeSet::from(["text.tsv".to_string()]);
+        let elsewhere = ["res/drawable-xxxhdpi/icon.png".to_string()];
+        let cipher = cipher();
+        let order = Order { own: "DownloadLocal", editable: true, cipher: &cipher, unlisted: &unlisted, elsewhere: &elsewhere };
 
-        let edited = run(&original, "DownloadLocal", &wanted, &keys(), None, &root.join("work"), &|_| {}).expect("edited");
+        let edited = run(&original, &order, &wanted, &keys(), None, &root.join("work"), &|_| {}).expect("edited");
         let patched = root.join("patched.apk");
         rebuilt(&original, &patched, &edited);
 
-        // A name no list holds is handed back for DownloadLocal, and the APK's own pack is never a target.
-        assert_eq!(edited.unlisted, [loose]);
-        assert_eq!(read(&patched, "DataLocal")["unit001.csv"], b"9,9,9\n");
-        assert_eq!(read(&patched, "DownloadLocal")["unit001.csv"], b"stale\n");
-        assert_eq!(read(&patched, "ImageDataLocal")["img.png"], b"\x89PNGnew picture");
+        let data_after = read(&patched, "DataLocal");
+        let own_after = read(&patched, "DownloadLocal");
 
-        // Each language's copy is edited from its own text.
-        assert_eq!(read(&patched, "DataLocal")["text.tsv"], b"row\tPatched\n");
+        // Every pack holding a file gets the mod's copy, the APK's own pack included, and the rest of it stays.
+        assert_eq!(data_after["unit001.csv"], b"9,9,9\n");
+        assert_eq!(own_after["unit001.csv"], b"9,9,9\n");
+        assert_eq!(own_after["kept.csv"], b"shipped\n");
+        assert_eq!(own_after["event.tsv"], b"schedule\n");
         assert_eq!(read(&patched, "resLocal_fr")["text.tsv"], b"row\tPatched\n");
+
+        // The list of changed files names where the mod's own files went, never what the patch made.
+        let listed = String::from_utf8(own_after[FILES].clone()).expect("text");
+        let paths: Vec<&str> = listed.lines().collect();
+
+        assert_eq!(paths, [
+            "assets/DataLocal.pack/unit001.csv",
+            "assets/DownloadLocal.pack/event.tsv",
+            "assets/DownloadLocal.pack/unit001.csv",
+            "res/drawable-xxxhdpi/icon.png",
+        ]);
 
         // The original bytes stay in front, so the new content only ever adds to a pack.
         let grown = lines::entry(&mut lines::open(&patched).expect("open"), "assets/DataLocal.pack").expect("pack").expect("pack");
         assert!(grown.starts_with(&data));
 
-        // An export without the patch puts every pack and list back byte for byte.
-        let restored_edit = run(&patched, "DownloadLocal", &BTreeMap::new(), &keys(), None, &root.join("again"), &|_| {}).expect("restored");
-        let restored = root.join("restored.apk");
-        rebuilt(&patched, &restored, &restored_edit);
+        let _ = fs::remove_dir_all(&root);
+    }
 
-        let mut before = lines::open(&original).expect("open");
-        let mut after = lines::open(&restored).expect("open");
+    #[test]
+    fn without_an_editable_patch_only_downloadlocal_changes() {
+        let root = std::env::temp_dir().join(format!("hagane-sealed-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).expect("root");
 
-        for name in ["assets/DataLocal.pack", "assets/DataLocal.list", "assets/resLocal_fr.pack", "assets/ImageDataLocal.list"] {
-            assert_eq!(lines::entry(&mut after, name).expect("after"), lines::entry(&mut before, name).expect("before"), "{name}");
-        }
+        let (data, data_list) = pack(&[("unit001.csv", b"1,2,3\n")], Decrypted::Regional(Region::En));
+        let original = root.join("original.apk");
 
-        assert!(lines::entry(&mut after, "assets/hagane/packs").expect("record").is_none());
+        apk(&original, &[("assets/DataLocal.pack".into(), data), ("assets/DataLocal.list".into(), data_list)]);
+
+        let modded = root.join("unit001.csv");
+        fs::write(&modded, "9,9,9\n").expect("mod file");
+
+        let wanted = BTreeMap::from([("unit001.csv".to_string(), Source::File(modded))]);
+        let unlisted = BTreeSet::new();
+        let cipher = cipher();
+        let order = Order { own: "DownloadLocal", editable: false, cipher: &cipher, unlisted: &unlisted, elsewhere: &[] };
+
+        let edited = run(&original, &order, &wanted, &keys(), None, &root.join("work"), &|_| {}).expect("edited");
+        let patched = root.join("patched.apk");
+        rebuilt(&original, &patched, &edited);
+
+        assert_eq!(read(&patched, "DataLocal")["unit001.csv"], b"1,2,3\n");
+        assert_eq!(read(&patched, "DownloadLocal")["unit001.csv"], b"9,9,9\n");
 
         let _ = fs::remove_dir_all(&root);
     }

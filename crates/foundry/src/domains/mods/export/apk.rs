@@ -1,26 +1,33 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use codex::pack::cryptology::ListKey;
 use resand::res_value::ResValueType;
-use tracing::{debug, error, info, info_span, trace, warn};
+use tracing::{debug, error, info, info_span, trace};
 use zip::ZipArchive;
 
 use crate::common::{architecture, io};
 use crate::common::job::JobEvent;
 use crate::common::region::Region;
 use crate::domains::import::engine::keys;
-use crate::domains::mods::CACHE;
+use crate::domains::mods::{CACHE, METADATA, ciphers};
 use crate::domains::settings::{CloudIdentity, ExportBehavior};
 
 use crate::systems::apk::{bcx, merge, modify, native, sign};
 
-use super::{bundle, contents::{Contents, Kept}, inplace::{self, Source}, lines, pack};
+use super::{bundle, contents::{self, Contents, Kept}, inplace::{self, Order, Source}, lines, pack, DOWNLOAD_LOCAL, PATCH_LOCAL, SERVER_LOCAL};
 
 const ASSETS: &str = "assets";
-const DOWNLOAD_LOCAL: &str = "DownloadLocal";
-const GENERATED: [&str; 2] = ["DownloadLocal.pack", "DownloadLocal.list"];
+const RESOURCES: &str = "res/";
+const GENERATED: [&str; 3] = [DOWNLOAD_LOCAL, SERVER_LOCAL, PATCH_LOCAL];
+const PACK: &str = ".pack";
+const LIST: &str = ".list";
+
+fn generated(name: &str) -> bool {
+    [PACK, LIST].iter().any(|suffix| name.strip_suffix(suffix).is_some_and(|stem| GENERATED.contains(&stem)))
+}
 
 #[allow(clippy::too_many_arguments)]
 pub fn run(
@@ -102,6 +109,7 @@ pub fn run(
     debug!("Extracting Manifest & ARSC for look-ahead check...");
     let mut asset_names = Vec::new();
     let mut stale = Vec::new();
+    let mut folders = HashSet::new();
     let mut shelf = native::Shelf::default();
 
     for index in 0..archive.len() {
@@ -110,8 +118,13 @@ pub fn run(
 
         shelf.note(&file_name);
 
-        if lines::is_placed(&file_name) || inplace::is_record(&file_name) {
+        if file_name.strip_prefix(ASSETS).and_then(|rest| rest.strip_prefix('/')).is_some_and(|name| generated(name) && !name.starts_with(DOWNLOAD_LOCAL)) {
             stale.push(file_name.clone());
+        }
+
+        if file_name.starts_with(RESOURCES)
+            && let Some(parent) = Path::new(&file_name).parent() {
+            folders.insert(parent.to_string_lossy().replace('\\', "/"));
         }
 
         if !archive_file.is_dir()
@@ -220,27 +233,25 @@ pub fn run(
         .permissions(&permissions, &log_callback)
         .inspect_err(|error| error!("Permission change failed: {}", error))?;
 
-    let recorded = manifest_editor
-        .placements(&patch.placed())
-        .inspect_err(|error| error!("Recording the patch's files failed: {}", error))?;
-
     let retitled = manifest_editor
         .strings(extracted_arsc.then_some(arsc_path.as_path()), &patch.strings, &log_callback)
         .inspect_err(|error| error!("Changing the patch's strings failed: {}", error))?;
 
-    if permissions_changed || recorded.changed || retitled.manifest {
+    if permissions_changed || retitled.manifest {
         manifest_editor.save_to_paths(&manifest_path, None).map_err(|error| {
             error!("Failed saving the manifest after permission changes: {}", error);
             format!("Failed to save binaries: {}", error)
         })?;
     }
 
-    let manifest_changed = !is_update_patch || permissions_changed || recorded.changed || retitled.manifest;
+    let manifest_changed = !is_update_patch || permissions_changed || retitled.manifest;
 
     if !stale.is_empty() {
-        debug!(files = stale.len(), "Taking out the files an old patch placed");
+        debug!(files = stale.len(), "Taking out the packs an earlier export made");
         dropped.extend(stale);
     }
+
+    let mut elsewhere: Vec<String> = extra.iter().map(|(name, _)| name.clone()).collect();
 
     let bundled = match (&identity, &library) {
         (Some(identity), Some(library)) => {
@@ -249,68 +260,69 @@ pub fn run(
                 format!("Could not read the game's library: {}", error)
             })?;
 
-            Some(bundle::run(&bytes, apk_version_info.as_ref().map(|(_, name)| name.as_str()), identity, &mod_dir.join(CACHE), &log_callback)?)
+            Some(bundle::run(&bytes, apk_version_info.as_ref().map(|(_, name)| name.as_str()), identity, &mod_dir.join(CACHE), &app_dir.join("bundle"), &log_callback)?)
         }
         _ => None,
     };
 
     for name in asset_names {
-        if GENERATED.contains(&name.as_str()) {
+        if generated(&name) {
             continue;
         }
 
         let Some(path) = contents.remove(&name) else { continue; };
+        let entry = format!("{ASSETS}/{name}");
 
         trace!(file = %name, path = %path.display(), "Mod file replaces a loose APK asset");
-        extra.push((format!("{}/{}", ASSETS, name), path));
+        elsewhere.push(entry.clone());
+        extra.push((entry, path));
     }
 
-    let keys = lines::keys(&user_keys)?;
+    let keys = ciphers(&user_keys)?;
+    let cipher = pack::cipher(region_key)?;
     let placement = lines::place(&patch, &mut contents.files, &working_apk, DOWNLOAD_LOCAL, &app_dir.join("placed"), &keys, &log_callback)?;
-    extra.extend(placement.assets);
-
-    let mut packed: Vec<PathBuf> = Vec::new();
+    let mut unlisted: BTreeSet<String> = BTreeSet::new();
     let mut wanted: BTreeMap<String, Source<'_>> = BTreeMap::new();
 
     if patch.editable {
         log_callback("The patch accepts edited packs, writing the mod into them".to_string());
-        wanted.extend(contents.files.into_iter().map(|(name, path)| (name, Source::File(path))));
-        wanted.extend(placement.packed.into_iter().filter_map(|path| Some((path.file_name()?.to_str()?.to_string(), Source::File(path)))));
-        wanted.extend(placement.deferred.into_iter().map(|(name, edits)| (name.to_string(), Source::Edits(edits))));
-    } else {
-        packed.extend(contents.into_values());
-        packed.extend(placement.packed);
     }
 
-    let edited = inplace::run(&working_apk, DOWNLOAD_LOCAL, &wanted, &keys, bundled.as_ref(), &app_dir.join("inplace"), &log_callback)?;
-    extra.extend(edited.extra);
-    packed.extend(edited.unlisted);
+    for path in placement.packed {
+        let Some(name) = path.file_name().and_then(OsStr::to_str).map(str::to_string) else { continue; };
 
-    if let Some(built) = bundled {
-        extra.extend(built.finish(&edited.amends, &app_dir.join("recipes"), &log_callback)?);
+        unlisted.insert(name.clone());
+        wanted.insert(name, Source::File(path));
     }
 
-    let elsewhere: Vec<&str> = recorded.previous.iter().chain(&edited.placed).map(String::as_str).collect();
+    unlisted.extend(placement.deferred.keys().map(|name| (*name).to_string()));
+    wanted.extend(placement.deferred.into_iter().map(|(name, edits)| (name.to_string(), Source::Edits(edits))));
 
-    if packed.is_empty()
-        && !elsewhere.is_empty()
-        && let Some(kept) = lines::strip(&working_apk, DOWNLOAD_LOCAL, &elsewhere, &app_dir.join("kept"), &keys, &log_callback)? {
-        if kept.is_empty() {
-            log_callback(format!("Removing {DOWNLOAD_LOCAL}, it only held files placed elsewhere"));
-            dropped.extend(GENERATED.iter().map(|name| format!("{ASSETS}/{name}")));
-        }
-
-        packed = kept;
+    if !placement.assets.is_empty() {
+        pack::plain(&placement.assets, &assets_dir, PATCH_LOCAL, ListKey::Pack)?;
+        elsewhere.extend(placement.assets.iter().filter(|(name, _)| !unlisted.contains(name)).map(|(name, _)| format!("{ASSETS}/{PATCH_LOCAL}{PACK}/{name}")));
     }
+
+    elsewhere.extend(icons.entries(&folders));
+
+    let meta = contents::meta(&mod_dir, &app_dir)?;
+
+    wanted.extend(contents.files.into_iter().map(|(name, path)| (name, Source::File(path))));
+    wanted.insert(METADATA.to_string(), Source::File(meta));
 
     log_callback("Packing modded game data...".to_string());
 
-    if packed.is_empty() {
-        warn!("No packable files left in the mod; the original game data is left untouched");
-        log_callback("No packable files found, keeping original game data.".to_string());
-    } else if let Err(error) = pack::stream_files(&packed, &assets_dir, DOWNLOAD_LOCAL, region_key, &log_callback) {
-        error!("Data packing failed: {}", error);
-        return Err(error);
+    let order = Order { own: DOWNLOAD_LOCAL, editable: patch.editable, cipher: &cipher, unlisted: &unlisted, elsewhere: &elsewhere };
+    let edited = inplace::run(&working_apk, &order, &wanted, &keys, bundled.as_ref(), &app_dir.join("inplace"), &log_callback)?;
+    let mut tails = Vec::new();
+
+    extra.extend(edited.extra);
+
+    if let Some(built) = bundled {
+        let shipped = built.finish(&edited.amends, &app_dir.join("server"), &log_callback)?;
+
+        extra.extend(shipped.extra);
+        tails.extend(shipped.tail);
     }
 
     if has_natives {
@@ -325,7 +337,7 @@ pub fn run(
         &unsigned_apk_path,
         &assets_dir,
         &icons,
-        modify::Entries { extra: &extra, renames: &renames, dropped: &dropped },
+        modify::Entries { extra: &extra, tails: &tails, renames: &renames, dropped: &dropped },
         if manifest_changed { Some(manifest_path.as_path()) } else { None },
         if (is_update_patch && !retitled.table) || !extracted_arsc { None } else { Some(arsc_path.as_path()) }
     ) {

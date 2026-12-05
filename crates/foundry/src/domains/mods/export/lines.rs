@@ -4,21 +4,18 @@ use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-use codex::common::Region;
 use codex::pack::cryptology::{self, Decrypted, Keys, PackEntry};
 use tracing::{debug, error, info};
 use zip::ZipArchive;
 use zip::result::ZipError;
 
 use crate::common::io::APP_LANGUAGES;
-use crate::domains::settings::UserKeys;
 use crate::systems::apk::patch::{Edit, Lines};
 use crate::systems::apk::placement;
 
 const ASSETS: &str = "assets/";
 const LIST: &str = ".list";
 const PACK: &str = ".pack";
-const HABAKI: &str = "assets/habaki/";
 const IMAGE_DATA: &str = "imagedata";
 
 #[derive(Default)]
@@ -26,20 +23,6 @@ pub(super) struct Placement<'a> {
     pub(super) packed: Vec<PathBuf>,
     pub(super) assets: Vec<(String, PathBuf)>,
     pub(super) deferred: BTreeMap<&'a str, Vec<&'a Edit>>,
-}
-
-pub(super) fn is_placed(entry: &str) -> bool {
-    entry.starts_with(HABAKI)
-}
-
-pub(super) fn keys(user_keys: &UserKeys) -> Result<Keys, String> {
-    let owned = user_keys.as_tuples();
-    let tuples: Vec<(Region, &str, &str)> = owned.iter().map(|(key, iv, region)| (*region, key.as_str(), iv.as_str())).collect();
-
-    Keys::parse(&tuples).map_err(|reason| {
-        error!(reason = %reason, "The decryption keys cannot be read");
-        reason.to_string()
-    })
 }
 
 pub(super) fn place<'a>(
@@ -124,54 +107,13 @@ pub(super) fn place<'a>(
             None => into.join(name),
         };
 
-        debug!(file = %name, "Copying a mod file into the patch's assets");
-        log(format!("Copying {name} into the patch's assets"));
-        placement.assets.push((format!("{HABAKI}{name}"), path));
+        debug!(file = %name, "Copying a mod file into the patch's own pack");
+        log(format!("Copying {name} into the patch's own pack"));
+        placement.assets.push((name.clone(), path));
     }
 
     info!(packed = placement.packed.len(), assets = placement.assets.len(), "The patch's files are placed");
     Ok(placement)
-}
-
-pub(super) fn strip(apk: &Path, own: &str, placed: &[&str], into: &Path, keys: &Keys, log: &impl Fn(String)) -> Result<Option<Vec<PathBuf>>, String> {
-    let mut archive = open(apk)?;
-    let Some(list) = entry(&mut archive, &format!("{ASSETS}{own}{LIST}"))? else {
-        return Ok(None);
-    };
-    let Some(pack) = entry(&mut archive, &format!("{ASSETS}{own}{PACK}"))? else {
-        return Ok(None);
-    };
-
-    let text = cryptology::decrypt_list(&list).map_err(|reason| {
-        error!(reason = %reason, "The APK's own pack list cannot be read");
-        format!("Could not read the APK's {own} list: {reason}")
-    })?;
-
-    let items = PackEntry::parse(&text);
-
-    if !items.iter().any(|item| placed.contains(&item.name.as_str())) {
-        return Ok(None);
-    }
-
-    log(format!("Taking files placed elsewhere out of {own}"));
-    fs::create_dir_all(into).map_err(|reason| format!("Could not create {}: {reason}", into.display()))?;
-
-    let mut kept = Vec::new();
-
-    for item in items {
-        if placed.contains(&item.name.as_str()) {
-            debug!(file = %item.name, "Leaving out a file placed elsewhere");
-            continue;
-        }
-
-        let bytes = decrypted(&item, &pack, own, keys)?;
-        let path = into.join(&item.name);
-
-        fs::write(&path, bytes).map_err(|reason| format!("Could not write {}: {reason}", item.name))?;
-        kept.push(path);
-    }
-
-    Ok(Some(kept))
 }
 
 fn game_file(apk: &Path, name: &str, own: &str, keys: &Keys) -> Result<Vec<u8>, String> {

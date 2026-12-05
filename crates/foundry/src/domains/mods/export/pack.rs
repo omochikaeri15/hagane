@@ -1,15 +1,16 @@
+use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
-use codex::pack::cryptology;
+use codex::pack::cryptology::{self, ListKey};
 use tracing::{debug, error, info, trace, warn};
 
-use crate::common::{io, job::JobEvent, region::Region};
+use crate::common::{architecture, io, job::JobEvent, region::Region};
 use crate::domains::import::engine::keys;
 use crate::domains::settings::RegionKey;
 
-use super::contents::Contents;
+use super::contents::{self, Contents};
 
 pub fn run(mod_folder: String, pack_name: String, target_region: Region, enforce_validation: bool, emit: impl Fn(JobEvent) + Sync) -> Result<(), String> {
     info!("Initializing Pack Export for mod: {}", mod_folder);
@@ -38,7 +39,11 @@ pub fn run(mod_folder: String, pack_name: String, target_region: Region, enforce
 
     let mut contents = Contents::index(&mod_path, &log_callback).inspect_err(|error| error!("Mod indexing failed: {}", error))?;
     contents.split();
-    let files = contents.into_values();
+
+    let work = architecture::Workspace::claim("pack").map_err(|error| format!("Could not prepare the work folder: {error}"))?;
+    let mut files = contents.into_values();
+
+    files.push(contents::meta(&mod_path, work.path())?);
 
     let region_key = match target_region {
         Region::En => &user_keys.en,
@@ -58,6 +63,62 @@ pub fn run(mod_folder: String, pack_name: String, target_region: Region, enforce
     Ok(())
 }
 
+const ALIGN: u64 = 16;
+const UNLISTABLE: [char; 3] = [',', '\n', '\r'];
+
+pub(super) fn plain(files: &[(String, PathBuf)], into: &Path, stem: &str, key: ListKey) -> Result<(), String> {
+    let failed = |reason: String| {
+        error!(pack = stem, reason = %reason, "Could not write a pack");
+        format!("Could not write {stem}: {reason}")
+    };
+
+    fs::create_dir_all(into).map_err(|reason| failed(reason.to_string()))?;
+
+    let mut pack = BufWriter::new(File::create(into.join(format!("{stem}.pack"))).map_err(|reason| failed(reason.to_string()))?);
+    let mut text = format!("{}\n", files.len());
+    let mut at = 0u64;
+
+    for (name, path) in files {
+        if name.contains(UNLISTABLE) {
+            return Err(failed(format!("{name:?} cannot be named in a pack list")));
+        }
+
+        let bytes = fs::read(path).map_err(|reason| failed(format!("could not read {name}: {reason}")))?;
+        let length = bytes.len() as u64;
+        let padded = length.next_multiple_of(ALIGN);
+
+        pack.write_all(&bytes).map_err(|reason| failed(reason.to_string()))?;
+        pack.write_all(&vec![0; usize::try_from(padded - length).unwrap_or(0)]).map_err(|reason| failed(reason.to_string()))?;
+
+        let _ = writeln!(text, "{name},{at},{length}");
+        at += padded;
+    }
+
+    pack.flush().map_err(|reason| failed(reason.to_string()))?;
+
+    let sealed = cryptology::seal_list(&text, key).map_err(|reason| failed(reason.to_string()))?;
+
+    fs::write(into.join(format!("{stem}.list")), sealed).map_err(|reason| failed(reason.to_string()))?;
+    debug!(pack = stem, files = files.len(), "Wrote a plain pack");
+
+    Ok(())
+}
+
+pub(super) fn cipher(region_key: &RegionKey) -> Result<([u8; 16], [u8; 16]), String> {
+    let key_bytes = hex::decode(&region_key.key).map_err(|_| "Invalid Region Key Hex".to_string())?;
+    let iv_bytes = hex::decode(&region_key.iv).map_err(|_| "Invalid Region IV Hex".to_string())?;
+
+    if key_bytes.len() != 16 || iv_bytes.len() != 16 {
+        error!("Region Key/IV length is incorrect: key {}, iv {}", key_bytes.len(), iv_bytes.len());
+        return Err("Region Key/IV length is incorrect. Check settings.".to_string());
+    }
+
+    let key_array: [u8; 16] = key_bytes.try_into().map_err(|_| "Failed to map key array")?;
+    let iv_array: [u8; 16] = iv_bytes.try_into().map_err(|_| "Failed to map IV array")?;
+
+    Ok((key_array, iv_array))
+}
+
 pub(crate) fn stream_files(
     files: &[PathBuf],
     dest_dir: &Path,
@@ -67,7 +128,9 @@ pub(crate) fn stream_files(
 ) -> Result<(), String> {
 
     let total_files = files.len();
-    if total_files == 0 {
+    let shown_files = files.iter().filter(|path| !path.file_name().is_some_and(|name| name.to_string_lossy().starts_with('.'))).count();
+
+    if shown_files == 0 {
         warn!("No files were supplied to the packer.");
         return Err("No files found to pack.".to_string());
     }
@@ -82,23 +145,12 @@ pub(crate) fn stream_files(
     };
 
     trace!("Determined pack type: {:?}", pack_type);
-    info!("Found {} files to patch.", total_files);
-    log_callback(format!("Found {} files to patch.", total_files));
+    info!("Found {} files to patch.", shown_files);
+    log_callback(format!("Found {} files to patch.", shown_files));
 
     let standard_keys = if pack_type == cryptology::PackType::Standard {
         trace!("Decoding hex standard keys...");
-        let key_bytes = hex::decode(&region_key.key).map_err(|_| "Invalid Region Key Hex".to_string())?;
-        let iv_bytes = hex::decode(&region_key.iv).map_err(|_| "Invalid Region IV Hex".to_string())?;
-
-        if key_bytes.len() != 16 || iv_bytes.len() != 16 {
-            error!("Region Key/IV length is incorrect: key {}, iv {}", key_bytes.len(), iv_bytes.len());
-            return Err("Region Key/IV length is incorrect. Check settings.".to_string());
-        }
-
-        let key_array: [u8; 16] = key_bytes.try_into().map_err(|_| "Failed to map key array")?;
-        let iv_array: [u8; 16] = iv_bytes.try_into().map_err(|_| "Failed to map IV array")?;
-
-        Some((key_array, iv_array))
+        Some(cipher(region_key)?)
     } else {
         None
     };

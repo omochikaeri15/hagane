@@ -15,7 +15,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
 pub use aim::{resolve, Aim, Roster};
-pub use crate::domains::mods::patch_root;
+pub use crate::domains::mods::assets_root;
 
 use crate::common::{architecture::{GAME, MODS, STUDIO}, io::filename};
 use crate::domains::settings::FrameCount;

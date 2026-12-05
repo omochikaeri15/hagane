@@ -50,10 +50,6 @@ pub(crate) struct Lines {
 }
 
 impl Lines {
-    pub(crate) fn placed(&self) -> BTreeSet<&str> {
-        self.files.keys().map(String::as_str).chain(self.edits.iter().map(|edit| edit.file.as_str())).collect()
-    }
-
     pub(super) fn differs(&self, other: &Self) -> Option<&'static str> {
         if self.permissions != other.permissions {
             Some("permissions to change")
@@ -377,7 +373,6 @@ mod tests {
         assert_eq!(manifest.lines.edits[0], Edit { file: "Set.tsv".to_string(), key: b"3".to_vec(), column: 2, value: b"99".to_vec(), separator: b'\t' });
         assert_eq!(manifest.lines.edits[1].separator, b',');
         assert_eq!(manifest.lines.assets, BTreeSet::from(["event.tsv".to_string()]));
-        assert_eq!(manifest.lines.placed(), BTreeSet::from(["key.pem", "Set.tsv", "set.csv"]));
     }
 
     // A field cannot hold a space, so a patch writes one as %20 and a percent sign as %25.

@@ -1,33 +1,7 @@
-use std::collections::BTreeSet;
+use super::patch::Edit;
 
-use resand::xmltree::XMLTree;
-
-use super::patch::{self, Edit};
-use super::record;
-
-const RECORD: &str = "hagane.files";
 const LINE: u8 = b'\n';
 const RETURN: u8 = b'\r';
-
-pub(crate) struct Recorded {
-    pub(crate) previous: Vec<String>,
-    pub(crate) changed: bool,
-}
-
-pub(crate) fn record(tree: &mut XMLTree, placed: &BTreeSet<&str>) -> Result<Recorded, String> {
-    let held = record::take(tree, RECORD);
-    let previous = held.as_deref().unwrap_or_default().split_whitespace().map(named).collect();
-
-    if !placed.is_empty() {
-        record::put(tree, RECORD, &placed.iter().map(|name| patch::escape(name)).collect::<Vec<_>>().join(" "))?;
-    }
-
-    Ok(Recorded { previous, changed: held.is_some() || !placed.is_empty() })
-}
-
-fn named(token: &str) -> String {
-    patch::unescape(token).ok().and_then(|bytes| String::from_utf8(bytes).ok()).unwrap_or_else(|| token.to_string())
-}
 
 pub(crate) fn edit(bytes: &[u8], edit: &Edit) -> Result<Vec<u8>, String> {
     let key = String::from_utf8_lossy(&edit.key);
