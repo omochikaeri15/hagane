@@ -711,7 +711,7 @@ impl State {
             ),
             header_section(
                 text("Notices").size(24),
-                row![
+                column![
                     notice_button(sandbox.agreement == self.terms_hash, "Reset Agreement", "Active Agreement", Message::ResetAgreement),
                     notice_button(sandbox.purpose == self.purpose_hash, "Reset Intended Use", "Active Intended Use", Message::ResetPurpose),
                 ].spacing(10),

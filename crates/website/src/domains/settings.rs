@@ -932,19 +932,17 @@ fn SandboxTab(platform: Platform, settings: Signal<GameSettings>) -> Element {
             }
             div { class: "settings-section",
                 div { class: "settings-heading", "Notices" }
-                div { class: "notice-buttons",
-                    NoticeButton {
-                        dismissed: agreement_dismissed,
-                        reset: "Reset Agreement",
-                        active: "Active Agreement",
-                        onreset: move |()| sandbox::apply(&agreement_platform, notices, |next| next.agreement.clear()),
-                    }
-                    NoticeButton {
-                        dismissed: purpose_dismissed,
-                        reset: "Reset Intended Use",
-                        active: "Active Intended Use",
-                        onreset: move |()| sandbox::apply(&purpose_platform, notices, |next| next.purpose.clear()),
-                    }
+                NoticeButton {
+                    dismissed: agreement_dismissed,
+                    reset: "Reset Agreement",
+                    active: "Active Agreement",
+                    onreset: move |()| sandbox::apply(&agreement_platform, notices, |next| next.agreement.clear()),
+                }
+                NoticeButton {
+                    dismissed: purpose_dismissed,
+                    reset: "Reset Intended Use",
+                    active: "Active Intended Use",
+                    onreset: move |()| sandbox::apply(&purpose_platform, notices, |next| next.purpose.clear()),
                 }
             }
             div { class: "settings-section",
