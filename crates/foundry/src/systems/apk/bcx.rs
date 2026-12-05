@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use codex::library::{Library, Machine};
 use tracing::{debug, error, warn};
 
-use crate::common::solid;
+use crate::common::{console, solid};
 
 use super::native::ORIGINAL;
 use super::patch::Manifest;
@@ -60,7 +60,7 @@ fn read(name: String, path: &Path, into: &Path, log: &impl Fn(String)) -> Result
 
     for entry in &unpacked.ignored {
         warn!(file = %name, entry = %entry, "A patch file entry is not a patch library, ignoring it");
-        log(format!("'{name}' holds '{entry}', which is not a patch library, ignoring it"));
+        log(console::warn(format!("'{name}' holds '{entry}', which is not a patch library, ignoring it")));
     }
 
     let text = match unpacked.instructions.as_slice() {

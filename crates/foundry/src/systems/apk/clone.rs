@@ -91,8 +91,8 @@ pub fn run(config: CloneConfig, emit: impl Fn(JobEvent) + Sync) -> Result<PathBu
         &assets_dir,
         &icons,
         modify::Entries { extra: &[], tails: &[], renames: &[], dropped: &[] },
-        Some(manifest_path.as_path()),
-        extracted_arsc.then_some(arsc_path.as_path()),
+        modify::Binaries { manifest: Some(manifest_path.as_path()), table: extracted_arsc.then_some(arsc_path.as_path()) },
+        &|_| {},
     )
     .map_err(|error| format!("Build Error: {}", error))?;
 

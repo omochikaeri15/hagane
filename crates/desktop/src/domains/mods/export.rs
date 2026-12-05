@@ -7,6 +7,7 @@ use iced::widget::{column, container, pick_list, row, rule, scrollable, slider, 
 use iced::{Element, Length, Padding, Size, Task, Theme};
 use tracing::{error, info};
 
+use foundry::common::console;
 use foundry::common::job::{JobEvent, JobOutcome};
 use foundry::common::region::Region;
 use foundry::domains::mods::export::{apk, bcm, pack, ExportType};
@@ -146,7 +147,7 @@ impl State {
                     }
                     JobOutcome::Failed(message) => {
                         error!("Export Error: {}", message);
-                        self.log.push_str(&format!("!! ERROR: {}\n", message));
+                        self.log.push_str(&format!("{}\n", console::fail(&message)));
                         self.console.snap_to_bottom()
                     }
                 }

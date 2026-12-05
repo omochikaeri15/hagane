@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use codex::pack::cryptology::{self, ListKey};
 use tracing::{debug, error, info, trace, warn};
 
-use crate::common::{architecture, io, job::JobEvent, region::Region};
+use crate::common::{architecture, console, io, job::JobEvent, region::Region};
 use crate::domains::import::engine::keys;
 use crate::domains::settings::RegionKey;
 
@@ -66,7 +66,7 @@ pub fn run(mod_folder: String, pack_name: String, target_region: Region, enforce
 const ALIGN: u64 = 16;
 const UNLISTABLE: [char; 3] = [',', '\n', '\r'];
 
-pub(super) fn plain(files: &[(String, PathBuf)], into: &Path, stem: &str, key: ListKey) -> Result<(), String> {
+pub(super) fn plain(files: &[(String, PathBuf)], into: &Path, stem: &str, key: ListKey, log: &impl Fn(String)) -> Result<u64, String> {
     let failed = |reason: String| {
         error!(pack = stem, reason = %reason, "Could not write a pack");
         format!("Could not write {stem}: {reason}")
@@ -77,8 +77,9 @@ pub(super) fn plain(files: &[(String, PathBuf)], into: &Path, stem: &str, key: L
     let mut pack = BufWriter::new(File::create(into.join(format!("{stem}.pack"))).map_err(|reason| failed(reason.to_string()))?);
     let mut text = format!("{}\n", files.len());
     let mut at = 0u64;
+    let steps = console::Steps::new(files.len(), console::STEPS);
 
-    for (name, path) in files {
+    for (index, (name, path)) in files.iter().enumerate() {
         if name.contains(UNLISTABLE) {
             return Err(failed(format!("{name:?} cannot be named in a pack list")));
         }
@@ -92,6 +93,7 @@ pub(super) fn plain(files: &[(String, PathBuf)], into: &Path, stem: &str, key: L
 
         let _ = writeln!(text, "{name},{at},{length}");
         at += padded;
+        steps.reached(index + 1, || log(console::work(format!("Generated {} files", index + 1))));
     }
 
     pack.flush().map_err(|reason| failed(reason.to_string()))?;
@@ -99,9 +101,9 @@ pub(super) fn plain(files: &[(String, PathBuf)], into: &Path, stem: &str, key: L
     let sealed = cryptology::seal_list(&text, key).map_err(|reason| failed(reason.to_string()))?;
 
     fs::write(into.join(format!("{stem}.list")), sealed).map_err(|reason| failed(reason.to_string()))?;
-    debug!(pack = stem, files = files.len(), "Wrote a plain pack");
+    debug!(pack = stem, files = files.len(), bytes = at, "Wrote a plain pack");
 
-    Ok(())
+    Ok(at)
 }
 
 pub(super) fn cipher(region_key: &RegionKey) -> Result<([u8; 16], [u8; 16]), String> {

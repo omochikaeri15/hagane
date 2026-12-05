@@ -32,7 +32,6 @@ pub(super) fn place<'a>(
     own: &str,
     into: &Path,
     keys: &Keys,
-    log: &impl Fn(String),
 ) -> Result<Placement<'a>, String> {
     if lines.files.is_empty() && lines.edits.is_empty() && lines.assets.is_empty() {
         return Ok(Placement::default());
@@ -48,7 +47,6 @@ pub(super) fn place<'a>(
         }
 
         debug!(file = %name, "The patch places a file");
-        log(format!("The patch places {name}"));
         held.insert(name, Cow::Borrowed(content.as_slice()));
     }
 
@@ -62,7 +60,6 @@ pub(super) fn place<'a>(
     for (file, edits) in tables {
         if lines.editable && !held.contains_key(file) && !contents.contains_key(file) {
             debug!(file, "The patch edits every pack copy of a file in place");
-            log(format!("The patch edits {file} in every pack that holds it"));
             placement.deferred.insert(file, edits);
             continue;
         }
@@ -84,7 +81,7 @@ pub(super) fn place<'a>(
             format!("The patch cannot edit {file}: {reason}")
         })?;
 
-        log(format!("The patch edits {file}"));
+        debug!(file, "The patch edited a file");
         held.insert(file, Cow::Owned(edited));
     }
 
@@ -108,7 +105,6 @@ pub(super) fn place<'a>(
         };
 
         debug!(file = %name, "Copying a mod file into the patch's own pack");
-        log(format!("Copying {name} into the patch's own pack"));
         placement.assets.push((name.clone(), path));
     }
 
@@ -235,7 +231,7 @@ mod tests {
         };
         let mut contents = BTreeMap::from([("table.tsv".to_string(), own.clone())]);
 
-        let placed = place(&lines, &mut contents, &root.join("no.apk"), "DownloadLocal", &root.join("placed"), &Keys::default(), &|_| {}).expect("placed");
+        let placed = place(&lines, &mut contents, &root.join("no.apk"), "DownloadLocal", &root.join("placed"), &Keys::default()).expect("placed");
         let packed = fs::read(&placed.packed[0]).expect("result");
         let kept = fs::read(&own).expect("mod file");
         let _ = fs::remove_dir_all(&root);

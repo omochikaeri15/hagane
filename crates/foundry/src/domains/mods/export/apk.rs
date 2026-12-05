@@ -1,3 +1,4 @@
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ffi::OsStr;
 use std::fs;
@@ -5,10 +6,10 @@ use std::path::{Path, PathBuf};
 
 use codex::pack::cryptology::ListKey;
 use resand::res_value::ResValueType;
-use tracing::{debug, error, info, info_span, trace};
+use tracing::{debug, error, info, info_span, trace, warn};
 use zip::ZipArchive;
 
-use crate::common::{architecture, io};
+use crate::common::{architecture, console, io};
 use crate::common::job::JobEvent;
 use crate::common::region::Region;
 use crate::domains::import::engine::keys;
@@ -24,6 +25,8 @@ const RESOURCES: &str = "res/";
 const GENERATED: [&str; 3] = [DOWNLOAD_LOCAL, SERVER_LOCAL, PATCH_LOCAL];
 const PACK: &str = ".pack";
 const LIST: &str = ".list";
+const LEGACY: u32 = 1_401_010;
+const LIMIT: u64 = 1 << 32;
 
 fn generated(name: &str) -> bool {
     [PACK, LIST].iter().any(|suffix| name.strip_suffix(suffix).is_some_and(|stem| GENERATED.contains(&stem)))
@@ -48,13 +51,14 @@ pub fn run(
     };
 
     debug!("Verifying encryption keys. Enforce: {}", enforce_keys);
-    let user_keys = match keys::verify(enforce_keys, &log_callback) {
-        Ok(keys) => keys,
-        Err(error) => {
-            error!("Key verification failed: {}", error);
-            return Err(error);
-        }
-    };
+    log_callback("Validating keys".to_string());
+
+    let user_keys = keys::load(enforce_keys).map_err(|fault| {
+        error!("Key verification failed: {}", fault.explain());
+        fault.explain().to_string()
+    })?;
+
+    log_callback(console::done(if enforce_keys { "Keys validated" } else { "Keys loaded" }));
 
     let base_dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("../../../../../../../../.."));
     let mod_dir = base_dir.join("mods").join(&mod_folder);
@@ -74,18 +78,17 @@ pub fn run(
     let mut working_apk = input_apk_path.clone();
 
     if merge::is_split(&input_apk_path) {
-        log_callback("Merging split APKs...".to_string());
+        log_callback("Merging split APKs".to_string());
         let _ = fs::create_dir_all(&xapk_dir);
         let merged_temp_path = xapk_dir.join("merged_xapk.apk");
+        let merged = merge::run(&working_apk, &merged_temp_path, &|line: String| debug!("{}", line))
+            .inspect_err(|error| error!("XAPK Merge failed: {}", error))?;
 
-        if let Err(error) = merge::run(&working_apk, &merged_temp_path, &log_callback) {
-            error!("XAPK Merge failed: {}", error);
-            return Err(error);
-        }
+        log_callback(console::done(format!("Merged {merged} APKs")));
         working_apk = merged_temp_path;
     }
 
-    log_callback("Analyzing APK identity...".to_string());
+    log_callback("Analyzing APK identity".to_string());
     let manifest_path = temp_bin_dir.join("AndroidManifest.xml");
     let arsc_path = temp_bin_dir.join("resources.arsc");
     let mut extracted_arsc = false;
@@ -169,15 +172,30 @@ pub fn run(
     });
 
     let is_update_patch = current_pkg == target_package;
+    let updating = match export_behavior {
+        ExportBehavior::Update => true,
+        ExportBehavior::Create => false,
+        ExportBehavior::Automatic => is_update_patch,
+    };
+
+    let app_name = apk_editor.get_label().unwrap_or_else(|| {
+        warn!("The APK's app name cannot be read, showing its file name");
+        input_apk_path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()
+    });
+
+    log_callback(console::info(app_name));
+    log_callback(console::info(&current_pkg));
+
+    if let Some((code, name)) = &apk_version_info
+        && *code <= LEGACY {
+        log_callback(console::warn(format!("Game version {name} is known to crash on load, a newer version is more stable")));
+    }
+
+    log_callback(console::done(if updating { "Updating APK" } else { "Creating APK" }));
 
     let final_id = if is_update_patch {
-        log_callback("Package identity matches target APK.".to_string());
-        log_callback("Updating target APK...".to_string());
         target_package
     } else {
-        log_callback("New package identity found.".to_string());
-        log_callback("Creating new APK...".to_string());
-
         match apk_editor.apply_patches(modify::Identity::Suffix(&suffix), &app_title) {
             Ok(new_package_id) => {
                 if let Err(error) = apk_editor.save_to_paths(&manifest_path, if extracted_arsc { Some(arsc_path.as_path()) } else { None }) {
@@ -200,22 +218,45 @@ pub fn run(
         Region::Tw => &user_keys.tw,
     };
 
-    log_callback("Indexing mod contents...".to_string());
+    log_callback("Indexing mod contents".to_string());
     let mut contents = Contents::index(&mod_dir, &log_callback)
         .inspect_err(|error| error!("Mod indexing failed: {}", error))?;
 
     let Kept { icons, libraries, patch_files } = contents.split();
+    let files = contents.files.len() + libraries.len();
+    let patched = !patch_files.is_empty();
 
     let game = native::Game {
         region: Region::from_package(&current_pkg).unwrap_or(target_region),
         version: apk_version_info.as_ref().map(|(_, name)| name.as_str()),
     };
 
-    let patch_file = bcx::open(patch_files, &app_dir.join("bcx"), &log_callback)?;
-    let natives = native::plan(&working_apk, libraries, patch_file, shelf, &game, &log_callback)
-        .inspect_err(|error| error!("Native library planning failed: {}", error))?;
-    let has_natives = !natives.is_empty();
-    let native::Plan { mut extra, renames, mut dropped, lines: patch, library } = natives;
+    let held = RefCell::new(Vec::new());
+    let hold = |line: String| held.borrow_mut().push(line);
+    let natives = bcx::open(patch_files, &app_dir.join("bcx"), &hold)
+        .and_then(|patch_file| native::plan(&working_apk, libraries, patch_file, shelf, &game, &hold))
+        .inspect_err(|error| error!("Native library planning failed: {}", error));
+
+    log_callback(console::info(format!("{files} files")));
+
+    if patched {
+        log_callback(console::info("BCX patch"));
+    }
+
+    if !icons.is_empty() {
+        log_callback(console::info("Custom icon"));
+    }
+
+    held.take().into_iter().for_each(&log_callback);
+
+    let native::Plan { mut extra, renames, mut dropped, lines: patch, library, applied } = natives?;
+
+    for native::Applied { source, patches, abis } in &applied {
+        log_callback(format!("'{source}' ABIs"));
+        abis.iter().for_each(|abi| log_callback(console::info(abi)));
+        log_callback(format!("'{source}' Patches"));
+        patches.iter().for_each(|name| log_callback(console::info(name)));
+    }
 
     let identity = patch.downloads.then(CloudIdentity::load);
 
@@ -230,11 +271,11 @@ pub fn run(
 
     let permissions: Vec<_> = patch.permissions.iter().cloned().collect();
     let permissions_changed = manifest_editor
-        .permissions(&permissions, &log_callback)
+        .permissions(&permissions)
         .inspect_err(|error| error!("Permission change failed: {}", error))?;
 
     let retitled = manifest_editor
-        .strings(extracted_arsc.then_some(arsc_path.as_path()), &patch.strings, &log_callback)
+        .strings(extracted_arsc.then_some(arsc_path.as_path()), &patch.strings)
         .inspect_err(|error| error!("Changing the patch's strings failed: {}", error))?;
 
     if permissions_changed || retitled.manifest {
@@ -280,13 +321,9 @@ pub fn run(
 
     let keys = ciphers(&user_keys)?;
     let cipher = pack::cipher(region_key)?;
-    let placement = lines::place(&patch, &mut contents.files, &working_apk, DOWNLOAD_LOCAL, &app_dir.join("placed"), &keys, &log_callback)?;
+    let placement = lines::place(&patch, &mut contents.files, &working_apk, DOWNLOAD_LOCAL, &app_dir.join("placed"), &keys)?;
     let mut unlisted: BTreeSet<String> = BTreeSet::new();
     let mut wanted: BTreeMap<String, Source<'_>> = BTreeMap::new();
-
-    if patch.editable {
-        log_callback("The patch accepts edited packs, writing the mod into them".to_string());
-    }
 
     for path in placement.packed {
         let Some(name) = path.file_name().and_then(OsStr::to_str).map(str::to_string) else { continue; };
@@ -299,7 +336,13 @@ pub fn run(
     wanted.extend(placement.deferred.into_iter().map(|(name, edits)| (name.to_string(), Source::Edits(edits))));
 
     if !placement.assets.is_empty() {
-        pack::plain(&placement.assets, &assets_dir, PATCH_LOCAL, ListKey::Pack)?;
+        log_callback(format!("Creating {PATCH_LOCAL}{PACK}"));
+        log_callback(console::info(format!("{} files total", placement.assets.len())));
+
+        let size = pack::plain(&placement.assets, &assets_dir, PATCH_LOCAL, ListKey::Pack, &log_callback)?;
+
+        log_callback(console::info(format!("{} file size final", console::size(size))));
+        log_callback(console::done(format!("{PATCH_LOCAL}{PACK} created")));
         elsewhere.extend(placement.assets.iter().filter(|(name, _)| !unlisted.contains(name)).map(|(name, _)| format!("{ASSETS}/{PATCH_LOCAL}{PACK}/{name}")));
     }
 
@@ -310,27 +353,39 @@ pub fn run(
     wanted.extend(contents.files.into_iter().map(|(name, path)| (name, Source::File(path))));
     wanted.insert(METADATA.to_string(), Source::File(meta));
 
-    log_callback("Packing modded game data...".to_string());
+    log_callback("Running asset edits".to_string());
 
+    let assets = wanted.keys().filter(|name| !name.starts_with('.')).count();
     let order = Order { own: DOWNLOAD_LOCAL, editable: patch.editable, cipher: &cipher, unlisted: &unlisted, elsewhere: &elsewhere };
-    let edited = inplace::run(&working_apk, &order, &wanted, &keys, bundled.as_ref(), &app_dir.join("inplace"), &log_callback)?;
+    let edited = inplace::run(&working_apk, &order, &wanted, &keys, bundled.as_ref(), &app_dir.join("inplace"))?;
     let mut tails = Vec::new();
 
     extra.extend(edited.extra);
 
     if let Some(built) = bundled {
-        let shipped = built.finish(&edited.amends, &app_dir.join("server"), &log_callback)?;
+        let shipped = built.finish(&edited.amends, &app_dir.join("server"))?;
 
         extra.extend(shipped.extra);
         tails.extend(shipped.tail);
     }
 
-    if has_natives {
-        log_callback("Injecting custom libraries...".to_string());
-    }
+    log_callback(console::done(format!("Edited {assets} assets")));
+    log_callback("Injecting assets".to_string());
 
-    log_callback("Rebuilding APK with patch...".to_string());
     let unsigned_apk_path = app_dir.join("unsigned_final.apk");
+    let steps = OnceCell::new();
+    let watch = |event: modify::Injecting| match event {
+        modify::Injecting::Planned { files, bytes } => {
+            log_callback(console::info(format!("{files} files total")));
+            log_callback(console::info(format!("{} size total", console::size(bytes))));
+            steps.get_or_init(|| console::Steps::new(files, console::STEPS));
+        }
+        modify::Injecting::Injected(count) => {
+            if let Some(steps) = steps.get() {
+                steps.reached(count, || log_callback(console::work(format!("Injected {count} files"))));
+            }
+        }
+    };
 
     match modify::inject_and_build_apk(
         &working_apk,
@@ -338,12 +393,15 @@ pub fn run(
         &assets_dir,
         &icons,
         modify::Entries { extra: &extra, tails: &tails, renames: &renames, dropped: &dropped },
-        if manifest_changed { Some(manifest_path.as_path()) } else { None },
-        if (is_update_patch && !retitled.table) || !extracted_arsc { None } else { Some(arsc_path.as_path()) }
+        modify::Binaries {
+            manifest: manifest_changed.then_some(manifest_path.as_path()),
+            table: (extracted_arsc && (!is_update_patch || retitled.table)).then_some(arsc_path.as_path()),
+        },
+        &watch,
     ) {
         Ok(count) => {
-            debug!("Injection successful.");
-            log_callback(format!("Injected {} files.", count));
+            debug!("Injection successful, {} files", count);
+            log_callback(console::done("Files injected"));
         },
         Err(error) => {
             error!("Injection build failed: {}", error);
@@ -351,18 +409,33 @@ pub fn run(
         }
     }
 
-    log_callback("Normalizing binaries...".to_string());
+    log_callback("Finalizing APK".to_string());
     let normalized_apk_path = app_dir.join("normalized_final.apk");
     if let Err(error) = modify::normalize_apk(&unsigned_apk_path, &normalized_apk_path, &working_apk) {
         error!("Normalization failed: {}", error);
         return Err(format!("Normalization Error: {}", error));
     }
 
-    log_callback("Signing APK...".to_string());
+    log_callback(console::work("Normalized binaries"));
+
+    let size = fs::metadata(&normalized_apk_path).map(|meta| meta.len()).map_err(|error| {
+        error!("The finished APK cannot be measured: {}", error);
+        format!("Could not read the finished APK's size: {}", error)
+    })?;
+
+    if size >= LIMIT {
+        error!(bytes = size, "The finished APK is too large to install");
+        return Err(format!("The APK came out at {}, and an APK has to stay under 4 GB", console::size(size)));
+    }
+
+    log_callback(console::work("Validated file size"));
+
     if let Err(error) = sign::sign(&normalized_apk_path, None) {
         error!("APK Signing failed: {}", error);
         return Err(format!("Native Signing Error: {}", error));
     }
+
+    log_callback(console::work("Signed with PEM"));
 
     let output_name = Some(io::filename(&app_title)).filter(|name| !name.is_empty()).unwrap_or(final_id);
 
@@ -382,21 +455,7 @@ pub fn run(
         }
     };
 
-    let final_apk_path = match export_behavior {
-        ExportBehavior::Update => {
-            input_apk_path.clone()
-        },
-        ExportBehavior::Create => {
-            get_incremental_path(&export_dir, &output_name)
-        },
-        ExportBehavior::Automatic => {
-            if is_update_patch {
-                input_apk_path.clone()
-            } else {
-                get_incremental_path(&export_dir, &output_name)
-            }
-        }
-    };
+    let final_apk_path = if updating { input_apk_path.clone() } else { get_incremental_path(&export_dir, &output_name) };
 
     debug!("Moving final APK to {:?}", final_apk_path);
     if let Err(error) = fs::copy(&normalized_apk_path, &final_apk_path) {
@@ -405,28 +464,10 @@ pub fn run(
     }
 
     let final_filename = final_apk_path.file_name().unwrap_or_default().to_string_lossy();
-    let success_message = match export_behavior {
-        ExportBehavior::Update => format!("Successfully Updated {}!", final_filename),
-        ExportBehavior::Create => format!("Successfully Built {}!", final_filename),
-        ExportBehavior::Automatic => {
-            if is_update_patch {
-                format!("Successfully Updated {}!", final_filename)
-            } else {
-                format!("Successfully Built {}!", final_filename)
-            }
-        }
-    };
 
-    info!("Export completed successfully: {}", success_message);
-    emit(JobEvent::Log(success_message));
-
-    if let Some((version_code, version_name)) = apk_version_info
-        && version_code <= 1401010 {
-        log_callback(String::new());
-        log_callback(format!("Legacy game version {} detected", version_name));
-        log_callback("Legacy versions are known to crash on load".to_string());
-        log_callback("Please update to a more stable game version".to_string());
-    }
+    log_callback(console::done(if updating { "APK updated" } else { "APK created" }));
+    log_callback(if updating { "Success updating APK" } else { "Success creating APK" }.to_string());
+    log_callback(console::done(&final_filename));
 
     Ok(())
 }

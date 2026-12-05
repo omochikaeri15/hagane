@@ -2,6 +2,8 @@ pub mod architecture;
 pub mod assets;
 #[cfg(feature = "source")]
 pub mod changelog;
+#[cfg(feature = "mods")]
+pub mod console;
 pub mod context;
 pub(crate) mod decimal;
 #[cfg(any(feature = "sandbox", feature = "bcm"))]

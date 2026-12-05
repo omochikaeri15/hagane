@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 use tracing::{debug, error, info, warn};
 use zip::ZipArchive;
 
+use crate::common::console;
 use crate::common::io::hidden_temp;
 
 use super::SERVER_LOCAL;
@@ -20,8 +21,6 @@ const LIST: &str = ".list";
 const ZIP: &str = ".zip";
 const TAIL: &str = "tail";
 const UNLISTABLE: [char; 3] = [',', '\n', '\r'];
-const MEGABYTE: u64 = 1024 * 1024;
-const STEPS: usize = 10;
 const BUFFER: usize = 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -212,6 +211,10 @@ impl Built {
         self.downloads.iter().map(|download| download.name.as_str())
     }
 
+    pub(super) fn size(&self) -> u64 {
+        self.length
+    }
+
     pub(super) fn payload(&self, name: &str) -> Result<Payload<'_>, String> {
         let download = self.downloads.iter().find(|download| download.name == name).ok_or_else(|| format!("{name} is not bundled"))?;
         let reader = Reader::open(&self.pack, self.length, None).map_err(|reason| format!("could not open the bundled downloads: {reason}"))?;
@@ -219,7 +222,7 @@ impl Built {
         Ok(Payload { reader, entries: &download.entries })
     }
 
-    pub(super) fn finish(mut self, amends: &[Amend], into: &Path, log: &impl Fn(String)) -> Result<Shipped, String> {
+    pub(super) fn finish(mut self, amends: &[Amend], into: &Path) -> Result<Shipped, String> {
         let (pack_entry, list_entry) = (format!("{ASSETS}/{SERVER_LOCAL}{PACK}"), format!("{ASSETS}/{SERVER_LOCAL}{LIST}"));
 
         if amends.is_empty() {
@@ -232,7 +235,7 @@ impl Built {
         };
 
         fs::create_dir_all(into).map_err(|reason| failed(format!("Could not create {}: {reason}", into.display())))?;
-        log(format!("Editing {} bundled downloads in place", amends.iter().map(|amend| amend.zip.as_str()).collect::<BTreeSet<_>>().len()));
+        info!(downloads = amends.iter().map(|amend| amend.zip.as_str()).collect::<BTreeSet<_>>().len(), "Editing bundled downloads in place");
 
         let tail = into.join(TAIL);
         let mut writer = BufWriter::new(File::create(&tail).map_err(|reason| failed(format!("Could not write the edited downloads: {reason}")))?);
@@ -429,6 +432,10 @@ fn shelved(shelf: &Path) -> Vec<(PathBuf, Built)> {
         .collect()
 }
 
+pub(super) fn cached(shelf: &Path, key: &str) -> Option<Built> {
+    Built::open(&shelf.join(key))
+}
+
 pub(super) fn held(shelf: &Path) -> HashSet<String> {
     shelved(shelf).iter().flat_map(|(_, built)| built.names().map(str::to_string).collect::<Vec<_>>()).collect()
 }
@@ -461,14 +468,7 @@ pub(super) fn build(fetched: &Path, names: &[&str], shelf: &Path, key: &str, wor
 
     sweep(shelf);
 
-    let mut kept = shelved(shelf);
-
-    if let Some(index) = kept.iter().position(|(dir, built)| *dir == into && built.names().eq(names.iter().copied())) {
-        debug!(path = %into.display(), "The bundled downloads are current, reusing them");
-        log(format!("Reusing the bundled downloads for {key}"));
-        return Ok(kept.swap_remove(index).1);
-    }
-
+    let kept = shelved(shelf);
     let failed = |reason: String| {
         error!(path = %into.display(), reason = %reason, "Could not bundle the downloads");
         reason
@@ -477,8 +477,6 @@ pub(super) fn build(fetched: &Path, names: &[&str], shelf: &Path, key: &str, wor
     if let Some(name) = names.iter().find(|name| !name.strip_suffix(ZIP).is_some_and(|stem| listable(stem) && !stem.contains('/'))) {
         return Err(failed(format!("The download {name:?} cannot be named in the bundle's list")));
     }
-
-    kept.sort_by_key(|(dir, _)| *dir != into);
 
     let source = |name: &str| kept.iter().find(|(_, built)| built.names().any(|held| held == name)).map(|(_, built)| built);
     let reused = names.iter().filter(|name| source(name).is_some()).count();
@@ -489,10 +487,9 @@ pub(super) fn build(fetched: &Path, names: &[&str], shelf: &Path, key: &str, wor
     let file = File::create(&pack).map_err(|reason| failed(format!("Could not create the download store: {reason}")))?;
     let mut store = Store { writer: BufWriter::with_capacity(BUFFER, file), seen: HashMap::new(), written: 0, read: 0 };
     let mut downloads = Vec::with_capacity(names.len());
-    let step = (names.len() / STEPS).max(1);
+    let steps = console::Steps::new(names.len(), console::SERVER_STEPS);
 
     info!(key, downloads = names.len(), reused, "Bundling the downloads");
-    log(format!("Packing {} downloads for {key} without repeats, {reused} from bundles already kept", names.len()));
 
     for (index, name) in names.iter().enumerate() {
         let entries = match source(name) {
@@ -519,9 +516,7 @@ pub(super) fn build(fetched: &Path, names: &[&str], shelf: &Path, key: &str, wor
 
         downloads.push(Download { name: (*name).to_string(), entries });
 
-        if (index + 1) % step == 0 {
-            log(format!("Packed {} of {} downloads", index + 1, names.len()));
-        }
+        steps.reached(index + 1, || log(console::work(format!("Pruning {} files", index + 1))));
     }
 
     let Store { writer, seen, written, read } = store;
@@ -548,7 +543,6 @@ pub(super) fn build(fetched: &Path, names: &[&str], shelf: &Path, key: &str, wor
     }
 
     info!(read, written, pieces = seen.len(), "Bundled the downloads");
-    log(format!("Bundled downloads take {} MB, down from {} MB", written / MEGABYTE, read / MEGABYTE));
 
     Built::open(&into).ok_or_else(|| failed("The bundle in the mod's cache does not read back".to_string()))
 }
@@ -786,7 +780,7 @@ mod tests {
             list_crc: crc.sum(),
         };
 
-        let shipped = built.finish(&[amend], &root.join("out"), &|_| {}).expect("finished");
+        let shipped = built.finish(&[amend], &root.join("out")).expect("finished");
         let store = fs::read(&pack).expect("store");
         let (_, tail) = shipped.tail.expect("tail");
         let added = fs::read(&tail).expect("tail");

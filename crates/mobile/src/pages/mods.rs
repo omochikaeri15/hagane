@@ -12,7 +12,7 @@ use image::imageops;
 use slint::{ComponentHandle, Image, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use tracing::{error, info, warn};
 
-use foundry::common::gfx;
+use foundry::common::{console, gfx};
 use foundry::common::job::{JobEvent, JobOutcome};
 use foundry::common::region::Region;
 use foundry::domains::mods::export::{ExportType, apk, bcm, pack};
@@ -1021,7 +1021,13 @@ fn job_event(ui: &AppWindow, state: &Shared, context: &Rc<Context>, which: Which
                     JobOutcome::Aborted => info!("The mod job was aborted"),
                     JobOutcome::Failed(message) => {
                         warn!("The mod job failed: {message}");
-                        log.push_str(&format!("ERROR: {message}\n"));
+                        let line = match which {
+                            Which::Import => format!("ERROR: {message}"),
+                            Which::Export => console::fail(&message),
+                        };
+
+                        log.push_str(&line);
+                        log.push('\n');
                     }
                 }
             }

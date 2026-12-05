@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use tracing::{debug, error, warn};
 
+use crate::common::console;
 use crate::domains::mods::{METADATA, ModMetadata};
 use crate::systems::apk::{bcx, modify::ModIcons, native};
 use crate::Vfs;
@@ -62,7 +63,7 @@ impl Contents {
             let Some(first) = conflict.paths.into_iter().min() else { continue; };
 
             warn!(file = %conflict.key, path = %first.display(), "Duplicate mod file, keeping the shallowest match");
-            log(format!("'{}' found in {} places, keeping one.", conflict.key, places));
+            log(console::warn(format!("'{}' is in {} places in the mod, keeping one", conflict.key, places)));
 
             files.insert(String::from(conflict.key), first);
         }

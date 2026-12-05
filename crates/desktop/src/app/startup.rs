@@ -96,6 +96,10 @@ impl HaganeApp {
         let mut phase = boot;
 
         let saved = Saved::load();
+
+        logging::init_logging(saved.settings.general.enable_logging);
+        mods::settle_metadata();
+
         let mut app = Self {
             window_size: opening_size(&saved.settings.window),
             settings: saved.settings.into_owned(),
@@ -106,7 +110,6 @@ impl HaganeApp {
         app.sandbox_state.set_banner_form(app.settings.sandbox.banner_form);
         let settings_ms = split(&mut phase);
 
-        logging::init_logging(app.settings.general.enable_logging);
         graphics::log_launch();
 
         if app.settings.general.graphics == GraphicsBackend::Auto {
@@ -118,7 +121,6 @@ impl HaganeApp {
         }
 
         architecture::work_cleanup();
-        mods::settle_metadata();
 
         info!(settings_ms, "Starting initialization sequence...");
         app.boot = Some(boot);

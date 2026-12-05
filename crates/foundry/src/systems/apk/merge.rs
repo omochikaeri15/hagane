@@ -72,7 +72,7 @@ pub(crate) fn is_split(path: &Path) -> bool {
     path.extension().and_then(OsStr::to_str).is_some_and(|held| EXTENSIONS.iter().any(|known| held.eq_ignore_ascii_case(known)))
 }
 
-pub(crate) fn run(bundle: &Path, output: &Path, log: &impl Fn(String)) -> Result<(), String> {
+pub(crate) fn run(bundle: &Path, output: &Path, log: &impl Fn(String)) -> Result<usize, String> {
     info!("Merging split APKs: {:?} -> {:?}", bundle, output);
 
     let scratch = output.with_extension(PARTS);
@@ -142,7 +142,7 @@ fn code(name: &str) -> bool {
     name.strip_prefix(CODE).and_then(|rest| rest.strip_suffix(DEX)).is_some_and(|number| number.chars().all(|held| held.is_ascii_digit()))
 }
 
-fn assemble(paths: &[PathBuf], output: &Path, log: &impl Fn(String)) -> Result<(), String> {
+fn assemble(paths: &[PathBuf], output: &Path, log: &impl Fn(String)) -> Result<usize, String> {
     let mut parts: Vec<Part> = paths
         .iter()
         .filter_map(|path| {
@@ -237,7 +237,7 @@ fn assemble(paths: &[PathBuf], output: &Path, log: &impl Fn(String)) -> Result<(
     writer.finish().map_err(|error| format!("Could not finish the merged APK: {error}"))?;
     info!("Merged {} files into {:?}", written.len(), output);
 
-    Ok(())
+    Ok(parts.len() + 1)
 }
 
 fn stored(writer: &mut ZipWriter<File>, name: &str, bytes: &[u8], raw: bool) -> Result<(), String> {

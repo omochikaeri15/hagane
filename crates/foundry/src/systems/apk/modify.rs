@@ -91,6 +91,13 @@ impl ApkEditor {
         }
     }
 
+    pub(crate) fn get_label(&self) -> Option<String> {
+        let application = self.manifest.root.get_element(&["manifest", "application"], &self.manifest.string_pool)?;
+        let label = application.get_attribute("label", &self.manifest.string_pool)?;
+
+        resolved_text(&label.typed_value.data, &self.manifest.string_pool, self.res_table.as_ref())
+    }
+
     #[instrument(skip_all)]
     pub(crate) fn get_version_info(&self) -> Option<(u32, String)> {
         trace!("Extracting version information from XML tree");
@@ -144,12 +151,12 @@ impl ApkEditor {
         Ok(())
     }
 
-    pub(crate) fn permissions(&mut self, changes: &[(Change, String)], log: &impl Fn(String)) -> Result<bool, String> {
-        permission::apply(&mut self.manifest, changes, log)
+    pub(crate) fn permissions(&mut self, changes: &[(Change, String)]) -> Result<bool, String> {
+        permission::apply(&mut self.manifest, changes)
     }
 
-    pub(crate) fn strings(&mut self, table: Option<&Path>, wanted: &BTreeMap<String, String>, log: &impl Fn(String)) -> Result<Retitled, String> {
-        strings::apply(&mut self.manifest, table, wanted, log)
+    pub(crate) fn strings(&mut self, table: Option<&Path>, wanted: &BTreeMap<String, String>) -> Result<Retitled, String> {
+        strings::apply(&mut self.manifest, table, wanted)
     }
 
     #[instrument(skip_all, fields(title = %app_title))]
@@ -332,23 +339,7 @@ fn replace_package_refs(
     for attr_name in ATTRS_TO_CHECK {
         let Some(attribute) = elem.get_attribute_mut(attr_name, pool) else { continue; };
 
-        let resolved_string_value = match &attribute.typed_value.data {
-            ResValueType::String(string_value) => string_value.resolve(pool).map(|s| s.to_string()),
-            ResValueType::Reference(table_reference) => {
-                (|| -> Option<String> {
-                    let table = res_table?;
-                    let package = table.packages.first()?;
-                    let resource_value = package.resolve_ref(*table_reference)?;
-                    let ResTableEntryValue::ResValue(ref val) = resource_value.data else { return None; };
-                    let ResValueType::String(ref string_reference) = val.data.data else { return None; };
-                    let resolved_string = string_reference.resolve(&table.string_pool)?;
-                    Some(resolved_string.to_string())
-                })()
-            },
-            _ => None,
-        };
-
-        let Some(resolved_string) = resolved_string_value else { continue; };
+        let Some(resolved_string) = resolved_text(&attribute.typed_value.data, pool, res_table) else { continue; };
 
         if *attr_name == "name" && is_component {
             if resolved_string.starts_with('.') {
@@ -369,6 +360,21 @@ fn replace_package_refs(
 
     for child in &mut elem.children {
         replace_package_refs(child, pool, res_table, old_pkg, new_pkg);
+    }
+}
+
+fn resolved_text(value: &ResValueType, pool: &StringPoolHandler, res_table: Option<&ResTable>) -> Option<String> {
+    match value {
+        ResValueType::String(string_value) => string_value.resolve(pool).map(str::to_string),
+        ResValueType::Reference(table_reference) => {
+            let table = res_table?;
+            let resource_value = table.packages.first()?.resolve_ref(*table_reference)?;
+            let ResTableEntryValue::ResValue(ref val) = resource_value.data else { return None; };
+            let ResValueType::String(ref string_reference) = val.data.data else { return None; };
+
+            string_reference.resolve(&table.string_pool).map(str::to_string)
+        }
+        _ => None,
     }
 }
 
@@ -433,6 +439,17 @@ impl ModIcons {
     }
 }
 
+pub(crate) enum Injecting {
+    Planned { files: usize, bytes: u64 },
+    Injected(usize),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Binaries<'a> {
+    pub(crate) manifest: Option<&'a Path>,
+    pub(crate) table: Option<&'a Path>,
+}
+
 pub(crate) struct Entries<'a> {
     pub(crate) extra: &'a [(String, PathBuf)],
     pub(crate) tails: &'a [(String, PathBuf)],
@@ -447,8 +464,8 @@ pub(crate) fn inject_and_build_apk(
     assets_dir: &Path,
     icons: &ModIcons,
     entries: Entries<'_>,
-    patched_manifest: Option<&Path>,
-    patched_arsc: Option<&Path>,
+    binaries: Binaries<'_>,
+    watch: &dyn Fn(Injecting),
 ) -> Result<usize, String> {
     info!("Starting APK build & injection from {:?} to {:?}", source_apk, output_apk);
 
@@ -470,6 +487,8 @@ pub(crate) fn inject_and_build_apk(
     let mut zip_writer = ZipWriter::new(destination_file);
     let mut injected_count = 0;
     let mut files_to_inject = HashSet::new();
+
+    let Binaries { manifest: patched_manifest, table: patched_arsc } = binaries;
 
     if patched_manifest.is_some() { files_to_inject.insert("AndroidManifest.xml".to_string()); }
     if patched_arsc.is_some() { files_to_inject.insert("resources.arsc".to_string()); }
@@ -494,7 +513,27 @@ pub(crate) fn inject_and_build_apk(
     let has_custom_push = icons.push.is_some();
     let fallback_foreground = icons.fallback_foreground();
 
-    let mut existing_res_folders = HashSet::new();
+    let existing_res_folders: HashSet<String> = archive
+        .file_names()
+        .filter(|name| name.starts_with("res/"))
+        .filter_map(|name| Path::new(name).parent())
+        .map(|parent| parent.to_string_lossy().replace('\\', "/"))
+        .collect();
+    let rendered = if icons.is_empty() { Vec::new() } else { render_icons(icons, &existing_res_folders) };
+    let tails: HashMap<&str, &Path> = entries.tails.iter().map(|(entry, path)| (entry.as_str(), path.as_path())).collect();
+    let sized = |path: &Path| fs::metadata(path).ok().map(|meta| meta.len());
+    let planned: Vec<u64> = patched_manifest
+        .into_iter()
+        .chain(patched_arsc)
+        .chain(asset_files.iter().map(PathBuf::as_path))
+        .chain(entries.extra.iter().map(|(_, path)| path.as_path()))
+        .chain(entries.tails.iter().map(|(_, path)| path.as_path()))
+        .filter_map(sized)
+        .collect();
+    let files = planned.len() - entries.tails.iter().filter(|(_, path)| path.exists()).count() + rendered.len();
+    let bytes = planned.iter().sum::<u64>() + rendered.iter().map(|(_, bytes)| bytes.len() as u64).sum::<u64>();
+
+    watch(Injecting::Planned { files, bytes });
 
     for index in 0..archive.len() {
         let archive_file = archive.by_index(index).map_err(|error| error.to_string())?;
@@ -511,11 +550,6 @@ pub(crate) fn inject_and_build_apk(
         {
             trace!("Skipping original signature file: {}", file_name);
             continue;
-        }
-
-        if file_name.starts_with("res/")
-            && let Some(parent) = Path::new(&file_name).parent() {
-            existing_res_folders.insert(parent.to_string_lossy().replace('\\', "/"));
         }
 
         if dropped.contains(file_name.as_str()) {
@@ -557,8 +591,6 @@ pub(crate) fn inject_and_build_apk(
         })?;
     }
 
-    let tails: HashMap<&str, &Path> = entries.tails.iter().map(|(entry, path)| (entry.as_str(), path.as_path())).collect();
-
     let mut inject_file = |local_path: &Path, zip_path: &str, store: bool| -> Result<(), String> {
         if !local_path.exists() { return Ok(()); }
         trace!("Injecting file: {} (Store mode: {})", zip_path, store);
@@ -576,6 +608,7 @@ pub(crate) fn inject_and_build_apk(
         }
 
         injected_count += 1;
+        watch(Injecting::Injected(injected_count));
         Ok(())
     };
 
@@ -594,8 +627,14 @@ pub(crate) fn inject_and_build_apk(
         inject_file(path, entry, true)?;
     }
 
-    if !icons.is_empty() {
-        injected_count += inject_scaled_icons(&mut zip_writer, icons, &existing_res_folders)?;
+    for (zip_path, bytes) in rendered {
+        let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+
+        zip_writer.start_file(zip_path.as_str(), options).map_err(|error| error.to_string())?;
+        zip_writer.write_all(&bytes).map_err(|error| error.to_string())?;
+        trace!("Injected scaled icon at: {}", zip_path);
+        injected_count += 1;
+        watch(Injecting::Injected(injected_count));
     }
 
     zip_writer.finish().map_err(|error| {
@@ -607,13 +646,9 @@ pub(crate) fn inject_and_build_apk(
     Ok(injected_count)
 }
 
-fn inject_scaled_icons<W: Write + std::io::Seek>(
-    zip_writer: &mut ZipWriter<W>,
-    icons: &ModIcons,
-    existing_res_folders: &HashSet<String>,
-) -> Result<usize, String> {
-    info!("Scaling and injecting custom icons...");
-    let mut injected = 0;
+fn render_icons(icons: &ModIcons, existing_res_folders: &HashSet<String>) -> Vec<(String, Vec<u8>)> {
+    info!("Scaling custom icons...");
+    let mut rendered = Vec::new();
     let fallback_foreground = icons.fallback_foreground();
     let foreground_source = if fallback_foreground { icons.icon.as_deref() } else { icons.foreground.as_deref() };
 
@@ -656,18 +691,18 @@ fn inject_scaled_icons<W: Write + std::io::Seek>(
             };
 
             let mut cursor = Cursor::new(Vec::new());
-            if final_image.write_to(&mut cursor, image::ImageFormat::Png).is_err() { continue; };
 
-            let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-            if zip_writer.start_file(&zip_path, options).is_err() { continue; };
+            if let Err(error) = final_image.write_to(&mut cursor, image::ImageFormat::Png) {
+                warn!(path = %zip_path, "Failed to encode a scaled icon: {}", error);
+                continue;
+            }
 
-            let _ = zip_writer.write_all(&cursor.into_inner());
-            trace!("Injected scaled icon at: {} (Canvas: {}, Image: {})", zip_path, canvas_size, inner_scale_size);
-            injected += 1;
+            trace!("Scaled icon for: {} (Canvas: {}, Image: {})", zip_path, canvas_size, inner_scale_size);
+            rendered.push((zip_path, cursor.into_inner()));
         }
     }
 
-    Ok(injected)
+    rendered
 }
 
 #[instrument(skip_all)]
@@ -765,7 +800,7 @@ mod tests {
         let extra = [(names[0].to_string(), odd), (names[1].to_string(), payload)];
         let entries = Entries { extra: &extra, tails: &[], renames: &[], dropped: &[] };
 
-        inject_and_build_apk(&source, &built, &root.join("assets"), &ModIcons::default(), entries, None, None).expect("built");
+        inject_and_build_apk(&source, &built, &root.join("assets"), &ModIcons::default(), entries, Binaries { manifest: None, table: None }, &|_| {}).expect("built");
         normalize_apk(&built, &normalized, &source).expect("normalized");
 
         let mut archive = ZipArchive::new(fs::File::open(&normalized).expect("output")).expect("archive");

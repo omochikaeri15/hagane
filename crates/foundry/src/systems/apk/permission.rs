@@ -11,7 +11,7 @@ const RECORD: &str = "hagane.permissions";
 const ADDED: char = '+';
 const REMOVED: char = '-';
 
-pub(crate) fn apply(tree: &mut XMLTree, changes: &[(Change, String)], log: &impl Fn(String)) -> Result<bool, String> {
+pub(crate) fn apply(tree: &mut XMLTree, changes: &[(Change, String)]) -> Result<bool, String> {
     let held = record::take(tree, RECORD);
 
     for token in held.as_deref().unwrap_or_default().split_whitespace() {
@@ -20,12 +20,10 @@ pub(crate) fn apply(tree: &mut XMLTree, changes: &[(Change, String)], log: &impl
         match (marks.next(), marks.as_str()) {
             (Some(REMOVED), permission) if !present(tree, permission)? => {
                 debug!(permission, "Restoring a permission an old patch removed");
-                log(format!("Restoring {permission}"));
                 record::add(tree, permission, PERMISSION, &[(NAME, NAME_ID, permission)], false)?;
             }
             (Some(ADDED), permission) => {
                 debug!(permission, "Removing a permission an old patch added");
-                log(format!("Removing {permission}, the old patch added it"));
                 remove(tree, permission)?;
             }
             _ => {}
@@ -38,13 +36,11 @@ pub(crate) fn apply(tree: &mut XMLTree, changes: &[(Change, String)], log: &impl
         match change {
             Change::Remove if present(tree, permission)? => {
                 debug!(permission = %permission, "The patch removes a permission");
-                log(format!("The patch removes {permission}"));
                 remove(tree, permission)?;
                 effective.push(format!("{REMOVED}{permission}"));
             }
             Change::Add if !present(tree, permission)? => {
                 debug!(permission = %permission, "The patch adds a permission");
-                log(format!("The patch adds {permission}"));
                 record::add(tree, permission, PERMISSION, &[(NAME, NAME_ID, permission)], false)?;
                 effective.push(format!("{ADDED}{permission}"));
             }

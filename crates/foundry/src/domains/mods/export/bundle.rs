@@ -19,10 +19,10 @@ use rsa::{Pkcs1v15Sign, RsaPrivateKey};
 use sha1::{Digest, Sha1};
 use tracing::{debug, error, info, warn};
 
-use crate::common::{http, io::filename};
+use crate::common::{console, http, io::filename};
 use crate::domains::settings::CloudIdentity;
 
-use super::store;
+use super::{store, SERVER_LOCAL};
 
 const STAGED: &str = "part";
 const KEPT: &str = "downloads";
@@ -149,13 +149,20 @@ pub(super) fn run(library: &[u8], version: Option<&str>, identity: &CloudIdentit
 
     let names = downloads.names();
     let key = filename(&format!("{}-{version}", downloads.region.metadata().internal_code));
-    let cache = &work.join(KEPT);
     let shelf = &mod_cache.join(BUILT);
+
+    if let Some(built) = store::cached(shelf, &key) {
+        info!(key, "The bundled downloads are already in the mod's cache");
+        return Ok(built);
+    }
+
+    log(format!("Creating {SERVER_LOCAL}.pack"));
+
+    let cache = &work.join(KEPT);
     let held = store::held(shelf);
 
     let (kept, wanted): (Vec<&String>, Vec<&String>) = names.iter().partition(|name| held.contains(name.as_str()));
     info!(total = names.len(), cached = kept.len(), "Bundling the game's downloads");
-    log(format!("Bundling {} downloads, {} already kept in the mod", names.len(), kept.len()));
 
     let mut fetched = HashMap::new();
 
@@ -178,7 +185,15 @@ pub(super) fn run(library: &[u8], version: Option<&str>, identity: &CloudIdentit
             }
         }
 
-        fetched = download(&client, &wanted, &link, cache, log)?;
+        let (absent, queue) = survey_all(&client, &wanted, &link)?;
+
+        fetched.extend(absent.into_iter().map(|name| (name, Fetched::Absent)));
+
+        if !queue.is_empty() {
+            log(console::info(format!("{} files requested", queue.len())));
+            log(console::info(format!("{} work space reserve", console::size(queue.iter().filter_map(|(_, size)| *size).sum()))));
+            fetched.extend(download(&client, &queue, &link, cache, log)?);
+        }
     }
 
     let mut bundled = Vec::new();
@@ -197,31 +212,27 @@ pub(super) fn run(library: &[u8], version: Option<&str>, identity: &CloudIdentit
     }
 
     if absent > 0 {
-        warn!(absent, "Some listed downloads are not on the server");
-        log(format!("{absent} listed downloads are not on the server, the game ships them itself"));
+        info!(absent, "Some listed downloads are not on the server, the game ships them itself");
     }
 
     info!(bundled = bundled.len(), "The game's downloads are ready to bundle");
 
     let built = store::build(cache, &bundled, shelf, &key, &work.join(BUILT), log)?;
-    discard(cache, log);
+    discard(cache);
+
+    log(console::info(format!("{} file size final", console::size(built.size()))));
+    log(console::done(format!("{SERVER_LOCAL}.pack created")));
 
     Ok(built)
 }
 
-fn discard(cache: &Path, log: &impl Fn(String)) {
+fn discard(cache: &Path) {
     let size: u64 = fs::read_dir(cache).into_iter().flatten().flatten().filter_map(|entry| entry.metadata().ok()).map(|meta| meta.len()).sum();
 
     match fs::remove_dir_all(cache) {
-        Ok(()) => {
-            info!(bytes = size, "Removed the downloaded files, the bundle holds them");
-            log(format!("Removed {} MB of downloaded files, the bundle holds what the export needs", size / MEGABYTE));
-        }
+        Ok(()) => info!(bytes = size, "Removed the downloaded files, the bundle holds them"),
         Err(reason) if reason.kind() == ErrorKind::NotFound => {}
-        Err(reason) => {
-            warn!(path = %cache.display(), reason = %reason, "Could not remove the downloaded files");
-            log(format!("Could not remove the downloaded files in {}: {reason}", cache.display()));
-        }
+        Err(reason) => warn!(path = %cache.display(), reason = %reason, "Could not remove the downloaded files"),
     }
 }
 
@@ -290,58 +301,56 @@ fn sealed(bytes: &[u8]) -> String {
     BASE64_STANDARD.encode(bytes).replace('+', "-").replace('=', "_").replace('/', "~")
 }
 
-fn download<'a>(
-    client: &Client,
-    wanted: &[&'a String],
-    link: &(impl Fn(&str) -> String + Sync),
-    cache: &Path,
-    log: &(impl Fn(String) + Sync),
-) -> Result<HashMap<&'a str, Fetched>, String> {
-    log(format!("Asking the server about {} downloads", wanted.len()));
+type Queue<'a> = Vec<(&'a str, Option<u64>)>;
+
+fn survey_all<'a>(client: &Client, wanted: &[&'a String], link: &(impl Fn(&str) -> String + Sync)) -> Result<(Vec<&'a str>, Queue<'a>), String> {
+    debug!(downloads = wanted.len(), "Asking the server about the downloads");
 
     let offers = spread(wanted, |name| survey(client, &link(name), name))?;
-    let mut fetched: HashMap<&str, Fetched> = HashMap::new();
-    let mut queue: Vec<(&str, Option<u64>)> = Vec::new();
+    let mut absent = Vec::new();
+    let mut queue: Queue<'a> = Vec::new();
 
     for (name, offer) in wanted.iter().zip(offers) {
         match offer {
-            Offer::Absent => {
-                fetched.insert(name.as_str(), Fetched::Absent);
-            }
+            Offer::Absent => absent.push(name.as_str()),
             Offer::Present(size) => queue.push((name.as_str(), size)),
         }
     }
 
     queue.sort_by_key(|(_, size)| Reverse(*size));
 
+    Ok((absent, queue))
+}
+
+fn download<'a>(
+    client: &Client,
+    queue: &[(&'a str, Option<u64>)],
+    link: &(impl Fn(&str) -> String + Sync),
+    cache: &Path,
+    log: &(impl Fn(String) + Sync),
+) -> Result<HashMap<&'a str, Fetched>, String> {
     let announced: u64 = queue.iter().filter_map(|(_, size)| *size).sum();
     let connections = CONNECTIONS.min(queue.len());
     let started = Instant::now();
     let done = AtomicUsize::new(0);
+    let steps = console::Steps::new(queue.len(), console::SERVER_STEPS);
 
     info!(files = queue.len(), bytes = announced, connections, "Downloading the game's downloads");
-    log(format!("Downloading {} files, {} MB, over {connections} connections", queue.len(), announced / MEGABYTE));
 
-    let outcomes = spread(&queue, |(name, _)| {
+    let outcomes = spread(queue, |(name, _)| {
         let outcome = fetch(client, &link(name), name, cache)?;
         let count = done.fetch_add(1, Ordering::Relaxed) + 1;
 
-        if matches!(outcome, Fetched::Kept(_)) {
-            log(format!("Downloaded {name} ({count}/{})", queue.len()));
-        }
-
+        steps.reached(count, || log(console::work(format!("Downloaded {count} files"))));
         Ok(outcome)
     })?;
 
     let taken: u64 = outcomes.iter().map(|outcome| if let Fetched::Kept(bytes) = outcome { *bytes } else { 0 }).sum();
     let seconds = started.elapsed().as_secs_f64();
 
-    info!(bytes = taken, seconds, "Downloaded the game's downloads");
-    log(format!("Downloaded {} MB in {seconds:.0} seconds ({:.1} MB/s)", taken / MEGABYTE, taken as f64 / MEGABYTE as f64 / seconds.max(0.001)));
+    info!(bytes = taken, seconds, mbps = taken as f64 / MEGABYTE as f64 / seconds.max(0.001), "Downloaded the game's downloads");
 
-    fetched.extend(queue.iter().map(|(name, _)| *name).zip(outcomes));
-
-    Ok(fetched)
+    Ok(queue.iter().map(|(name, _)| *name).zip(outcomes).collect())
 }
 
 fn spread<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> Result<R, String> + Sync) -> Result<Vec<R>, String> {

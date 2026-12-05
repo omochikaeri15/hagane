@@ -17,7 +17,7 @@ pub(crate) struct Retitled {
     pub(crate) table: bool,
 }
 
-pub(crate) fn apply(tree: &mut XMLTree, table: Option<&Path>, wanted: &BTreeMap<String, String>, log: &impl Fn(String)) -> Result<Retitled, String> {
+pub(crate) fn apply(tree: &mut XMLTree, table: Option<&Path>, wanted: &BTreeMap<String, String>) -> Result<Retitled, String> {
     let held = record::take(tree, RECORD);
 
     if held.is_none() && wanted.is_empty() {
@@ -48,7 +48,6 @@ pub(crate) fn apply(tree: &mut XMLTree, table: Option<&Path>, wanted: &BTreeMap<
 
         if parsed.set_string(&name, &text).map_err(failed)?.is_some() {
             debug!(name = %name, "Restoring a string an old patch changed");
-            log(format!("Restoring the string {name}"));
         } else {
             warn!(name = %name, "A string an old patch changed is gone from the APK");
         }
@@ -64,7 +63,6 @@ pub(crate) fn apply(tree: &mut XMLTree, table: Option<&Path>, wanted: &BTreeMap<
 
         if previous != *text {
             debug!(name = %name, "The patch sets a string");
-            log(format!("The patch sets the string {name}"));
             effective.push(format!("{}{SPLIT}{}", patch::escape(name).replace(SPLIT, SPLIT_ESCAPED), patch::escape(&previous)));
         }
     }

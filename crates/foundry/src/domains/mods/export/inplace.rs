@@ -82,7 +82,6 @@ pub(super) fn run(
     keys: &Keys,
     bundled: Option<&Built>,
     into: &Path,
-    log: &impl Fn(String),
 ) -> Result<Edited, String> {
     let mut archive = lines::open(apk)?;
     let mut listings: BTreeMap<Home, Listing> = BTreeMap::new();
@@ -138,7 +137,6 @@ pub(super) fn run(
 
     if added > 0 {
         info!(files = added, pack = order.own, "Mod files no pack lists are added to the APK's own pack");
-        log(format!("{added} files are in no pack list, they go to {}", order.own));
     }
 
     fs::create_dir_all(into).map_err(|reason| format!("Could not create {}: {reason}", into.display()))?;
@@ -172,7 +170,7 @@ pub(super) fn run(
             planned: plans.get(&home).map_or(&[][..], Vec::as_slice),
             appended: if stem == order.own { appended.as_slice() } else { &[] },
         };
-        let (pack, list) = rebuild_local(&mut archive, &local, order.cipher, keys, &into.join("packs"), log)?;
+        let (pack, list) = rebuild_local(&mut archive, &local, order.cipher, keys, &into.join("packs"))?;
 
         edited.extra.extend([(format!("{ASSETS}{stem}{PACK}"), pack), (format!("{ASSETS}{stem}{LIST}"), list)]);
     }
@@ -189,7 +187,7 @@ pub(super) fn run(
     if let Some(bundled) = bundled {
         for zip in bundled.names() {
             if let Some(stems) = payloads.remove(zip) {
-                edited.amends.extend(rework_payload(zip, bundled, &stems, keys, log)?);
+                edited.amends.extend(rework_payload(zip, bundled, &stems, keys)?);
             }
         }
     }
@@ -256,7 +254,7 @@ fn index_payloads(bundled: &Built, listings: &mut BTreeMap<Home, Listing>) {
     }
 }
 
-fn rebuild_local(archive: &mut ZipArchive<File>, local: &Local<'_>, cipher: &([u8; 16], [u8; 16]), keys: &Keys, into: &Path, log: &impl Fn(String)) -> Result<(PathBuf, PathBuf), String> {
+fn rebuild_local(archive: &mut ZipArchive<File>, local: &Local<'_>, cipher: &([u8; 16], [u8; 16]), keys: &Keys, into: &Path) -> Result<(PathBuf, PathBuf), String> {
     let Local { stem, listing, planned, appended } = *local;
 
     let failed = |reason: String| {
@@ -292,13 +290,7 @@ fn rebuild_local(archive: &mut ZipArchive<File>, local: &Local<'_>, cipher: &([u
     out.flush().map_err(|reason| failed(reason.to_string()))?;
     fs::write(&list, sealed).map_err(|reason| failed(reason.to_string()))?;
 
-    let changed = shown(planned.iter().map(|(name, _)| *name).chain(appended.iter().map(|(name, _)| *name)));
-
     debug!(pack = stem, edited = planned.len(), added = appended.len(), "Edited a pack in place");
-
-    if changed > 0 {
-        log(format!("Writing {changed} files into {stem}"));
-    }
 
     Ok((pack, list))
 }
@@ -445,7 +437,7 @@ fn recount(text: &str, added: usize) -> String {
     }
 }
 
-fn rework_payload(zip: &str, bundled: &Built, stems: &[Work<'_>], keys: &Keys, log: &impl Fn(String)) -> Result<Vec<Amend>, String> {
+fn rework_payload(zip: &str, bundled: &Built, stems: &[Work<'_>], keys: &Keys) -> Result<Vec<Amend>, String> {
     let failed = |reason: String| {
         error!(zip, reason = %reason, "Could not edit a bundled download in place");
         format!("Could not edit the bundled download {zip}: {reason}")
@@ -478,7 +470,6 @@ fn rework_payload(zip: &str, bundled: &Built, stems: &[Work<'_>], keys: &Keys, l
         list_crc.update(&listed);
 
         debug!(zip, pack = stem, files = planned.len(), "Edited a bundled download's pack in place");
-        log(format!("Writing {} files into {stem} ({zip})", shown(planned.iter().map(|(name, _)| *name))));
 
         amends.push(Amend {
             zip: zip.to_string(),
@@ -613,7 +604,7 @@ mod tests {
         let cipher = cipher();
         let order = Order { own: "DownloadLocal", editable: true, cipher: &cipher, unlisted: &unlisted, elsewhere: &elsewhere };
 
-        let edited = run(&original, &order, &wanted, &keys(), None, &root.join("work"), &|_| {}).expect("edited");
+        let edited = run(&original, &order, &wanted, &keys(), None, &root.join("work")).expect("edited");
         let patched = root.join("patched.apk");
         rebuilt(&original, &patched, &edited);
 
@@ -664,7 +655,7 @@ mod tests {
         let cipher = cipher();
         let order = Order { own: "DownloadLocal", editable: false, cipher: &cipher, unlisted: &unlisted, elsewhere: &[] };
 
-        let edited = run(&original, &order, &wanted, &keys(), None, &root.join("work"), &|_| {}).expect("edited");
+        let edited = run(&original, &order, &wanted, &keys(), None, &root.join("work")).expect("edited");
         let patched = root.join("patched.apk");
         rebuilt(&original, &patched, &edited);
 
