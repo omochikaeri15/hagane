@@ -24,7 +24,6 @@ use slint::{ComponentHandle, PlatformError};
 use tracing::{debug, info};
 
 use foundry::common::architecture;
-use foundry::domains::mods;
 
 use paths::Home as DataHome;
 
@@ -40,7 +39,6 @@ pub fn run(home: DataHome) -> Result<(), PlatformError> {
     logging::init(saved.settings.general.enable_logging);
     info!(version = env!("CARGO_PKG_VERSION"), "Hagane mobile is starting");
     architecture::work_cleanup();
-    mods::settle_metadata();
     picker::sweep();
 
     let window = AppWindow::new()?;
