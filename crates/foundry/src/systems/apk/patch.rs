@@ -10,6 +10,7 @@ const OWNER: &str = "Habaki";
 const KIND: u32 = 1;
 const FORMAT: u32 = 1;
 const DOWNLOADS: &str = "downloads";
+const LANGUAGES: [&str; 9] = ["en", "ja", "tw", "ko", "fr", "it", "de", "es", "th"];
 const EDITABLE: &str = "editable";
 const TABLES: [(&str, u8); 2] = [("tsv", b'\t'), ("csv", b',')];
 const UNSAFE: [char; 3] = ['/', '\\', ','];
@@ -41,7 +42,7 @@ pub(crate) struct Edit {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Lines {
     pub(crate) permissions: BTreeSet<(Change, String)>,
-    pub(crate) downloads: bool,
+    pub(crate) downloads: Vec<&'static str>,
     pub(crate) files: BTreeMap<String, Vec<u8>>,
     pub(crate) edits: Vec<Edit>,
     pub(crate) assets: BTreeSet<String>,
@@ -116,6 +117,7 @@ impl Manifest {
         let mut required = None;
         let mut builds = Vec::new();
         let mut lines = Lines::default();
+        let mut bundled = BTreeSet::new();
 
         for row in rows {
             let Some((key, value)) = row.split_once(' ') else { continue; };
@@ -137,10 +139,29 @@ impl Manifest {
                 "permission" => {
                     lines.permissions.insert(Self::permission(value)?);
                 }
-                "bundle" => match value.trim() {
-                    DOWNLOADS => lines.downloads = true,
-                    other => return Err(format!("asks to bundle '{other}', which Hagane cannot do")),
-                },
+                "bundle" => {
+                    let mut words = value.split_whitespace();
+                    let what = words.next().unwrap_or_default();
+
+                    if what != DOWNLOADS {
+                        return Err(format!("asks to bundle '{what}', which Hagane cannot do"));
+                    }
+
+                    let named: Vec<&str> = words.collect();
+
+                    if named.is_empty() {
+                        return Err("asks to bundle downloads without naming a language".to_string());
+                    }
+
+                    for code in named {
+                        let index = LANGUAGES
+                            .iter()
+                            .position(|language| *language == code)
+                            .ok_or_else(|| format!("asks to bundle downloads for '{code}', which is not one of the game's languages"))?;
+
+                        bundled.insert(index);
+                    }
+                }
                 "file" => {
                     let (name, content) = Self::file(value)?;
 
@@ -169,6 +190,8 @@ impl Manifest {
         }
 
         let required = required.ok_or_else(|| "does not say whether it is required".to_string())?;
+
+        lines.downloads = bundled.into_iter().map(|index| LANGUAGES[index]).collect();
 
         if builds.is_empty() {
             return Err("lists no supported game builds".to_string());
@@ -352,7 +375,7 @@ fn separator(file: &str) -> Option<u8> {
 mod tests {
     use super::*;
 
-    const NOTE: &[u8] = b"format 1\nname Offline\nrequired true\nbuild 11B681F0 en 15.7.0\nbuild d0fb41f0 en 15.7.0\nbuild 0ff1ce00 jp 15.7.0\npermission remove android.permission.INTERNET\nbundle downloads\nfile key.pem aGVsbG8=\nedit Set.tsv 3 2 99\nedit set.csv 4 0 x\nasset event.tsv\nfuture thing\n\0\0";
+    const NOTE: &[u8] = b"format 1\nname Offline\nrequired true\nbuild 11B681F0 en 15.7.0\nbuild d0fb41f0 en 15.7.0\nbuild 0ff1ce00 jp 15.7.0\npermission remove android.permission.INTERNET\nbundle downloads fr en\nfile key.pem aGVsbG8=\nedit Set.tsv 3 2 99\nedit set.csv 4 0 x\nasset event.tsv\nfuture thing\n\0\0";
     const HEAD: &str = "format 1\nrequired true\nbuild aa en 1.0.0\n";
 
     fn with(line: &str) -> Result<Manifest, String> {
@@ -368,7 +391,7 @@ mod tests {
         assert_eq!(manifest.builds.len(), 3);
         assert_eq!(manifest.builds[0], Build { id: "11b681f0".to_string(), region: Region::En, version: "15.7.0".to_string() });
         assert_eq!(manifest.lines.permissions, BTreeSet::from([(Change::Remove, "android.permission.INTERNET".to_string())]));
-        assert!(manifest.lines.downloads);
+        assert_eq!(manifest.lines.downloads, ["en", "fr"]);
         assert_eq!(manifest.lines.files, BTreeMap::from([("key.pem".to_string(), b"hello".to_vec())]));
         assert_eq!(manifest.lines.edits[0], Edit { file: "Set.tsv".to_string(), key: b"3".to_vec(), column: 2, value: b"99".to_vec(), separator: b'\t' });
         assert_eq!(manifest.lines.edits[1].separator, b',');
@@ -424,6 +447,8 @@ mod tests {
     #[test]
     fn a_placing_line_hagane_cannot_apply_refuses_the_patch() {
         assert!(with("bundle everything").is_err());
+        assert!(with("bundle downloads").is_err());
+        assert!(with("bundle downloads en xx").is_err());
         assert!(with("file a.pem").is_err());
         assert!(with("file a.pem not*base64").is_err());
         assert!(with("file a.pem aGVsbG8=\nfile a.pem d29ybGQ=").is_err());

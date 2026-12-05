@@ -134,7 +134,15 @@ pub(super) fn ready(identity: &CloudIdentity) -> Result<(), String> {
     Err(format!("The patch bundles the game's downloads, which needs a cloud identity. Add its {listed} at {WHERE}"))
 }
 
-pub(super) fn run(library: &[u8], version: Option<&str>, identity: &CloudIdentity, mod_cache: &Path, work: &Path, log: &(impl Fn(String) + Sync)) -> Result<store::Built, String> {
+pub(super) struct Order<'a> {
+    pub(super) version: Option<&'a str>,
+    pub(super) languages: &'a [&'a str],
+    pub(super) identity: &'a CloudIdentity,
+}
+
+pub(super) fn run(library: &[u8], order: &Order<'_>, mod_cache: &Path, work: &Path, log: &(impl Fn(String) + Sync)) -> Result<store::Built, String> {
+    let Order { version, languages, identity } = *order;
+
     ready(identity)?;
 
     let downloads = Downloads::parse(library).map_err(|reason| {
@@ -147,8 +155,8 @@ pub(super) fn run(library: &[u8], version: Option<&str>, identity: &CloudIdentit
         "Could not read the game's version, which its bundled downloads are kept by".to_string()
     })?;
 
-    let names = downloads.names();
-    let key = filename(&format!("{}-{version}", downloads.region.metadata().internal_code));
+    let names = downloads.names(languages);
+    let key = filename(&format!("{version}-{}", downloads.covered(languages).join("+")));
     let shelf = &mod_cache.join(BUILT);
 
     if let Some(built) = store::cached(shelf, &key) {

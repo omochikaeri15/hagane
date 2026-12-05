@@ -258,7 +258,7 @@ pub fn run(
         patches.iter().for_each(|name| log_callback(console::info(name)));
     }
 
-    let identity = patch.downloads.then(CloudIdentity::load);
+    let identity = (!patch.downloads.is_empty()).then(CloudIdentity::load);
 
     if let Some(identity) = &identity {
         bundle::ready(identity)?;
@@ -301,7 +301,9 @@ pub fn run(
                 format!("Could not read the game's library: {}", error)
             })?;
 
-            Some(bundle::run(&bytes, apk_version_info.as_ref().map(|(_, name)| name.as_str()), identity, &mod_dir.join(CACHE), &app_dir.join("bundle"), &log_callback)?)
+            let order = bundle::Order { version: apk_version_info.as_ref().map(|(_, name)| name.as_str()), languages: &patch.downloads, identity };
+
+            Some(bundle::run(&bytes, &order, &mod_dir.join(CACHE), &app_dir.join("bundle"), &log_callback)?)
         }
         _ => None,
     };

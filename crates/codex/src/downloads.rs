@@ -45,13 +45,24 @@ impl Downloads {
         project(self.region)
     }
 
-    pub fn names(&self) -> Vec<String> {
-        let suffixes = iter::once(String::new()).chain(languages(self.region).iter().map(|language| format!("_{language}")));
+    pub fn names(&self, wanted: &[&str]) -> Vec<String> {
+        let labels = iter::once(None).chain(languages(self.region).iter().copied().map(Some));
 
         self.tables
             .iter()
-            .zip(suffixes)
-            .flat_map(|(table, suffix)| table.iter().enumerate().map(move |(index, &entry)| name(self.region, entry, index, &suffix)))
+            .zip(labels)
+            .filter(|(_, language)| language.is_none_or(|language| wanted.contains(&language)))
+            .flat_map(|(table, language)| {
+                let suffix = language.map_or_else(String::new, |language| format!("_{language}"));
+
+                table.iter().enumerate().map(move |(index, &entry)| name(self.region, entry, index, &suffix))
+            })
+            .collect()
+    }
+
+    pub fn covered(&self, wanted: &[&str]) -> Vec<&'static str> {
+        iter::once(self.region.metadata().internal_code)
+            .chain(languages(self.region).iter().copied().filter(|language| wanted.contains(language)))
             .collect()
     }
 }
@@ -159,7 +170,7 @@ mod tests {
         let short = [words(&main), words(&latin)].concat();
 
         let downloads = Downloads::parse(&library).expect("the tables read");
-        let names = downloads.names();
+        let names = downloads.names(&["en", "fr", "it", "de", "es", "th"]);
 
         assert_eq!(downloads.tables.len(), 6);
         assert_eq!(names.len(), main.len() + 4 * latin.len() + thai.len());
@@ -168,6 +179,11 @@ mod tests {
         assert_eq!(names[7], "battlecatsen_100600_00_00_fr.zip");
         assert_eq!(names.last().map(String::as_str), Some("battlecatsen_120400_00_00_th.zip"));
         assert_eq!(Downloads::parse(&short), Err(DownloadsError::Shape { region: Region::En, found: 2, expected: 6 }));
+
+        // The main table always comes along; a language only adds its own table, and one the region has none for adds nothing.
+        assert_eq!(downloads.names(&["en"]).len(), main.len());
+        assert_eq!(downloads.names(&["ja", "fr"]).len(), main.len() + latin.len());
+        assert_eq!(downloads.covered(&["ja", "fr", "th"]), ["en", "fr", "th"]);
     }
 
     #[test]
