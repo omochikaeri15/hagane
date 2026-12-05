@@ -24,14 +24,6 @@ pub struct Paragraph {
 }
 
 impl Reason {
-    pub fn of(enabled: bool, touched: bool) -> Option<Self> {
-        match (enabled, touched) {
-            (false, _) => Some(Self::Unmodded),
-            (true, false) => Some(Self::Unused),
-            (true, true) => None,
-        }
-    }
-
     fn finding(self) -> &'static str {
         match self {
             Self::Unmodded => "no mod was enabled when initializing this stage",
@@ -67,17 +59,4 @@ pub fn agreement() -> String {
     let whole = [Reason::Unmodded, Reason::Unused].map(Reason::text).join("\n\n");
 
     format!("{:x}", Md5::digest(whole.as_bytes()))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_a_mod_whose_files_were_read_passes() {
-        assert_eq!(Reason::of(false, false), Some(Reason::Unmodded));
-        assert_eq!(Reason::of(false, true), Some(Reason::Unmodded));
-        assert_eq!(Reason::of(true, false), Some(Reason::Unused));
-        assert_eq!(Reason::of(true, true), None);
-    }
 }

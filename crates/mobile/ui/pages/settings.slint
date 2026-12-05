@@ -104,6 +104,8 @@ export global Settings {
     in property <bool> auto-save-bcv;
     in property <int> sandbox-banner-form;
     in property <bool> disable-replays;
+    in property <bool> agreement-dismissed;
+    in property <bool> purpose-dismissed;
 
     in property <string> licenses;
 
@@ -176,6 +178,8 @@ export global Settings {
     callback toggle-auto-save-bcv(bool);
     callback sandbox-banner-form-set(int);
     callback toggle-disable-replays(bool);
+    callback reset-agreement();
+    callback reset-purpose();
 }
 
 component Section inherits VerticalLayout {
@@ -494,6 +498,11 @@ export component SettingsPage inherits Rectangle {
                         Row { label: "Saved BCV Name"; Combo { width: 110px; height: 30px; text-size: 13px; options: ["\"Replay\"", "Location"]; current: Settings.saved-bcv-name; selected(index) => { Settings.saved-bcv-name-set(index); } } }
                         Toggle { value: Settings.disable-replays; label: "Disable Replays"; changed(value) => { Settings.toggle-disable-replays(value); } }
                         Toggle { value: Settings.auto-save-bcv; label: "Auto-Save BCV"; changed(value) => { Settings.toggle-auto-save-bcv(value); } }
+                    }
+                    Section {
+                        title: "Notices";
+                        Btn { tone: Tone.danger; label: Settings.agreement-dismissed ? "Reset Agreement" : "Active Agreement"; enabled: Settings.agreement-dismissed; width: 200px; height: 32px; text-size: 14px; clicked => { Settings.reset-agreement(); } }
+                        Btn { tone: Tone.danger; label: Settings.purpose-dismissed ? "Reset Intended Use" : "Active Intended Use"; enabled: Settings.purpose-dismissed; width: 200px; height: 32px; text-size: 14px; clicked => { Settings.reset-purpose(); } }
                     }
                 }
                 if Settings.tab == 2: VerticalLayout {

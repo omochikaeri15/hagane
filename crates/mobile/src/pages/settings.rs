@@ -25,6 +25,8 @@ use crate::pages::Context;
 use crate::settings::{Exports, Orientation};
 use crate::{AppWindow, ArcRow, ChapterFold, KeyRow, LangRow, LangToggle, RuleRow, Settings, Tone, TreasureItem, TreasureSet, bridge, delivery, picker, platform};
 
+use super::sandbox;
+
 const FEEDBACK_MS: u64 = 2000;
 const OPEN_FILES_LABEL: &str = "Open \"files\" Folder";
 const CONFIRM_MS: u64 = 3000;
@@ -1070,6 +1072,28 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
         }
     });
 
+    let (_, ctx, weak) = on(&state, context, window);
+    settings.on_reset_agreement(move || {
+        if let Some(pages) = ctx.pages() {
+            sandbox::reset_agreement(&pages.sandbox);
+        }
+
+        if let Some(ui) = weak.upgrade() {
+            notices(&ui, &ctx);
+        }
+    });
+
+    let (_, ctx, weak) = on(&state, context, window);
+    settings.on_reset_purpose(move || {
+        if let Some(pages) = ctx.pages() {
+            sandbox::reset_purpose(&pages.sandbox);
+        }
+
+        if let Some(ui) = weak.upgrade() {
+            notices(&ui, &ctx);
+        }
+    });
+
     let (held, ctx, weak) = on(&state, context, window);
     settings.on_toggle_disable_replays(move |value| {
         ctx.state.apply(|settings| settings.sandbox.disable_replays = value);
@@ -1213,7 +1237,20 @@ fn rescan_if_moved(ui: &AppWindow, context: &Rc<Context>, scanned: &ScannerConfi
     context.catalogs.reset(ui);
 }
 
+pub fn notices(ui: &AppWindow, context: &Rc<Context>) {
+    let Some(pages) = context.pages() else {
+        return;
+    };
+    let (agreement, purpose) = sandbox::notices(&pages.sandbox);
+    let settings = ui.global::<Settings>();
+
+    settings.set_agreement_dismissed(agreement);
+    settings.set_purpose_dismissed(purpose);
+}
+
 fn refresh(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
+    notices(ui, context);
+
     let settings = ui.global::<Settings>();
     let held = state.borrow();
     let core = context.state.settings();

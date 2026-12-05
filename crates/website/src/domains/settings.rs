@@ -7,11 +7,13 @@ use tracing::{info, warn};
 use codex::chapter::treasure::ARC_SLOTS;
 use foundry::domains::cat::files as cat_files;
 use foundry::domains::sandbox::keybind::Bind;
+use foundry::domains::sandbox::{TERMS, purpose};
 use foundry::domains::settings::Settings as GameSettings;
 use foundry::domains::settings::{AnimSettings, COMBAT_HEIGHT_FLOOR, CatDataSettings, COMBAT_OPACITY_CEILING, CombatLayer, HitPositions, ReplaySource, SidebarBehavior, lang};
 use foundry::systems::treasure::{ARCS, Catalog, Config as TreasureConfig, FULL_PERCENT};
 
 use crate::app::{Route, remember_settings};
+use crate::domains::sandbox;
 use crate::platform::{FILE_CHECK_DEFAULT, FILE_CHECK_KEY, LOGGING_KEY, LOGGING_ON, Platform, URL_DOMAIN, URL_FOLLOWING, URL_TYPE_KEY};
 use crate::systems::animation::{self, Rigs};
 use crate::systems::catalog;
@@ -29,6 +31,7 @@ const CHAPTER_TITLES: [[&str; 3]; 3] = [
 const ENTRY_DIGITS: usize = 4;
 const NONE_CODE: &str = "--";
 const LANGUAGE_ROW_HEIGHT: f64 = 32.0;
+const NOTICE_HINT: &str = "Pop-up state is already default and can not be reset";
 
 #[derive(Clone, Copy, PartialEq)]
 enum Drag {
@@ -870,6 +873,17 @@ fn SandboxTab(platform: Platform, settings: Signal<GameSettings>) -> Element {
 
     let mut capturing: Signal<Option<Bind>> = use_signal(|| None);
     let listening = capturing();
+    let notices = sandbox::state();
+    let terms_hash = use_hook(|| TERMS.agreement());
+    let purpose_hash = use_hook(purpose::agreement);
+    let held_notices = notices.read();
+    let agreement_dismissed = held_notices.agreement == terms_hash;
+    let purpose_dismissed = held_notices.purpose == purpose_hash;
+
+    drop(held_notices);
+
+    let agreement_platform = platform.clone();
+    let purpose_platform = platform.clone();
     let form_platform = platform.clone();
     let reset_platform = platform.clone();
     let capture_platform = platform.clone();
@@ -917,6 +931,23 @@ fn SandboxTab(platform: Platform, settings: Signal<GameSettings>) -> Element {
                 }
             }
             div { class: "settings-section",
+                div { class: "settings-heading", "Notices" }
+                div { class: "notice-buttons",
+                    NoticeButton {
+                        dismissed: agreement_dismissed,
+                        reset: "Reset Agreement",
+                        active: "Active Agreement",
+                        onreset: move |()| sandbox::apply(&agreement_platform, notices, |next| next.agreement.clear()),
+                    }
+                    NoticeButton {
+                        dismissed: purpose_dismissed,
+                        reset: "Reset Intended Use",
+                        active: "Active Intended Use",
+                        onreset: move |()| sandbox::apply(&purpose_platform, notices, |next| next.purpose.clear()),
+                    }
+                }
+            }
+            div { class: "settings-section",
                 div { class: "settings-heading", "Keybinds" }
                 button { class: "btn btn-danger btn-status", onclick: move |_| apply(&reset_platform, settings, |next| next.sandbox.keys.reset()), "Set to Default" }
                 div {
@@ -961,6 +992,19 @@ fn SandboxTab(platform: Platform, settings: Signal<GameSettings>) -> Element {
                     }
                 }
             }
+        }
+    }
+}
+
+#[component]
+fn NoticeButton(dismissed: bool, reset: &'static str, active: &'static str, onreset: EventHandler<()>) -> Element {
+    if dismissed {
+        return rsx! { button { class: "btn btn-danger btn-status", onclick: move |_| onreset.call(()), "{reset}" } };
+    }
+
+    rsx! {
+        Tip { text: NOTICE_HINT, hover: true,
+            button { class: "btn btn-danger btn-status", disabled: true, "{active}" }
         }
     }
 }

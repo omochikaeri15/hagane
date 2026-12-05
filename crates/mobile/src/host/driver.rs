@@ -1198,6 +1198,10 @@ impl Driver {
         self.ledger.borrow().touched()
     }
 
+    pub(super) fn mute(&self, muted: bool) {
+        self.speaker.mute(muted);
+    }
+
     pub(super) fn hold_sound(&self, held: bool) {
         self.speaker.hold(held);
     }

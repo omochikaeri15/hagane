@@ -479,6 +479,21 @@ fn sync(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
     refresh(ui, state, context);
 }
 
+pub fn notices(state: &Shared) -> (bool, bool) {
+    let held = state.borrow();
+    let saved = held.saved();
+
+    (saved.agreement == TERMS.agreement(), saved.purpose == purpose::agreement())
+}
+
+pub fn reset_agreement(state: &Shared) {
+    state.borrow().store.update(|saved| saved.agreement.clear());
+}
+
+pub fn reset_purpose(state: &Shared) {
+    state.borrow().store.update(|saved| saved.purpose.clear());
+}
+
 pub fn refilter(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
     lineup::refilter(ui, state, context);
 }

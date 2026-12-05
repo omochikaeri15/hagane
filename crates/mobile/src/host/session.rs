@@ -307,9 +307,7 @@ impl Session {
         }
 
         self.purpose = None;
-        self.driver.hold_sound(self.held_since.is_some());
-        self.phase = Phase::Running;
-        self.due = None;
+        self.phase = Phase::Loading;
     }
 
     pub(super) fn abandon(&mut self) {
@@ -318,9 +316,7 @@ impl Session {
         }
 
         self.purpose = None;
-        self.entered = false;
         self.discard = true;
-        self.driver.silence();
         self.phase = Phase::Leaving;
         self.sweep = CLOSED_FRAME;
         self.opens_at = Some(Instant::now() + TURN_PATIENCE);
@@ -333,7 +329,6 @@ impl Session {
         }
 
         self.purpose = None;
-        self.entered = false;
         self.discard = true;
         self.rest();
     }
@@ -404,7 +399,7 @@ impl Session {
     }
 
     pub(super) fn hold(&mut self, held: bool) {
-        self.driver.hold_sound(held || self.phase == Phase::Waiting);
+        self.driver.hold_sound(held);
 
         if held {
             if self.held_since.is_none() && self.phase == Phase::Running {
@@ -555,6 +550,14 @@ impl Session {
                     warn!(ms = waited.as_millis(), "emu: the closed curtain never reached the screen; loading the battle anyway");
                 }
 
+                if self.guard == Some(Guard::Unmodded) {
+                    self.guard = None;
+                    self.purpose = Some(Reason::Unmodded);
+                    self.phase = Phase::Waiting;
+
+                    return false;
+                }
+
                 trace!(waited_ms = waited.as_millis(), "emu: loading the battle behind the closed curtain");
 
                 if std::mem::take(&mut self.again) {
@@ -575,12 +578,12 @@ impl Session {
                         }
                     },
                     None => {
-                        let root = match &self.guard {
-                            Some(Guard::Mod(mount)) => vfs.root(mount),
+                        let mount = match self.guard.take() {
+                            Some(Guard::Mod(mount)) => Some(mount),
                             Some(Guard::Unmodded) | None => None,
                         };
 
-                        self.driver.watch_mod(root);
+                        self.driver.watch_mod(mount.as_deref().and_then(|mount| vfs.root(mount)));
                         self.driver.reindex(vfs);
                         self.driver.stock(vfs, settled);
 
@@ -588,8 +591,11 @@ impl Session {
                             self.driver.arm_recording();
                         }
 
-                        self.load();
-                        self.purpose = self.guard.take().and_then(|guard| Reason::of(matches!(guard, Guard::Mod(_)), self.driver.touched_mod()));
+                        match mount {
+                            Some(_) => self.purpose = self.vet(),
+                            None => self.load(),
+                        }
+
                         self.driver.watch_mod(None);
                         self.driver.stamp_deck();
                         self.driver.keep_assets();
@@ -600,15 +606,12 @@ impl Session {
 
                 trace!(entered = self.entered, failure = ?self.failure, "emu: battle load finished");
 
-                if self.entered {
-                    self.phase = if self.purpose.is_some() { Phase::Waiting } else { Phase::Running };
+                if self.purpose.is_some() {
+                    self.phase = Phase::Waiting;
+                } else if self.entered {
+                    self.phase = Phase::Running;
                     self.due = None;
-
-                    if self.purpose.is_some() {
-                        self.driver.hold_sound(true);
-                    }
                 } else {
-                    self.purpose = None;
                     self.phase = Phase::Leaving;
                     self.opens_at = Some(Instant::now() + TURN_PATIENCE);
                     self.started = Instant::now();
@@ -783,12 +786,59 @@ impl Session {
     }
 
     fn load(&mut self) {
-        if !self.driver.boot() {
-            self.failure = Some(format!("game data did not load\n{} files visible to the emulator", self.driver.resolved()));
+        if self.boot() {
+            self.enter();
+        }
+    }
 
-            return;
+    fn vet(&mut self) -> Option<Reason> {
+        if !self.boot() {
+            return None;
         }
 
+        if !self.driver.touched_mod() {
+            if !self.trial() {
+                return Some(Reason::Unused);
+            }
+
+            if self.recording {
+                self.driver.arm_recording();
+            }
+
+            if !self.boot() {
+                return None;
+            }
+        }
+
+        self.enter();
+
+        None
+    }
+
+    fn trial(&mut self) -> bool {
+        self.driver.mute(true);
+        self.driver.enter_battle();
+
+        let touched = self.driver.touched_mod();
+
+        self.driver.renew();
+        self.driver.mute(false);
+        self.driver.draw_curtain(self.sweep);
+
+        touched
+    }
+
+    fn boot(&mut self) -> bool {
+        let booted = self.driver.boot();
+
+        if !booted {
+            self.failure = Some(format!("game data did not load\n{} files visible to the emulator", self.driver.resolved()));
+        }
+
+        booted
+    }
+
+    fn enter(&mut self) {
         if !self.driver.enter_battle() {
             self.failure = Some("battle entry refused - see the log".to_owned());
 

@@ -264,6 +264,7 @@ impl Context {
                     sandbox::entered(ui, &pages.sandbox, self);
                 }
             }
+            Page::Settings => settings::notices(ui, self),
             _ => {}
         }
 

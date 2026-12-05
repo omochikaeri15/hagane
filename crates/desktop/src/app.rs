@@ -2347,7 +2347,7 @@ impl HaganeApp {
                 let ui_theme = self.theme();
                 self.help_state.view(&ui_theme).map(Message::Help)
             }
-            Page::Settings => self.settings_state.view(&self.settings, &self.updater_status, &self.treasure_catalog).map(Message::Settings),
+            Page::Settings => self.settings_state.view(&self.settings, &self.app_state.sandbox, &self.updater_status, &self.treasure_catalog).map(Message::Settings),
         };
 
         let content_container = container(content)

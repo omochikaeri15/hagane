@@ -432,6 +432,8 @@ img { user-select: none; -webkit-user-select: none; }
 .settings-section { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
 .settings-subsection { display: flex; flex-direction: column; gap: 6px; }
 .settings-heading { font-size: 24px; }
+.notice-buttons { display: flex; gap: 10px; flex-wrap: wrap; }
+.tip > button:disabled { pointer-events: none; }
 .settings-body.about-body { display: flex; flex-direction: column; overflow: hidden; }
 .about { display: flex; flex-direction: column; gap: 15px; flex: 1; min-height: 0; }
 .about-header { display: flex; flex-direction: column; gap: 10px; }

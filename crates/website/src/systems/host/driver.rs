@@ -305,6 +305,7 @@ pub struct Driver {
     leaving: Option<u16>,
     resolved: usize,
     ledger: SharedLedger,
+    muted: Rc<Cell<bool>>,
     tape: Tape,
     pending: Vec<Cue>,
     window: (f32, f32),
@@ -357,6 +358,7 @@ impl Driver {
             leaving: None,
             resolved: 0,
             ledger: Rc::new(RefCell::new(Ledger::default())),
+            muted: Rc::new(Cell::new(false)),
             tape: Tape::Off,
             pending: Vec::new(),
             window: (0.0, 0.0),
@@ -389,7 +391,7 @@ impl Driver {
 
         ctx.set_assets(Box::new(assets));
         ctx.set_platform(Box::new(HostPlatform { inner: InertPlatform { profile: Rc::clone(&self.profile) }, clock: Rc::clone(&self.equipment.clock) }));
-        ctx.set_audio(Box::new(Pool::new(Rc::clone(&self.equipment.files), Rc::clone(&self.ledger), Rc::clone(&self.equipment.backend))));
+        ctx.set_audio(Box::new(Pool::new(Rc::clone(&self.equipment.files), Rc::clone(&self.ledger), Rc::clone(&self.equipment.backend), Rc::clone(&self.muted))));
         ctx.set_meta(Box::new(InertMeta));
         ctx.set_scene_host(Box::new(InertScene { returning: Rc::clone(&self.returning) }));
         ctx.set_text_renderer(Box::new(Formatter::new(Rc::clone(&self.sheets), &self.equipment.fonts)));
@@ -1273,6 +1275,10 @@ impl Driver {
         if let Err(fault) = dimmed {
             warn!("emu: frame could not be dimmed: {fault}");
         }
+    }
+
+    pub fn mute(&self, muted: bool) {
+        self.muted.set(muted);
     }
 
     pub fn watch_mod(&mut self, watching: bool) {

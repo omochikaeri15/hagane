@@ -209,6 +209,7 @@ impl Session {
     pub fn proceed(&mut self) {
         if self.phase == Phase::Waiting {
             self.purpose = None;
+            self.phase = Phase::Loading;
         }
     }
 
@@ -218,9 +219,7 @@ impl Session {
         }
 
         self.purpose = None;
-        self.entered = false;
         self.discard = true;
-        self.driver.silence();
         self.leave();
     }
 
@@ -230,7 +229,6 @@ impl Session {
         }
 
         self.purpose = None;
-        self.entered = false;
         self.discard = true;
         self.rest();
     }
@@ -398,17 +396,7 @@ impl Session {
         let now = self.clock.now_ms();
 
         match self.phase {
-            Phase::Idle | Phase::Faulted => false,
-            Phase::Waiting => {
-                if self.purpose.is_some() {
-                    return false;
-                }
-
-                self.phase = Phase::Loading;
-                self.prime();
-
-                true
-            }
+            Phase::Idle | Phase::Waiting | Phase::Faulted => false,
             Phase::Closing => {
                 self.paced(now);
                 self.sweep = self.sweep.min(CLOSED_FRAME);
@@ -497,6 +485,14 @@ impl Session {
                     return false;
                 }
 
+                if self.guard == Some(Guard::Unmodded) {
+                    self.guard = None;
+                    self.purpose = Some(Reason::Unmodded);
+                    self.phase = Phase::Waiting;
+
+                    return false;
+                }
+
                 trace!(waited_ms = waited as u32, "emu: loading the battle behind the closed curtain");
 
                 if std::mem::take(&mut self.again) {
@@ -524,9 +520,16 @@ impl Session {
                             self.driver.arm_recording();
                         }
 
-                        self.driver.watch_mod(self.guard == Some(Guard::Modded));
-                        self.load();
-                        self.purpose = self.guard.take().and_then(|guard| Reason::of(guard == Guard::Modded, self.driver.touched_mod()));
+                        let guarded = self.guard.take() == Some(Guard::Modded);
+
+                        self.driver.watch_mod(guarded);
+
+                        if guarded {
+                            self.purpose = self.vet();
+                        } else {
+                            self.load();
+                        }
+
                         self.driver.watch_mod(false);
                         self.driver.stamp_deck();
                         self.driver.keep_assets();
@@ -537,12 +540,11 @@ impl Session {
 
                 trace!(entered = self.entered, ms = (self.clock.now_ms() - mark) as u32, failure = ?self.failure, "emu: battle load finished");
 
-                if self.entered && self.purpose.is_some() {
+                if self.purpose.is_some() {
                     self.phase = Phase::Waiting;
                 } else if self.entered {
                     self.prime();
                 } else {
-                    self.purpose = None;
                     self.leave();
                     self.driver.end_playback();
                     self.driver.draw_curtain(self.sweep);
@@ -718,12 +720,59 @@ impl Session {
     }
 
     fn load(&mut self) {
-        if !self.driver.boot() {
-            self.failure = Some(format!("game data did not load\n{} files visible to the emulator", self.driver.resolved()));
+        if self.boot() {
+            self.enter();
+        }
+    }
 
-            return;
+    fn vet(&mut self) -> Option<Reason> {
+        if !self.boot() {
+            return None;
         }
 
+        if !self.driver.touched_mod() {
+            if !self.trial() {
+                return Some(Reason::Unused);
+            }
+
+            if self.recording {
+                self.driver.arm_recording();
+            }
+
+            if !self.boot() {
+                return None;
+            }
+        }
+
+        self.enter();
+
+        None
+    }
+
+    fn trial(&mut self) -> bool {
+        self.driver.mute(true);
+        self.driver.enter_battle();
+
+        let touched = self.driver.touched_mod();
+
+        self.driver.renew();
+        self.driver.mute(false);
+        self.driver.draw_curtain(self.sweep);
+
+        touched
+    }
+
+    fn boot(&mut self) -> bool {
+        let booted = self.driver.boot();
+
+        if !booted {
+            self.failure = Some(format!("game data did not load\n{} files visible to the emulator", self.driver.resolved()));
+        }
+
+        booted
+    }
+
+    fn enter(&mut self) {
         if !self.driver.enter_battle() {
             self.failure = Some("battle entry refused - see the log".to_owned());
 

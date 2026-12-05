@@ -36,7 +36,7 @@ use crate::systems::library::Library;
 use crate::theme;
 use crate::widget::{Popup, Status};
 
-pub(crate) use state::{SandboxState, provide};
+pub(crate) use state::{SandboxState, apply, provide, state};
 
 use self::arena::Battle;
 use self::jailbreak::Held;

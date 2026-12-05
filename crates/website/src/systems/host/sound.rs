@@ -64,6 +64,7 @@ struct Voice {
     playing: RefCell<Option<Box<dyn Playing>>>,
     backend: Rc<dyn Backend>,
     claims: Rc<Cell<i32>>,
+    muted: Rc<Cell<bool>>,
 }
 
 impl AudioSource for Voice {
@@ -81,6 +82,11 @@ impl AudioSource for Voice {
         }
 
         self.stop();
+
+        if self.muted.get() {
+            return;
+        }
+
         *self.playing.borrow_mut() = self.backend.start(&self.clip, self.looping.get(), self.level.get());
     }
 
@@ -123,11 +129,12 @@ pub struct Pool {
     buffers: Rc<Cell<i32>>,
     streams: Rc<Cell<i32>>,
     voices: Vec<Weak<Voice>>,
+    muted: Rc<Cell<bool>>,
 }
 
 impl Pool {
-    pub fn new(files: Rc<dyn Files>, ledger: SharedLedger, backend: Rc<dyn Backend>) -> Self {
-        Self { files, ledger, backend, buffers: Rc::new(Cell::new(0)), streams: Rc::new(Cell::new(0)), voices: Vec::new() }
+    pub fn new(files: Rc<dyn Files>, ledger: SharedLedger, backend: Rc<dyn Backend>, muted: Rc<Cell<bool>>) -> Self {
+        Self { files, ledger, backend, buffers: Rc::new(Cell::new(0)), streams: Rc::new(Cell::new(0)), voices: Vec::new(), muted }
     }
 
     fn name(path: &[u8]) -> String {
@@ -168,6 +175,7 @@ impl Pool {
             playing: RefCell::new(None),
             backend: Rc::clone(&self.backend),
             claims: Rc::clone(claims),
+            muted: Rc::clone(&self.muted),
         });
 
         self.voices.retain(|held| held.strong_count() > 0);

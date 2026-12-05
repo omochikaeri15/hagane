@@ -89,6 +89,7 @@ fn open_output() -> Result<MixerDeviceSink, DeviceSinkError> {
 pub(super) struct Speaker {
     output: Option<MixerDeviceSink>,
     voices: RefCell<Vec<Weak<Voice>>>,
+    muted: Cell<bool>,
 }
 
 impl Speaker {
@@ -99,7 +100,7 @@ impl Speaker {
             info!(config = ?output.config(), "emu: audio output opened");
         }
 
-        Rc::new(Self { output, voices: RefCell::new(Vec::new()) })
+        Rc::new(Self { output, voices: RefCell::new(Vec::new()), muted: Cell::new(false) })
     }
 
     pub(super) fn hold(&self, held: bool) {
@@ -110,6 +111,10 @@ impl Speaker {
         }
     }
 
+    pub(super) fn mute(&self, muted: bool) {
+        self.muted.set(muted);
+    }
+
     pub(super) fn hush(&self) {
         for voice in self.voices.borrow().iter().filter_map(Weak::upgrade) {
             voice.stop();
@@ -117,6 +122,10 @@ impl Speaker {
     }
 
     fn start(&self, clip: &Clip, looped: bool, level: f32) -> Option<Box<dyn Playing>> {
+        if self.muted.get() {
+            return None;
+        }
+
         let mixer = self.output.as_ref()?.mixer();
         let (player, queue) = Player::new();
         let cut = Arc::new(AtomicBool::new(false));

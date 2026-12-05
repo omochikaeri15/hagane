@@ -19,18 +19,20 @@ use foundry::common::region::Region;
 use foundry::domains::cat::files as cat_files;
 use foundry::systems::treasure::Catalog;
 use foundry::domains::sandbox::keybind::Bind;
+use foundry::domains::sandbox::{purpose, TERMS};
 use foundry::domains::settings::{lang, nightly, UnitOrder, CombatLayer, HitPositions, ContextScope, COMBAT_HEIGHT_FLOOR, COMBAT_OPACITY_CEILING, EditorMode, ReplaySource, SavedBcvName, Utf8Mode};
 use foundry::domains::settings::{
     AnimSettings, CatDataSettings, ExportBehavior, FrameCount, ImportStructure, ScrubBehavior, Settings as CoreSettings,
     SidebarBehavior,
 };
 
-use crate::app::state::AppState;
+use crate::app::state::{AppState, SandboxState};
 use crate::app::theme;
 use crate::app::UpdateStatus;
 use crate::widget::{combo_row, hover_hint, list_row, smooth_scroll, toggle_row};
 
 const SECTION_SPACING: f32 = 20.0;
+const NOTICE_HINT: &str = "Pop-up state is already default and can not be reset";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct BannerForm(usize);
@@ -73,6 +75,8 @@ pub enum Message {
     KeyCapture(Bind),
     KeyCaptured(String),
     KeysReset,
+    ResetAgreement,
+    ResetPurpose,
     ToggleInvalidCats(bool),
     ToggleExpandSpirit(bool),
     DefaultLevelChanged(String),
@@ -131,6 +135,8 @@ pub struct State {
     pub combat_opacity_buffer: String,
 
     capturing: Option<Bind>,
+    terms_hash: String,
+    purpose_hash: String,
     general: general::State,
     keys: keys::State,
     account: account::State,
@@ -183,6 +189,8 @@ impl Default for State {
             combat_offset_buffer: String::new(),
             combat_opacity_buffer: String::new(),
             capturing: None,
+            terms_hash: TERMS.agreement(),
+            purpose_hash: purpose::agreement(),
             general: general::State::default(),
             keys: keys::State::default(),
             account: account::State::default(),
@@ -215,6 +223,16 @@ impl State {
             Message::KeysReset => {
                 self.capturing = None;
                 core_settings.sandbox.keys.reset();
+
+                Task::none()
+            }
+            Message::ResetAgreement => {
+                app_state.sandbox.agreement.clear();
+
+                Task::none()
+            }
+            Message::ResetPurpose => {
+                app_state.sandbox.purpose.clear();
 
                 Task::none()
             }
@@ -529,12 +547,12 @@ impl State {
         self.source.terms_view(window, ui_theme).map(|view| view.map(Message::Source))
     }
 
-    pub fn view<'a>(&'a self, core_settings: &'a CoreSettings, updater_status: &'a UpdateStatus, catalog: &'a Catalog) -> Element<'a, Message> {
+    pub(crate) fn view<'a>(&'a self, core_settings: &'a CoreSettings, sandbox: &'a SandboxState, updater_status: &'a UpdateStatus, catalog: &'a Catalog) -> Element<'a, Message> {
         let tab_area: Element<'a, Message> = if self.active_tab == Tab::About {
             container(self.view_about()).width(Length::Fill).height(Length::Fill).padding(15).into()
         } else {
             smooth_scroll(
-                scrollable(container(self.view_tab_content(core_settings, updater_status, catalog)).padding(15))
+                scrollable(container(self.view_tab_content(core_settings, sandbox, updater_status, catalog)).padding(15))
                     .width(Length::Fill)
                     .height(Length::Fill)
             ).into()
@@ -597,13 +615,13 @@ impl State {
             .into()
     }
 
-    fn view_tab_content<'a>(&'a self, core_settings: &'a CoreSettings, updater_status: &'a UpdateStatus, catalog: &'a Catalog) -> Element<'a, Message> {
+    fn view_tab_content<'a>(&'a self, core_settings: &'a CoreSettings, sandbox: &'a SandboxState, updater_status: &'a UpdateStatus, catalog: &'a Catalog) -> Element<'a, Message> {
         match self.active_tab {
             Tab::General => column![
                 header_section(text("Keys & IV").size(24), self.view_keys(core_settings)),
                 self.general.view(core_settings, updater_status, catalog).map(Message::General),
             ].spacing(SECTION_SPACING).into(),
-            Tab::Sandbox => self.view_sandbox(core_settings),
+            Tab::Sandbox => self.view_sandbox(core_settings, sandbox),
             Tab::Cats => self.view_cats(core_settings),
             Tab::Enemies => self.view_enemies(core_settings),
             Tab::Stages => self.view_stages(core_settings),
@@ -628,7 +646,7 @@ impl State {
         iced::event::listen_with(captured_key)
     }
 
-    fn view_sandbox<'a>(&'a self, core_settings: &'a CoreSettings) -> Element<'a, Message> {
+    fn view_sandbox<'a>(&'a self, core_settings: &'a CoreSettings, sandbox: &'a SandboxState) -> Element<'a, Message> {
         let banner_options: Vec<BannerForm> = (0..cat_files::FORM_COUNT).map(BannerForm).collect();
 
         let list_content = row![
@@ -689,6 +707,13 @@ impl State {
                         toggle_row(core_settings.sandbox.auto_save_bcv, text("Auto-Save BCV"), Some(Message::ToggleAutoSaveBcv)),
                         "Automatically saves the BCV file of every battle to disk during the exit sequence",
                     ),
+                ].spacing(10),
+            ),
+            header_section(
+                text("Notices").size(24),
+                row![
+                    notice_button(sandbox.agreement == self.terms_hash, "Reset Agreement", "Active Agreement", Message::ResetAgreement),
+                    notice_button(sandbox.purpose == self.purpose_hash, "Reset Intended Use", "Active Intended Use", Message::ResetPurpose),
                 ].spacing(10),
             ),
             header_section(text("Keybinds").size(24), binds),
@@ -1082,6 +1107,14 @@ fn signed(text: &str) -> String {
     let sign = if trimmed.starts_with('-') { "-" } else { "" };
 
     format!("{sign}{}", digits(trimmed))
+}
+
+fn notice_button<'a>(dismissed: bool, reset: &'a str, active: &'a str, message: Message) -> Element<'a, Message> {
+    if dismissed {
+        return theme::sized_button(reset, theme::STATUS_BUTTON_WIDTH, theme::danger_button).on_press(message).into();
+    }
+
+    hover_hint(theme::sized_button(active, theme::STATUS_BUTTON_WIDTH, theme::danger_button), NOTICE_HINT)
 }
 
 fn header_section<'a, M: 'a>(header: impl Into<Element<'a, M>>, content: impl Into<Element<'a, M>>) -> Element<'a, M> {
