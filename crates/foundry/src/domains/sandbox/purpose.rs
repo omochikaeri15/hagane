@@ -6,9 +6,9 @@ pub const OKAY: &str = "Okay";
 pub const IGNORE: &str = "Ignore";
 pub const WAIT_SECONDS: u32 = 10;
 
-const CONCERN: &str = "Hagane is a modding tool first, and is not intended to replace the cat game in use or legitimacy. \
+const CONCERN: &str = "Hagane is a modding tool first, and is not intended to replace cat game in use, enjoym,ent, or legitimacy. \
 It is recommended that you use this tool to play and test modded content exclusively. \
-This emulator cannot guarantee accuracy when compared to cat game and should not be advertised as such.";
+Sandbox cannot guarantee accuracy when compared to cat game and should not be advertised as such.";
 const REDIRECT: &str = " will redirect you to the \"Mods\" page, where you are able to enable a mod. \
 This pop-up remains as a safeguard and may appear again later.";
 
