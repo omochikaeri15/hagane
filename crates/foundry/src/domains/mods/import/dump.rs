@@ -11,6 +11,10 @@ pub(super) struct Dump {
     sizes: HashMap<String, usize>,
 }
 
+pub(super) fn shown(name: &str) -> bool {
+    !Path::new(name).file_name().is_some_and(|file| file.to_string_lossy().starts_with('.'))
+}
+
 impl Dump {
     pub(super) fn new(root: &Path) -> Self {
         Self { root: root.to_path_buf(), sizes: HashMap::new() }
@@ -38,7 +42,7 @@ impl Dump {
         match fs::write(&path, bytes) {
             Ok(()) => {
                 self.sizes.insert(key, bytes.len());
-                true
+                shown(name)
             }
             Err(reason) => {
                 warn!(path = %path.display(), reason = %reason, "Could not write an imported file");
@@ -53,8 +57,9 @@ mod tests {
     use super::*;
 
     // An APK carries one icon per screen density under one name; the sharpest one is the one to keep.
+    // Dot files are the mod's own, so they land in its root without counting as imported files.
     #[test]
-    fn a_name_clash_keeps_the_biggest_file_and_dot_files_go_to_the_root() {
+    fn a_name_clash_keeps_the_biggest_file_and_dot_files_go_to_the_root_unseen() {
         let root = std::env::temp_dir().join(format!("hagane-dump-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let mut dump = Dump::new(&root);
@@ -62,7 +67,7 @@ mod tests {
         assert!(dump.place("icon.png", b"small"));
         assert!(dump.place("icon.png", b"much bigger"));
         assert!(!dump.place("icon.png", b"mid size"));
-        assert!(dump.place(".meta", b"{}"));
+        assert!(!dump.place(".meta", b"{}"));
         assert!(!dump.place(".files", b"assets/x"));
         assert!(!dump.place("../escape.png", b"x"));
 

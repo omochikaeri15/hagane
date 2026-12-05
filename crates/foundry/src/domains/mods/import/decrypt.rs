@@ -10,7 +10,7 @@ use tracing::{error, info, trace};
 use crate::domains::mods;
 use crate::domains::settings::UserKeys;
 
-use super::dump::Dump;
+use super::dump::{self, Dump};
 
 fn format_log_name(name: &str, path: &Path) -> String {
     let cleaned = name.trim_start_matches("...\\").trim_start_matches(".../");
@@ -42,7 +42,7 @@ pub fn run(pack_file: &Path, workspace_dir: &Path, emit_log: &(dyn Fn(String) + 
 
     let entries = cryptology::PackEntry::parse(&content);
 
-    let total_entries = entries.len();
+    let total_entries = entries.iter().filter(|entry| dump::shown(&entry.name)).count();
     let log_interval = (total_entries / 10).max(1);
 
     let pack_data = fs::read(pack_file).map_err(|error| error.to_string())?;

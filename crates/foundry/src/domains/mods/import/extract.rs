@@ -16,8 +16,7 @@ use crate::domains::mods::{self, FILES};
 use crate::domains::settings::UserKeys;
 use crate::systems::apk::native;
 
-use super::decrypt;
-use super::dump::Dump;
+use super::{decrypt, dump::{self, Dump}};
 
 const SOLID_LOG_INTERVAL: usize = 50;
 const OWN: &str = "DownloadLocal";
@@ -213,7 +212,7 @@ fn unpack(archive: &mut ZipArchive<File>, stem: &str, wanted: Option<&BTreeSet<&
     }
 
     let chunks = grab(archive, stem, &entries)?;
-    let total = entries.len();
+    let total = entries.iter().filter(|entry| dump::shown(&entry.name)).count();
     let step = (total / STEPS).max(1);
     let placed = AtomicUsize::new(0);
 
@@ -354,7 +353,7 @@ pub(crate) fn run_solid(archive_path: &Path, workspace_dir: &Path, emit_log: &(d
 
         has_pack_data |= pack_part;
 
-        if write_out(&out_path, &mut entry) {
+        if write_out(&out_path, &mut entry) && dump::shown(&name) {
             extracted_count += 1;
 
             if extracted_count.is_multiple_of(SOLID_LOG_INTERVAL) {
