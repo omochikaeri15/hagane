@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufWriter, Read, Write};
+use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use codex::pack::cryptology::{self, PackEntry};
@@ -19,6 +19,7 @@ const PACK: &str = ".pack";
 const LIST: &str = ".list";
 const MEGABYTE: u64 = 1024 * 1024;
 const STEPS: usize = 10;
+const BUFFER: usize = 1024 * 1024;
 
 struct Change {
     size: u64,
@@ -90,9 +91,10 @@ impl Built {
         };
 
         let store = self.dir.join(STORE);
-        let mut file = OpenOptions::new().append(true).open(&store).map_err(|reason| failed(format!("Could not open the download store: {reason}")))?;
+        let mut file = OpenOptions::new().write(true).open(&store).map_err(|reason| failed(format!("Could not open the download store: {reason}")))?;
 
         file.set_len(self.base).map_err(|reason| failed(format!("Could not reset the download store: {reason}")))?;
+        file.seek(SeekFrom::Start(self.base)).map_err(|reason| failed(format!("Could not reset the download store: {reason}")))?;
 
         let mut recipes: HashMap<&str, PathBuf> = HashMap::new();
         let mut written = self.base;
@@ -199,7 +201,7 @@ pub(super) fn build(cache: &Path, names: &[&str], into: &Path, log: &impl Fn(Str
     fs::create_dir_all(into).map_err(|reason| failed(format!("Could not create {}: {reason}", into.display())))?;
 
     let file = File::create(into.join(STORE)).map_err(|reason| failed(format!("Could not create the download store: {reason}")))?;
-    let mut store = Store { writer: BufWriter::new(file), seen: HashMap::new(), written: 0, read: 0 };
+    let mut store = Store { writer: BufWriter::with_capacity(BUFFER, file), seen: HashMap::new(), written: 0, read: 0 };
     let step = (names.len() / STEPS).max(1);
 
     log(format!("Packing {} downloads without repeats", names.len()));
