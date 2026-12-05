@@ -21,6 +21,7 @@ use super::{PATCH_LOCAL, SERVER_LOCAL};
 const ASSETS: &str = "assets/";
 const LIST: &str = ".list";
 const PACK: &str = ".pack";
+const ZIP: &str = ".zip";
 const EMPTY_LIST: &str = "0\n";
 const ALIGN: u64 = 16;
 const BLOCK: usize = 1 << 20;
@@ -36,6 +37,8 @@ pub(super) struct Order<'a> {
     pub(super) cipher: &'a ([u8; 16], [u8; 16]),
     pub(super) unlisted: &'a BTreeSet<String>,
     pub(super) elsewhere: &'a [String],
+    pub(super) languages: Option<&'a [&'a str]>,
+    pub(super) cull: bool,
 }
 
 #[derive(Default)]
@@ -109,8 +112,16 @@ pub(super) fn run(
     for (name, source) in wanted {
         let listed = !order.unlisted.contains(name);
 
-        match (homes.get(name.as_str()), source) {
-            (Some(found), _) => {
+        let held = homes.get(name.as_str());
+        let found: Vec<&Home> = held
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|home| matches!(source, Source::File(_)) || covers(order.languages, home))
+            .collect();
+
+        match (found.is_empty(), source) {
+            (false, _) => {
                 for home in found {
                     plans.entry(home).or_default().push((name.as_str(), source));
 
@@ -119,14 +130,18 @@ pub(super) fn run(
                     }
                 }
             }
-            (None, Source::File(path)) => {
+            (true, Source::File(path)) => {
                 appended.push((name.as_str(), path.as_path()));
 
                 if listed {
                     located.insert(format!("{ASSETS}{}{PACK}/{name}", order.own));
                 }
             }
-            (None, Source::Edits(_)) => {
+            (true, Source::Edits(_)) if held.is_some() => {
+                error!(file = %name, languages = ?order.languages, "An edited file is in none of the bundled languages' packs");
+                return Err(format!("The patch edits {name}, which no pack of its bundled languages holds"));
+            }
+            (true, Source::Edits(_)) => {
                 error!(file = %name, "An edited file is in none of the game's packs");
                 return Err(format!("The patch edits {name}, which is not in this game's data"));
             }
@@ -195,6 +210,15 @@ pub(super) fn run(
     Ok(edited)
 }
 
+fn covers(languages: Option<&[&str]>, home: &Home) -> bool {
+    let stem = match home {
+        Home::Local(stem) => stem.as_str(),
+        Home::Payload(zip, _) => zip.strip_suffix(ZIP).unwrap_or(zip),
+    };
+
+    languages.is_none_or(|languages| !lines::culled(languages, stem))
+}
+
 fn location(home: &Home, name: &str) -> String {
     match home {
         Home::Local(stem) => format!("{ASSETS}{stem}{PACK}/{name}"),
@@ -214,6 +238,7 @@ fn index_local(archive: &mut ZipArchive<File>, order: &Order<'_>, listings: &mut
         .file_names()
         .filter_map(|entry| entry.strip_prefix(ASSETS)?.strip_suffix(LIST))
         .filter(|stem| !stem.contains('/') && ![SERVER_LOCAL, PATCH_LOCAL].contains(stem) && (order.editable || *stem == order.own))
+        .filter(|stem| !(order.cull && order.languages.is_some_and(|languages| lines::culled(languages, stem))))
         .map(str::to_string)
         .collect();
 
@@ -602,7 +627,7 @@ mod tests {
         let unlisted = BTreeSet::from(["text.tsv".to_string()]);
         let elsewhere = ["res/drawable-xxxhdpi/icon.png".to_string()];
         let cipher = cipher();
-        let order = Order { own: "DownloadLocal", editable: true, cipher: &cipher, unlisted: &unlisted, elsewhere: &elsewhere };
+        let order = Order { own: "DownloadLocal", editable: true, cipher: &cipher, unlisted: &unlisted, elsewhere: &elsewhere, languages: None, cull: false };
 
         let edited = run(&original, &order, &wanted, &keys(), None, &root.join("work")).expect("edited");
         let patched = root.join("patched.apk");
@@ -636,6 +661,54 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    // A patch that bundles English only edits the English copy; French keeps its text, and an edit that
+    // only a French pack could take refuses rather than landing nowhere.
+    #[test]
+    fn a_bundle_keeps_edits_in_its_own_languages() {
+        let root = std::env::temp_dir().join(format!("hagane-languages-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).expect("root");
+
+        let (english, english_list) = pack(&[("text.tsv", b"row\tEnglish\n")], Decrypted::Regional(Region::En));
+        let (french, french_list) = pack(&[("text.tsv", b"row\tFrancais\n"), ("only.tsv", b"row\tSeul\n")], Decrypted::Regional(Region::En));
+        let original = root.join("original.apk");
+
+        apk(&original, &[
+            ("assets/DataLocal.pack".into(), english),
+            ("assets/DataLocal.list".into(), english_list),
+            ("assets/DataLocal_fr.pack".into(), french),
+            ("assets/DataLocal_fr.list".into(), french_list),
+        ]);
+
+        let edit = Edit { file: "text.tsv".to_string(), key: b"row".to_vec(), column: 1, value: b"Patched".to_vec(), separator: b'\t' };
+        let unlisted = BTreeSet::from(["text.tsv".to_string(), "only.tsv".to_string()]);
+        let cipher = cipher();
+        let order = Order { own: "DownloadLocal", editable: true, cipher: &cipher, unlisted: &unlisted, elsewhere: &[], languages: Some(&["en"]), cull: false };
+
+        let wanted = BTreeMap::from([("text.tsv".to_string(), Source::Edits(vec![&edit]))]);
+        let edited = run(&original, &order, &wanted, &keys(), None, &root.join("work")).expect("edited");
+        let patched = root.join("patched.apk");
+        rebuilt(&original, &patched, &edited);
+
+        let lone = Edit { file: "only.tsv".to_string(), ..edit.clone() };
+        let refused = run(&original, &order, &BTreeMap::from([("only.tsv".to_string(), Source::Edits(vec![&lone]))]), &keys(), None, &root.join("refused"));
+
+        // A culled pack leaves the APK, so not even the mod's own copy of a file may be written back into it.
+        let modded = root.join("text.tsv");
+        fs::write(&modded, "row\tMod\n").expect("mod file");
+
+        let culling = Order { cull: true, ..order };
+        let culled = run(&original, &culling, &BTreeMap::from([("text.tsv".to_string(), Source::File(modded))]), &keys(), None, &root.join("culled")).expect("culled");
+        let rewritten: Vec<&str> = culled.extra.iter().map(|(name, _)| name.as_str()).collect();
+
+        assert_eq!(read(&patched, "DataLocal")["text.tsv"], b"row\tPatched\n");
+        assert_eq!(read(&patched, "DataLocal_fr")["text.tsv"], b"row\tFrancais\n");
+        assert!(refused.is_err_and(|reason| reason.contains("bundled languages")));
+        assert!(rewritten.contains(&"assets/DataLocal.pack") && !rewritten.iter().any(|name| name.contains("DataLocal_fr")));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn without_an_editable_patch_only_downloadlocal_changes() {
         let root = std::env::temp_dir().join(format!("hagane-sealed-{}", std::process::id()));
@@ -653,7 +726,7 @@ mod tests {
         let wanted = BTreeMap::from([("unit001.csv".to_string(), Source::File(modded))]);
         let unlisted = BTreeSet::new();
         let cipher = cipher();
-        let order = Order { own: "DownloadLocal", editable: false, cipher: &cipher, unlisted: &unlisted, elsewhere: &[] };
+        let order = Order { own: "DownloadLocal", editable: false, cipher: &cipher, unlisted: &unlisted, elsewhere: &[], languages: None, cull: false };
 
         let edited = run(&original, &order, &wanted, &keys(), None, &root.join("work")).expect("edited");
         let patched = root.join("patched.apk");

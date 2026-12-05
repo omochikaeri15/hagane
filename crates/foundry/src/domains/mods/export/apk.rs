@@ -308,6 +308,21 @@ pub fn run(
         _ => None,
     };
 
+    let languages = bundled.as_ref().map(|bundle| bundle.languages.as_slice());
+
+    if patch.cull
+        && let Some(languages) = languages
+    {
+        let culled: Vec<String> = asset_names
+            .iter()
+            .filter(|name| [PACK, LIST].iter().any(|suffix| name.strip_suffix(suffix).is_some_and(|stem| lines::culled(languages, stem))))
+            .map(|name| format!("{ASSETS}/{name}"))
+            .collect();
+
+        info!(files = culled.len(), languages = ?languages, "Leaving out the packs of languages the patch does not bundle");
+        dropped.extend(culled);
+    }
+
     for name in asset_names {
         if generated(&name) {
             continue;
@@ -358,13 +373,13 @@ pub fn run(
     log_callback("Running asset edits".to_string());
 
     let assets = wanted.keys().filter(|name| !name.starts_with('.')).count();
-    let order = Order { own: DOWNLOAD_LOCAL, editable: patch.editable, cipher: &cipher, unlisted: &unlisted, elsewhere: &elsewhere };
-    let edited = inplace::run(&working_apk, &order, &wanted, &keys, bundled.as_ref(), &app_dir.join("inplace"))?;
+    let order = Order { own: DOWNLOAD_LOCAL, editable: patch.editable, cipher: &cipher, unlisted: &unlisted, elsewhere: &elsewhere, languages, cull: patch.cull };
+    let edited = inplace::run(&working_apk, &order, &wanted, &keys, bundled.as_ref().map(|bundle| &bundle.built), &app_dir.join("inplace"))?;
     let mut tails = Vec::new();
 
     extra.extend(edited.extra);
 
-    if let Some(built) = bundled {
+    if let Some(bundle::Bundle { built, .. }) = bundled {
         let shipped = built.finish(&edited.amends, &app_dir.join("server"))?;
 
         extra.extend(shipped.extra);

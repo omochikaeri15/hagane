@@ -182,8 +182,16 @@ pub(super) fn raw(stem: &str) -> bool {
     stem.to_ascii_lowercase().contains(IMAGE_DATA)
 }
 
+pub(super) fn language(stem: &str) -> Option<&str> {
+    stem.rsplit_once('_').map(|(_, code)| code).filter(|code| APP_LANGUAGES.iter().any(|(language, _)| language == code))
+}
+
+pub(super) fn culled(languages: &[&str], stem: &str) -> bool {
+    language(stem).is_some_and(|code| !languages.contains(&code))
+}
+
 fn regional(stem: &str) -> bool {
-    stem.rsplit_once('_').is_some_and(|(_, code)| APP_LANGUAGES.iter().any(|(language, _)| *language == code))
+    language(stem).is_some()
 }
 
 pub(super) fn open(apk: &Path) -> Result<ZipArchive<File>, String> {

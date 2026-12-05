@@ -12,6 +12,7 @@ const FORMAT: u32 = 1;
 const DOWNLOADS: &str = "downloads";
 const LANGUAGES: [&str; 9] = ["en", "ja", "tw", "ko", "fr", "it", "de", "es", "th"];
 const EDITABLE: &str = "editable";
+const CULL: &str = "cull";
 const TABLES: [(&str, u8); 2] = [("tsv", b'\t'), ("csv", b',')];
 const UNSAFE: [char; 3] = ['/', '\\', ','];
 const ESCAPE: char = '%';
@@ -47,6 +48,7 @@ pub(crate) struct Lines {
     pub(crate) edits: Vec<Edit>,
     pub(crate) assets: BTreeSet<String>,
     pub(crate) editable: bool,
+    pub(crate) cull: bool,
     pub(crate) strings: BTreeMap<String, String>,
 }
 
@@ -64,6 +66,8 @@ impl Lines {
             Some("assets to copy")
         } else if self.editable != other.editable {
             Some("packs editable line")
+        } else if self.cull != other.cull {
+            Some("packs cull line")
         } else if self.strings != other.strings {
             Some("strings to set")
         } else {
@@ -175,7 +179,11 @@ impl Manifest {
                 "asset" => {
                     lines.assets.insert(Self::asset(value)?);
                 }
-                "packs" => lines.editable |= value.trim() == EDITABLE,
+                "packs" => match value.trim() {
+                    EDITABLE => lines.editable = true,
+                    CULL => lines.cull = true,
+                    _ => {}
+                },
                 "string" => {
                     let (name, text) = Self::string(value)?;
 
@@ -436,6 +444,7 @@ mod tests {
         assert_eq!(manifest.lines.strings, BTreeMap::from([("language_popup_en".to_string(), "※Can change.\n※Second line.".to_string())]));
         assert!(manifest.lines.editable);
         assert!(!with("packs something").expect("an unknown packs line is ignored").lines.editable);
+        assert!(with("packs cull").expect("the cull line parses").lines.cull);
 
         assert!(with("string a.b one\nstring a.b one").is_ok());
         assert!(with("string a.b one\nstring a.b two").is_err());

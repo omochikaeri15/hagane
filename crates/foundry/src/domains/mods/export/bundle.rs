@@ -140,7 +140,12 @@ pub(super) struct Order<'a> {
     pub(super) identity: &'a CloudIdentity,
 }
 
-pub(super) fn run(library: &[u8], order: &Order<'_>, mod_cache: &Path, work: &Path, log: &(impl Fn(String) + Sync)) -> Result<store::Built, String> {
+pub(super) struct Bundle {
+    pub(super) built: store::Built,
+    pub(super) languages: Vec<&'static str>,
+}
+
+pub(super) fn run(library: &[u8], order: &Order<'_>, mod_cache: &Path, work: &Path, log: &(impl Fn(String) + Sync)) -> Result<Bundle, String> {
     let Order { version, languages, identity } = *order;
 
     ready(identity)?;
@@ -156,12 +161,13 @@ pub(super) fn run(library: &[u8], order: &Order<'_>, mod_cache: &Path, work: &Pa
     })?;
 
     let names = downloads.names(languages);
-    let key = filename(&format!("{version}-{}", downloads.covered(languages).join("+")));
+    let covered = downloads.covered(languages);
+    let key = filename(&format!("{version}-{}", covered.join("+")));
     let shelf = &mod_cache.join(BUILT);
 
     if let Some(built) = store::cached(shelf, &key) {
         info!(key, "The bundled downloads are already in the mod's cache");
-        return Ok(built);
+        return Ok(Bundle { built, languages: covered });
     }
 
     log(format!("Creating {SERVER_LOCAL}.pack"));
@@ -231,7 +237,7 @@ pub(super) fn run(library: &[u8], order: &Order<'_>, mod_cache: &Path, work: &Pa
     log(console::info(format!("{} file size final", console::size(built.size()))));
     log(console::done(format!("{SERVER_LOCAL}.pack created")));
 
-    Ok(built)
+    Ok(Bundle { built, languages: covered })
 }
 
 fn discard(cache: &Path) {
