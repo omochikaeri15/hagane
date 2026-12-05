@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
-use tracing::debug;
+use tracing::{debug, info, warn};
 
 use crate::common::{architecture, junk, io::{self, json}};
 use crate::{Conflict, Vault, Vfs, VfsError};
@@ -14,6 +14,7 @@ use super::import::ModImportState;
 use super::{ASSETS, METADATA, ModMetadata};
 
 const MODS_ROOT: &str = "mods";
+const OLD_METADATA: &str = "metadata.json";
 
 pub fn reserved(name: &str) -> bool {
     [architecture::GAME, architecture::REPLAY].iter().any(|key| name.eq_ignore_ascii_case(key))
@@ -146,6 +147,29 @@ pub fn assets_root(mod_name: &str) -> PathBuf {
 
 fn slot(mod_name: &str, name: &OsStr) -> PathBuf {
     assets_root(mod_name).join(name)
+}
+
+pub fn settle_metadata() {
+    let Ok(entries) = fs::read_dir(MODS_ROOT) else {
+        return;
+    };
+
+    for root in entries.flatten().map(|entry| entry.path()).filter(|path| path.is_dir()) {
+        let target = root.join(METADATA);
+
+        if target.exists() {
+            continue;
+        }
+
+        let Some(old) = locate(&root, OLD_METADATA) else {
+            continue;
+        };
+
+        match fs::rename(&old, &target) {
+            Ok(()) => info!(from = %old.display(), to = %target.display(), "Moved a mod's details to its root"),
+            Err(reason) => warn!(from = %old.display(), reason = %reason, "Could not move a mod's details to its root"),
+        }
+    }
 }
 
 fn copy_into(mod_name: &str, source: &Path, destination: PathBuf) -> Result<PathBuf, std::io::Error> {
