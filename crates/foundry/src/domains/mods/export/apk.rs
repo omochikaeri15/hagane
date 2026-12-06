@@ -298,14 +298,18 @@ pub fn run(
         .strings(extracted_arsc.then_some(arsc_path.as_path()), &patch.strings)
         .inspect_err(|error| error!("Changing the patch's strings failed: {}", error))?;
 
-    if permissions_changed || retitled.manifest {
+    let marked = manifest_editor
+        .meta(&patch.meta)
+        .inspect_err(|error| error!("Setting the patch's meta-data failed: {}", error))?;
+
+    if permissions_changed || retitled.manifest || marked {
         manifest_editor.save_to_paths(&manifest_path, None).map_err(|error| {
             error!("Failed saving the manifest after permission changes: {}", error);
             format!("Failed to save binaries: {}", error)
         })?;
     }
 
-    let manifest_changed = !is_update_patch || permissions_changed || retitled.manifest;
+    let manifest_changed = !is_update_patch || permissions_changed || retitled.manifest || marked;
 
     if !stale.is_empty() {
         debug!(files = stale.len(), "Taking out the packs an earlier export made");

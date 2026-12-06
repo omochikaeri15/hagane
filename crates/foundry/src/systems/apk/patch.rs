@@ -17,6 +17,7 @@ const TABLES: [(&str, u8); 2] = [("tsv", b'\t'), ("csv", b',')];
 const UNSAFE: [char; 3] = ['/', '\\', ','];
 const ESCAPE: char = '%';
 const ESCAPED: usize = 2;
+const KEPT: &str = "hagane.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Change {
@@ -50,6 +51,7 @@ pub(crate) struct Lines {
     pub(crate) editable: bool,
     pub(crate) cull: bool,
     pub(crate) strings: BTreeMap<String, String>,
+    pub(crate) meta: BTreeMap<String, String>,
 }
 
 impl Lines {
@@ -70,6 +72,8 @@ impl Lines {
             Some("packs cull line")
         } else if self.strings != other.strings {
             Some("strings to set")
+        } else if self.meta != other.meta {
+            Some("meta-data to set")
         } else {
             None
         }
@@ -193,6 +197,15 @@ impl Manifest {
 
                     lines.strings.insert(name, text);
                 }
+                "meta" => {
+                    let (name, value) = Self::meta(value)?;
+
+                    if lines.meta.get(&name).is_some_and(|held| *held != value) {
+                        return Err(format!("sets the meta-data {name} twice to different values"));
+                    }
+
+                    lines.meta.insert(name, value);
+                }
                 _ => {}
             }
         }
@@ -248,16 +261,30 @@ impl Manifest {
     }
 
     fn string(value: &str) -> Result<(String, String), String> {
+        Self::named(value, "string", "a resource name")
+    }
+
+    fn meta(value: &str) -> Result<(String, String), String> {
+        let (name, held) = Self::named(value, "meta", "a meta-data name")?;
+
+        if name.starts_with(KEPT) {
+            return Err(format!("has a meta line for '{name}', a name Hagane keeps for its own records"));
+        }
+
+        Ok((name, held))
+    }
+
+    fn named(value: &str, line: &str, noun: &str) -> Result<(String, String), String> {
         let fields: Vec<&str> = value.split_ascii_whitespace().collect();
         let [name, text] = fields[..] else {
-            return Err(format!("has a string line '{value}' that is not a resource name and its text"));
+            return Err(format!("has a {line} line '{value}' that is not {noun} and its value"));
         };
 
-        let decoded = |word: &str| unescape(word).and_then(|bytes| String::from_utf8(bytes).map_err(|_| format!("has a string line for '{name}' that is not UTF-8 text")));
+        let decoded = |word: &str| unescape(word).and_then(|bytes| String::from_utf8(bytes).map_err(|_| format!("has a {line} line for '{name}' that is not UTF-8 text")));
         let name = decoded(name)?;
 
         if name.is_empty() || name.chars().any(|mark| mark.is_whitespace() || mark.is_control()) {
-            return Err(format!("has a string line for '{name}', which cannot be a resource name"));
+            return Err(format!("has a {line} line for '{name}', which cannot be {noun}"));
         }
 
         Ok((name, decoded(text)?))
@@ -451,6 +478,20 @@ mod tests {
         assert!(with("string only_a_name").is_err());
         assert!(with("string a%20b text").is_err());
         assert!(with("string name bad%FF").is_err());
+    }
+
+    #[test]
+    fn a_meta_line_is_read_like_a_string_line() {
+        let manifest = with("meta firebase_analytics_collection_deactivated true\nmeta a.b two%20words\nmeta a.b two%20words").expect("the note parses");
+
+        assert_eq!(
+            manifest.lines.meta,
+            BTreeMap::from([("a.b".to_string(), "two words".to_string()), ("firebase_analytics_collection_deactivated".to_string(), "true".to_string())])
+        );
+        assert!(with("meta a.b one\nmeta a.b two").is_err());
+        assert!(with("meta only_a_name").is_err());
+        // Hagane's own records are meta-data too, so a patch may not name one.
+        assert!(with("meta hagane.permissions x").is_err());
     }
 
     #[test]

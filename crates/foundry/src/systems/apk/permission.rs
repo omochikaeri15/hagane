@@ -3,7 +3,7 @@ use resand::xmltree::{XMLTree, XMLTreeNode};
 use tracing::debug;
 
 use super::patch::Change;
-use super::record::{self, NAME, NAME_ID, NO_ROOT, ROOT};
+use super::record::{self, NAME, NAME_ID, NO_ROOT, ROOT, Value};
 
 const PERMISSIONS: [&str; 2] = ["uses-permission", "uses-permission-sdk-23"];
 const PERMISSION: &str = "uses-permission";
@@ -20,7 +20,7 @@ pub(crate) fn apply(tree: &mut XMLTree, changes: &[(Change, String)]) -> Result<
         match (marks.next(), marks.as_str()) {
             (Some(REMOVED), permission) if !present(tree, permission)? => {
                 debug!(permission, "Restoring a permission an old patch removed");
-                record::add(tree, permission, PERMISSION, &[(NAME, NAME_ID, permission)], false)?;
+                record::add(tree, permission, PERMISSION, &[(NAME, NAME_ID, Value::Text(permission))], false)?;
             }
             (Some(ADDED), permission) => {
                 debug!(permission, "Removing a permission an old patch added");
@@ -41,7 +41,7 @@ pub(crate) fn apply(tree: &mut XMLTree, changes: &[(Change, String)]) -> Result<
             }
             Change::Add if !present(tree, permission)? => {
                 debug!(permission = %permission, "The patch adds a permission");
-                record::add(tree, permission, PERMISSION, &[(NAME, NAME_ID, permission)], false)?;
+                record::add(tree, permission, PERMISSION, &[(NAME, NAME_ID, Value::Text(permission))], false)?;
                 effective.push(format!("{ADDED}{permission}"));
             }
             _ => {}

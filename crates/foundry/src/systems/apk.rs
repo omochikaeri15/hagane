@@ -1,6 +1,7 @@
 pub(crate) mod bcx;
 pub mod clone;
 pub(crate) mod merge;
+mod meta;
 pub(crate) mod modify;
 pub(crate) mod native;
 pub(crate) mod patch;

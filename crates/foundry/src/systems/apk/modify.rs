@@ -11,6 +11,7 @@ use tracing::{debug, error, info, instrument, trace, warn};
 use zip::{ZipArchive, ZipWriter};
 
 use super::merge::PAGE;
+use super::meta;
 use super::patch::Change;
 use super::permission;
 use super::strings::{self, Retitled};
@@ -167,6 +168,10 @@ impl ApkEditor {
 
     pub(crate) fn strings(&mut self, table: Option<&Path>, wanted: &BTreeMap<String, String>) -> Result<Retitled, String> {
         strings::apply(&mut self.manifest, table, wanted)
+    }
+
+    pub(crate) fn meta(&mut self, wanted: &BTreeMap<String, String>) -> Result<bool, String> {
+        meta::apply(&mut self.manifest, wanted)
     }
 
     #[instrument(skip_all, fields(title = %app_title))]
