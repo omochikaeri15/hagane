@@ -98,6 +98,16 @@ impl ApkEditor {
         resolved_text(&label.typed_value.data, &self.manifest.string_pool, self.res_table.as_ref())
     }
 
+    pub(crate) fn min_sdk(&self) -> Option<u32> {
+        let pool = &self.manifest.string_pool;
+        let sdk = self.manifest.root.get_element(&["manifest", "uses-sdk"], pool)?;
+
+        match &sdk.get_attribute("minSdkVersion", pool)?.typed_value.data {
+            ResValueType::IntDec(level) | ResValueType::IntHex(level) => Some(*level),
+            _ => None,
+        }
+    }
+
     #[instrument(skip_all)]
     pub(crate) fn get_version_info(&self) -> Option<(u32, String)> {
         trace!("Extracting version information from XML tree");

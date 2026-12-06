@@ -27,6 +27,17 @@ const PACK: &str = ".pack";
 const LIST: &str = ".list";
 const LEGACY: u32 = 1_401_010;
 const LIMIT: u64 = 1 << 32;
+const RELEASES: [(u32, &str); 16] = [
+    (21, "5.0"), (22, "5.1"), (23, "6.0"), (24, "7.0"), (25, "7.1"), (26, "8.0"), (27, "8.1"), (28, "9"),
+    (29, "10"), (30, "11"), (31, "12"), (32, "12L"), (33, "13"), (34, "14"), (35, "15"), (36, "16"),
+];
+
+fn android(level: u32) -> String {
+    RELEASES
+        .iter()
+        .find(|(api, _)| *api == level)
+        .map_or_else(|| format!("Android API {level}+"), |(_, release)| format!("Android {release}+"))
+}
 
 fn generated(name: &str) -> bool {
     [PACK, LIST].iter().any(|suffix| name.strip_suffix(suffix).is_some_and(|stem| GENERATED.contains(&stem)))
@@ -186,9 +197,18 @@ pub fn run(
     log_callback(console::info(app_name));
     log_callback(console::info(&current_pkg));
 
+    if let Some(level) = apk_editor.min_sdk() {
+        log_callback(console::info(android(level)));
+    }
+
     if let Some((code, name)) = &apk_version_info
         && *code <= LEGACY {
         log_callback(console::warn(format!("Game version {name} is known to crash on load, a newer version is more stable")));
+    }
+
+    if !asset_names.iter().any(|name| name.ends_with(PACK) && !generated(name)) {
+        error!(apk = %input_apk_path.display(), "The APK holds none of the game's packs");
+        return Err("InstallPack.apk missing, this APK holds none of the game's packs".to_string());
     }
 
     log_callback(console::done(if updating { "Updating APK" } else { "Creating APK" }));
