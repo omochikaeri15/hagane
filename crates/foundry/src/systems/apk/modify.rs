@@ -14,7 +14,6 @@ use super::merge::PAGE;
 use super::meta;
 use super::patch::Change;
 use super::permission;
-use super::strings::{self, Retitled};
 
 const ICON: &str = "icon.png";
 const ICON_FOREGROUND: &str = "icon_foreground.png";
@@ -164,10 +163,6 @@ impl ApkEditor {
 
     pub(crate) fn permissions(&mut self, changes: &[(Change, String)]) -> Result<bool, String> {
         permission::apply(&mut self.manifest, changes)
-    }
-
-    pub(crate) fn strings(&mut self, table: Option<&Path>, wanted: &BTreeMap<String, String>) -> Result<Retitled, String> {
-        strings::apply(&mut self.manifest, table, wanted)
     }
 
     pub(crate) fn meta(&mut self, wanted: &BTreeMap<String, String>) -> Result<bool, String> {

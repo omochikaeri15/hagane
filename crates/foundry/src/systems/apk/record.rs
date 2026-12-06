@@ -30,20 +30,6 @@ pub(super) fn is_meta(node: &XMLTreeNode, name: &str, pool: &StringPoolHandler) 
     node.element.name.resolve(pool) == Some(META) && text(node, NAME, pool).as_deref() == Some(name)
 }
 
-pub(super) fn take(tree: &mut XMLTree, record: &str) -> Option<String> {
-    let pool = &tree.string_pool;
-    let application = tree.root.get_element_mut(&[ROOT, APPLICATION], pool)?;
-
-    let value = application.children.iter().find(|node| is_meta(node, record, pool)).and_then(|node| text(node, VALUE, pool));
-    application.children.retain(|node| !is_meta(node, record, pool));
-
-    value
-}
-
-pub(super) fn put(tree: &mut XMLTree, record: &str, value: &str) -> Result<(), String> {
-    add(tree, record, META, &[(NAME, NAME_ID, Value::Text(record)), (VALUE, VALUE_ID, Value::Text(value))], true)
-}
-
 pub(super) fn add(tree: &mut XMLTree, label: &str, element: &str, attributes: &[(&str, u32, Value<'_>)], inside: bool) -> Result<(), String> {
     let pool = &mut tree.string_pool;
     let Some(root) = tree.root.get_element_mut(&[ROOT], pool) else {

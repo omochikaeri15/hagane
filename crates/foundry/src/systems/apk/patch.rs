@@ -1,5 +1,4 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use codex::library::Library;
@@ -17,7 +16,6 @@ const TABLES: [(&str, u8); 2] = [("tsv", b'\t'), ("csv", b',')];
 const UNSAFE: [char; 3] = ['/', '\\', ','];
 const ESCAPE: char = '%';
 const ESCAPED: usize = 2;
-const KEPT: &str = "hagane.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Change {
@@ -265,13 +263,7 @@ impl Manifest {
     }
 
     fn meta(value: &str) -> Result<(String, String), String> {
-        let (name, held) = Self::named(value, "meta", "a meta-data name")?;
-
-        if name.starts_with(KEPT) {
-            return Err(format!("has a meta line for '{name}', a name Hagane keeps for its own records"));
-        }
-
-        Ok((name, held))
+        Self::named(value, "meta", "a meta-data name")
     }
 
     fn named(value: &str, line: &str, noun: &str) -> Result<(String, String), String> {
@@ -357,7 +349,7 @@ impl Manifest {
     }
 }
 
-pub(super) fn unescape(word: &str) -> Result<Vec<u8>, String> {
+fn unescape(word: &str) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::with_capacity(word.len());
     let mut rest = word.as_bytes();
 
@@ -380,24 +372,6 @@ pub(super) fn unescape(word: &str) -> Result<Vec<u8>, String> {
     }
 
     Ok(bytes)
-}
-
-pub(super) fn escape(name: &str) -> String {
-    let mut escaped = String::with_capacity(name.len());
-    let mut encoded = [0; 4];
-
-    for mark in name.chars() {
-        if mark != ESCAPE && !mark.is_whitespace() && !mark.is_control() {
-            escaped.push(mark);
-            continue;
-        }
-
-        for byte in mark.encode_utf8(&mut encoded).bytes() {
-            let _ = write!(escaped, "{ESCAPE}{byte:02X}");
-        }
-    }
-
-    escaped
 }
 
 fn separator(file: &str) -> Option<u8> {
@@ -453,16 +427,6 @@ mod tests {
         assert!(with("asset a%FF.tsv").is_err());
     }
 
-    #[test]
-    fn a_name_survives_the_trip_through_a_record() {
-        for name in ["plain.tsv", "my notes.tsv", "100%.tsv", "tab\there", "wide\u{3000}space.csv"] {
-            let escaped = escape(name);
-
-            assert_eq!(escaped.split_whitespace().count(), 1);
-            assert_eq!(unescape(&escaped), Ok(name.as_bytes().to_vec()));
-        }
-    }
-
     // The popup text the offline patch sets: escaped spaces and line breaks, with the mark left as is.
     #[test]
     fn a_string_line_carries_any_text_and_packs_editable_is_a_flag() {
@@ -490,8 +454,6 @@ mod tests {
         );
         assert!(with("meta a.b one\nmeta a.b two").is_err());
         assert!(with("meta only_a_name").is_err());
-        // Hagane's own records are meta-data too, so a patch may not name one.
-        assert!(with("meta hagane.permissions x").is_err());
     }
 
     #[test]

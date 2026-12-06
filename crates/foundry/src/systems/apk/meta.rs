@@ -8,7 +8,7 @@ use super::record::{self, APPLICATION, META, NAME, NAME_ID, ROOT, VALUE, VALUE_I
 
 const RESOURCE: &str = "resource";
 
-pub(crate) fn apply(tree: &mut XMLTree, wanted: &BTreeMap<String, String>) -> Result<bool, String> {
+pub(super) fn apply(tree: &mut XMLTree, wanted: &BTreeMap<String, String>) -> Result<bool, String> {
     let mut changed = false;
 
     for (name, text) in wanted {

@@ -16,7 +16,7 @@ use crate::domains::import::engine::keys;
 use crate::domains::mods::{CACHE, METADATA, ciphers};
 use crate::domains::settings::{CloudIdentity, ExportBehavior};
 
-use crate::systems::apk::{bcx, merge, modify, native, sign};
+use crate::systems::apk::{bcx, merge, modify, native, sign, strings};
 
 use super::{bundle, contents::{self, Contents, Kept}, inplace::{self, Order, Source}, lines, pack, DOWNLOAD_LOCAL, PATCH_LOCAL, SERVER_LOCAL};
 
@@ -285,7 +285,7 @@ pub fn run(
     }
 
     let mut manifest_editor = modify::ApkEditor::from_paths(&manifest_path, None).map_err(|error| {
-        error!("Manifest re-read for permissions failed: {}", error);
+        error!("Manifest re-read for the patch's changes failed: {}", error);
         format!("Failed to parse APK binaries: {}", error)
     })?;
 
@@ -294,22 +294,21 @@ pub fn run(
         .permissions(&permissions)
         .inspect_err(|error| error!("Permission change failed: {}", error))?;
 
-    let retitled = manifest_editor
-        .strings(extracted_arsc.then_some(arsc_path.as_path()), &patch.strings)
+    let retitled = strings::apply(extracted_arsc.then_some(arsc_path.as_path()), &patch.strings)
         .inspect_err(|error| error!("Changing the patch's strings failed: {}", error))?;
 
     let marked = manifest_editor
         .meta(&patch.meta)
         .inspect_err(|error| error!("Setting the patch's meta-data failed: {}", error))?;
 
-    if permissions_changed || retitled.manifest || marked {
+    if permissions_changed || marked {
         manifest_editor.save_to_paths(&manifest_path, None).map_err(|error| {
-            error!("Failed saving the manifest after permission changes: {}", error);
+            error!("Failed saving the manifest after the patch's changes: {}", error);
             format!("Failed to save binaries: {}", error)
         })?;
     }
 
-    let manifest_changed = !is_update_patch || permissions_changed || retitled.manifest || marked;
+    let manifest_changed = !is_update_patch || permissions_changed || marked;
 
     if !stale.is_empty() {
         debug!(files = stale.len(), "Taking out the packs an earlier export made");
@@ -431,7 +430,7 @@ pub fn run(
         modify::Entries { extra: &extra, tails: &tails, renames: &renames, dropped: &dropped },
         modify::Binaries {
             manifest: manifest_changed.then_some(manifest_path.as_path()),
-            table: (extracted_arsc && (!is_update_patch || retitled.table)).then_some(arsc_path.as_path()),
+            table: (extracted_arsc && (!is_update_patch || retitled)).then_some(arsc_path.as_path()),
         },
         &watch,
     ) {

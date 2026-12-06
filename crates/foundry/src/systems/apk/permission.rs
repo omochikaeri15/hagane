@@ -7,52 +7,27 @@ use super::record::{self, NAME, NAME_ID, NO_ROOT, ROOT, Value};
 
 const PERMISSIONS: [&str; 2] = ["uses-permission", "uses-permission-sdk-23"];
 const PERMISSION: &str = "uses-permission";
-const RECORD: &str = "hagane.permissions";
-const ADDED: char = '+';
-const REMOVED: char = '-';
 
 pub(crate) fn apply(tree: &mut XMLTree, changes: &[(Change, String)]) -> Result<bool, String> {
-    let held = record::take(tree, RECORD);
-
-    for token in held.as_deref().unwrap_or_default().split_whitespace() {
-        let mut marks = token.chars();
-
-        match (marks.next(), marks.as_str()) {
-            (Some(REMOVED), permission) if !present(tree, permission)? => {
-                debug!(permission, "Restoring a permission an old patch removed");
-                record::add(tree, permission, PERMISSION, &[(NAME, NAME_ID, Value::Text(permission))], false)?;
-            }
-            (Some(ADDED), permission) => {
-                debug!(permission, "Removing a permission an old patch added");
-                remove(tree, permission)?;
-            }
-            _ => {}
-        }
-    }
-
-    let mut effective = Vec::new();
+    let mut changed = false;
 
     for (change, permission) in changes {
         match change {
             Change::Remove if present(tree, permission)? => {
                 debug!(permission = %permission, "The patch removes a permission");
                 remove(tree, permission)?;
-                effective.push(format!("{REMOVED}{permission}"));
+                changed = true;
             }
             Change::Add if !present(tree, permission)? => {
                 debug!(permission = %permission, "The patch adds a permission");
                 record::add(tree, permission, PERMISSION, &[(NAME, NAME_ID, Value::Text(permission))], false)?;
-                effective.push(format!("{ADDED}{permission}"));
+                changed = true;
             }
             _ => {}
         }
     }
 
-    if !effective.is_empty() {
-        record::put(tree, RECORD, &effective.join(" "))?;
-    }
-
-    Ok(held.is_some() || !effective.is_empty())
+    Ok(changed)
 }
 
 fn declares(node: &XMLTreeNode, permission: &str, pool: &StringPoolHandler) -> bool {
