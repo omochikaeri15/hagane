@@ -424,8 +424,23 @@ pub(crate) fn Arena() -> Element {
         }
     });
 
-    let frozen = standing.phase == Phase::Faulted;
-    let covered = standing.covered;
+    use_effect(move || {
+        let (mut fingers, mut leaving) = (fingers, leaving);
+
+        if (battle.standing)().phase != Phase::Idle {
+            return;
+        }
+
+        if fingers.peek().iter().any(Option::is_some) {
+            fingers.set([None, None]);
+        }
+
+        if leaving.peek().is_some() {
+            leaving.set(None);
+        }
+    });
+
+    let live = standing.phase == Phase::Running && !standing.covered;
     let watching = standing.watching && standing.phase == Phase::Running;
     let held = sandbox.read();
     let canvas = Canvas { surfaced: standing.surfaced, scale: held.render_scale(), padded: held.padded() };
@@ -617,7 +632,8 @@ pub(crate) fn Arena() -> Element {
                     unfocuser.host().battle(BattleCommand::Key(action, false));
                 }
 
-                let lifted: Vec<Touch> = fingers.peek().iter().flatten().copied().collect::<Vec<i32>>().into_iter().filter_map(lift).collect();
+                let pointers: Vec<i32> = fingers.peek().iter().flatten().copied().collect();
+                let lifted: Vec<Touch> = pointers.into_iter().filter_map(lift).collect();
 
                 if !lifted.is_empty() {
                     unfocuser.host().battle(BattleCommand::Touches(lifted));
@@ -631,7 +647,7 @@ pub(crate) fn Arena() -> Element {
                 onpointerdown: move |event| {
                     let data = event.data();
 
-                    if covered || frozen || data.trigger_button() != Some(MouseButton::Primary) {
+                    if !live || data.trigger_button() != Some(MouseButton::Primary) {
                         return;
                     }
 
@@ -685,8 +701,7 @@ pub(crate) fn Arena() -> Element {
                         touch_move(Touch::SecondMoved { x, y });
                     } else if held[0].is_none()
                         && data.pointer_type() != TOUCH
-                        && !covered
-                        && !frozen
+                        && live
                         && let Some((x, y)) = locate(point.x, point.y)
                     {
                         touch_move(Touch::Moved { x, y });
@@ -710,7 +725,7 @@ pub(crate) fn Arena() -> Element {
                 onwheel: move |event| {
                     event.prevent_default();
 
-                    if covered || frozen {
+                    if !live {
                         return;
                     }
 
