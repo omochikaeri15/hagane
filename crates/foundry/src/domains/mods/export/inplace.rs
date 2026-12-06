@@ -4,9 +4,10 @@ use std::fs::{self, File};
 use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
+use codex::downloads;
 use codex::pack::cryptology::{self, Decrypted, Keys, ListKey, PackEntry, PackType};
 use flate2::Crc;
-use tracing::{debug, error, info};
+use tracing::{debug, error, info, warn};
 use zip::ZipArchive;
 use zip::result::ZipError;
 
@@ -45,6 +46,7 @@ pub(super) struct Order<'a> {
 pub(super) struct Edited {
     pub(super) extra: Vec<(String, PathBuf)>,
     pub(super) amends: Vec<Amend>,
+    pub(super) pruned: usize,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -61,10 +63,21 @@ struct Listing {
 
 type Planned<'a> = Vec<(&'a str, &'a Source<'a>)>;
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Rank {
+    Download(usize),
+    Local,
+    Own,
+}
+
+type Dropped<'a> = BTreeMap<&'a Home, BTreeSet<&'a str>>;
+type Copies<'a> = HashMap<(Option<&'a str>, &'a str), Vec<(&'a Home, Rank)>>;
+
 struct Work<'a> {
     stem: &'a str,
     listing: &'a Listing,
     planned: &'a [(&'a str, &'a Source<'a>)],
+    dropped: Option<&'a BTreeSet<&'a str>>,
 }
 
 struct Local<'a> {
@@ -72,6 +85,7 @@ struct Local<'a> {
     listing: Option<&'a Listing>,
     planned: &'a [(&'a str, &'a Source<'a>)],
     appended: &'a [(&'a str, &'a Path)],
+    dropped: Option<&'a BTreeSet<&'a str>>,
 }
 
 fn shown(names: impl Iterator<Item = impl AsRef<str>>) -> usize {
@@ -88,19 +102,29 @@ pub(super) fn run(
 ) -> Result<Edited, String> {
     let mut archive = lines::open(apk)?;
     let mut listings: BTreeMap<Home, Listing> = BTreeMap::new();
+    let prune = order.cull && order.languages.is_some() && bundled.is_some();
 
-    index_local(&mut archive, order, &mut listings)?;
+    index_local(&mut archive, order, order.editable || prune, &mut listings)?;
 
-    if order.editable
+    if (order.editable || prune)
         && let Some(bundled) = bundled
     {
         index_payloads(bundled, &mut listings);
     }
 
+    let dropped = if prune { older(&listings, order.own) } else { Dropped::new() };
+    let pruned = dropped.values().map(BTreeSet::len).sum();
+
+    if pruned > 0 {
+        info!(copies = pruned, packs = dropped.len(), "Leaving the game's older copies of a file out of its pack lists");
+    }
+
     let mut homes: HashMap<&str, BTreeSet<&Home>> = HashMap::new();
 
-    for (home, listing) in &listings {
-        for entry in &listing.entries {
+    for (home, listing) in listings.iter().filter(|(home, _)| reaches(order, home)) {
+        let gone = dropped.get(home);
+
+        for entry in listing.entries.iter().filter(|entry| gone.is_none_or(|gone| !gone.contains(entry.name.as_str()))) {
             homes.entry(entry.name.as_str()).or_default().insert(home);
         }
     }
@@ -165,8 +189,9 @@ pub(super) fn run(
     })?;
     appended.push((FILES, manifest.as_path()));
 
-    let mut stems: BTreeSet<&str> = plans
-        .keys()
+    let touched: BTreeSet<&Home> = plans.keys().chain(dropped.keys()).copied().collect();
+    let mut stems: BTreeSet<&str> = touched
+        .iter()
         .filter_map(|home| match home {
             Home::Local(stem) => Some(stem.as_str()),
             Home::Payload(..) => None,
@@ -175,7 +200,7 @@ pub(super) fn run(
 
     stems.insert(order.own);
 
-    let mut edited = Edited::default();
+    let mut edited = Edited { pruned, ..Edited::default() };
 
     for stem in stems {
         let home = Home::Local(stem.to_string());
@@ -184,6 +209,7 @@ pub(super) fn run(
             listing: listings.get(&home),
             planned: plans.get(&home).map_or(&[][..], Vec::as_slice),
             appended: if stem == order.own { appended.as_slice() } else { &[] },
+            dropped: dropped.get(&home),
         };
         let (pack, list) = rebuild_local(&mut archive, &local, order.cipher, keys, &into.join("packs"))?;
 
@@ -192,10 +218,12 @@ pub(super) fn run(
 
     let mut payloads: BTreeMap<&str, Vec<Work<'_>>> = BTreeMap::new();
 
-    for (home, planned) in &plans {
+    for home in touched {
         if let Home::Payload(zip, stem) = home
-            && let Some(listing) = listings.get(*home) {
-            payloads.entry(zip.as_str()).or_default().push(Work { stem: stem.as_str(), listing, planned: planned.as_slice() });
+            && let Some(listing) = listings.get(home) {
+            let planned = plans.get(home).map_or(&[][..], Vec::as_slice);
+
+            payloads.entry(zip.as_str()).or_default().push(Work { stem: stem.as_str(), listing, planned, dropped: dropped.get(home) });
         }
     }
 
@@ -210,13 +238,54 @@ pub(super) fn run(
     Ok(edited)
 }
 
-fn covers(languages: Option<&[&str]>, home: &Home) -> bool {
-    let stem = match home {
+fn stem(home: &Home) -> &str {
+    match home {
         Home::Local(stem) => stem.as_str(),
         Home::Payload(zip, _) => zip.strip_suffix(ZIP).unwrap_or(zip),
-    };
+    }
+}
 
-    languages.is_none_or(|languages| !lines::culled(languages, stem))
+fn covers(languages: Option<&[&str]>, home: &Home) -> bool {
+    languages.is_none_or(|languages| !lines::culled(languages, stem(home)))
+}
+
+fn reaches(order: &Order<'_>, home: &Home) -> bool {
+    order.editable || matches!(home, Home::Local(stem) if stem == order.own)
+}
+
+fn older<'a>(listings: &'a BTreeMap<Home, Listing>, own: &str) -> Dropped<'a> {
+    let mut copies = Copies::new();
+
+    for (home, listing) in listings {
+        let rank = match home {
+            Home::Local(stem) if stem == own => Some(Rank::Own),
+            Home::Local(_) => Some(Rank::Local),
+            Home::Payload(zip, _) => downloads::position(zip).map(Rank::Download),
+        };
+
+        let Some(rank) = rank else {
+            warn!(home = %stem(home), "A bundled download's name gives no place in the download table, so its files are kept as they are");
+            continue;
+        };
+
+        let language = lines::language(stem(home));
+
+        for entry in &listing.entries {
+            copies.entry((language, entry.name.as_str())).or_default().push((home, rank));
+        }
+    }
+
+    let mut dropped = Dropped::new();
+
+    for ((_, name), held) in copies {
+        let Some(newest) = held.iter().map(|(_, rank)| *rank).max() else { continue; };
+
+        for (home, _) in held.into_iter().filter(|(_, rank)| *rank < newest) {
+            dropped.entry(home).or_default().insert(name);
+        }
+    }
+
+    dropped
 }
 
 fn location(home: &Home, name: &str) -> String {
@@ -233,11 +302,11 @@ fn listing(raw: &[u8]) -> Option<Listing> {
     Some(Listing { text, key, entries })
 }
 
-fn index_local(archive: &mut ZipArchive<File>, order: &Order<'_>, listings: &mut BTreeMap<Home, Listing>) -> Result<(), String> {
+fn index_local(archive: &mut ZipArchive<File>, order: &Order<'_>, every: bool, listings: &mut BTreeMap<Home, Listing>) -> Result<(), String> {
     let stems: Vec<String> = archive
         .file_names()
         .filter_map(|entry| entry.strip_prefix(ASSETS)?.strip_suffix(LIST))
-        .filter(|stem| !stem.contains('/') && ![SERVER_LOCAL, PATCH_LOCAL].contains(stem) && (order.editable || *stem == order.own))
+        .filter(|stem| !stem.contains('/') && ![SERVER_LOCAL, PATCH_LOCAL].contains(stem) && (every || *stem == order.own))
         .filter(|stem| !(order.cull && order.languages.is_some_and(|languages| lines::culled(languages, stem))))
         .map(str::to_string)
         .collect();
@@ -280,7 +349,7 @@ fn index_payloads(bundled: &Built, listings: &mut BTreeMap<Home, Listing>) {
 }
 
 fn rebuild_local(archive: &mut ZipArchive<File>, local: &Local<'_>, cipher: &([u8; 16], [u8; 16]), keys: &Keys, into: &Path) -> Result<(PathBuf, PathBuf), String> {
-    let Local { stem, listing, planned, appended } = *local;
+    let Local { stem, listing, planned, appended, dropped } = *local;
 
     let failed = |reason: String| {
         error!(pack = stem, reason = %reason, "Could not edit a pack in place");
@@ -307,7 +376,7 @@ fn rebuild_local(archive: &mut ZipArchive<File>, local: &Local<'_>, cipher: &([u
     let empty = Listing { text: EMPTY_LIST.to_string(), key: ListKey::Pack, entries: Vec::new() };
     let listing = listing.unwrap_or(&empty);
     let originals: HashMap<&str, &[u8]> = ranges.iter().zip(&grabbed).map(|((name, _, _), bytes)| (*name, bytes.as_slice())).collect();
-    let reworked = Rework { label: stem, raw: lines::raw(stem), base: length, listing, planned, appended, cipher: Some(cipher) };
+    let reworked = Rework { label: stem, raw: lines::raw(stem), base: length, listing, planned, appended, dropped, cipher: Some(cipher) };
     let (tail, sealed) = rework(&reworked, &originals, keys).map_err(failed)?;
     let list = into.join(format!("{stem}{LIST}"));
 
@@ -375,6 +444,7 @@ struct Rework<'a> {
     listing: &'a Listing,
     planned: &'a [(&'a str, &'a Source<'a>)],
     appended: &'a [(&'a str, &'a Path)],
+    dropped: Option<&'a BTreeSet<&'a str>>,
     cipher: Option<&'a ([u8; 16], [u8; 16])>,
 }
 
@@ -436,7 +506,7 @@ fn rework(work: &Rework<'_>, originals: &HashMap<&str, &[u8]>, keys: &Keys) -> R
     let mut text = PackEntry::relist(&work.listing.text, |name| moved.get(name).copied());
 
     if !added.is_empty() {
-        text = recount(&text, added.len());
+        text = recount(&text, |count| count + added.len());
 
         if !text.is_empty() && !text.ends_with('\n') {
             text.push('\n');
@@ -447,19 +517,39 @@ fn rework(work: &Rework<'_>, originals: &HashMap<&str, &[u8]>, keys: &Keys) -> R
         }
     }
 
+    if let Some(dropped) = work.dropped {
+        text = without(&text, dropped);
+    }
+
     let sealed = cryptology::seal_list(&text, work.listing.key).map_err(|reason| format!("could not encrypt the list of {}: {reason}", work.label))?;
 
     Ok((tail, sealed))
 }
 
-fn recount(text: &str, added: usize) -> String {
+fn recount(text: &str, change: impl FnOnce(usize) -> usize) -> String {
     let (first, rest) = text.split_once('\n').unwrap_or((text, ""));
     let body = first.trim_end_matches('\r');
 
     match body.trim().parse::<usize>() {
-        Ok(count) => format!("{}{}\n{rest}", count + added, &first[body.len()..]),
+        Ok(count) => format!("{}{}\n{rest}", change(count), &first[body.len()..]),
         Err(_) => text.to_string(),
     }
+}
+
+fn without(text: &str, dropped: &BTreeSet<&str>) -> String {
+    let (first, rest) = text.split_once('\n').unwrap_or((text, ""));
+    let mut kept = String::with_capacity(rest.len());
+    let mut removed = 0;
+
+    for line in rest.split_inclusive('\n') {
+        if line.split(',').next().is_some_and(|name| dropped.contains(name)) {
+            removed += 1;
+        } else {
+            kept.push_str(line);
+        }
+    }
+
+    recount(&format!("{first}\n{kept}"), |count| count.saturating_sub(removed))
 }
 
 fn rework_payload(zip: &str, bundled: &Built, stems: &[Work<'_>], keys: &Keys) -> Result<Vec<Amend>, String> {
@@ -471,7 +561,7 @@ fn rework_payload(zip: &str, bundled: &Built, stems: &[Work<'_>], keys: &Keys) -
     let payload = bundled.payload(zip).map_err(failed)?;
     let mut amends = Vec::new();
 
-    for Work { stem, listing, planned } in stems {
+    for Work { stem, listing, planned, dropped } in stems {
         let pack_name = format!("{stem}{PACK}");
         let pack = payload.read(&pack_name).map_err(failed)?.ok_or_else(|| failed(format!("{pack_name} is missing")))?;
         let originals: HashMap<&str, &[u8]> = planned
@@ -484,7 +574,7 @@ fn rework_payload(zip: &str, bundled: &Built, stems: &[Work<'_>], keys: &Keys) -
             })
             .collect();
 
-        let work = Rework { label: stem, raw: lines::raw(stem), base: pack.len() as u64, listing, planned, appended: &[], cipher: None };
+        let work = Rework { label: stem, raw: lines::raw(stem), base: pack.len() as u64, listing, planned, appended: &[], dropped: *dropped, cipher: None };
         let (tail, listed) = rework(&work, &originals, keys).map_err(failed)?;
 
         let mut pack_crc = Crc::new();
@@ -659,6 +749,40 @@ mod tests {
         assert!(grown.starts_with(&data));
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    // The game keeps the first copy it loads: its own DownloadLocal, then its other packs, then the downloads from the
+    // last in the table back. Every later copy leaves its list; a tie and another language's copy are left alone.
+    #[test]
+    fn only_the_copy_the_game_loads_first_stays_listed() {
+        let listing = |names: &[&str]| Listing {
+            text: String::new(),
+            key: ListKey::Pack,
+            entries: names.iter().map(|name| PackEntry { name: name.to_string(), offset: 0, size: 1 }).collect(),
+        };
+        let payload = |zip: &str| Home::Payload(zip.to_string(), "Pack".to_string());
+        let listings = BTreeMap::from([
+            (Home::Local("ImageDataLocal".to_string()), listing(&["logo.imgcut", "shared.png", "tied.png"])),
+            (Home::Local("ImageLocal".to_string()), listing(&["tied.png"])),
+            (Home::Local("DownloadLocal".to_string()), listing(&["shared.png"])),
+            (payload("battlecatsen_100600_19_00.zip"), listing(&["logo.imgcut", "icon.png"])),
+            (payload("battlecatsen_120100_43_00.zip"), listing(&["icon.png"])),
+            (payload("battlecatsen_2_2.zip"), listing(&["old.png"])),
+            (payload("battlecatsen_1_5.zip"), listing(&["old.png"])),
+            (payload("battlecatsen_100600_19_00_fr.zip"), listing(&["logo.imgcut"])),
+        ]);
+
+        let dropped: BTreeMap<String, BTreeSet<&str>> = older(&listings, "DownloadLocal").into_iter().map(|(home, names)| (stem(home).to_string(), names)).collect();
+
+        assert_eq!(
+            dropped,
+            BTreeMap::from([
+                ("ImageDataLocal".to_string(), BTreeSet::from(["shared.png"])),
+                ("battlecatsen_100600_19_00".to_string(), BTreeSet::from(["icon.png", "logo.imgcut"])),
+                ("battlecatsen_2_2".to_string(), BTreeSet::from(["old.png"])),
+            ])
+        );
+        assert_eq!(without("3\na,0,1\nb,16,2\nc,32,3\n", &BTreeSet::from(["b"])), "2\na,0,1\nc,32,3\n");
     }
 
     // A patch that bundles English only edits the English copy; French keeps its text, and an edit that

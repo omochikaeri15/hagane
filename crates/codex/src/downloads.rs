@@ -7,6 +7,7 @@ const WORD: usize = 4;
 const HIGHEST: i32 = 99_999_999;
 const SPLIT_FROM: i32 = 1_000_000;
 const PROJECT: &str = "battlecats";
+const ZIP: &str = ".zip";
 const REGIONS: [Region; 4] = [Region::Ja, Region::En, Region::Tw, Region::Ko];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,6 +72,10 @@ pub fn project(region: Region) -> String {
     format!("{PROJECT}{}", region.metadata().package_suffix)
 }
 
+pub fn position(name: &str) -> Option<usize> {
+    name.strip_suffix(ZIP)?.split('_').nth(2)?.parse().ok()
+}
+
 pub const fn languages(region: Region) -> &'static [&'static str] {
     match region {
         Region::En => &["fr", "it", "de", "es", "th"],
@@ -91,10 +96,10 @@ fn name(region: Region, entry: i32, index: usize, suffix: &str) -> String {
     let project = project(region);
 
     if entry < SPLIT_FROM {
-        return format!("{project}_{entry}_{index}{suffix}.zip");
+        return format!("{project}_{entry}_{index}{suffix}{ZIP}");
     }
 
-    format!("{project}_{:06}_{index:02}_{:02}{suffix}.zip", entry / 100, entry % 100)
+    format!("{project}_{:06}_{index:02}_{:02}{suffix}{ZIP}", entry / 100, entry % 100)
 }
 
 fn parse_inner(library: &[u8]) -> Result<Downloads, DownloadsError> {
@@ -147,6 +152,16 @@ mod tests {
 
     fn words(entries: &[i32]) -> Vec<u8> {
         entries.iter().flat_map(|entry| entry.to_le_bytes()).collect()
+    }
+
+    // The game loads a later download's packs first, so where a download sits in its table decides which copy of a file wins.
+    #[test]
+    fn a_name_gives_back_its_place_in_the_table() {
+        for (entry, index, suffix) in [(3, 0, ""), (1, 5, ""), (10_060_000, 19, ""), (15_070_000, 82, "_fr")] {
+            assert_eq!(position(&name(Region::En, entry, index, suffix)), Some(index));
+        }
+
+        assert_eq!(position("battlecatsen_sound.zip"), None);
     }
 
     // One build pads the table with zeros, another runs straight into floats, so neither can end it.

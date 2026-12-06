@@ -404,6 +404,10 @@ pub fn run(
         tails.extend(shipped.tail);
     }
 
+    if edited.pruned > 0 {
+        log_callback(console::info(format!("{} older file copies left out", edited.pruned)));
+    }
+
     log_callback(console::done(format!("Edited {assets} assets")));
     log_callback("Injecting assets".to_string());
 
