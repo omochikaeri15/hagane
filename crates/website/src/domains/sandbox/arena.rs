@@ -98,6 +98,7 @@ pub(crate) struct Battle {
     pub(crate) job: Signal<Option<Status>>,
     pub(crate) foreign: Signal<Option<String>>,
     pub(crate) cut: Signal<bool>,
+    pub(crate) launching: Signal<bool>,
     turning: Signal<Option<bool>>,
     notice_round: Signal<u32>,
     status_round: Signal<u32>,
@@ -126,6 +127,20 @@ fn hold<T: Clone + 'static>(platform: &Platform, mut slot: Signal<T>, mut round:
 }
 
 impl Battle {
+    pub(crate) fn launch(self) {
+        let mut launching = self.launching;
+
+        launching.set(true);
+    }
+
+    fn launched(self) {
+        let mut launching = self.launching;
+
+        if *launching.peek() {
+            launching.set(false);
+        }
+    }
+
     pub(crate) fn notify(self, platform: &Platform, text: String) {
         hold(platform, self.notice, self.notice_round, Some(text), None, NOTICE_MS);
     }
@@ -247,6 +262,7 @@ pub(crate) fn provide(platform: &Platform) -> Battle {
         job: Signal::new(None),
         foreign: Signal::new(None),
         cut: Signal::new(false),
+        launching: Signal::new(false),
         turning: Signal::new(None),
         notice_round: Signal::new(0),
         status_round: Signal::new(0),
@@ -297,6 +313,10 @@ pub(crate) fn provide(platform: &Platform) -> Battle {
                             battle.diagnosing.set(false);
                         }
 
+                        if standing.phase != Phase::Covering {
+                            battle.launched();
+                        }
+
                         let entering = battle.standing.peek().phase != standing.phase;
 
                         match standing.phase {
@@ -342,8 +362,14 @@ pub(crate) fn provide(platform: &Platform) -> Battle {
                     }
                     BattleEvent::Uploading(share) => battle.progress(UPLOADING_STAGE, share),
                     BattleEvent::Uploaded(uploaded) => battle.settle(&platform, battle.uploading, battle.upload_round, uploaded),
-                    BattleEvent::Foreign(version) => battle.foreign.set(Some(version)),
-                    BattleEvent::Rejected(reason) => battle.report(&platform, reason),
+                    BattleEvent::Foreign(version) => {
+                        battle.launched();
+                        battle.foreign.set(Some(version));
+                    }
+                    BattleEvent::Rejected(reason) => {
+                        battle.launched();
+                        battle.report(&platform, reason);
+                    }
                     BattleEvent::Cut => hold(&platform, battle.cut, battle.cut_round, true, false, CUT_MS),
                     BattleEvent::Warming { done, total } => battle.warming.set((done < total).then_some((done, total))),
                     BattleEvent::Rendering(share) => battle.filming(RENDERING_STAGE, share),

@@ -34,7 +34,7 @@ use crate::systems::catalog::{self, Load};
 use crate::systems::context::{self, Shared};
 use crate::systems::library::Library;
 use crate::theme;
-use crate::widget::{Popup, Status};
+use crate::widget::{LOADING, Popup, Status};
 
 pub(crate) use state::{SandboxState, apply, provide, state};
 
@@ -478,10 +478,12 @@ pub(crate) fn Sandbox() -> Element {
             collision: held.show_collision.then(|| held_settings.animation.combat_look()),
             guarded: held.purpose != purpose::agreement(),
         })));
+        battle.launch();
     };
     let watch_size = size;
     let watch_platform = platform.clone();
     let watchable = (battle.latest)().is_some();
+    let launching = (battle.launching)();
     let agree_platform = platform.clone();
     let tab_platform = platform.clone();
 
@@ -525,12 +527,14 @@ pub(crate) fn Sandbox() -> Element {
                 if tab == Tab::Replay {
                     button {
                         class: "btn btn-primary sandbox-play-btn",
-                        disabled: !watchable,
-                        onclick: move |_| watch(&watch_platform, sandbox, settings, watch_size(), ReelWire::Latest, false),
-                        "Watch"
+                        disabled: !watchable || launching,
+                        onclick: move |_| watch(&watch_platform, battle, sandbox, settings, watch_size(), ReelWire::Latest, false),
+                        if launching { "{LOADING}" } else { "Watch" }
                     }
                 } else {
-                    button { class: "btn btn-primary sandbox-play-btn", disabled: !playable, onclick: play, "Play" }
+                    button { class: "btn btn-primary sandbox-play-btn", disabled: !playable || launching, onclick: play,
+                        if launching { "{LOADING}" } else { "Play" }
+                    }
                 }
             }
         }
@@ -566,7 +570,7 @@ pub(crate) fn Sandbox() -> Element {
 }
 
 #[component]
-pub(super) fn Dialog(title: String, width: f32, #[props(default)] modal: bool, #[props(default)] over_battle: bool, #[props(default)] class: String, onclose: EventHandler<()>, children: Element) -> Element {
+pub(super) fn Dialog(title: String, width: f32, #[props(default)] modal: bool, #[props(default)] over_battle: bool, #[props(default)] upright: bool, #[props(default)] class: String, onclose: EventHandler<()>, children: Element) -> Element {
     let open = use_signal(|| true);
 
     use_effect(move || {
@@ -576,13 +580,13 @@ pub(super) fn Dialog(title: String, width: f32, #[props(default)] modal: bool, #
     });
 
     rsx! {
-        Popup { title, open, over_battle, width, modal, class,
+        Popup { title, open, over_battle, upright, width, modal, class,
             div { class: "dialog-body", {children} }
         }
     }
 }
 
-fn watch(platform: &Platform, sandbox: Signal<SandboxState>, settings: Signal<foundry::domains::settings::Settings>, size: (f32, f32), reel: ReelWire, checked: bool) {
+fn watch(platform: &Platform, battle: Battle, sandbox: Signal<SandboxState>, settings: Signal<foundry::domains::settings::Settings>, size: (f32, f32), reel: ReelWire, checked: bool) {
     let phone = sandbox.peek().device == Device::Phone;
     let held = settings.peek();
     let priority = held.general.language_priority.clone();
@@ -591,6 +595,7 @@ fn watch(platform: &Platform, sandbox: Signal<SandboxState>, settings: Signal<fo
     let ratio = platform.host().pixel_ratio();
 
     platform.host().battle(BattleCommand::Watch { reel, checked, source, phone, width: (size.0 * ratio).round(), height: (size.1 * ratio).round(), priority, collision });
+    battle.launch();
 }
 
 #[component]
@@ -615,7 +620,7 @@ fn VersionDialog(battle: Battle, size: Signal<(f32, f32)>) -> Element {
                 button { class: "btn btn-success btn-popup-action",
                     onclick: move |_| {
                         foreign.set(None);
-                        watch(&platform, sandbox, settings, size(), ReelWire::Held, true);
+                        watch(&platform, battle, sandbox, settings, size(), ReelWire::Held, true);
                     },
                     "Continue"
                 }
@@ -703,7 +708,7 @@ fn PurposeNotice(reason: Reason) -> Element {
     let remaining = left();
 
     rsx! {
-        Dialog { title: purpose::TITLE, width: PURPOSE_WIDTH, over_battle: true, onclose: move |()| abandoner.host().battle(BattleCommand::Abandon),
+        Dialog { title: purpose::TITLE, width: PURPOSE_WIDTH, over_battle: true, upright: true, onclose: move |()| abandoner.host().battle(BattleCommand::Abandon),
             div { class: "sandbox-terms scroll",
                 for paragraph in reason.paragraphs() {
                     p {

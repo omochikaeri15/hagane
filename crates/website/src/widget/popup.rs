@@ -2,7 +2,7 @@ use dioxus::html::input_data::MouseButton;
 use dioxus::prelude::*;
 
 use crate::platform::Platform;
-use crate::systems::turn;
+use crate::systems::turn::{self, Area};
 
 use super::drawer;
 
@@ -73,7 +73,7 @@ impl Grip {
 }
 
 #[component]
-pub(crate) fn Popup(title: String, open: Signal<bool>, #[props(default)] over_battle: bool, #[props(default = 600.0)] width: f32, #[props(default)] modal: bool, #[props(default)] class: String, children: Element) -> Element {
+pub(crate) fn Popup(title: String, open: Signal<bool>, #[props(default)] over_battle: bool, #[props(default)] upright: bool, #[props(default = 600.0)] width: f32, #[props(default)] modal: bool, #[props(default)] class: String, children: Element) -> Element {
     let platform = use_context::<Platform>();
     let drawers = drawer::drawers();
     let stack = use_context::<Popups>();
@@ -96,7 +96,14 @@ pub(crate) fn Popup(title: String, open: Signal<bool>, #[props(default)] over_ba
         return rsx! {};
     }
 
-    let backdrop = if modal { "scrim modal" } else { "scrim" };
+    let upright = upright && turn.righted();
+    let backdrop = match (modal, upright) {
+        (true, true) => "scrim modal upright",
+        (true, false) => "scrim modal",
+        (false, true) => "scrim upright",
+        (false, false) => "scrim",
+    };
+    let place = move |x: f64, y: f64| if upright { (x, y) } else { turn.point(x, y) };
     let layer = stack.layer(id) + if over_battle { BATTLE_CLEARANCE } else { 0 };
     let (across, down) = offset();
     let handle = format!("popup-handle-{id}");
@@ -129,15 +136,18 @@ pub(crate) fn Popup(title: String, open: Signal<bool>, #[props(default)] over_ba
                         let held = *offset.peek();
 
                         platform.host().capture_pointer(&gripped, event.data().pointer_id());
-                        grip.set(Some(Grip { from: turn.point(point.x, point.y), offset: held, low: (f64::NEG_INFINITY, f64::NEG_INFINITY), high: (f64::INFINITY, f64::INFINITY) }));
+                        grip.set(Some(Grip { from: place(point.x, point.y), offset: held, low: (f64::NEG_INFINITY, f64::NEG_INFINITY), high: (f64::INFINITY, f64::INFINITY) }));
 
                         if let Some(mounted) = frame.peek().clone() {
                             spawn(async move {
                                 let Ok(rect) = mounted.get_client_rect().await else {
                                     return;
                                 };
-                                let area = turn.area(rect.origin.x, rect.origin.y, rect.size.width, rect.size.height);
-                                let (wide, tall) = turn.extent();
+                                let (area, (wide, tall)) = if upright {
+                                    (Area { x: rect.origin.x, y: rect.origin.y, width: rect.size.width, height: rect.size.height }, turn.screen())
+                                } else {
+                                    (turn.area(rect.origin.x, rect.origin.y, rect.size.width, rect.size.height), turn.extent())
+                                };
                                 let (left, top) = (area.x - held.0, area.y - held.1);
 
                                 if wide <= 0.0 || tall <= 0.0 {
@@ -163,7 +173,7 @@ pub(crate) fn Popup(title: String, open: Signal<bool>, #[props(default)] over_ba
                         }
 
                         let point = event.data().client_coordinates();
-                        let next = held.carried(turn.point(point.x, point.y));
+                        let next = held.carried(place(point.x, point.y));
 
                         if next != *offset.peek() {
                             offset.set(next);

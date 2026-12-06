@@ -161,6 +161,19 @@ impl Turn {
         self.frame().0.is_some()
     }
 
+    pub(crate) fn righted(self) -> bool {
+        let viewport = (self.viewport)();
+        let mode = (self.mode)();
+
+        spin(mode, viewport).is_none() && spin(in_force(mode, (self.battle)(), (self.touch)()), viewport).is_some()
+    }
+
+    pub(crate) fn screen(self) -> (f64, f64) {
+        let viewport = *self.viewport.peek();
+
+        (viewport.width, viewport.height)
+    }
+
     fn engaged(self) -> Option<(Spin, Viewport)> {
         let viewport = *self.viewport.peek();
 

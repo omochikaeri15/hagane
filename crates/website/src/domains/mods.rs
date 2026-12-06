@@ -13,7 +13,7 @@ use crate::systems::catalog::{self, Catalogs};
 use crate::systems::context;
 use crate::systems::images::{self, Pictures};
 use crate::systems::library::Library;
-use crate::widget::Status;
+use crate::widget::{LOADING, Status};
 
 const MOD_LIMIT: u64 = 256 * 1024 * 1024;
 const BCM_ACCEPT: &str = ".bcm";
@@ -47,6 +47,7 @@ pub(crate) struct ModsState {
     mounted: Signal<Option<Mounted>>,
     asked: Signal<bool>,
     busy: Signal<bool>,
+    switching: Signal<bool>,
     uploading: Signal<Upload>,
     upload_round: Signal<u32>,
     notice: Signal<Option<String>>,
@@ -59,6 +60,7 @@ pub(crate) fn provide() -> ModsState {
         mounted: Signal::new(None),
         asked: Signal::new(false),
         busy: Signal::new(false),
+        switching: Signal::new(false),
         uploading: Signal::new(Upload::Idle),
         upload_round: Signal::new(0),
         notice: Signal::new(None),
@@ -193,6 +195,7 @@ pub(crate) fn Mods() -> Element {
     let present = held.is_some();
     let info = held.as_deref().cloned().unwrap_or_default();
     let (toggle_label, toggle_class) = if enabled { (DISABLE_LABEL, "btn btn-danger mods-action") } else { (ENABLE_LABEL, "btn btn-success mods-action") };
+    let toggle_label = if (state.switching)() { LOADING } else { toggle_label };
     let (upload_label, upload_class) = match uploading {
         Upload::Idle => (UPLOAD_LABEL, "btn btn-primary mods-action"),
         Upload::Running => (UPLOADING_LABEL, "btn btn-status-warning mods-action"),
@@ -225,7 +228,12 @@ pub(crate) fn Mods() -> Element {
                 button {
                     class: "{toggle_class}",
                     disabled: !present || busy || uploading == Upload::Running,
-                    onclick: move |_| state.run(&toggler, &toggling, if enabled { ModCommand::Disable } else { ModCommand::Enable }, |_, _| {}),
+                    onclick: move |_| {
+                        let mut switching = state.switching;
+
+                        switching.set(true);
+                        state.run(&toggler, &toggling, if enabled { ModCommand::Disable } else { ModCommand::Enable }, move |_, _| switching.set(false));
+                    },
                     "{toggle_label}"
                 }
                 button {

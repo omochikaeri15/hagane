@@ -377,7 +377,10 @@ pub(crate) fn command(engine: &Rc<Engine>, command: BattleCommand) {
             }
         }),
         BattleCommand::Resume => with(|arena| arena.session.resume()),
-        BattleCommand::Proceed => with(|arena| arena.session.proceed()),
+        BattleCommand::Proceed => with(|arena| {
+            arena.session.proceed();
+            announce(arena);
+        }),
         BattleCommand::Abandon => with(|arena| arena.session.abandon()),
         BattleCommand::Halt => with(|arena| arena.session.halt()),
         BattleCommand::Restart => with(|arena| arena.session.restart()),
@@ -784,6 +787,24 @@ fn schedule(engine: &Rc<Engine>) {
     });
 }
 
+fn announce(arena: &mut Arena) -> Phase {
+    let standing = Standing { phase: arena.session.phase(), covered: arena.session.covered(), surfaced: arena.session.surfaced(), watching: arena.session.watching(), purpose: arena.session.purpose() };
+    let phase = standing.phase;
+
+    if arena.standing.as_ref() == Some(&standing) {
+        return phase;
+    }
+
+    if let Some(failure) = arena.session.failure().filter(|_| phase != Phase::Running) {
+        post(BattleEvent::Failure(failure.to_owned()));
+    }
+
+    post(BattleEvent::Standing(standing.clone()));
+    arena.standing = Some(standing);
+
+    phase
+}
+
 fn tick(engine: &Rc<Engine>) {
     let mut idle = false;
     let mut pending: Option<Vec<usize>> = None;
@@ -795,9 +816,8 @@ fn tick(engine: &Rc<Engine>) {
             return;
         };
         let drawn = arena.session.tick();
-        let standing = Standing { phase: arena.session.phase(), covered: arena.session.covered(), surfaced: arena.session.surfaced(), watching: arena.session.watching(), purpose: arena.session.purpose() };
 
-        if standing.phase == Phase::Loading {
+        if arena.session.phase() == Phase::Loading {
             pending = arena.warming.take();
         }
 
@@ -807,14 +827,7 @@ fn tick(engine: &Rc<Engine>) {
             post(BattleEvent::Cut);
         }
 
-        if arena.standing.as_ref() != Some(&standing) {
-            if let Some(failure) = arena.session.failure().filter(|_| standing.phase != Phase::Running) {
-                post(BattleEvent::Failure(failure.to_owned()));
-            }
-
-            arena.standing = Some(standing.clone());
-            post(BattleEvent::Standing(standing.clone()));
-        }
+        let phase = announce(arena);
 
         if drawn {
             let held = arena.session.sheets().borrow();
@@ -854,7 +867,7 @@ fn tick(engine: &Rc<Engine>) {
             post(BattleEvent::Diagnostics(diagnostics));
         }
 
-        idle = standing.phase == Phase::Idle;
+        idle = phase == Phase::Idle;
 
         if idle {
             if let (Some(scope), Some(interval)) = (worker::scope(), arena.interval.take()) {

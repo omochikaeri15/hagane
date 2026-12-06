@@ -14,6 +14,8 @@ mod superscript;
 pub(crate) mod tip;
 mod toggle;
 
+pub(crate) const LOADING: &str = "Loading...";
+
 pub(crate) use drawer::Drawer;
 pub(crate) use fit_column::FitColumn;
 pub(crate) use fit_width::{FitWidth, Fitted};
