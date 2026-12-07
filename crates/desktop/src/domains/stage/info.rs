@@ -139,13 +139,7 @@ impl State {
             row![actions]
         };
 
-        let crown_magnification = stage.crown_magnification(selected_crown.saturating_add(1)).unwrap_or(100);
-
-        let final_hp = if stage.anim_base_id != 0 {
-            (stage.base_hp * crown_magnification) / 100
-        } else {
-            stage.base_hp
-        };
+        let final_hp = stage.base_hitpoints(selected_crown.saturating_add(1));
 
         let is_dojo = stage.category == Category::DojoRankingEvents || stage.category == Category::DojoHallOfInitiates;
 

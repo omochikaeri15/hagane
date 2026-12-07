@@ -208,11 +208,11 @@ pub(crate) fn view(stage: &Stage, map: &Map, crown: u8, data: &StageDataState, g
     let restrictions = restrictions::parse_restrictions(stage, crown as i8, ctx);
     let rule = map.special_rules.as_ref().map(|rule| special_rule(rule, &ctx));
     let bonus = map.score_bonuses.as_ref().map(|bonus| score_bonus(bonus, &ctx));
-    let crown_mag = stage.crown_magnification(crown.saturating_add(1)).unwrap_or(100);
+    let crowns = crown.saturating_add(1);
     let chapter = treasure::chapter(&stage.category, stage.map_id);
     let show_score = stage.enemies.iter().any(|enemy| enemy.score > 0);
     let dojo = stage.enemies.iter().any(|enemy| enemy.base_hp_perc > 100);
-    let split = stage.enemies.iter().any(|enemy| Magnification::spawned(enemy, crown_mag).split());
+    let split = stage.enemies.iter().any(|enemy| Magnification::spawned(stage, enemy, crowns).split());
     let mag_detail = split.then_some("(HP% / ATK%)");
     let base_header = if dojo { "Dmg #" } else { "Base %" };
 
@@ -275,7 +275,7 @@ pub(crate) fn view(stage: &Stage, map: &Map, crown: u8, data: &StageDataState, g
                                 {
                                     let given = data.enemy_name_registry.get(spawn.enemy_id as usize).filter(|name| !name.is_empty()).cloned();
                                     let name = given.clone().unwrap_or_else(|| format!("{:03}-E", spawn.enemy_id));
-                                    let magnification = Magnification::spawned(spawn, crown_mag);
+                                    let magnification = Magnification::spawned(stage, spawn, crowns);
                                     let entry = data.enemy_registry.get(&spawn.enemy_id);
                                     let icon = entry.and_then(|entry| entry.icon_path.as_ref()).and_then(|path| pictures.trimmed(path));
                                     let gap = entry.map_or(0, |entry| globals.0.treasure.weakening(&entry.stats, chapter));

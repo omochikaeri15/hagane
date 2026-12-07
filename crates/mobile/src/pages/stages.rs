@@ -1493,8 +1493,7 @@ fn refresh(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
     )));
     stages.set_crown(i32::from(crown));
 
-    let magnification = stage.crown_magnification(crown.saturating_add(1)).unwrap_or(100);
-    let final_hp = if stage.anim_base_id != 0 { (stage.base_hp * magnification) / 100 } else { stage.base_hp };
+    let final_hp = stage.base_hitpoints(crown.saturating_add(1));
     let dojo = stage.category == Category::DojoRankingEvents || stage.category == Category::DojoHallOfInitiates;
     let hp_header = if dojo { "Time Limit" } else { "Base HP" };
     let hp_value = if dojo { format_time(stage.time_limit) } else { final_hp.to_string() };
@@ -1739,11 +1738,11 @@ fn refresh_battleground(ui: &AppWindow, images: &Images, vault: &Arc<Vault>, glo
     let restrictions = restrictions::parse_restrictions(stage, crown as i8, *ctx);
     let rule = map.special_rules.as_ref().map(|rule| special_rule(rule, ctx));
     let bonus = map.score_bonuses.as_ref().map(|bonus| score_bonus(bonus, ctx));
-    let crown_mag = stage.crown_magnification(crown.saturating_add(1)).unwrap_or(100);
+    let crowns = crown.saturating_add(1);
     let chapter = treasure::chapter(&stage.category, stage.map_id);
     let show_score = stage.enemies.iter().any(|enemy| enemy.score > 0);
     let dojo = stage.enemies.iter().any(|enemy| enemy.base_hp_perc > 100);
-    let split = stage.enemies.iter().any(|enemy| Magnification::spawned(enemy, crown_mag).split());
+    let split = stage.enemies.iter().any(|enemy| Magnification::spawned(stage, enemy, crowns).split());
     let mag_header = if split { "Magnification %\n(HP% / ATK%)" } else { "Magnification %" };
     let base_header = if dojo { "Dmg #" } else { "Base %" };
     let mut headers: Vec<SharedString> = vec!["Count".into(), mag_header.into(), base_header.into(), "Spawn".into(), "Respawn".into(), "Layer".into(), "Boss".into()];
@@ -1759,7 +1758,7 @@ fn refresh_battleground(ui: &AppWindow, images: &Images, vault: &Arc<Vault>, glo
         .iter()
         .map(|spawn| {
             let name = data.enemy_name_registry.get(spawn.enemy_id as usize).map(|name| sheet::stacked(name)).unwrap_or_default();
-            let magnification = Magnification::spawned(spawn, crown_mag);
+            let magnification = Magnification::spawned(stage, spawn, crowns);
             let entry = data.enemy_registry.get(&spawn.enemy_id);
             let icon = entry.and_then(|entry| entry.icon_path.as_ref()).and_then(|path| images.trimmed(vault, path));
             let gap = entry.map_or(0, |entry| globals.treasure.weakening(&entry.stats, chapter));

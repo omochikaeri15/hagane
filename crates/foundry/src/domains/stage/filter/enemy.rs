@@ -1,3 +1,4 @@
+use codex::chapter::Stage;
 use codex::chapter::stage::{BattlegroundEntry, BossType, EnemyAmount};
 use serde::{Deserialize, Serialize};
 
@@ -99,7 +100,8 @@ pub(crate) struct CompiledEnemyFilter {
 }
 
 impl CompiledEnemyFilter {
-    pub(crate) fn matches(&self, enemy: &BattlegroundEntry, crown_mag: u32, ctx: &StageLookupContext) -> bool {
+    pub(crate) fn matches(&self, stage: &Stage, enemy: &BattlegroundEntry, crowns: u8, ctx: &StageLookupContext) -> bool {
+        let scale = stage.spawn_scale(enemy, crowns);
         let internal_amount = if let EnemyAmount::Limit(val) = enemy.amount { val as i64 } else { 0 };
 
         let internal_boss_type = match enemy.boss_type {
@@ -118,13 +120,13 @@ impl CompiledEnemyFilter {
         if !self.base_hp_perc.matches(enemy.base_hp_perc as i64) { return false; }
         if !self.layer_min.matches(enemy.layer_min as i64) { return false; }
         if !self.layer_max.matches(enemy.layer_max as i64) { return false; }
-        if !self.magnification.matches(enemy.magnification as i64) { return false; }
-        if !self.atk_magnification.matches(enemy.atk_magnification as i64) { return false; }
+        if !self.magnification.matches(i64::from(scale.hitpoints)) { return false; }
+        if !self.atk_magnification.matches(i64::from(scale.attack)) { return false; }
         if !self.score.matches(enemy.score as i64) { return false; }
         if !self.time_flag.matches(enemy.time_flag as i64) { return false; }
         if !self.kill_count.matches(enemy.kill_count as i64) { return false; }
 
-        self.named(enemy, ctx.enemy_name_registry) && self.attributed(enemy, crown_mag, ctx)
+        self.named(enemy, ctx.enemy_name_registry) && self.attributed(stage, enemy, crowns, ctx)
     }
 
     fn named(&self, enemy: &BattlegroundEntry, enemy_name_registry: &[String]) -> bool {
@@ -141,11 +143,11 @@ impl CompiledEnemyFilter {
             )
     }
 
-    fn attributed(&self, enemy: &BattlegroundEntry, crown_mag: u32, ctx: &StageLookupContext) -> bool {
+    fn attributed(&self, stage: &Stage, enemy: &BattlegroundEntry, crowns: u8, ctx: &StageLookupContext) -> bool {
         let Some(attributes) = &self.attributes else { return true; };
         let Some(entry) = ctx.enemy_registry.get(&enemy.enemy_id) else { return false; };
 
-        let magnification = target_magnification(attributes).unwrap_or_else(|| Magnification::spawned(enemy, crown_mag));
+        let magnification = target_magnification(attributes).unwrap_or_else(|| Magnification::spawned(stage, enemy, crowns));
 
         passes_at(entry, attributes, magnification, ctx.treasure)
     }
@@ -209,26 +211,28 @@ mod tests {
         let late_red = BattlegroundEntry { enemy_id: RED, start_frame: 300, magnification: 100, atk_magnification: 100, ..Default::default() };
         let buffed_floating = BattlegroundEntry { enemy_id: FLOATING, magnification: 600, atk_magnification: 600, ..Default::default() };
 
+        let stage = Stage::default();
+
         let mut reds_from_100 = card(Identity::TraitRed);
         reds_from_100.start_frame.min = "100".into();
         let reds_from_100 = reds_from_100.compile();
 
-        assert!(reds_from_100.matches(&late_red, 100, &ctx));
-        assert!(!reds_from_100.matches(&buffed_floating, 100, &ctx));
+        assert!(reds_from_100.matches(&stage, &late_red, 1, &ctx));
+        assert!(!reds_from_100.matches(&stage, &buffed_floating, 1, &ctx));
 
         // 1000 attack at the row's own 600% is 6000, so the stage magnification is what clears the bar.
         let mut strong_floating = card(Identity::TraitFloating);
         strong_floating.attributes.stat_ranges.insert("Attack", RangeInput { min: "5000".into(), max: String::new() });
         let strong_floating = strong_floating.compile();
 
-        assert!(strong_floating.matches(&buffed_floating, 100, &ctx));
-        assert!(!strong_floating.matches(&late_red, 100, &ctx));
+        assert!(strong_floating.matches(&stage, &buffed_floating, 1, &ctx));
+        assert!(!strong_floating.matches(&stage, &late_red, 1, &ctx));
 
         let mut strong_red = card(Identity::TraitRed);
         strong_red.attributes.stat_ranges.insert("Attack", RangeInput { min: "5000".into(), max: String::new() });
         let strong_red = strong_red.compile();
 
-        assert!(!strong_red.matches(&late_red, 100, &ctx), "the red borrowed the floating row's attack");
-        assert!(!strong_red.matches(&buffed_floating, 100, &ctx));
+        assert!(!strong_red.matches(&stage, &late_red, 1, &ctx), "the red borrowed the floating row's attack");
+        assert!(!strong_red.matches(&stage, &buffed_floating, 1, &ctx));
     }
 }

@@ -417,15 +417,9 @@ impl CompiledStageFilter {
             return false;
         }
 
-        let mut actual_hp = stage.base_hp as i64;
         let target_crown = self.target_crowns.min.clamp(1, i64::from(u8::MAX)) as u8;
 
-        if stage.anim_base_id != 0 && target_crown > 1 {
-            let magnification = stage.crown_magnification(target_crown).unwrap_or(100);
-            actual_hp = (actual_hp * magnification as i64) / 100;
-        }
-
-        if !self.base_hp.matches(actual_hp) { return false; }
+        if !self.base_hp.matches(i64::from(stage.base_hitpoints(target_crown))) { return false; }
         if !self.anim_base_id.matches(stage.anim_base_id as i64) { return false; }
         if !self.width.matches(stage.width as i64) { return false; }
         if !self.max_enemies.matches(stage.max_enemies as i64) { return false; }
@@ -459,10 +453,8 @@ impl CompiledStageFilter {
         }
 
         if !self.enemies.is_empty() {
-            let crown_mag = stage.crown_magnification(target_crown).unwrap_or(100);
-
             for enemy_filter in &self.enemies {
-                let found = stage.enemies.iter().any(|enemy| enemy_filter.matches(enemy, crown_mag, ctx));
+                let found = stage.enemies.iter().any(|enemy| enemy_filter.matches(stage, enemy, target_crown, ctx));
                 if enemy_filter.is_exclude { if found { return false; } } else if !found { return false; }
             }
         }

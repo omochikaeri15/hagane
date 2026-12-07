@@ -371,12 +371,12 @@ impl State {
             );
         }
 
-        let crown_mag = stage.crown_magnification(selected_crown.saturating_add(1)).unwrap_or(100);
+        let crowns = selected_crown.saturating_add(1);
         let chapter = treasure::chapter(&stage.category, stage.map_id);
 
         let show_score_column = stage.enemies.iter().any(|enemy| enemy.score > 0);
         let is_dojo_mechanic = stage.enemies.iter().any(|enemy| enemy.base_hp_perc > 100);
-        let has_split_magnification = stage.enemies.iter().any(|enemy| Magnification::spawned(enemy, crown_mag).split());
+        let has_split_magnification = stage.enemies.iter().any(|enemy| Magnification::spawned(stage, enemy, crowns).split());
 
         let mag_column = if has_split_magnification { MAG_SPLIT_COLUMN } else { MAG_COLUMN };
         let mag_header = if has_split_magnification { "Magnification %\n(HP% / ATK%)" } else { "Magnification %" };
@@ -405,7 +405,7 @@ impl State {
         for (index, spawn) in stage.enemies.iter().enumerate() {
             let given_name = enemy_name_registry.get(spawn.enemy_id as usize).map_or("", String::as_str);
             let resolved_name = if given_name.is_empty() { format!("{:03}-E", spawn.enemy_id) } else { given_name.to_owned() };
-            let magnification = Magnification::spawned(spawn, crown_mag);
+            let magnification = Magnification::spawned(stage, spawn, crowns);
 
             let icon_content: Element<'a, super::Message> = enemy_registry.get(&spawn.enemy_id)
                 .and_then(|entry| entry.icon_path.as_ref())

@@ -34,6 +34,16 @@ pub use stage_option::{StageOption, StageOptionEntry, StageOptionError};
 pub use stagename::{StageName, StageNameEntry, StageNameError};
 pub use xp::{story_xp, story_xp_after};
 
+const WHOLE: u32 = 100;
+const EMPIRE_CHAPTERS: u32 = 3;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SpawnScale {
+    pub hitpoints: u32,
+    pub attack: u32,
+    pub crown: u32,
+}
+
 #[derive(Default, Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Stage {
     pub name: String,
@@ -94,5 +104,71 @@ impl Stage {
             4 => self.crown_4_mag,
             _ => None,
         }
+    }
+
+    pub fn empire_chapter(&self) -> Option<u32> {
+        (self.category == Category::EmpireOfCats && self.map_id < EMPIRE_CHAPTERS).then_some(self.map_id)
+    }
+
+    pub fn spawn_scale(&self, spawn: &BattlegroundEntry, crowns: u8) -> SpawnScale {
+        self.empire_chapter().map_or_else(
+            || SpawnScale { hitpoints: spawn.magnification, attack: spawn.atk_magnification, crown: self.crown_magnification(crowns).unwrap_or(WHOLE) },
+            |chapter| {
+                let percent = match chapter {
+                    0 => 100,
+                    1 => 150,
+                    _ => 400,
+                };
+
+                SpawnScale { hitpoints: percent, attack: percent, crown: WHOLE }
+            },
+        )
+    }
+
+    pub fn base_hitpoints(&self, crowns: u8) -> u32 {
+        if let Some(chapter) = self.empire_chapter() {
+            return self.base_hp.wrapping_mul(chapter + 1);
+        }
+
+        if self.anim_base_id == 0 {
+            return self.base_hp;
+        }
+
+        (u64::from(self.base_hp) * u64::from(self.crown_magnification(crowns).unwrap_or(WHOLE)) / u64::from(WHOLE)) as u32
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chapter(category: Category, map_id: u32) -> Stage {
+        Stage { category, map_id, base_hp: 500, crown_2_mag: Some(150), ..Stage::default() }
+    }
+
+    // The three Empire of Cats chapters share one set of stage files, so the game scales them itself.
+    // Whatever the file or the crown says is ignored there, and the enemy base grows with the chapter.
+    #[test]
+    fn an_empire_chapter_sets_its_own_scale() {
+        let spawn = BattlegroundEntry { magnification: 700, atk_magnification: 900, ..BattlegroundEntry::default() };
+        let even = |percent: u32| SpawnScale { hitpoints: percent, attack: percent, crown: 100 };
+
+        assert_eq!(chapter(Category::EmpireOfCats, 0).spawn_scale(&spawn, 2), even(100));
+        assert_eq!(chapter(Category::EmpireOfCats, 1).spawn_scale(&spawn, 2), even(150));
+        assert_eq!(chapter(Category::EmpireOfCats, 2).spawn_scale(&spawn, 2), even(400));
+        assert_eq!([0, 1, 2].map(|map| chapter(Category::EmpireOfCats, map).base_hitpoints(2)), [500, 1000, 1500]);
+    }
+
+    // An outbreak of the same chapter, and every other map, reads the file and the crown as before.
+    #[test]
+    fn every_other_map_keeps_the_file_and_the_crown() {
+        let spawn = BattlegroundEntry { magnification: 700, atk_magnification: 900, ..BattlegroundEntry::default() };
+        let filed = SpawnScale { hitpoints: 700, attack: 900, crown: 150 };
+
+        assert_eq!(chapter(Category::ZombieOutbreaks, 2).spawn_scale(&spawn, 2), filed);
+        assert_eq!(chapter(Category::IntoTheFuture, 4).spawn_scale(&spawn, 2), filed);
+        assert_eq!(chapter(Category::StoriesOfLegend, 1).spawn_scale(&spawn, 2), filed);
+        assert_eq!(chapter(Category::ZombieOutbreaks, 2).base_hitpoints(2), 500);
+        assert_eq!(Stage { anim_base_id: 7, ..chapter(Category::StoriesOfLegend, 1) }.base_hitpoints(2), 750);
     }
 }

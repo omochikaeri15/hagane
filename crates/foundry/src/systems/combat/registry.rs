@@ -2,6 +2,7 @@ use std::cmp::Reverse;
 use std::collections::HashMap;
 
 use codex::cat::unit::UnitBuy;
+use codex::chapter::Stage;
 use codex::chapter::stage::BattlegroundEntry;
 use codex::combat::orb::{MASSIVE_UP, STRONG_UP, TOUGH_UP};
 use codex::combat::{crowned, deploy_cost, knockback_reach, magnified, resisted, AttrValue, Entity, Faction, Foe, Identity, Mode, Rules, KNOCKBACK_FRAMES, REGISTRY};
@@ -42,10 +43,11 @@ impl Magnification {
         Self { hitpoints, attack, crown: WHOLE }
     }
 
-    pub fn spawned(spawn: &BattlegroundEntry, crown: u32) -> Self {
+    pub fn spawned(stage: &Stage, spawn: &BattlegroundEntry, crowns: u8) -> Self {
         let held = |percent: u32| i32::try_from(percent).unwrap_or(i32::MAX);
+        let scale = stage.spawn_scale(spawn, crowns);
 
-        Self { hitpoints: held(spawn.magnification), attack: held(spawn.atk_magnification), crown: held(crown) }
+        Self { hitpoints: held(scale.hitpoints), attack: held(scale.attack), crown: held(scale.crown) }
     }
 
     pub fn split(self) -> bool {

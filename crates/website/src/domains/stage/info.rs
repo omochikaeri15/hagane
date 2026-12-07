@@ -112,8 +112,7 @@ pub(crate) fn view(stage: &Stage, map: &Map, data: &StageDataState, globals: &Sh
     let vfs = &globals.0.vault().vfs;
     let map_banner = stage_files::map_banner(vfs, &stage.category, stage.map_id);
     let stage_banner = stage_files::stage_banner(vfs, &stage.category, stage.map_id, stage.stage_id);
-    let magnification = stage.crown_magnification(crown.saturating_add(1)).unwrap_or(100);
-    let final_hp = if stage.anim_base_id != 0 { (stage.base_hp * magnification) / 100 } else { stage.base_hp };
+    let final_hp = stage.base_hitpoints(crown.saturating_add(1));
     let dojo = stage.category == Category::DojoRankingEvents || stage.category == Category::DojoHallOfInitiates;
     let hp_header = if dojo { "Time Limit" } else { "Base HP" };
     let hp_value = if dojo { format_time(stage.time_limit) } else { final_hp.to_string() };

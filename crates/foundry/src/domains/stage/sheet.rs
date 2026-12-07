@@ -168,8 +168,7 @@ fn score_bonus(bonus: &ScoreBonusMapEntry, ctx: &GlobalContext<'_>) -> String {
 fn information(subject: &Subject<'_>) -> [Vec<String>; 4] {
     let stage = subject.stage;
     let (vfs, items) = (&subject.ctx.vault.vfs, &subject.ctx.vault.vds.items);
-    let magnification = stage.crown_magnification(subject.crown.saturating_add(1)).unwrap_or(100);
-    let hitpoints = if stage.anim_base_id != 0 { stage.base_hp * magnification / 100 } else { stage.base_hp };
+    let hitpoints = stage.base_hitpoints(subject.crown.saturating_add(1));
     let dojo = matches!(stage.category, Category::DojoRankingEvents | Category::DojoHallOfInitiates);
     let (health_header, health) = if dojo { ("Time Limit", dash_unless(stage.time_limit != 0, || format!("{}m", stage.time_limit))) } else { ("Base HP", hitpoints.to_string()) };
     let energy = cost::resolve_cost(stage, items, vfs);
@@ -305,11 +304,11 @@ fn notes(subject: &Subject<'_>) -> Vec<StageNote> {
 
 fn ground(subject: &Subject<'_>) -> StageGround {
     let stage = subject.stage;
-    let crown = stage.crown_magnification(subject.crown.saturating_add(1)).unwrap_or(100);
+    let crowns = subject.crown.saturating_add(1);
     let chapter = treasure::chapter(&stage.category, stage.map_id);
     let scored = stage.enemies.iter().any(|enemy| enemy.score > 0);
     let dojo = stage.enemies.iter().any(|enemy| enemy.base_hp_perc > 100);
-    let split = stage.enemies.iter().any(|enemy| Magnification::spawned(enemy, crown).split());
+    let split = stage.enemies.iter().any(|enemy| Magnification::spawned(stage, enemy, crowns).split());
     let mut headers = vec![
         ("Enemy".to_owned(), ENEMY_COLUMN),
         ("Count".to_owned(), COUNT_COLUMN),
@@ -334,7 +333,7 @@ fn ground(subject: &Subject<'_>) -> StageGround {
         .map(|spawn| {
             let entry = subject.enemies.get(&spawn.enemy_id);
             let gap = entry.map_or(0, |entry| subject.ctx.treasure.weakening(&entry.stats, chapter));
-            let (health, attack) = Magnification::spawned(spawn, crown).shown(gap);
+            let (health, attack) = Magnification::spawned(stage, spawn, crowns).shown(gap);
             let single = spawn.amount == EnemyAmount::Limit(1);
             let mut cells = vec![
                 match spawn.amount {
