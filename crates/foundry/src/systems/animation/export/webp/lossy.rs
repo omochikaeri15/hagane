@@ -701,9 +701,9 @@ fn tokenize(planes: &Planes, macros: &[Macro]) -> Tokens {
                 beside[8] = mark;
             }
             let (first, kind) = if split { (0, 3) } else { (1, 0) };
-            for block in 0..16 {
+            for (block, levels) in entry.levels.iter().enumerate().take(16) {
                 let (x, y) = (block % 4, block / 4);
-                let mark = tokens.block(&entry.levels[block], first, kind, usize::from(over[x]) + usize::from(beside[y]));
+                let mark = tokens.block(levels, first, kind, usize::from(over[x]) + usize::from(beside[y]));
                 over[x] = mark;
                 beside[y] = mark;
             }
@@ -743,9 +743,8 @@ fn modes(header: &mut BoolWriter, columns: usize, macros: &[Macro], skip: Option
             let luma = usize::from(entry.luma);
             follow(header, LARGE_PATHS[luma], &LUMA_MODE_PROBS);
             if luma == SPLIT {
-                for block in 0..16 {
+                for (block, &mode) in entry.small.iter().enumerate() {
                     let (x, y) = (block % 4, block / 4);
-                    let mode = entry.small[block];
                     follow(header, SMALL_PATHS[usize::from(mode)], &BLOCK_MODE_PROBS[usize::from(over[x])][usize::from(beside[y])]);
                     over[x] = mode;
                     beside[y] = mode;

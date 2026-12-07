@@ -224,6 +224,7 @@ impl State {
 
                 if manual && held.agreement != agreement() {
                     self.terms_open = true;
+                    popup::raise(TERMS_POPUP.kind());
 
                     return Task::none();
                 }
@@ -275,11 +276,16 @@ impl State {
             Message::Show => {
                 if matches!(self.status, Status::Found(_)) && held.agreement != agreement() {
                     self.terms_open = true;
+                    popup::raise(TERMS_POPUP.kind());
 
                     return Task::none();
                 }
 
                 self.is_open = self.prompts();
+
+                if self.is_open {
+                    popup::raise(POPUP.kind());
+                }
 
                 Task::none()
             }

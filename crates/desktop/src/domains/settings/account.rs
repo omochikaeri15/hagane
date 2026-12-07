@@ -87,6 +87,7 @@ impl State {
         self.creatable = creatable;
         self.pick(region);
         self.is_open = true;
+        popup::raise(POPUP.kind());
     }
 
     fn pick(&mut self, region: Region) {

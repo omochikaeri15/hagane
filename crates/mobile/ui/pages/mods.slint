@@ -3,7 +3,7 @@ import { Theme } from "../theme.slint";
 import { Arrow, Btn, Tone, Input, TextBox, Combo, Label, Dialog, Panel, Rule, OutlinedCard, Slider, Toggle } from "../widgets/basics.slint";
 import { Drawer, EdgeGrab } from "../widgets/drawer.slint";
 import { Console } from "../widgets/console.slint";
-import { Shell, Tap } from "../shell.slint";
+import { Shell, Tap, DialogKind } from "../shell.slint";
 
 export struct ModRow { name: string, icon: image, has-icon: bool, enabled: bool, selected: bool }
 
@@ -207,6 +207,7 @@ component Tabs inherits HorizontalLayout {
 component AddDialog inherits Dialog {
     title: "Add Mod";
     open <=> Mods.add-open;
+    kind: DialogKind.mods-add;
     panel-width: 360px;
     body-height: Shell.app-height / 2;
     VerticalLayout {
@@ -241,6 +242,7 @@ component AddDialog inherits Dialog {
 component ExportDialog inherits Dialog {
     title: "Export Mod";
     open <=> Mods.export-open;
+    kind: DialogKind.mods-export;
     panel-width: 360px;
     body-height: Shell.app-height * 2 / 3;
     VerticalLayout {
@@ -279,6 +281,7 @@ component ExportDialog inherits Dialog {
 component FinderDialog inherits Dialog {
     title: Finder.title;
     open <=> Finder.open;
+    kind: DialogKind.finder;
     closed => { Finder.closed(); }
     panel-width: 360px;
     body-height: Shell.app-height * 2 / 3;
@@ -324,6 +327,7 @@ component FinderDialog inherits Dialog {
 component FormDialog inherits Dialog {
     title: Form.title;
     open <=> Form.open;
+    kind: DialogKind.form;
     closed => { Form.closed(); }
     panel-width: 360px;
     body-height: Shell.app-height * 2 / 3;

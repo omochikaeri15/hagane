@@ -1,6 +1,6 @@
 import { ListView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
-import { SwipeGuard, Tap } from "../shell.slint";
+import { SwipeGuard, Tap, DialogKind } from "../shell.slint";
 import { Btn, Tone, Input, Combo, Label, Status, Dialog, Panel, Rule, VRule, Card, OutlinedCard, TapTip } from "../widgets/basics.slint";
 import { Drawer, EdgeGrab } from "../widgets/drawer.slint";
 import { Line, StatCell, HeaderBtn, Lines, StatGrid, HeaderToggle, Zebra } from "../widgets/detail.slint";
@@ -609,6 +609,7 @@ component FilterCards inherits VerticalLayout {
 component FilterDialog inherits Dialog {
     title: "Advanced Stage Filter";
     open <=> Stages.filter-open;
+    kind: DialogKind.stage-filter;
     body-height: Shell.app-height / 2;
     VerticalLayout {
         host := Rectangle {
@@ -671,6 +672,7 @@ component FilterDialog inherits Dialog {
 component AttributesDialog inherits Dialog {
     title: "Battleground Attributes";
     open <=> Stages.attributes-open;
+    kind: DialogKind.stage-attributes;
     body-height: 9999px;
     Flickable { interactive: !Shell.swiping && !Shell.sliding;
         mouse-drag-pan-enabled: true;

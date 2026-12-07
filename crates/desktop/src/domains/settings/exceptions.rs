@@ -78,6 +78,7 @@ impl State {
             Message::Open => {
                 self.rules = ExceptionList::load_or_default().rules;
                 self.is_open = true;
+                popup::raise(POPUP.kind());
                 Task::none()
             }
             Message::Popup(msg) => {

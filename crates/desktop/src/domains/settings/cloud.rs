@@ -80,6 +80,7 @@ impl State {
             Message::Open => {
                 self.adopt(CloudIdentity::load());
                 self.is_open = true;
+                popup::raise(POPUP.kind());
                 Task::none()
             }
             Message::Popup(msg) => {

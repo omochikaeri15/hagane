@@ -13,7 +13,7 @@ use foundry::systems::combat::NameBook;
 
 use crate::domains::enemy::filter::{Content, Edited, Found};
 use crate::systems::context::Shared;
-use crate::widget::{Popup, RangeRow};
+use crate::widget::{Popup, RangeRow, popup::{self, Summons}};
 
 use super::{Loaded, StageState, state};
 
@@ -423,7 +423,7 @@ fn cost_fields(filter: &StageFilterState, state: StageState) -> Element {
     }
 }
 
-fn enemy_card(index: usize, enemy: &EnemyFilter, state: StageState) -> Element {
+fn enemy_card(index: usize, enemy: &EnemyFilter, state: StageState, summons: Summons) -> Element {
     let boss_label = match enemy.boss_type {
         None => "Any",
         Some(0) => "None",
@@ -445,6 +445,7 @@ fn enemy_card(index: usize, enemy: &EnemyFilter, state: StageState) -> Element {
                     let mut state = state;
 
                     state.attributes_for.set(Some(index));
+                    summons.call();
                 },
                 "Attributes"
             }
@@ -584,6 +585,7 @@ pub(crate) fn FilterPopup(data: Loaded, globals: Shared) -> Element {
     let attributes_for = (state.attributes_for)();
     let attributes_open = use_signal(|| false);
     let mut attributes_open = attributes_open;
+    let summons = popup::summons();
 
     if attributes_for.is_some() != attributes_open() {
         attributes_open.set(attributes_for.is_some());
@@ -644,7 +646,7 @@ pub(crate) fn FilterPopup(data: Loaded, globals: Shared) -> Element {
                     div { class: "section-title", "Battleground" }
                     div { class: "rule" }
                     for (index, enemy) in filter.enemies.iter().enumerate() {
-                        {enemy_card(index, enemy, state)}
+                        {enemy_card(index, enemy, state, summons)}
                     }
                     button { class: "btn btn-primary add-btn", onclick: move |_| edit(state, |next| next.enemies.push(EnemyFilter::default())), "+ Add New Enemy" }
                 }
@@ -678,7 +680,7 @@ pub(crate) fn FilterPopup(data: Loaded, globals: Shared) -> Element {
             }
         }
         if let Some((index, attributes)) = attributes {
-            Popup { title: "Battleground Attributes", open: attributes_open,
+            Popup { title: "Battleground Attributes", open: attributes_open, summons,
                 Content {
                     available: available(),
                     globals: globals.clone(),

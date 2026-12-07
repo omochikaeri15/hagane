@@ -13,7 +13,7 @@ use foundry::systems::treasure::Bonus;
 
 use crate::pages::{Context, cats};
 use crate::roster::Entry;
-use crate::{AppWindow, Cats, DeckCell, JailBonus, Sandbox, SavedRow};
+use crate::{AppWindow, Cats, DeckCell, DialogKind, JailBonus, Sandbox, SavedRow, Shell};
 
 use super::state::{Saved, Tab};
 use super::{Shared, Staging, lineup, refresh};
@@ -477,6 +477,7 @@ pub fn tapped(ui: &AppWindow, state: &Shared, context: &Rc<Context>, cell: Cell)
     ui.global::<Sandbox>().set_unit_locked(true);
     ui.global::<Sandbox>().set_unit_tab(Tab::Lineup.index());
     ui.global::<Sandbox>().set_unit_open(true);
+    ui.global::<Shell>().invoke_summon(DialogKind::Unit);
 }
 
 pub fn wire(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
@@ -490,6 +491,7 @@ pub fn wire(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
 
         if let Some(ui) = weak.upgrade() {
             ui.global::<Sandbox>().set_jail_bonuses_open(true);
+            ui.global::<Shell>().invoke_summon(DialogKind::JailBonuses);
             refresh(&ui, &held_state, &ctx);
         }
     });

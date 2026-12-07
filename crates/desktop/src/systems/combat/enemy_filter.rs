@@ -94,7 +94,7 @@ impl Panel {
                     filter.is_open = false;
                 }
             }
-            Message::Toggle => filter.is_open = !filter.is_open,
+            Message::Toggle => filter.is_open = popup::toggled(self.profile.spec.kind(), filter.is_open),
             Message::Clear => {
                 *filter = EnemyFilterState { is_open: filter.is_open, treasure: filter.treasure, ..Default::default() };
             }

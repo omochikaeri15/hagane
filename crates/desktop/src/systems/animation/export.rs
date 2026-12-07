@@ -324,6 +324,10 @@ impl State {
         self.scope = scope;
     }
 
+    pub(super) fn summon(&self) {
+        popup::raise(self.spec.kind());
+    }
+
     pub(super) fn restore_scroll<M: 'static>(&self) -> Task<M> {
         operation::scroll_to(self.scroll.clone(), scrollable::AbsoluteOffset { x: 0.0, y: self.offset })
     }

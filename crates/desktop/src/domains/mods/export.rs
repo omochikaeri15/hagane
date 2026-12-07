@@ -81,6 +81,7 @@ impl State {
             }
             Message::Open => {
                 self.is_open = true;
+                popup::raise(POPUP.kind());
                 Task::none()
             }
             Message::TabSelected(tab) => {

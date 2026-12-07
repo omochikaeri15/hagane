@@ -1891,11 +1891,13 @@ impl State {
             Message::OpenManage => {
                 self.managing = true;
                 self.manage.restock();
+                popup::raise(manage::SPEC.kind());
 
                 Some(Task::none())
             }
             Message::OpenOnion => {
                 self.onioning = true;
+                popup::raise(onion::SPEC.kind());
 
                 Some(Task::none())
             }
@@ -1940,6 +1942,7 @@ impl State {
                 if self.mounted.is_some() {
                     self.shipping_to = true;
                     self.ship_armed.clear();
+                    popup::raise(shipout::SPEC.kind());
 
                     return Some(Task::none());
                 }

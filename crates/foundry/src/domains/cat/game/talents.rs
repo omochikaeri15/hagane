@@ -461,8 +461,8 @@ pub fn get_talent_np_cost(cost_id: u8, current_level: u8, costs_map: &HashMap<u8
     let level_limit = (current_level as usize).min(cost_data.costs.len());
     let mut total_cost = 0;
 
-    for level_index in 0..level_limit {
-        total_cost += cost_data.costs[level_index] as i32;
+    for cost in cost_data.costs.iter().take(level_limit) {
+        total_cost += *cost as i32;
     }
 
     total_cost

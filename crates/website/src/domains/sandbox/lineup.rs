@@ -22,7 +22,7 @@ use crate::systems::context::{self, Shared};
 use crate::systems::images::{self, Pictures};
 use crate::systems::picture::Pic;
 use crate::systems::turn;
-use crate::widget::{Drawer, RowList, Tip, drawer};
+use crate::widget::{Drawer, RowList, Tip, drawer, popup::{self, Summons}};
 
 use super::orbs::{self, Book, Shelf};
 use super::state::{self, SandboxState};
@@ -310,6 +310,7 @@ pub(crate) fn Editor(cats: Cats, globals: Shared, rules: Ruled, altar: Option<u3
     let mut drag = use_signal(Drag::default);
     let mut plan_held: Signal<Option<Arrangement>> = use_signal(|| None);
     let mut editing: Signal<Option<u32>> = use_signal(|| None);
+    let summons = popup::summons();
     let mut orb_slot: Signal<Option<usize>> = use_signal(|| None);
     let mut search = use_signal(String::new);
     let mut deleting = use_signal(|| false);
@@ -495,6 +496,7 @@ pub(crate) fn Editor(cats: Cats, globals: Shared, rules: Ruled, altar: Option<u3
                             cat_state.seed(cat, member.form, &member.level, &member.talents, &member.orbs);
                             editing.set(Some(member.id));
                             orb_slot.set(None);
+                            summons.call();
                         }
                     }
                 }
@@ -822,7 +824,7 @@ pub(crate) fn Editor(cats: Cats, globals: Shared, rules: Ruled, altar: Option<u3
         }
         FilterPopup { cats: cat::list::Entries(roster_cats), globals: globals.clone() }
         if let (Some((cell, member)), Some(cat)) = (edited.clone(), edited_cat) {
-            UnitPopup { cat: SelectedCat(cat), member, cell, globals: globals.clone(), shelf: shelf.clone(), tools: editing_tools.clone(), orb_slot, onclose: move |()| {
+            UnitPopup { cat: SelectedCat(cat), member, cell, globals: globals.clone(), shelf: shelf.clone(), tools: editing_tools.clone(), orb_slot, summons, onclose: move |()| {
                 editing.set(None);
                 orb_slot.set(None);
             } }
@@ -951,7 +953,8 @@ fn RosterRow(id: u32, path: Option<PathBuf>, onpress: Callback<(u32, (f64, f64),
 }
 
 #[component]
-fn UnitPopup(cat: SelectedCat, member: Member, cell: Cell, globals: Shared, shelf: Shelf, tools: Editing, orb_slot: Signal<Option<usize>>, onclose: EventHandler<()>) -> Element {
+fn UnitPopup(cat: SelectedCat, member: Member, cell: Cell, globals: Shared, shelf: Shelf, tools: Editing, orb_slot: Signal<Option<usize>>, summons: Summons, onclose: EventHandler<()>) -> Element {
+    let orb_summons = popup::summons();
     let cat_state = cat::state();
     let pictures = images::pictures();
     let title = cat.0.display_name(member.form);
@@ -995,7 +998,10 @@ fn UnitPopup(cat: SelectedCat, member: Member, cell: Cell, globals: Shared, shel
 
     let allowance = shelf.0.allowance(&cat.0);
     let marks = cat_state.orb_marks(&cat.0, form, &globals);
-    let press = EventHandler::new(move |slot: usize| orb_slot.set(Some(slot)));
+    let press = EventHandler::new(move |slot: usize| {
+        orb_slot.set(Some(slot));
+        orb_summons.call();
+    });
     let flip = EventHandler::new(move |switch: Switch| {
         let mut switches = cat_state.switches;
         let mode = cat_state.lens.peek().mode;
@@ -1009,11 +1015,11 @@ fn UnitPopup(cat: SelectedCat, member: Member, cell: Cell, globals: Shared, shel
     let pick_tools = tools.clone();
 
     rsx! {
-        Dialog { title, width: UNIT_WIDTH, class: "unit-popup", onclose: move |()| onclose.call(()),
+        Dialog { title, width: UNIT_WIDTH, class: "unit-popup", summons, onclose: move |()| onclose.call(()),
             cat::Detail { cat: cat.clone(), globals: globals.clone(), extra: header }
         }
         if let Some(slot) = picking {
-            Dialog { title: "Orb", width: ORB_WIDTH, onclose: move |()| orb_slot.set(None),
+            Dialog { title: "Orb", width: ORB_WIDTH, summons: orb_summons, onclose: move |()| orb_slot.set(None),
                 orbs::Picker { shelf: shelf.clone(), held, allowance, onpick: move |orb: Option<u32>| {
                     pick_tools.roster(|roster| {
                         if let Some(member) = roster.current_mut().get_mut(cell)

@@ -1,5 +1,7 @@
 export enum Page { home, cats, enemies, stages, sandbox, mods, files, import, utilities, help, settings }
 
+export enum DialogKind { none, changelog, cat-filter, cat-more, enemy-filter, enemy-more, stage-filter, stage-attributes, mods-add, mods-export, finder, form, animation-settings, sandbox-filter, lineups, unit, orb, jail-bonuses, version, keys, cloud, exceptions, languages, update, picker, source, terms, export }
+
 export struct Tab {
     title: string,
     page: Page,
@@ -46,12 +48,18 @@ export global Shell {
     in-out property <int> dialog-seq;
     in-out property <int> dialog-press: -1;
     in-out property <int> dialog-best;
+    in-out property <DialogKind> summoned;
+    in-out property <int> summons;
     in property <bool> hover-input;
     in-out property <int> press-seq;
     in-out property <int> claim-leftward: -1;
     in-out property <int> claim-rightward: -1;
     callback measured(length, length, length, length);
     callback fullscreen-changed(bool);
+    public function summon(kind: DialogKind) {
+        summoned = kind;
+        summons += 1;
+    }
 }
 
 export component Tap inherits TouchArea {

@@ -740,6 +740,7 @@ thread_local! {
     static VIEWS: Cell<u64> = const { Cell::new(0) };
     static SEEN: Cell<[u64; KIND_COUNT]> = const { Cell::new([0; KIND_COUNT]) };
     static SHOWN: Cell<[u64; KIND_COUNT]> = const { Cell::new([0; KIND_COUNT]) };
+    static FRONT: Cell<Option<Kind>> = const { Cell::new(None) };
 }
 
 pub(crate) fn begin_view() {
@@ -797,6 +798,20 @@ pub(crate) fn raise(kind: Kind) -> u64 {
 
 pub(crate) fn order(kind: Kind) -> u64 {
     ORDER.with(|order| order.get()[kind.slot()])
+}
+
+fn leads(kind: Kind) -> bool {
+    FRONT.with(Cell::get) == Some(kind)
+}
+
+pub(crate) fn toggled(kind: Kind, open: bool) -> bool {
+    let shown = !open || !leads(kind);
+
+    if shown {
+        raise(kind);
+    }
+
+    shown
 }
 
 fn stored_size(kind: Kind) -> Option<Size> {
@@ -1210,6 +1225,8 @@ fn report_shared(kind: Kind) {
 pub(crate) fn layered<'a, M: 'a>(popups: Vec<(Kind, Element<'a, M>)>) -> Element<'a, M> {
     let mut slots: Vec<(usize, usize)> = Vec::with_capacity(popups.len());
     let mut layers = Vec::with_capacity(popups.len());
+
+    FRONT.with(|front| front.set(popups.last().map(|(kind, _)| *kind)));
 
     for (kind, view) in popups {
         let slot = kind.slot();
@@ -1660,6 +1677,22 @@ mod tests {
         raised.as_widget().diff(&mut tree);
 
         assert_eq!(markers(&tree), vec![Marker(3), Marker(1), Marker(2)], "a twin lost its state to its own kind");
+    }
+
+    // A toggle button only closes its popup from the front of the stack. Buried, the same
+    // click brings it up and leaves it open.
+    #[test]
+    fn a_toggle_raises_a_buried_popup_before_it_closes_it() {
+        let _buried: Element<'_, ()> = layered(vec![(Kind::CatFilter, leaf(1)), (Kind::ModExport, leaf(2))]);
+        let before = order(Kind::CatFilter);
+
+        assert!(toggled(Kind::CatFilter, true), "a buried popup was closed instead of raised");
+        assert!(order(Kind::CatFilter) > before, "the buried popup kept its old place in the stack");
+
+        let _fronted: Element<'_, ()> = layered(vec![(Kind::ModExport, leaf(2)), (Kind::CatFilter, leaf(1))]);
+
+        assert!(!toggled(Kind::CatFilter, true), "the front popup did not close");
+        assert!(toggled(Kind::CatFilter, false), "a closed popup did not open");
     }
 
     #[test]

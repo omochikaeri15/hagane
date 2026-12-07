@@ -1,3 +1,6 @@
+#[allow(unreachable_code)]
+mod route;
+
 use dioxus::prelude::*;
 use dioxus::router::Navigator;
 
@@ -30,26 +33,6 @@ const CLOSED_ARROW: &str = "\u{25c0}";
 const LAYOUT_PROBE: f64 = 1.5;
 const OUTDATED_TITLE: &str = "New files available";
 const OUTDATED_DETAIL: &str = "Please refresh the page";
-
-#[derive(Clone, Debug, PartialEq, Routable)]
-#[rustfmt::skip]
-pub enum Route {
-    #[layout(Shell)]
-        #[route("/")]
-        Home {},
-        #[route("/cats/:..segments")]
-        Cats { segments: Vec<String> },
-        #[route("/enemies/:..segments")]
-        Enemies { segments: Vec<String> },
-        #[route("/stages/:..segments")]
-        Stages { segments: Vec<String> },
-        #[route("/mods")]
-        Mods {},
-        #[route("/sandbox")]
-        Sandbox {},
-        #[route("/settings")]
-        Settings {},
-}
 
 const TABS: [Route; 7] = [
     Route::Home {},
@@ -369,3 +352,5 @@ fn Nav(route: &'static str) -> Element {
         }
     }
 }
+
+pub use route::Route;

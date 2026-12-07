@@ -16,7 +16,7 @@ use foundry::systems::animation::export::{BACKGROUND, BoundsOutcome, EncoderMess
 use foundry::systems::animation::{Loop, Role, name_prefix, paint};
 
 use crate::pages::Context;
-use crate::{AppWindow, Export, Tone, bridge, delivery};
+use crate::{AppWindow, DialogKind, Export, Shell, Tone, bridge, delivery};
 
 use super::Region;
 
@@ -699,6 +699,7 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) {
 pub fn open(ui: &AppWindow, context: &Rc<Context>) {
     synced(ui, context);
     ui.global::<Export>().set_open(true);
+    ui.global::<Shell>().invoke_summon(DialogKind::Export);
     refresh(ui, context);
 }
 

@@ -4,7 +4,7 @@ import { Btn, Tone, Input, Combo, Toggle, Label, Status, Dialog, Panel, Rule, VR
 import { Drawer, EdgeGrab } from "../widgets/drawer.slint";
 import { Line, Seg, AbilityIcon, AbilityLine, StatCell, HeaderBtn, RosterRow, Lines, IconBox, IconRow, AbilityRows, StatGrid, HeaderToggle, OrbSlot, OrbPicture } from "../widgets/detail.slint";
 import { AnimViewer, Viewer, DebugToggles } from "../widgets/viewer.slint";
-import { Shell, Tap } from "../shell.slint";
+import { Shell, Tap, DialogKind } from "../shell.slint";
 import { FilterIcon, FilterLabeled, RangeField, FilterIconsWrap, FilterLabeledList, RangeRows } from "../widgets/filter.slint";
 
 export struct TalentRow { index: int, ultra: bool, icon: AbilityIcon, name-image: image, has-name-image: bool, name: string, expanded: bool, description: [Line], np-cost: string, max-level: int, level: int, input: string, shown: [Line], has-shown: bool }
@@ -343,7 +343,7 @@ component Header inherits VerticalLayout {
             alignment: center;
             spacing: 6px;
             Btn { width: 100px; height: 24px; text-size: 12px; tone: Cats.export-tone; label: Cats.export-label; pad-y: 0px; clicked => { Cats.export-image(); } }
-            Btn { width: 100px; height: 24px; text-size: 12px; label: "More Actions"; pad-y: 0px; clicked => { Cats.more-open = true; } }
+            Btn { width: 100px; height: 24px; text-size: 12px; label: "More Actions"; pad-y: 0px; clicked => { Cats.more-open = true; Shell.summon(DialogKind.cat-more); } }
         }
         if Cats.tab == 2: VerticalLayout {
             alignment: center;
@@ -365,7 +365,7 @@ component Header inherits VerticalLayout {
             }
             Btn { width: 100px; height: 21px; text-size: 12px; label: Cats.normal-label; enabled: !Cats.locked; pad-y: 0px; clicked => { Cats.toggle-talents(false); } }
             Btn { width: 100px; height: 21px; text-size: 12px; label: Cats.ultra-label; enabled: Cats.ultra-available && !Cats.locked; pad-y: 0px; clicked => { Cats.toggle-talents(true); } }
-            Btn { width: 100px; height: 21px; text-size: 12px; label: "More Actions"; pad-y: 0px; clicked => { Cats.more-open = true; } }
+            Btn { width: 100px; height: 21px; text-size: 12px; label: "More Actions"; pad-y: 0px; clicked => { Cats.more-open = true; Shell.summon(DialogKind.cat-more); } }
         }
         if Cats.tab == 3: VerticalLayout {
             alignment: center;
@@ -534,6 +534,7 @@ component Details inherits VerticalLayout {
 
 export component MoreDialog inherits Dialog {
     open <=> Cats.more-open;
+    kind: DialogKind.cat-more;
     title: "More Actions";
     panel-width: 240px;
     VerticalLayout {
@@ -643,7 +644,7 @@ export component CatsPage inherits Rectangle {
         panel-width: 152px;
         Roster { width: 100%; height: 100%; }
     }
-    FilterDialog { open <=> Cats.filter-open; }
+    FilterDialog { open <=> Cats.filter-open; kind: DialogKind.cat-filter; }
     MoreDialog { shown: Cats.selected >= 0 && (Cats.tab == 0 || Cats.tab == 1); }
     init => { Cats.more-open = false; }
 }

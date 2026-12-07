@@ -466,6 +466,7 @@ impl State {
             Message::Controls(controls::Message::OpenExport) => {
                 let was_open = self.export_open;
                 self.export_open = true;
+                self.export.summon();
                 let scroll = self.export_scroll_task();
 
                 if settings.animation.auto_set_camera_region && !was_open && !self.overlay.selecting {

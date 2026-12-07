@@ -1,4 +1,4 @@
-import { Shell } from "../shell.slint";
+import { Shell, DialogKind } from "../shell.slint";
 import { Btn, Tone, Input, Label, Dialog, Progress } from "basics.slint";
 
 export global Source {
@@ -41,6 +41,7 @@ export component SourcePanel inherits VerticalLayout {
 
 component SourceDialog inherits Dialog {
     open <=> Source.open;
+    kind: DialogKind.source;
     title: Source.title;
     panel-width: 360px;
     VerticalLayout {
@@ -92,6 +93,7 @@ component SourceDialog inherits Dialog {
 
 component TermsDialog inherits Dialog {
     open <=> Source.terms-open;
+    kind: DialogKind.terms;
     title: "Acknowledgment";
     panel-width: 420px;
     body-height: 460px;

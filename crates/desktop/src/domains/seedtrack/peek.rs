@@ -62,6 +62,11 @@ fn position(spot: Spot) -> String {
 }
 
 impl State {
+    pub(super) fn open(&mut self) {
+        self.is_open = true;
+        popup::raise(POPUP.kind());
+    }
+
     pub(super) fn update(&mut self, message: Message) -> Option<Message> {
         match message {
             Message::Popup(msg) => {

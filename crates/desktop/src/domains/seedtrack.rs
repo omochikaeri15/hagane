@@ -1130,9 +1130,9 @@ impl State {
                 return Task::batch([task.map(Message::Plan), fetched]);
             }
             Message::OpenCat(_) => (),
-            Message::OpenOptions => self.options.is_open = true,
-            Message::OpenPeek => self.peek.is_open = true,
-            Message::OpenOdds => self.odds.is_open = true,
+            Message::OpenOptions => self.options.open(),
+            Message::OpenPeek => self.peek.open(),
+            Message::OpenOdds => self.odds.open(),
             Message::Odds(msg) => self.odds.update(msg),
             Message::Peek(msg) => {
                 if let Some(peek::Message::Jump(spot)) = self.peek.update(msg) {

@@ -48,6 +48,7 @@ impl State {
     pub fn open(&mut self, banner: &Banner, units: &HashMap<u32, Unit>) {
         self.is_open = true;
         self.query.clear();
+        popup::raise(POPUP.kind());
         self.tier = TIERS.iter().map(|(tier, _)| *tier).find(|tier| !banner.pools[*tier].is_empty()).unwrap_or(TIERS[0].0);
         self.filter(banner, units);
     }

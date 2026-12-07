@@ -630,6 +630,7 @@ impl Planner {
     pub(super) fn open(&mut self) {
         self.is_open = true;
         self.menu = false;
+        popup::raise(POPUP.kind());
     }
 
     fn fresh_name(&self) -> String {
@@ -757,6 +758,7 @@ impl Planner {
                 if self.current.is_some() {
                     self.targets_open = true;
                     self.reframe(ctx);
+                    popup::raise(TARGETS.kind());
                 }
             }
             Message::Date(edge, part, value) => {

@@ -1,4 +1,5 @@
 import { Btn, Tone, Label, Dialog, Progress } from "basics.slint";
+import { DialogKind } from "../shell.slint";
 
 export global Updater {
     in-out property <bool> open;
@@ -24,6 +25,7 @@ export global Updater {
 
 export component UpdateDialog inherits Dialog {
     open <=> Updater.open;
+    kind: DialogKind.update;
     title: Updater.kind == 0 ? "Update Available" : Updater.kind == 1 ? "Downloading Update" : Updater.kind == 2 ? "Update Ready" : "Update Failed";
     panel-width: 360px;
     closed => { if Updater.kind != 1 { Updater.decline(); } }

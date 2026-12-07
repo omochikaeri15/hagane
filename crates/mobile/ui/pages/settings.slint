@@ -4,7 +4,7 @@ import { SourcePanel } from "../widgets/source.slint";
 import { Theme } from "../theme.slint";
 import { Btn, Tone, Input, TextBox, Combo, Toggle, Label, Dialog, Panel, Rule, OutlinedCard, Card } from "../widgets/basics.slint";
 import { Drawer, EdgeGrab } from "../widgets/drawer.slint";
-import { Shell, Tap } from "../shell.slint";
+import { Shell, Tap, DialogKind } from "../shell.slint";
 
 export struct LangRow { label: string, weak: bool, none: bool }
 export struct ArcRow { name: string, value: string, tuned: bool }
@@ -344,6 +344,7 @@ component General inherits VerticalLayout {
 component KeysDialog inherits Dialog {
     title: "Manage Decryption Keys";
     open <=> Settings.keys-open;
+    kind: DialogKind.keys;
     panel-width: 380px;
     body-height: min(content.preferred-height, root.height - 50px);
     flick := Flickable { interactive: !Shell.swiping && !Shell.sliding;
@@ -382,6 +383,7 @@ component KeysDialog inherits Dialog {
 component CloudDialog inherits Dialog {
     title: "Manage Cloud";
     open <=> Settings.cloud-open;
+    kind: DialogKind.cloud;
     panel-width: 380px;
     VerticalLayout {
         padding: 16px;
@@ -405,6 +407,7 @@ component CloudDialog inherits Dialog {
 component ExceptionsDialog inherits Dialog {
     title: "Manage Exceptions";
     open <=> Settings.exceptions-open;
+    kind: DialogKind.exceptions;
     panel-width: 400px;
     body-height: min(content.preferred-height, root.height - 50px);
     flick := Flickable { interactive: !Shell.swiping && !Shell.sliding;
@@ -451,6 +454,7 @@ component ExceptionsDialog inherits Dialog {
 component LanguagesDialog inherits Dialog {
     title: "Languages";
     open <=> Settings.languages-open;
+    kind: DialogKind.languages;
     panel-width: 300px;
     VerticalLayout {
         padding: 16px;

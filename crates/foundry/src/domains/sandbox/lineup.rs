@@ -841,8 +841,8 @@ mod tests {
     fn a_replaced_unit_is_gone_when_nothing_can_hold_it() {
         let mut lineup = fielded(10);
 
-        for index in 0..BENCH_SLOTS {
-            lineup.bench[index] = Some(unit(100 + index as u32));
+        for (index, seat) in lineup.bench.iter_mut().enumerate() {
+            *seat = Some(unit(100 + index as u32));
         }
 
         let plan = lineup.arrange(None, Cell::Slot(0), Edge::After).unwrap();
@@ -872,8 +872,8 @@ mod tests {
     fn a_full_bench_replaces_and_fields_the_displaced_unit() {
         let mut lineup = fielded(2);
 
-        for index in 0..BENCH_SLOTS {
-            lineup.bench[index] = Some(unit(100 + index as u32));
+        for (index, seat) in lineup.bench.iter_mut().enumerate() {
+            *seat = Some(unit(100 + index as u32));
         }
 
         let plan = lineup.arrange(None, Cell::Bench(1), Edge::Before).unwrap();
@@ -986,8 +986,8 @@ mod tests {
             lineup.add(unit(id));
         }
 
-        for index in 0..BENCH_SLOTS {
-            lineup.bench[index] = Some(unit(100 + index as u32));
+        for (index, seat) in lineup.bench.iter_mut().enumerate() {
+            *seat = Some(unit(100 + index as u32));
         }
 
         lineup.adopt(&combo(&[(50, 0), (51, 0)]), |id, form| Member { form, ..unit(id) });

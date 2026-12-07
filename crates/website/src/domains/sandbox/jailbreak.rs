@@ -15,7 +15,7 @@ use crate::systems::context::Shared;
 use crate::systems::images;
 use crate::systems::picture::Pic;
 use crate::systems::turn;
-use crate::widget::{Drawer, Popup, Slider, Tip, drawer};
+use crate::widget::{Drawer, Popup, Slider, Tip, drawer, popup};
 
 use super::combos;
 
@@ -95,6 +95,7 @@ pub(crate) fn Editor(board: Held, cats: Cats, globals: Shared, ruled: Ruled, sta
     let mut drag = use_signal(Drag::default);
     let mut plan_held: Signal<Option<Arrangement>> = use_signal(|| None);
     let mut viewing: Signal<Option<u32>> = use_signal(|| None);
+    let summons = popup::summons();
     let mut clicked: Signal<Option<(Cell, f64)>> = use_signal(|| None);
     let mut deck_origin: Signal<Option<(f64, f64)>> = use_signal(|| None);
     let mut deck_mount: Signal<Option<MountedEvent>> = use_signal(|| None);
@@ -284,6 +285,7 @@ pub(crate) fn Editor(board: Held, cats: Cats, globals: Shared, ruled: Ruled, sta
 
                     if doubled {
                         viewing.set(lineup.get(cell).map(|member| member.id));
+                        summons.call();
                     }
                 }
                 Drag::Moving { cargo, lifted, landing: Landing::Cell(..), .. } => {
@@ -595,7 +597,7 @@ pub(crate) fn Editor(board: Held, cats: Cats, globals: Shared, ruled: Ruled, sta
         }
         FilterPopup { cats: cat::list::Entries(Rc::clone(&listed.0)), globals: globals.clone() }
         if let Some((member, cat, ..)) = seen {
-            Dialog { title: cat.0.display_name(member.form), width: UNIT_WIDTH, class: "unit-popup", onclose: move |()| viewing.set(None),
+            Dialog { title: cat.0.display_name(member.form), width: UNIT_WIDTH, class: "unit-popup", summons, onclose: move |()| viewing.set(None),
                 cat::Detail { cat, globals: globals.clone() }
             }
         }

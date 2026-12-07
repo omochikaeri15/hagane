@@ -365,7 +365,7 @@ impl Default for State {
 
 fn show_attributes(state: &mut StageFilterState, target: Option<usize>) {
     for (idx, enemy) in state.enemies.iter_mut().enumerate() {
-        enemy.attributes.is_open = target == Some(idx) && !enemy.attributes.is_open;
+        enemy.attributes.is_open = target == Some(idx) && popup::toggled(ATTRIBUTES.spec.kind(), enemy.attributes.is_open);
     }
 }
 
@@ -381,8 +381,13 @@ impl State {
                 }
             }
             Message::Toggle => {
-                state.is_open = !state.is_open;
-                show_attributes(state, None);
+                let shown = popup::toggled(POPUP.kind(), state.is_open);
+
+                if shown != state.is_open {
+                    show_attributes(state, None);
+                }
+
+                state.is_open = shown;
             }
             Message::Clear => *state = StageFilterState { is_open: state.is_open, ..Default::default() },
 

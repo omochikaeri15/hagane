@@ -26,7 +26,7 @@ use crate::pages::cats::{ability_rows, frames_cell, headers, icon_of, icon_row, 
 use crate::pages::detail::{self, EXPORT_IDLE};
 use crate::pages::Context;
 use crate::roster::{Entry, Roster};
-use crate::{AppWindow, Enemies, FilterIcon, FilterLabeled, HeaderBtn, Page, RangeField, Shell, Tone};
+use crate::{AppWindow, DialogKind, Enemies, FilterIcon, FilterLabeled, HeaderBtn, Page, RangeField, Shell, Tone};
 
 const NAME_WRAP: f32 = 120.0;
 const TAB_LABELS: [&str; 3] = ["Abilities", "Details", "Animation"];
@@ -231,6 +231,7 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
         if let Some(ui) = weak.upgrade() {
             refresh_filter(&ui, &held, &ctx);
             ui.global::<Enemies>().set_filter_open(true);
+            ui.global::<Shell>().invoke_summon(DialogKind::EnemyFilter);
         }
     });
 

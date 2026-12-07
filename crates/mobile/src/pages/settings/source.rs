@@ -13,7 +13,7 @@ use foundry::domains::settings::source::{self, ErrorKind, Partial, Step};
 use foundry::domains::settings::{Stamp, UpdateMode};
 
 use crate::pages::Context;
-use crate::{AppWindow, Settings, Source, Tone, bridge};
+use crate::{AppWindow, DialogKind, Settings, Shell, Source, Tone, bridge};
 
 use super::format_size;
 
@@ -199,6 +199,7 @@ pub(super) fn wire(window: &AppWindow, context: &Rc<Context>) {
             } else if held.borrow().prompts() {
                 held.borrow_mut().open = true;
                 refresh(&ui, &held, &ctx);
+                ui.global::<Shell>().invoke_summon(DialogKind::Source);
             } else {
                 check(&ui, &held, &ctx, true);
             }
@@ -323,6 +324,7 @@ pub(super) fn wire(window: &AppWindow, context: &Rc<Context>) {
 
 fn ask_terms(ui: &AppWindow) {
     ui.global::<Source>().set_terms_open(true);
+    ui.global::<Shell>().invoke_summon(DialogKind::Terms);
 }
 
 fn check(ui: &AppWindow, state: &Shared, context: &Rc<Context>, manual: bool) {

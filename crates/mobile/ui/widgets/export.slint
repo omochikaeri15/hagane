@@ -1,4 +1,4 @@
-import { Shell } from "../shell.slint";
+import { Shell, DialogKind } from "../shell.slint";
 import { Theme } from "../theme.slint";
 import { Btn, Tone, Input, Combo, Toggle, Label, Dialog, Progress, Rule, SectionTitle } from "basics.slint";
 
@@ -103,6 +103,7 @@ component Section inherits VerticalLayout {
 
 export component ExportDialog inherits Dialog {
     open <=> Export.open;
+    kind: DialogKind.export;
     title: "Export Animation";
     panel-width: 320px;
     body-height: min(root.height - 50px, content.preferred-height + footer.preferred-height + 1phx + 36px);

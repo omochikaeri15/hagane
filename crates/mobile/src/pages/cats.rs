@@ -42,7 +42,7 @@ use crate::images::{self, Images};
 use crate::pages::detail::{self, IMG015, IMG022};
 use crate::pages::{Context, sandbox};
 use crate::roster::{Entry, Roster};
-use crate::{AbilityIcon, AbilityLine, AppWindow, Cats, ComboCard, ComboEffect, ComboSlot, FilterIcon, FilterLabeled, HeaderBtn, Material, Page, RangeField, Sandbox, Shell, StatCell, TalentRow, Tone};
+use crate::{AbilityIcon, AbilityLine, AppWindow, Cats, ComboCard, ComboEffect, ComboSlot, DialogKind, FilterIcon, FilterLabeled, HeaderBtn, Material, Page, RangeField, Sandbox, Shell, StatCell, TalentRow, Tone};
 
 const FORM_LABELS: [&str; 4] = ["Normal", "Evolved", "True", "Ultra"];
 const TAB_LABELS: [&str; 4] = ["Abilities", "Talents", "Details", "Animation"];
@@ -308,6 +308,7 @@ pub fn open_lineup_filter(ui: &AppWindow, state: &Shared, context: &Rc<Context>)
     refresh_filter(ui, state, context);
     ui.global::<Cats>().set_filter_open(false);
     ui.global::<Sandbox>().set_filter_open(true);
+    ui.global::<Shell>().invoke_summon(DialogKind::SandboxFilter);
 }
 
 fn with_filter<T>(state: &Shared, context: &Rc<Context>, act: impl FnOnce(&mut CatFilterState) -> T) -> T {
@@ -845,6 +846,7 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
             refresh_filter(&ui, &held, &ctx);
             ui.global::<Sandbox>().set_filter_open(false);
             ui.global::<Cats>().set_filter_open(true);
+            ui.global::<Shell>().invoke_summon(DialogKind::CatFilter);
         }
     });
 

@@ -56,6 +56,21 @@ impl Popups {
 }
 
 #[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Summons(Signal<u32>);
+
+pub(crate) fn summons() -> Summons {
+    Summons(use_signal(|| 0))
+}
+
+impl Summons {
+    pub(crate) fn call(mut self) {
+        let next = self.0.peek().wrapping_add(1);
+
+        self.0.set(next);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
 struct Grip {
     from: (f64, f64),
     offset: (f64, f64),
@@ -73,7 +88,7 @@ impl Grip {
 }
 
 #[component]
-pub(crate) fn Popup(title: String, open: Signal<bool>, #[props(default)] over_battle: bool, #[props(default)] upright: bool, #[props(default = 600.0)] width: f32, #[props(default)] modal: bool, #[props(default)] class: String, children: Element) -> Element {
+pub(crate) fn Popup(title: String, open: Signal<bool>, #[props(default)] over_battle: bool, #[props(default)] upright: bool, #[props(default = 600.0)] width: f32, #[props(default)] modal: bool, #[props(default)] class: String, #[props(default)] summons: Option<Summons>, children: Element) -> Element {
     let platform = use_context::<Platform>();
     let drawers = drawer::drawers();
     let stack = use_context::<Popups>();
@@ -84,6 +99,10 @@ pub(crate) fn Popup(title: String, open: Signal<bool>, #[props(default)] over_ba
     let mut frame: Signal<Option<MountedEvent>> = use_signal(|| None);
 
     use_effect(move || {
+        if let Some(Summons(asked)) = summons {
+            asked.read();
+        }
+
         if open() {
             stack.raise(id);
         } else {

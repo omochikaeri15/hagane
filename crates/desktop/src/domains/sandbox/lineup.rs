@@ -358,7 +358,7 @@ pub struct State {
 impl State {
     pub fn new(banner_form: usize) -> Self {
         Self {
-            inspector: cat::State::inspector(LIST_SCOPE, banner_form, popup::Kind::SandboxAnimationExport).orbing(popup::Kind::SandboxOrb).moring(popup::Kind::SandboxMore),
+            inspector: cat::State::inspector(LIST_SCOPE, banner_form, popup::Kind::SandboxAnimationExport).orbing(popup::Kind::SandboxOrb).moring(popup::Kind::SandboxMore).filtering(popup::Kind::SandboxFilter),
             combos: combos::State::default(),
             drag: Drag::Idle,
             plan: None,
@@ -611,6 +611,7 @@ impl State {
         self.inspector.inspect(member.id, member.form, &member.level, &member.talents, &member.orbs);
         self.editing = Some(member.id);
         self.combos.focus(Some((member.id, member.form)));
+        popup::raise(UNIT_POPUP.kind());
     }
 
     pub(super) fn close(&mut self) {

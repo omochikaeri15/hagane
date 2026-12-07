@@ -21,7 +21,7 @@ use foundry::systems::treasure::{self, Bonus};
 
 use crate::host::{Command, Reel};
 use crate::pages::{Context, cats, detail};
-use crate::{AppWindow, Cats, DeckCell, Field, OrbSlot, ReplayRow, Sandbox, Tone, bridge, delivery, paths};
+use crate::{AppWindow, Cats, DeckCell, DialogKind, Field, OrbSlot, ReplayRow, Sandbox, Shell, Tone, bridge, delivery, paths};
 
 use super::state::{Device, Tab, Volume};
 use super::{Shared, battle, play, refresh, report};
@@ -272,6 +272,10 @@ pub fn outdated(ui: &AppWindow, state: &Shared, context: &Rc<Context>, checked: 
         refresh(ui, state, context);
     }
 
+    if asking {
+        ui.global::<Shell>().invoke_summon(DialogKind::Version);
+    }
+
     asking
 }
 
@@ -286,6 +290,7 @@ pub fn watch(ui: &AppWindow, state: &Shared, context: &Rc<Context>, checked: boo
     {
         state.borrow_mut().replay.foreign = Some(if recorded.is_empty() { UNKNOWN.to_owned() } else { recorded });
         refresh(ui, state, context);
+        ui.global::<Shell>().invoke_summon(DialogKind::Version);
 
         return;
     }
@@ -795,6 +800,7 @@ pub fn wire(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
         held.borrow_mut().replay.opened = Some(slot);
         ui.global::<Sandbox>().set_unit_tab(Tab::Replay.index());
         ui.global::<Sandbox>().set_unit_open(true);
+        ui.global::<Shell>().invoke_summon(DialogKind::Unit);
         refresh(&ui, &held, &ctx);
     });
 

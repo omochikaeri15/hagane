@@ -356,6 +356,11 @@ impl State {
         self
     }
 
+    pub(crate) fn filtering(mut self, kind: popup::Kind) -> Self {
+        self.filter.framed(kind);
+        self
+    }
+
     pub(crate) fn moring(mut self, kind: popup::Kind) -> Self {
         self.more_spec = popup::Spec::new(kind, MORE_POPUP);
         self
@@ -1068,6 +1073,7 @@ impl State {
                 if open && !self.orb_locked {
                     self.allowance = self.selected_cat.and_then(|id| self.data.cats.iter().find(|cat| cat.id == id)).map_or_else(Allowance::default, |cat| Allowance::of(cat, global_ctx.vault.vds.cats.orb_masks(&global_ctx.vault.vfs)));
                     self.orb_slot = Some(slot);
+                    popup::raise(self.orb_spec.kind());
                 }
 
                 Task::none()
@@ -1100,6 +1106,7 @@ impl State {
             Message::OpenMore(fold) => {
                 self.more_open = true;
                 self.more_fold = fold;
+                popup::raise(self.more_spec.kind());
 
                 Task::none()
             }

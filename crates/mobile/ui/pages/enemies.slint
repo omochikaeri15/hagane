@@ -5,7 +5,7 @@ import { Drawer, EdgeGrab } from "../widgets/drawer.slint";
 import { Line, AbilityIcon, AbilityLine, StatCell, HeaderBtn, RosterRow, Lines, IconRow, AbilityRows, StatGrid, HeaderToggle } from "../widgets/detail.slint";
 import { FilterIcon, FilterLabeled, RangeField, FilterIconsWrap, FilterLabeledList, RangeRows } from "../widgets/filter.slint";
 import { AnimViewer, Viewer, DebugToggles } from "../widgets/viewer.slint";
-import { Shell, Tap } from "../shell.slint";
+import { Shell, Tap, DialogKind } from "../shell.slint";
 
 export global Enemies {
     in property <[RosterRow]> roster;
@@ -86,6 +86,7 @@ export global Enemies {
 
 component MoreDialog inherits Dialog {
     open <=> Enemies.more-open;
+    kind: DialogKind.enemy-more;
     title: "More Actions";
     panel-width: 240px;
     VerticalLayout {
@@ -116,6 +117,7 @@ component MoreDialog inherits Dialog {
 component FilterDialog inherits Dialog {
     title: "Advanced Enemy Filter";
     open <=> Enemies.filter-open;
+    kind: DialogKind.enemy-filter;
     body-height: Shell.app-height / 2;
     VerticalLayout {
         host := Rectangle {
@@ -269,7 +271,7 @@ component Header inherits VerticalLayout {
             alignment: center;
             spacing: 6px;
             Btn { width: 100px; height: 24px; text-size: 12px; tone: Enemies.export-tone; label: Enemies.export-label; pad-y: 0px; clicked => { Enemies.export-image(); } }
-            Btn { width: 100px; height: 24px; text-size: 12px; label: "More Actions"; pad-y: 0px; clicked => { Enemies.more-open = true; } }
+            Btn { width: 100px; height: 24px; text-size: 12px; label: "More Actions"; pad-y: 0px; clicked => { Enemies.more-open = true; Shell.summon(DialogKind.enemy-more); } }
         }
         if Enemies.tab == 1: VerticalLayout {
             alignment: center;

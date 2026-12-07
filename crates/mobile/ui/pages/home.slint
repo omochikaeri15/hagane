@@ -1,6 +1,6 @@
 import { Theme } from "../theme.slint";
 import { Btn, Tone, Label, Dialog, Combo } from "../widgets/basics.slint";
-import { Shell, Page } from "../shell.slint";
+import { Shell, Page, DialogKind } from "../shell.slint";
 
 export global Home {
     in property <[string]> changelog-versions;
@@ -188,7 +188,7 @@ export component HomePage inherits Rectangle {
                         second: "Changelogs";
                         stacked: links.split;
                         first-clicked => { Home.open-url("https://github.com/omochikaeri15/hagane/releases/tag/v" + Home.version); }
-                        second-clicked => { Home.changelog-open = true; Home.open-changelog(); }
+                        second-clicked => { Home.changelog-open = true; Shell.summon(DialogKind.changelog); Home.open-changelog(); }
                     }
                     note := Text {
                         visible: links.width > 0px;
@@ -218,6 +218,7 @@ export component HomePage inherits Rectangle {
     Dialog {
         title: "Changelogs";
         open <=> Home.changelog-open;
+        kind: DialogKind.changelog;
         body-height: 430px;
         VerticalLayout {
             padding: 20px;

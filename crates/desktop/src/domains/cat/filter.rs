@@ -24,7 +24,7 @@ const STAT_KEYS: [&str; 9] = [
     "Attack", "Dps", "Range", "Atk Cycle (f)", "Hitpoints", "Knockbacks", "Speed", "Cooldown (f)", "Cost",
 ];
 
-const POPUP: popup::Spec = popup::Spec::new(popup::Kind::CatFilter, Size::new(600.0, 528.0));
+const POPUP: Size = Size::new(600.0, 528.0);
 const ICON_SPACING: f32 = 4.0;
 const CONTENT_PADDING: f32 = 24.0;
 const CLEAR_BTN_CLEARANCE: f32 = 56.0;
@@ -50,15 +50,30 @@ pub enum Message {
     Scrolled(f32),
 }
 
-#[derive(Default)]
 pub struct State {
     pub filter_state: CatFilterState,
     popup: popup::State,
+    spec: popup::Spec,
     icons: ability_icon::Cache,
     inherent: HashSet<Identity>,
     gainable: TalentIdentities,
     combos: ComboEffects,
     scroll_offset: f32,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            filter_state: CatFilterState::default(),
+            popup: popup::State::default(),
+            spec: popup::Spec::new(popup::Kind::CatFilter, POPUP),
+            icons: ability_icon::Cache::default(),
+            inherent: HashSet::new(),
+            gainable: TalentIdentities::default(),
+            combos: ComboEffects::default(),
+            scroll_offset: 0.0,
+        }
+    }
 }
 
 #[derive(Clone, Default)]
@@ -79,6 +94,10 @@ impl Available {
 }
 
 impl State {
+    pub(super) fn framed(&mut self, kind: popup::Kind) {
+        self.spec = popup::Spec::new(kind, POPUP);
+    }
+
     pub(super) fn clear_icons(&self) {
         self.icons.clear();
     }
@@ -154,11 +173,11 @@ impl State {
     pub fn update(&mut self, message: Message) {
         match message {
             Message::Popup(msg) => {
-                if self.popup.update(msg, POPUP) {
+                if self.popup.update(msg, self.spec) {
                     self.filter_state.is_open = false;
                 }
             }
-            Message::Toggle => self.filter_state.is_open = !self.filter_state.is_open,
+            Message::Toggle => self.filter_state.is_open = popup::toggled(self.spec.kind(), self.filter_state.is_open),
             Message::Clear => {
                 self.filter_state = CatFilterState { is_open: self.filter_state.is_open, ..Default::default() };
             }
@@ -207,9 +226,9 @@ impl State {
     }
 
     pub fn view<'a>(&'a self, sheets: &'a [SpriteSheet], assets: &'a CustomAssets, window: Size, names: &'a NameBook) -> Element<'a, Message> {
-        let per_row = icons_per_row(self.popup.body_width(POPUP, window) - CONTENT_PADDING * 2.0, ICON_SPACING);
+        let per_row = icons_per_row(self.popup.body_width(self.spec, window) - CONTENT_PADDING * 2.0, ICON_SPACING);
 
-        self.popup.view("Advanced Cat Filter", POPUP, window, Message::Popup, move || {
+        self.popup.view("Advanced Cat Filter", self.spec, window, Message::Popup, move || {
             self.content_view(sheets, assets, per_row, names)
         }, None)
     }

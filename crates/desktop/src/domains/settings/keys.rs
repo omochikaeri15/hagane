@@ -101,6 +101,7 @@ impl State {
                 self.keys = UserKeys::load();
                 self.validation_status = None;
                 self.is_open = true;
+                popup::raise(POPUP.kind());
                 Task::none()
             }
             Message::Popup(msg) => {

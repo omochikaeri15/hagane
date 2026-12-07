@@ -1,5 +1,5 @@
 import { Theme } from "../theme.slint";
-import { Shell, SwipeGuard, Tap } from "../shell.slint";
+import { Shell, DialogKind, SwipeGuard, Tap } from "../shell.slint";
 
 export enum Tone { primary, danger, success, warning, neutral, toggle, inert, text, status-success, status-warning, status-danger }
 
@@ -568,6 +568,7 @@ export component Dialog inherits Rectangle {
     in property <length> body-height: 0px;
     in property <bool> modal;
     in property <bool> shown: true;
+    in property <DialogKind> kind;
     callback closed;
     property <length> drag-x;
     property <length> drag-y;
@@ -578,6 +579,7 @@ export component Dialog inherits Rectangle {
     property <int> hit: root.pressed-here ? Shell.press-seq : -1;
     property <bool> wins: root.hit >= 0 && Shell.dialog-press == root.hit && Shell.dialog-best == root.rank;
     property <bool> settling;
+    property <int> summoned: root.kind != DialogKind.none && Shell.summoned == root.kind ? Shell.summons : 0;
     visible: root.open && root.shown;
     width: 100%;
     height: 100%;
@@ -587,6 +589,12 @@ export component Dialog inherits Rectangle {
         if root.open {
             root.drag-x = 0;
             root.drag-y = 0;
+            Shell.dialog-seq += 1;
+            root.rank = Shell.dialog-seq;
+        }
+    }
+    changed summoned => {
+        if root.summoned > 0 && root.open && root.rank != Shell.dialog-seq {
             Shell.dialog-seq += 1;
             root.rank = Shell.dialog-seq;
         }

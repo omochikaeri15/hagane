@@ -532,6 +532,7 @@ impl State {
         }
 
         self.open = Some(slot);
+        popup::raise(UNIT_POPUP.kind());
     }
 
     fn vault(&self) -> Option<&Vault> {

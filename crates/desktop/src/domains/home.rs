@@ -65,6 +65,7 @@ impl State {
 
             Message::OpenChangelog => {
                 self.changelog_open = true;
+                popup::raise(CHANGELOG_POPUP.kind());
                 if self.releases.is_empty() && !self.changelog_loading {
                     self.changelog_loading = true;
                     self.changelog_error = false;

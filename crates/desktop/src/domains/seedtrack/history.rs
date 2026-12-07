@@ -169,6 +169,7 @@ impl State {
     pub(super) fn open(&mut self) {
         self.is_open = true;
         self.menu = false;
+        popup::raise(POPUP.kind());
     }
 
     pub(super) fn update(&mut self, message: Message) -> (Task<Message>, Option<Message>) {

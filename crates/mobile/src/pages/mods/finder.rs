@@ -17,7 +17,7 @@ use foundry::systems::editor::finder::{words, Catalog, Entry, Filter, Line};
 use foundry::systems::editor::{figures, file_mark, file_reset, plans, prose, Mark, Pick, Reader, Sources};
 
 use crate::pages::{files, stages, Context};
-use crate::{AppWindow, Finder, FinderRow, Page, Shell, bridge};
+use crate::{AppWindow, DialogKind, Finder, FinderRow, Page, Shell, bridge};
 
 use super::form;
 
@@ -307,6 +307,7 @@ pub fn open(ui: &AppWindow, rows: &Shared, context: &Rc<Context>) {
     schedule(ui, rows, context);
     present(ui, rows);
     ui.global::<Finder>().set_open(true);
+    ui.global::<Shell>().invoke_summon(DialogKind::Finder);
     settle(ui, rows, context);
 }
 

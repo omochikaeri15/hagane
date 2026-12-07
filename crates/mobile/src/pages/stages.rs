@@ -39,7 +39,7 @@ use crate::context::Globals;
 use crate::images::{self, Images};
 use crate::pages::cats::text_cell;
 use crate::pages::{Context, detail, enemies};
-use crate::{AppWindow, Tone, Crown, DropRow, FilterCard, FlagRow, GroundRow, LeadRow, LineupSlot, MaterialCell, Page, Pair, PickRow, RangeField, Shell, Stages};
+use crate::{AppWindow, DialogKind, Tone, Crown, DropRow, FilterCard, FlagRow, GroundRow, LeadRow, LineupSlot, MaterialCell, Page, Pair, PickRow, RangeField, Shell, Stages};
 
 const MAX_ICON_SIZE: u32 = 32;
 
@@ -892,6 +892,7 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
         if let Some(ui) = weak.upgrade() {
             refresh_filter(&ui, &held, &ctx);
             ui.global::<Stages>().set_filter_open(true);
+            ui.global::<Shell>().invoke_summon(DialogKind::StageFilter);
         }
     });
 
@@ -1165,6 +1166,7 @@ fn wire_filter(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
             held.borrow_mut().attributes_for = Some(index.max(0) as usize);
             refresh_attributes(&ui, &held, &ctx);
             ui.global::<Stages>().set_attributes_open(true);
+            ui.global::<Shell>().invoke_summon(DialogKind::StageAttributes);
         }
     });
 

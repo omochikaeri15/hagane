@@ -39,6 +39,11 @@ fn percent(rate: u32) -> String {
 }
 
 impl State {
+    pub(super) fn open(&mut self) {
+        self.is_open = true;
+        popup::raise(POPUP.kind());
+    }
+
     pub(super) fn update(&mut self, message: Message) {
         let Message::Popup(msg) = message;
 

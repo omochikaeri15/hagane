@@ -20,7 +20,7 @@ use foundry::domains::mods::import::{self as mod_import, ModImportTab, ModPackTy
 use foundry::domains::mods::{self, ModDataState};
 
 use crate::pages::Context;
-use crate::{AppWindow, ModRow, Mods, Tone, bridge, delivery, engine, images, picker};
+use crate::{AppWindow, DialogKind, ModRow, Mods, Shell, Tone, bridge, delivery, engine, images, picker};
 
 const REGIONS: [Region; 4] = [Region::En, Region::Ja, Region::Ko, Region::Tw];
 const ICON_RENDER_SIZE: u32 = 64;
@@ -281,6 +281,7 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
         if let Some(ui) = weak.upgrade() {
             refresh(&ui, &held, &ctx);
             ui.global::<Mods>().set_export_open(true);
+            ui.global::<Shell>().invoke_summon(DialogKind::ModsExport);
         }
     });
 
@@ -320,6 +321,7 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
         if let Some(ui) = weak.upgrade() {
             refresh(&ui, &held, &ctx);
             ui.global::<Mods>().set_add_open(true);
+            ui.global::<Shell>().invoke_summon(DialogKind::ModsAdd);
         }
     });
 

@@ -28,6 +28,11 @@ pub(super) struct State {
 }
 
 impl State {
+    pub(super) fn open(&mut self) {
+        self.is_open = true;
+        popup::raise(POPUP.kind());
+    }
+
     pub(super) fn update(&mut self, message: Message) -> Option<Message> {
         let Message::Popup(msg) = message else {
             return Some(message);

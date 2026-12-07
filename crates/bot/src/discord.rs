@@ -1,3 +1,6 @@
+#[allow(unreachable_code)]
+mod commands;
+
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -330,7 +333,7 @@ fn lists(data: &Data) -> MutexGuard<'_, Lists> {
 pub(crate) async fn run(config: Config, cache: Cache) -> Result<(), Error> {
     let shelf: Shelf = Arc::new(RwLock::new(None));
     let born = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs());
-    let commands = vec![cat(), enemy(), stage(), map(), background(), audio(), settings(), website(), help(), invite(), legal(), donothing()];
+    let commands = vec![commands::cat(), commands::enemy(), commands::stage(), commands::map(), commands::background(), commands::audio(), settings(), website(), commands::help(), invite(), legal(), donothing()];
     let data = Data {
         shelf: Arc::clone(&shelf),
         cache: Arc::new(cache),
@@ -2479,11 +2482,6 @@ fn prefix_of(data: &Data, user: u64) -> String {
     data.book.prefix(user).unwrap_or_else(|| prefs::PREFIX.to_owned())
 }
 
-#[poise::command(slash_command, prefix_command, install_context = "Guild|User", interaction_context = "Guild|BotDm|PrivateChannel", aliases("c"))]
-async fn cat(ctx: Context<'_>, #[description = "ID-form or name, then stats or anim"] #[rest] request: Option<String>) -> Result<(), Error> {
-    asked(Voice::Command(ctx), Scope::Only(Kind::Cat), request.as_deref().unwrap_or_default()).await
-}
-
 async fn serve_cat(voice: Voice<'_>, request: Request) -> Result<(), Error> {
     let owner = voice.user().get();
     let prefs = voice.data().book.get(owner);
@@ -2595,11 +2593,6 @@ async fn serve_cat(voice: Voice<'_>, request: Request) -> Result<(), Error> {
     }
 }
 
-#[poise::command(slash_command, prefix_command, install_context = "Guild|User", interaction_context = "Guild|BotDm|PrivateChannel", aliases("e"))]
-async fn enemy(ctx: Context<'_>, #[description = "ID or name, then stats or anim"] #[rest] request: Option<String>) -> Result<(), Error> {
-    asked(Voice::Command(ctx), Scope::Only(Kind::Enemy), request.as_deref().unwrap_or_default()).await
-}
-
 async fn serve_enemy(voice: Voice<'_>, request: Request) -> Result<(), Error> {
     let prefs = voice.data().book.get(voice.user().get());
 
@@ -2656,29 +2649,8 @@ async fn serve_enemy(voice: Voice<'_>, request: Request) -> Result<(), Error> {
     }
 }
 
-#[poise::command(slash_command, prefix_command, install_context = "Guild|User", interaction_context = "Guild|BotDm|PrivateChannel", aliases("s"))]
-async fn stage(ctx: Context<'_>, #[description = "A stage's name or ID like R 1 2, then --crowns 1 to 4"] #[rest] request: Option<String>) -> Result<(), Error> {
-    asked(Voice::Command(ctx), Scope::Only(Kind::Stage), request.as_deref().unwrap_or_default()).await
-}
-
-#[poise::command(slash_command, prefix_command, install_context = "Guild|User", interaction_context = "Guild|BotDm|PrivateChannel", aliases("m"))]
-async fn map(ctx: Context<'_>, #[description = "A map's name or ID like R 100, then --crowns 1 to 4"] #[rest] request: Option<String>) -> Result<(), Error> {
-    asked(Voice::Command(ctx), Scope::Only(Kind::Map), request.as_deref().unwrap_or_default()).await
-}
-
-#[poise::command(slash_command, prefix_command, install_context = "Guild|User", interaction_context = "Guild|BotDm|PrivateChannel", aliases("bg", "b"))]
-async fn background(ctx: Context<'_>, #[description = "ID or stage name, then --seed, --range, --offset, --dimensions or --format"] #[rest] request: Option<String>) -> Result<(), Error> {
-    asked(Voice::Command(ctx), Scope::Backdrop, request.as_deref().unwrap_or_default()).await
-}
-
-#[poise::command(slash_command, prefix_command, install_context = "Guild|User", interaction_context = "Guild|BotDm|PrivateChannel", aliases("a"))]
-async fn audio(ctx: Context<'_>, #[description = "A track's ID like 5, or a stage's name, then --boss"] #[rest] id: Option<String>) -> Result<(), Error> {
-    asked(Voice::Command(ctx), Scope::Theme, id.as_deref().unwrap_or_default()).await
-}
-
-#[poise::command(slash_command, prefix_command, install_context = "Guild|User", interaction_context = "Guild|BotDm|PrivateChannel", aliases("h"))]
-async fn help(ctx: Context<'_>, #[description = "A command to explain, like cat or enemy"] #[rest] command: Option<String>) -> Result<(), Error> {
-    let asked = command.as_deref().map(str::trim).filter(|asked| !asked.is_empty());
+async fn explain(ctx: Context<'_>, command: Option<&str>) -> Result<(), Error> {
+    let asked = command.map(str::trim).filter(|asked| !asked.is_empty());
     let owner = ctx.author().id.get();
     let prefix = prefix_of(ctx.data(), owner);
     let lowered = asked.map(str::to_lowercase).unwrap_or_default();

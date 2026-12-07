@@ -18,7 +18,7 @@ use crate::platform::battle::Filming;
 use crate::systems::context::{self, Shared};
 use crate::systems::images;
 use crate::systems::picture::Pic;
-use crate::widget::Superscript;
+use crate::widget::{Superscript, popup};
 
 use super::arena::{self, Video, Work};
 use super::orbs::{self, Book, Shelf};
@@ -261,6 +261,7 @@ pub(crate) fn Replays(globals: Shared, cats: Option<Cats>) -> Element {
     let shelf = use_memo(use_reactive!(|shared| Shelf(Rc::new(Book::load(&shared)))));
     let shelf = shelf();
     let mut open: Signal<Option<usize>> = use_signal(|| None);
+    let summons = popup::summons();
     let mut shown: Signal<Option<Rc<CatEntry>>> = use_signal(|| None);
     let mut clicked: Signal<Option<(usize, f64)>> = use_signal(|| None);
     let latest = (battle.latest)();
@@ -434,6 +435,7 @@ pub(crate) fn Replays(globals: Shared, cats: Option<Cats>) -> Element {
                                                             }
 
                                                             open.set(Some(slot));
+                                                            summons.call();
                                                         } else {
                                                             clicked.set(Some((slot, now)));
                                                         }
@@ -595,7 +597,7 @@ pub(crate) fn Replays(globals: Shared, cats: Option<Cats>) -> Element {
                 let title = cat.display_name(held.form);
 
                 rsx! {
-                    Dialog { title, width: UNIT_WIDTH, class: "unit-popup", onclose: move |()| open.set(None),
+                    Dialog { title, width: UNIT_WIDTH, class: "unit-popup", summons, onclose: move |()| open.set(None),
                         cat::Detail { cat: SelectedCat(Rc::clone(&cat)), globals: globals.clone(), extra: header }
                     }
                 }

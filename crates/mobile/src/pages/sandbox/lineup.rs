@@ -18,7 +18,7 @@ use foundry::systems::treasure::Bonus;
 use crate::images::Images;
 use crate::pages::{Context, cats};
 use crate::roster::Entry;
-use crate::{AppWindow, Cats, ComboRow, ComboSample, DeckCell, OrbSlot, Sandbox, SavedRow};
+use crate::{AppWindow, Cats, ComboRow, ComboSample, DeckCell, DialogKind, OrbSlot, Sandbox, SavedRow, Shell};
 
 use super::orbs::{BEST_GRADE, Book};
 use super::state::Tab;
@@ -234,6 +234,7 @@ fn open_unit(ui: &AppWindow, state: &Shared, context: &Rc<Context>, cell: Cell, 
     state.borrow_mut().orb_slot = None;
     ui.global::<Sandbox>().set_unit_tab(Tab::Lineup.index());
     ui.global::<Sandbox>().set_unit_open(true);
+    ui.global::<Shell>().invoke_summon(DialogKind::Unit);
     refresh(ui, state, context);
 }
 
@@ -645,6 +646,7 @@ pub fn wire(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
 
         if let Some(ui) = weak.upgrade() {
             ui.global::<Sandbox>().set_orb_open(true);
+            ui.global::<Shell>().invoke_summon(DialogKind::Orb);
             refresh(&ui, &held, &ctx);
         }
     });

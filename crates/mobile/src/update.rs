@@ -12,7 +12,7 @@ use foundry::common::github::{self, Offering};
 use foundry::domains::settings::UpdateMode;
 
 use crate::pages::Context;
-use crate::{AppWindow, Tone, Updater, bridge, platform};
+use crate::{AppWindow, DialogKind, Shell, Tone, Updater, bridge, platform};
 
 const OWNER: &str = "omochikaeri15";
 const REPO: &str = "hagane";
@@ -133,6 +133,7 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
         if held.borrow().prompts() {
             held.borrow_mut().open = true;
             refresh(&ui, &held, &ctx);
+            ui.global::<Shell>().invoke_summon(DialogKind::Update);
         } else {
             check(&ui, &held, &ctx, true);
         }

@@ -1,6 +1,6 @@
 import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
-import { SwipeGuard, Tap } from "../shell.slint";
+import { SwipeGuard, Tap, DialogKind } from "../shell.slint";
 import { Arrow, Btn, Tone, Input, Combo, Toggle, Label, Dialog, Rule, Progress, OutlinedCard, Card, Panel, Status, Slider, Tip } from "../widgets/basics.slint";
 import { HeaderToggle, RosterRow, OrbSlot, OrbPicture, Line, Lines } from "../widgets/detail.slint";
 import { Drawer, EdgeGrab } from "../widgets/drawer.slint";
@@ -690,7 +690,7 @@ component RosterPanel inherits Panel {
 component LineupHeader inherits HorizontalLayout {
     spacing: 8px;
     Label { text: Sandbox.lineup-name; font-size: 16px; bold: true; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-    Btn { label: "Lineups"; tone: Tone.neutral; width: 90px; height: 30px; text-size: 13px; clicked => { Sandbox.lineups-open = true; } }
+    Btn { label: "Lineups"; tone: Tone.neutral; width: 90px; height: 30px; text-size: 13px; clicked => { Sandbox.lineups-open = true; Shell.summon(DialogKind.lineups); } }
 }
 
 component LineupTab inherits Rectangle {
@@ -1129,6 +1129,7 @@ component ReplayTab inherits Rectangle {
 
 component LineupsDialog inherits Dialog {
     open <=> Sandbox.lineups-open;
+    kind: DialogKind.lineups;
     title: "Lineups";
     panel-width: 340px;
     body-height: 420px;
@@ -1164,6 +1165,7 @@ component LineupsDialog inherits Dialog {
 
 component UnitDialog inherits Dialog {
     open <=> Sandbox.unit-open;
+    kind: DialogKind.unit;
     shown: Sandbox.tab == Sandbox.unit-tab;
     title: Sandbox.unit-title;
     panel-width: 760px;
@@ -1181,6 +1183,7 @@ component UnitDialog inherits Dialog {
 
 component OrbDialog inherits Dialog {
     open <=> Sandbox.orb-open;
+    kind: DialogKind.orb;
     shown: Sandbox.tab == Sandbox.unit-tab;
     title: "Orb";
     panel-width: 320px;
@@ -1234,6 +1237,7 @@ component JailClear inherits Rectangle {
 
 component JailBonusDialog inherits Dialog {
     open <=> Sandbox.jail-bonuses-open;
+    kind: DialogKind.jail-bonuses;
     title: Sandbox.jail-global ? "Global Bonuses" : "Cat Bonuses";
     panel-width: 290px;
     body-height: 460px;
@@ -1351,7 +1355,7 @@ export component SandboxPage inherits Rectangle {
         }
     }
     LineupsDialog { }
-    FilterDialog { open <=> Sandbox.filter-open; }
+    FilterDialog { open <=> Sandbox.filter-open; kind: DialogKind.sandbox-filter; }
     JailBonusDialog { }
     UnitDialog { }
     MoreDialog { shown: Sandbox.unit-open && Sandbox.tab == Sandbox.unit-tab && Cats.tab == 1; }
@@ -1484,6 +1488,7 @@ export component SandboxDialogs {
     }
     Dialog {
         open <=> Sandbox.version-open;
+        kind: DialogKind.version;
         title: "Version Mismatch";
         panel-width: 420px;
         closed => { Sandbox.version-close(); }

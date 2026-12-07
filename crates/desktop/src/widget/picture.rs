@@ -126,8 +126,8 @@ fn premultiply(pixels: &mut RgbaImage) {
     for pixel in pixels.pixels_mut() {
         let alpha = u32::from(pixel.0[3]);
 
-        for channel in 0..3 {
-            pixel.0[channel] = (u32::from(pixel.0[channel]) * alpha / 255) as u8;
+        for value in pixel.0.iter_mut().take(3) {
+            *value = (u32::from(*value) * alpha / 255) as u8;
         }
     }
 }
@@ -140,8 +140,8 @@ fn straighten(pixels: &mut RgbaImage) {
             continue;
         }
 
-        for channel in 0..3 {
-            pixel.0[channel] = (u32::from(pixel.0[channel]) * 255 / alpha).min(255) as u8;
+        for value in pixel.0.iter_mut().take(3) {
+            *value = (u32::from(*value) * 255 / alpha).min(255) as u8;
         }
     }
 }

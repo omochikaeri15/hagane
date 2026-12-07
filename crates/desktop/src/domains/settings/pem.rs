@@ -63,6 +63,7 @@ impl State {
                 self.active_pem = active_pem;
                 self.is_custom = is_custom;
                 self.is_open = true;
+                popup::raise(POPUP.kind());
                 Task::none()
             }
             Message::Popup(msg) => {

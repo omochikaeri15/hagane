@@ -34,7 +34,7 @@ use crate::systems::catalog::{self, Load};
 use crate::systems::context::{self, Shared};
 use crate::systems::library::Library;
 use crate::theme;
-use crate::widget::{LOADING, Popup, Status};
+use crate::widget::{LOADING, Popup, Status, popup::Summons};
 
 pub(crate) use state::{SandboxState, apply, provide, state};
 
@@ -570,7 +570,7 @@ pub(crate) fn Sandbox() -> Element {
 }
 
 #[component]
-pub(super) fn Dialog(title: String, width: f32, #[props(default)] modal: bool, #[props(default)] over_battle: bool, #[props(default)] upright: bool, #[props(default)] class: String, onclose: EventHandler<()>, children: Element) -> Element {
+pub(super) fn Dialog(title: String, width: f32, #[props(default)] modal: bool, #[props(default)] over_battle: bool, #[props(default)] upright: bool, #[props(default)] class: String, #[props(default)] summons: Option<Summons>, onclose: EventHandler<()>, children: Element) -> Element {
     let open = use_signal(|| true);
 
     use_effect(move || {
@@ -580,7 +580,7 @@ pub(super) fn Dialog(title: String, width: f32, #[props(default)] modal: bool, #
     });
 
     rsx! {
-        Popup { title, open, over_battle, upright, width, modal, class,
+        Popup { title, open, over_battle, upright, width, modal, class, summons,
             div { class: "dialog-body", {children} }
         }
     }

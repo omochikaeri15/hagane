@@ -13,7 +13,7 @@ use foundry::systems::editor::{figures, prose};
 use foundry::Vfs;
 
 use crate::pages::Context;
-use crate::{AppWindow, Form, FormRow, bridge};
+use crate::{AppWindow, DialogKind, Form, FormRow, Shell, bridge};
 
 const NUMBER: i32 = 0;
 const DANGER: i32 = 1;
@@ -551,6 +551,7 @@ pub fn open(ui: &AppWindow, state: &Shared, context: &Rc<Context>, plan: Plan) -
     state.borrow_mut().draft = Some(draft);
     refresh(ui, state);
     form.set_open(true);
+    ui.global::<Shell>().invoke_summon(DialogKind::Form);
 
     true
 }

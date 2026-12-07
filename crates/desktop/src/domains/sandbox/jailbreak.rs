@@ -209,7 +209,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
-            inspector: cat::State::inspector(LIST_SCOPE, 0, popup::Kind::JailbreakAnimationExport).moring(popup::Kind::JailbreakMore).granting(),
+            inspector: cat::State::inspector(LIST_SCOPE, 0, popup::Kind::JailbreakAnimationExport).moring(popup::Kind::JailbreakMore).filtering(popup::Kind::JailbreakFilter).granting(),
             combos: combos::State::default(),
             treasure: treasure::Bonus::default(),
             global_popup: popup::State::default(),
@@ -621,12 +621,14 @@ impl State {
             Message::OpenGlobal => {
                 self.global_open = self.board.is_some();
                 self.stale = true;
+                popup::raise(GLOBAL_POPUP.kind());
 
                 Task::none()
             }
             Message::OpenCat => {
                 self.cat_open = self.board.is_some();
                 self.stale = true;
+                popup::raise(CAT_POPUP.kind());
 
                 Task::none()
             }
@@ -745,6 +747,7 @@ impl State {
 
                         if doubled {
                             self.view_unit(cell, ctx);
+                            popup::raise(UNIT_POPUP.kind());
                         }
                     }
                     Drag::Moving { cargo, landing: Landing::Cell(..), lifted, .. } if let Some(plan) = plan => {

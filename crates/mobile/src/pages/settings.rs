@@ -23,7 +23,7 @@ use foundry::systems::treasure::{self, ARCS, Catalog};
 
 use crate::pages::Context;
 use crate::settings::{Exports, Orientation};
-use crate::{AppWindow, ArcRow, ChapterFold, KeyRow, LangRow, LangToggle, RuleRow, Settings, Tone, TreasureItem, TreasureSet, bridge, delivery, picker, platform};
+use crate::{AppWindow, ArcRow, ChapterFold, DialogKind, KeyRow, LangRow, LangToggle, RuleRow, Settings, Shell, Tone, TreasureItem, TreasureSet, bridge, delivery, picker, platform};
 
 use super::sandbox;
 
@@ -389,6 +389,7 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
         if let Some(ui) = weak.upgrade() {
             refresh(&ui, &held, &ctx);
             ui.global::<Settings>().set_keys_open(true);
+            ui.global::<Shell>().invoke_summon(DialogKind::Keys);
         }
     });
 
@@ -525,6 +526,7 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
         if let Some(ui) = weak.upgrade() {
             refresh(&ui, &held, &ctx);
             ui.global::<Settings>().set_cloud_open(true);
+            ui.global::<Shell>().invoke_summon(DialogKind::Cloud);
         }
     });
 
@@ -834,6 +836,7 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
         if let Some(ui) = weak.upgrade() {
             refresh(&ui, &held, &ctx);
             ui.global::<Settings>().set_exceptions_open(true);
+            ui.global::<Shell>().invoke_summon(DialogKind::Exceptions);
         }
     });
 
@@ -918,6 +921,7 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
         if let Some(ui) = weak.upgrade() {
             refresh(&ui, &held, &ctx);
             ui.global::<Settings>().set_languages_open(true);
+            ui.global::<Shell>().invoke_summon(DialogKind::Languages);
         }
     });
 

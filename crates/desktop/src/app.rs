@@ -2247,6 +2247,7 @@ impl HaganeApp {
                 }
                 if matches!(msg, gui_settings::Message::General(gui_settings::general::Message::ShowUpdatePopup)) {
                     self.set_updater_popup(true);
+                    popup::raise(ActivePopup::Updater.kind());
                     return Task::none();
                 }
                 let conflicts_toggled =

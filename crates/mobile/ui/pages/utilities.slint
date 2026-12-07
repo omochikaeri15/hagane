@@ -1,4 +1,4 @@
-import { Shell, Tap } from "../shell.slint";
+import { Shell, Tap, DialogKind } from "../shell.slint";
 import { Theme } from "../theme.slint";
 import { SwipeGuard } from "../shell.slint";
 import { Btn, Tone, Input, Combo, Label, Rule, Workspace, Card, Dialog } from "../widgets/basics.slint";
@@ -266,7 +266,7 @@ component Animation inherits VerticalLayout {
         alignment: center;
         Slot { width: root.cell; label: "Add MAANIM"; clicked => { Utilities.add-anim(); } }
         Slot { width: root.cell; label: Utilities.anim-remove-label; tone: Utilities.anim-remove-tone; enabled: Utilities.anim-remove-enabled; clicked => { Utilities.remove-anim(); } }
-        Slot { width: root.cell; label: "Settings"; tone: Tone.neutral; clicked => { Utilities.anim-settings-open = true; } }
+        Slot { width: root.cell; label: "Settings"; tone: Tone.neutral; clicked => { Utilities.anim-settings-open = true; Shell.summon(DialogKind.animation-settings); } }
     }
     if !Viewer.expanded: AnimViewer { vertical-stretch: 1; }
     if Viewer.expanded: VerticalLayout {
@@ -331,6 +331,7 @@ export component UtilitiesPage inherits Rectangle {
     Dialog {
         title: "Animation Settings";
         open <=> Utilities.anim-settings-open;
+        kind: DialogKind.animation-settings;
         visible: Utilities.anim-settings-open && Utilities.tool == 1;
         panel-width: 360px;
         VerticalLayout {

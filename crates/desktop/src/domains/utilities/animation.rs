@@ -142,6 +142,7 @@ impl State {
             }
             Message::OpenSettings => {
                 self.settings_open = true;
+                popup::raise(SETTINGS_POPUP.kind());
                 Task::none()
             }
             Message::SettingsPopup(msg) => {

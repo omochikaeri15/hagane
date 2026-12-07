@@ -35,6 +35,8 @@ use crate::paths;
 #[cfg(any(target_os = "android", target_os = "ios"))]
 use crate::platform;
 use crate::{AppWindow, Picker};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use crate::{DialogKind, Shell};
 
 pub type Then = Box<dyn FnOnce(&AppWindow, &Rc<Context>, PathBuf)>;
 pub type Landed = Box<dyn FnOnce(&AppWindow, &Rc<Context>, Source)>;
@@ -420,6 +422,7 @@ fn show(ui: &AppWindow, context: &Rc<Context>, title: &str, files: Vec<PathBuf>,
     }
 
     picker.set_open(true);
+    ui.global::<Shell>().invoke_summon(DialogKind::Picker);
 }
 
 pub fn wire(window: &AppWindow, context: &Rc<Context>) {

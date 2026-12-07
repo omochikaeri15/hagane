@@ -1,4 +1,4 @@
-import { Shell, Tap } from "../shell.slint";
+import { Shell, Tap, DialogKind } from "../shell.slint";
 import { Theme } from "../theme.slint";
 import { Dialog, Label, Btn, Tone } from "basics.slint";
 
@@ -39,6 +39,7 @@ export global Picker {
 
 export component PickerDialog inherits Dialog {
     open <=> Picker.open;
+    kind: DialogKind.picker;
     title: Picker.title;
     panel-width: 340px;
     body-height: 420px;

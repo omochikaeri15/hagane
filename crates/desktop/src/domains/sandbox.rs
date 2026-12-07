@@ -678,6 +678,7 @@ impl State {
 
         if !checked && let Some(recorded) = self.replay.foreign_version() {
             self.foreign = Some(if recorded.is_empty() { "Unknown".to_owned() } else { recorded.to_owned() });
+            popup::raise(VERSION_POPUP.kind());
 
             return;
         }
@@ -1262,6 +1263,11 @@ impl State {
 
     pub(crate) fn outdated(&mut self, checked: bool) -> bool {
         self.dated = if checked { None } else { vintage::stale(VERSION) };
+
+        if self.dated.is_some() {
+            popup::raise(VERSION_POPUP.kind());
+        }
+
         self.dated.is_some()
     }
 
