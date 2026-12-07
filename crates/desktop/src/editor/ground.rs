@@ -996,7 +996,7 @@ const FLAGS: [Treatment; 2] =
 
 const TREATMENTS: [Treatment; 3] = [
     Treatment { raw: 0, label: "No" },
-    Treatment { raw: 1, label: "Yes" },
+    Treatment { raw: 1, label: "Boss" },
     Treatment { raw: 2, label: "Shake" },
 ];
 

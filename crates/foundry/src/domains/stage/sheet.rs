@@ -347,8 +347,8 @@ fn ground(subject: &Subject<'_>) -> StageGround {
                 span(spawn.layer_min, spawn.layer_max, "", " ~ "),
                 match spawn.boss_type {
                     BossType::None => "-",
-                    BossType::Boss => "Yes",
-                    BossType::ScreenShake => "Yes (Shake)",
+                    BossType::Boss => "Boss",
+                    BossType::ScreenShake => "Shake",
                     BossType::Unknown(_) => "Unknown",
                 }
                 .to_owned(),

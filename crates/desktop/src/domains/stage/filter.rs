@@ -842,7 +842,7 @@ fn enemy_card<'a>(idx: usize, enemy: &'a EnemyFilter) -> Element<'a, Message> {
         None => "Any",
         Some(0) => "None",
         Some(1) => "Boss",
-        Some(2) => "Screen Shake",
+        Some(2) => "Shake",
         Some(_) => "Unknown",
     };
 
@@ -855,8 +855,8 @@ fn enemy_card<'a>(idx: usize, enemy: &'a EnemyFilter) -> Element<'a, Message> {
             .style(move |theme: &Theme, status| theme::toggle_button(theme, status, attributes_active)),
         row![
             text("Boss Type:"),
-            pick_list(vec!["Any", "None", "Boss", "Screen Shake"], Some(boss_type_label), move |s| {
-                Message::EnemyBossTypeChanged(idx, match s { "None" => Some(0), "Boss" => Some(1), "Screen Shake" => Some(2), _ => None })
+            pick_list(vec!["Any", "None", "Boss", "Shake"], Some(boss_type_label), move |s| {
+                Message::EnemyBossTypeChanged(idx, match s { "None" => Some(0), "Boss" => Some(1), "Shake" => Some(2), _ => None })
             })
                 .style(theme::combo_box)
                 .menu_style(theme::combo_box_menu),

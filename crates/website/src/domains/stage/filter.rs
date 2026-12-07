@@ -428,7 +428,7 @@ fn enemy_card(index: usize, enemy: &EnemyFilter, state: StageState, summons: Sum
         None => "Any",
         Some(0) => "None",
         Some(1) => "Boss",
-        Some(2) => "Screen Shake",
+        Some(2) => "Shake",
         Some(_) => "Unknown",
     };
     let attributes_active = enemy.attributes.is_active();
@@ -457,12 +457,12 @@ fn enemy_card(index: usize, enemy: &EnemyFilter, state: StageState, summons: Sum
                             enemy.boss_type = match event.value().as_str() {
                                 "None" => Some(0),
                                 "Boss" => Some(1),
-                                "Screen Shake" => Some(2),
+                                "Shake" => Some(2),
                                 _ => None,
                             };
                         }
                     }),
-                    for option in ["Any", "None", "Boss", "Screen Shake"] {
+                    for option in ["Any", "None", "Boss", "Shake"] {
                         option { value: "{option}", selected: option == boss_label, "{option}" }
                     }
                 }

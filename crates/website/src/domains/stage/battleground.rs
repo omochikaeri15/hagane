@@ -86,8 +86,8 @@ fn format_layer(min: i32, max: i32) -> String {
 fn format_boss(boss: &BossType) -> String {
     match boss {
         BossType::None => "-".to_owned(),
-        BossType::Boss => "Yes".to_owned(),
-        BossType::ScreenShake => "Yes (Shake)".to_owned(),
+        BossType::Boss => "Boss".to_owned(),
+        BossType::ScreenShake => "Shake".to_owned(),
         BossType::Unknown(_) => "Unknown".to_owned(),
     }
 }

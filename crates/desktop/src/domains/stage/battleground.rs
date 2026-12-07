@@ -130,8 +130,8 @@ fn format_layer(layer_min: i32, layer_max: i32) -> String {
 fn format_boss_type(boss_type: &BossType) -> String {
     match boss_type {
         BossType::None => "-".to_string(),
-        BossType::Boss => "Yes".to_string(),
-        BossType::ScreenShake => "Yes (Shake)".to_string(),
+        BossType::Boss => "Boss".to_string(),
+        BossType::ScreenShake => "Shake".to_string(),
         BossType::Unknown(_) => "Unknown".to_string(),
     }
 }

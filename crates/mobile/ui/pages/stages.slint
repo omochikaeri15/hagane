@@ -583,7 +583,7 @@ component FilterCards inherits VerticalLayout {
                 spacing: 8px;
                 alignment: start;
                 Label { text: "Boss Type:"; font-size: 13px; vertical-alignment: center; }
-                Combo { width: 120px; height: 28px; text-size: 13px; options: ["Any", "None", "Boss", "Screen Shake"]; current: card.boss; selected(index) => { Stages.filter-card-boss(card.index, index); } }
+                Combo { width: 120px; height: 28px; text-size: 13px; options: ["Any", "None", "Boss", "Shake"]; current: card.boss; selected(index) => { Stages.filter-card-boss(card.index, index); } }
                 Label { text: "Is Base:"; font-size: 13px; vertical-alignment: center; }
                 Tristate { value: card.base; clicked => { Stages.filter-card-base(card.index); } }
             }
