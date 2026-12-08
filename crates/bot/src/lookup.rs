@@ -7,7 +7,7 @@ use foundry::domains::stage::names;
 use super::fuzzy;
 use super::grammar::{self, Kind, Request, Stats, Unit, Want};
 use super::library::{Area, Library, Staged};
-use super::prefs::{FORMS, Prefs};
+use super::prefs::{self, FORMS, Prefs};
 
 pub(crate) const CROWN_GLYPH: &str = "\u{1F732}";
 
@@ -176,7 +176,7 @@ fn landed(library: &Library, prefs: &Prefs, kind: Kind, request: &Request) -> La
                 Unit::Code(_) => None,
             };
 
-            found.map(|(cat, form)| (cat, request.form.unwrap_or(form))).filter(|(cat, form)| cat.forms.get(*form).copied().unwrap_or(false)).map_or(Landing::Nowhere, |(cat, form)| Landing::One(cat.display_name(form)))
+            found.map(|(cat, form)| (cat, request.form.map_or(form, |asked| prefs::form_at_most(asked, &cat.forms)))).filter(|(cat, form)| cat.forms.get(*form).copied().unwrap_or(false)).map_or(Landing::Nowhere, |(cat, form)| Landing::One(cat.display_name(form)))
         }
         (Kind::Enemy, Unit::Id(id, _)) => library.enemy(*id).map_or(Landing::Nowhere, |enemy| Landing::One(enemy.display_name())),
         (Kind::Enemy, Unit::Name(name)) => library.find_enemy(name).map_or(Landing::Nowhere, |enemy| Landing::One(enemy.display_name())),

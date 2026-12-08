@@ -121,8 +121,12 @@ impl Prefs {
     }
 
     pub(crate) fn form_from(&self, forms: &[bool; 4]) -> usize {
-        (0..=self.form.min(FORMS.len() - 1)).rev().find(|form| forms[*form]).or_else(|| forms.iter().position(|held| *held)).unwrap_or(0)
+        form_at_most(self.form, forms)
     }
+}
+
+pub(crate) fn form_at_most(asked: usize, forms: &[bool; 4]) -> usize {
+    (0..=asked.min(FORMS.len() - 1)).rev().find(|form| forms[*form]).or_else(|| forms.iter().position(|held| *held)).unwrap_or(0)
 }
 
 pub(crate) fn prefix_from(typed: &str) -> Result<Option<String>, &'static Line> {
@@ -324,5 +328,7 @@ mod tests {
         assert_eq!(prefs.form_from(&[true, true, true, false]), 2);
         assert_eq!(prefs.form_from(&[true, true, false, false]), 1);
         assert_eq!(Prefs { form: 0, ..Prefs::default() }.form_from(&[false, true, true, false]), 1);
+        assert_eq!(form_at_most(3, &[true, true, true, false]), 2, "asking for Ultra where there is none lands on the highest form there is");
+        assert_eq!(form_at_most(3, &[true, true, true, true]), 3);
     }
 }

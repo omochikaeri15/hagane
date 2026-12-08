@@ -2509,7 +2509,7 @@ async fn serve_cat(voice: Voice<'_>, request: Request) -> Result<(), Error> {
         Unit::Name(name) => library.find_cat(name, &prefs),
         Unit::Code(_) => None,
     };
-    let found = found.map(|(cat, form)| (cat, request.form.unwrap_or(form)));
+    let found = found.map(|(cat, form)| (cat, request.form.map_or(form, |asked| prefs::form_at_most(asked, &cat.forms))));
     let Some((cat, form)) = found else {
         voice.say(prose::NO_CAT.said(prefs.prose)).await?;
         return Ok(());
