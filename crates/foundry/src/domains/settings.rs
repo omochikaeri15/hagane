@@ -72,6 +72,7 @@ pub struct Stamp {
     pub id: String,
     pub modified: String,
     pub size: u64,
+    pub tag: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]

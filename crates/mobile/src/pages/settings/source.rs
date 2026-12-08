@@ -352,11 +352,12 @@ fn check(ui: &AppWindow, state: &Shared, context: &Rc<Context>, manual: bool) {
     let landing = Rc::clone(state);
     let ctx = Rc::clone(context);
     let probed = link.clone();
+    let held = context.state.settings().files.source_stamp.clone();
 
     bridge::offload(
         ui,
         "source_probe",
-        move || source::probe(&probed),
+        move || source::probe(&probed, held.as_ref()),
         move |ui, result| {
             if !matches!(landing.borrow().status, Status::Checking) {
                 return;

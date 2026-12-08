@@ -233,9 +233,11 @@ impl State {
                 self.settle();
                 self.status = Status::Checking;
 
+                let held = core_settings.files.source_stamp.clone();
+
                 Task::perform(
                     smol::unblock(move || {
-                        let result = source::probe(&link);
+                        let result = source::probe(&link, held.as_ref());
 
                         (link, result)
                     }),
@@ -720,7 +722,7 @@ mod tests {
     }
 
     fn found() -> Message {
-        let stamp = Stamp { id: "new".to_owned(), modified: String::new(), size: 0 };
+        let stamp = Stamp { id: "new".to_owned(), ..Stamp::default() };
 
         Message::Checked { manual: false, link: "link".to_owned(), result: Ok(stamp) }
     }

@@ -20,7 +20,7 @@ use foundry::domains::cat::orbs as foundry_orbs;
 use foundry::domains::cat::scanner::CatEntry;
 use foundry::domains::enemy::scanner::EnemyEntry;
 use foundry::domains::enemy::animation as enemy_animation;
-use foundry::domains::settings::lang;
+use foundry::domains::settings::{Stamp, lang};
 use foundry::domains::stage::{Stage, sheet};
 use foundry::systems::animation::MotionSet;
 use foundry::systems::combat::lens::{self as combat_lens, Lens};
@@ -47,7 +47,7 @@ use super::statblock;
 use super::talents;
 use super::usage::{self, Asker, Ledger, Tally};
 
-const REFRESH: Duration = Duration::from_secs(60 * 60);
+const REFRESH: Duration = Duration::from_secs(60);
 const WIKI_RETRY: Duration = Duration::from_secs(60 * 60);
 const PICK_WAIT: Duration = Duration::from_secs(5 * 60);
 const TICK: Duration = Duration::from_secs(1);
@@ -521,9 +521,9 @@ async fn keep_translated(wiki: Arc<Wiki>) {
 
 async fn keep_fresh(source: String, shelf: Shelf, wiki: Arc<Wiki>) {
     loop {
-        let held = shelf.read().await.as_ref().map(|catalog| catalog.payload.clone());
+        let held = shelf.read().await.as_ref().map(|catalog| catalog.stamp.clone());
         let link = source.clone();
-        let checked = task::spawn_blocking(move || library::check(&link, held.as_deref())).await;
+        let checked = task::spawn_blocking(move || library::check(&link, held.as_ref())).await;
 
         match checked {
             Ok(Ok(Remote::Current)) => {}
@@ -533,8 +533,8 @@ async fn keep_fresh(source: String, shelf: Shelf, wiki: Arc<Wiki>) {
                 let link = source.clone();
                 let names = Arc::clone(&wiki);
                 let loaded = task::spawn_blocking(move || {
-                    library::download(&link).map(|payload| {
-                        let catalog = Catalog::new(payload, names);
+                    library::download(&link).map(|stamp| {
+                        let catalog = Catalog::new(stamp, names);
 
                         catalog.book(prefs::ENGLISH);
                         catalog
@@ -552,7 +552,7 @@ async fn keep_fresh(source: String, shelf: Shelf, wiki: Arc<Wiki>) {
                 warn!("The game data source could not be checked: {}", reason);
 
                 if shelf.read().await.is_none() && architecture::game_present() {
-                    *shelf.write().await = Some(Arc::new(Catalog::new(String::new(), Arc::clone(&wiki))));
+                    *shelf.write().await = Some(Arc::new(Catalog::new(Stamp::default(), Arc::clone(&wiki))));
                 }
             }
             Err(err) => error!("The game data check stopped: {}", err),

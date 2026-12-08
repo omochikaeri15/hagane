@@ -22,7 +22,7 @@ use foundry::domains::cat::scanner::{self as cat_scanner, CatEntry};
 use foundry::domains::enemy::scanner::{self as enemy_scanner, EnemyEntry};
 use foundry::domains::stage::scanner::{self as stage_scanner, StageBundle};
 use foundry::domains::stage::{self as stage_domain, GlobalMapId, GlobalStageId, Map, Stage, StageRegistry, navigate};
-use foundry::domains::settings::{Settings, lang, source};
+use foundry::domains::settings::{Settings, Stamp, lang, source};
 use foundry::systems::combat::NameBook;
 use foundry::systems::treasure::Bonus;
 
@@ -35,14 +35,14 @@ const COINS: &str = "img022";
 const GRAFT_MARK: char = 'i';
 
 pub(crate) struct Catalog {
-    pub(crate) payload: String,
+    pub(crate) stamp: Stamp,
     wiki: Arc<Wiki>,
     books: Mutex<HashMap<String, Arc<Library>>>,
 }
 
 impl Catalog {
-    pub(crate) fn new(payload: String, wiki: Arc<Wiki>) -> Self {
-        Self { payload, wiki, books: Mutex::new(HashMap::new()) }
+    pub(crate) fn new(stamp: Stamp, wiki: Arc<Wiki>) -> Self {
+        Self { stamp, wiki, books: Mutex::new(HashMap::new()) }
     }
 
     pub(crate) fn book(&self, language: &str) -> Arc<Library> {
@@ -406,25 +406,25 @@ pub(crate) enum Remote {
     Changed(String),
 }
 
-pub(crate) fn check(link: &str, held: Option<&str>) -> Result<Remote, String> {
-    let remote = source::probe(link).map_err(|err| err.to_string())?;
+pub(crate) fn check(link: &str, held: Option<&Stamp>) -> Result<Remote, String> {
+    let remote = source::probe(link, held).map_err(|err| err.to_string())?;
     let present = architecture::game_present();
 
-    if remote.size == 0 && present && held.is_some_and(|held| held == remote.id) {
+    if remote.size == 0 && present && held.is_some_and(|held| held.id == remote.id) {
         return Ok(Remote::Current);
     }
 
     Ok(Remote::Changed(remote.id))
 }
 
-pub(crate) fn download(link: &str) -> Result<String, String> {
+pub(crate) fn download(link: &str) -> Result<Stamp, String> {
     let started = Instant::now();
     let abort = AtomicBool::new(false);
     let stamp = source::install(link, None, |_| {}, &abort).map_err(|failure| failure.error.to_string())?;
 
     info!(payload = stamp.id, seconds = started.elapsed().as_secs(), "Game data is up to date");
 
-    Ok(stamp.id)
+    Ok(stamp)
 }
 
 fn load(language: &str, wiki: Arc<Wiki>) -> Library {

@@ -13,7 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use reqwest::blocking::{Client, Response};
-use reqwest::header::{CONTENT_TYPE, LAST_MODIFIED, RANGE};
+use reqwest::header::{CONTENT_TYPE, ETAG, IF_NONE_MATCH, LAST_MODIFIED, RANGE};
 use reqwest::StatusCode;
 use tracing::{debug, error, info, warn};
 
@@ -103,6 +103,12 @@ pub enum Step {
     Downloading { done: u64, total: u64 },
     Unpacking { left: usize, done: u64, total: u64 },
     Replacing,
+}
+
+struct Answer {
+    modified: String,
+    tag: String,
+    bytes: Vec<u8>,
 }
 
 struct Gate {
@@ -327,16 +333,31 @@ fn same(remote: &Stamp, held: Option<&Stamp>) -> bool {
     held.is_some_and(|held| held.id == remote.id)
 }
 
-pub fn probe(link: &str) -> Result<Stamp, Error> {
-    inspect(link)
-        .map(|(manifest, ledger, _, modified)| {
-            let size = ledger.missing(Path::new(architecture::GAME), &manifest.chunks);
+pub fn probe(link: &str, held: Option<&Stamp>) -> Result<Stamp, Error> {
+    let known = held.filter(|held| !held.tag.is_empty() && architecture::game_present());
+
+    glance(link, known).inspect_err(|err| warn!("Game data source could not be checked: {}", err))
+}
+
+fn glance(link: &str, known: Option<&Stamp>) -> Result<Stamp, Error> {
+    let base = based(link)?;
+
+    match (answer(&base, known.map(|held| held.tag.as_str()))?, known) {
+        (None, Some(held)) => {
+            debug!(payload = held.id, "The game data source still holds the payload it held last time");
+
+            Ok(Stamp { size: 0, ..held.clone() })
+        }
+        (None, None) => Err(unasked()),
+        (Some(answer), _) => {
+            let manifest = Manifest::read(&answer.bytes).map_err(malformed)?;
+            let size = Ledger::load().missing(Path::new(architecture::GAME), &manifest.chunks);
 
             debug!(payload = manifest.id, size, "Game data still to download");
 
-            Stamp { id: manifest.id, modified, size }
-        })
-        .inspect_err(|err| warn!("Game data source could not be checked: {}", err))
+            Ok(Stamp { id: manifest.id, modified: answer.modified, size, tag: answer.tag })
+        }
+    }
 }
 
 pub fn install(link: &str, partial: Option<Partial>, emit: impl Fn(Step) + Sync, abort: &AtomicBool) -> Result<Stamp, Failure> {
@@ -347,28 +368,48 @@ pub fn install(link: &str, partial: Option<Partial>, emit: impl Fn(Step) + Sync,
     })
 }
 
-fn inspect(link: &str) -> Result<(Manifest, Ledger, String, String), Error> {
-    let base = parse(link).ok_or_else(|| Error::new(ErrorKind::Link, "this is not an https link to a game data source".to_owned()))?;
+fn based(link: &str) -> Result<String, Error> {
+    parse(link).ok_or_else(|| Error::new(ErrorKind::Link, "this is not an https link to a game data source".to_owned()))
+}
+
+fn answer(base: &str, tag: Option<&str>) -> Result<Option<Answer>, Error> {
     let client = client(Some(TIMEOUT), false)?;
-    let (modified, bytes) = retry(|| {
-        let url = url(&base, MANIFEST);
-        let response = client.get(&url).send().map_err(unreachable)?;
+
+    retry(|| {
+        let url = url(base, MANIFEST);
+        let mut request = client.get(&url);
+
+        if let Some(tag) = tag {
+            request = request.header(IF_NONE_MATCH, tag);
+        }
+
+        let response = request.send().map_err(unreachable)?;
 
         debug!(url, status = %response.status(), length = response.content_length(), "The manifest request was answered");
 
+        if tag.is_some() && response.status() == StatusCode::NOT_MODIFIED {
+            return Ok(None);
+        }
+
         vet(&response, Error::new(ErrorKind::Missing, "the link answers with a page instead of a payload".to_owned()))?;
 
-        let modified = response.headers().get(LAST_MODIFIED).and_then(|value| value.to_str().ok()).unwrap_or_default().to_owned();
-        let bytes = response.bytes().map_err(unreachable)?;
+        let header = |name| response.headers().get(name).and_then(|value| value.to_str().ok()).unwrap_or_default().to_owned();
+        let (modified, tag) = (header(LAST_MODIFIED), header(ETAG));
+        let bytes = response.bytes().map_err(unreachable)?.into();
 
-        Ok((modified, bytes))
-    })?;
-    let manifest = Manifest::read(&bytes).map_err(malformed)?;
+        Ok(Some(Answer { modified, tag, bytes }))
+    })
+}
+
+fn inspect(link: &str) -> Result<(Manifest, Ledger, String, Answer), Error> {
+    let base = based(link)?;
+    let answer = answer(&base, None)?.ok_or_else(unasked)?;
+    let manifest = Manifest::read(&answer.bytes).map_err(malformed)?;
     let ledger = Ledger::load();
 
-    debug!(payload = manifest.id, modified, "Game data source answered");
+    debug!(payload = manifest.id, modified = answer.modified, "Game data source answered");
 
-    Ok((manifest, ledger, base, modified))
+    Ok((manifest, ledger, base, answer))
 }
 
 fn retry<T>(mut step: impl FnMut() -> Result<T, Error>) -> Result<T, Error> {
@@ -387,13 +428,13 @@ fn retry<T>(mut step: impl FnMut() -> Result<T, Error>) -> Result<T, Error> {
 }
 
 fn fetch(link: &str, partial: Option<Partial>, emit: &(impl Fn(Step) + Sync), abort: &AtomicBool) -> Result<Stamp, Failure> {
-    let (manifest, ledger, base, modified) = match inspect(link) {
+    let (manifest, ledger, base, answer) = match inspect(link) {
         Ok(found) => found,
         Err(error) => return Err(Failure { error, partial, touched: false }),
     };
     let game = Path::new(architecture::GAME);
     let (mut held, wanted) = ledger.split(game, &manifest.chunks);
-    let stamp = Stamp { id: manifest.id, modified, size: wanted.iter().map(|chunk| chunk.size).sum() };
+    let stamp = Stamp { id: manifest.id, modified: answer.modified, size: wanted.iter().map(|chunk| chunk.size).sum(), tag: answer.tag };
     let mut partial = match partial {
         Some(partial) if partial.id == stamp.id => partial.intact(game).unwrap_or_else(|| {
             info!("Files from the interrupted download were changed since, starting the download over");
@@ -805,6 +846,10 @@ fn malformed(reason: String) -> Error {
     Error::new(ErrorKind::Archive, reason)
 }
 
+fn unasked() -> Error {
+    Error::new(ErrorKind::Network, "the source answered that nothing changed, which was not asked".to_owned())
+}
+
 fn disk(err: io::Error) -> Error {
     Error::new(ErrorKind::Disk, format!("the game data could not be written: {}", err))
 }
@@ -867,7 +912,7 @@ mod tests {
     // Republishing the same payload on a later date is not an update, and a stamp saved before payloads had ids is stale.
     #[test]
     fn a_held_stamp_is_compared_by_payload_and_not_by_date() {
-        let stamp = |id: &str, modified: &str| Stamp { id: id.to_owned(), modified: modified.to_owned(), size: 7 };
+        let stamp = |id: &str, modified: &str| Stamp { id: id.to_owned(), modified: modified.to_owned(), size: 7, tag: String::new() };
 
         assert!(same(&stamp("abc", "Mon"), Some(&stamp("abc", "Tue"))));
         assert!(!same(&stamp("abc", "Mon"), Some(&stamp("abd", "Mon"))));
