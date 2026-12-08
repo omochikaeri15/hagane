@@ -643,11 +643,13 @@ impl<'a> Desk<'a, '_> {
 
         if let Some(held) = held
             && present
-            && held.record.winner != region
-            && !bench.present.contains(&held.record.winner)
-            && (held.record.standing.unwrap_or(GENUINE), get_region_priority(&held.record.winner)) >= (standing, get_region_priority(region))
         {
-            return Outcome::Kept;
+            let elsewhere = held.record.winner != region && !bench.present.contains(&held.record.winner);
+            let outdone = (held.record.standing.unwrap_or(GENUINE), get_region_priority(&held.record.winner)) >= (standing, get_region_priority(region));
+
+            if held.record.standing.is_some_and(|rank| rank > standing) || (elsewhere && outdone) {
+                return Outcome::Kept;
+            }
         }
 
         self.load(index, region);
@@ -941,5 +943,42 @@ mod tests {
 
         assert_eq!(winners.len(), 4);
         assert!(winners.values().all(|winner| winner == "en"), "{winners:?}");
+    }
+
+    // A store package carries 1x1 stand-ins for art the game downloads later, and an update hands over only that package.
+    // One import of everything would fall back to the older art, so a later import must leave it in place too.
+    #[test]
+    fn a_stand_in_never_replaces_art_that_is_already_held() {
+        let mut first = Stage::new("stand-in");
+        let mut ledger = manifest::Ledger::default();
+        let art = picture(16, 16, 255, 4);
+
+        first.rig("ko", "182", art.clone(), "ko motion");
+        first.ship("ko", 0, "udi182_f.png", art.clone());
+        first.import(&mut ledger);
+
+        let sheet = first.root.join("game").join("cats").join("182").join("f").join("anim").join("182_f.png");
+        let banner = first.root.join("game").join("cats").join("182").join("f").join("udi182_f.png");
+        let mut update = first.sequel();
+
+        for region in ["ko", "tw"] {
+            update.ship(region, 1, "182_f.png", picture(1, 1, 255, 0));
+            update.ship(region, 1, "udi182_f.png", picture(1, 1, 255, 0));
+        }
+
+        assert!(update.import(&mut ledger).is_empty(), "nothing is taken from the art already held");
+        assert_eq!(fs::read(&sheet).expect("sheet"), art);
+        assert_eq!(fs::read(&banner).expect("banner"), art);
+
+        // New art from the same region still takes its place.
+        let redrawn = picture(32, 32, 255, 9);
+        let mut redraw = first.sequel();
+
+        redraw.rig("ko", "182", redrawn.clone(), "ko motion");
+        redraw.ship("ko", 1, "udi182_f.png", redrawn.clone());
+        redraw.import(&mut ledger);
+
+        assert_eq!(fs::read(&sheet).expect("sheet"), redrawn);
+        assert_eq!(fs::read(&banner).expect("banner"), redrawn);
     }
 }
