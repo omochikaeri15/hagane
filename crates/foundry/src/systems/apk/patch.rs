@@ -52,6 +52,7 @@ pub(crate) struct Lines {
     pub(crate) strings: BTreeMap<String, String>,
     pub(crate) meta: BTreeMap<String, String>,
     pub(crate) floor: Option<u32>,
+    pub(crate) trim: bool,
 }
 
 impl Lines {
@@ -76,6 +77,8 @@ impl Lines {
             Some("meta-data to set")
         } else if self.floor != other.floor {
             Some("sdk minimum line")
+        } else if self.trim != other.trim {
+            Some("libraries cull line")
         } else {
             None
         }
@@ -207,6 +210,11 @@ impl Manifest {
                     }
 
                     lines.meta.insert(name, value);
+                }
+                "libraries" => {
+                    if value.trim() == CULL {
+                        lines.trim = true;
+                    }
                 }
                 "sdk" => {
                     if let Some(level) = Self::floor(value)?
@@ -458,6 +466,9 @@ mod tests {
         assert!(manifest.lines.editable);
         assert!(!with("packs something").expect("an unknown packs line is ignored").lines.editable);
         assert!(with("packs cull").expect("the cull line parses").lines.cull);
+        assert!(!with("packs cull").expect("the cull line parses").lines.trim);
+        assert!(with("libraries cull").expect("the libraries line parses").lines.trim);
+        assert!(!with("libraries everything").expect("an unknown libraries line is ignored").lines.trim);
 
         assert!(with("string a.b one\nstring a.b one").is_ok());
         assert!(with("string a.b one\nstring a.b two").is_err());

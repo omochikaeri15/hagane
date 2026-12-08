@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -103,6 +103,7 @@ pub(crate) struct Plan {
     pub(crate) lines: Lines,
     pub(crate) library: Option<String>,
     pub(crate) applied: Vec<Applied>,
+    pub(crate) culled: Vec<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -227,11 +228,30 @@ pub(crate) fn plan(
         plan.library = Some(abi.entry(if folder.original { ORIGINAL } else { LIBRARY }));
     }
 
+    if plan.lines.trim {
+        plan.culled = uneven(choices.iter().filter(|(_, _, choice)| !matches!(choice, Choice::Drop)).map(|(_, folder, _)| folder));
+        plan.culled.iter().for_each(|entry| info!(entry = %entry, "Leaving out a library that not every architecture has"));
+        plan.dropped.extend(plan.culled.iter().cloned());
+    }
+
     for (abi, folder, choice) in choices {
         apply(choice, abi, folder, &mut plan, log);
     }
 
     Ok(plan)
+}
+
+fn named(entry: &str) -> Option<&str> {
+    Abi::folder(entry).map(|(_, file)| file).filter(|file| ![LIBRARY, ORIGINAL].contains(file))
+}
+
+fn uneven<'a>(kept: impl Iterator<Item = &'a Folder> + Clone) -> Vec<String> {
+    let names = |folder: &'a Folder| folder.entries.iter().filter_map(|entry| named(entry)).collect::<BTreeSet<&str>>();
+    let Some(shared) = kept.clone().map(names).reduce(|shared, held| &shared & &held) else {
+        return Vec::new();
+    };
+
+    kept.flat_map(|folder| &folder.entries).filter(|entry| named(entry).is_some_and(|name| !shared.contains(name))).cloned().collect()
 }
 
 fn classify(name: String, path: PathBuf, patch_file: Option<&Bcx>, log: &impl Fn(String)) -> Result<Option<Candidate>, String> {
@@ -517,5 +537,26 @@ mod tests {
 
         // An architecture a required patch cannot cover leaves with every file in it.
         assert_eq!(planned(Choice::Drop, &vanilla).dropped, vanilla);
+    }
+
+    // An x86 emulator installs the ARM libraries when the x86 folder looks incomplete beside them.
+    #[test]
+    fn a_library_some_folder_lacks_leaves_every_folder() {
+        let held = shelf(&[
+            "lib/arm64-v8a/libnative-lib.so",
+            "lib/arm64-v8a/libponos-lib.so",
+            "lib/arm64-v8a/libextra.so",
+            "lib/arm64-v8a/libtapjoy.so",
+            "lib/armeabi-v7a/libnative-lib.so",
+            "lib/armeabi-v7a/libextra.so",
+            "lib/armeabi-v7a/libtapjoy.so",
+            "lib/x86_64/libnative-lib.so",
+            "lib/x86_64/libtapjoy.so",
+        ]);
+
+        // The game's own two names never count, so an unpatched folder beside a patched one loses nothing.
+        assert_eq!(uneven(held.folders.values()), ["lib/arm64-v8a/libextra.so", "lib/armeabi-v7a/libextra.so"]);
+        assert!(uneven(held.folders.values().take(1)).is_empty());
+        assert!(uneven(held.folders.values().take(0)).is_empty());
     }
 }

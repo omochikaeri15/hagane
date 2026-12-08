@@ -285,7 +285,7 @@ pub fn run(
     held.take().into_iter().for_each(&log_callback);
     log_callback(console::done("Mod indexed"));
 
-    let native::Plan { mut extra, renames, mut dropped, lines: patch, library, applied } = natives?;
+    let native::Plan { mut extra, renames, mut dropped, lines: patch, library, applied, culled } = natives?;
 
     for native::Applied { source, patches, abis } in &applied {
         let named = if bcx::is_bcx(source) { "BCX".to_string() } else { format!("'{source}'") };
@@ -335,7 +335,7 @@ pub fn run(
         format!("Failed to parse APK binaries: {}", error)
     })?;
 
-    let mut changes = Vec::new();
+    let mut changes: Vec<String> = culled.iter().map(|entry| console::info(format!("{entry} left out"))).collect();
     let permissions: Vec<_> = patch.permissions.iter().cloned().collect();
     let (removed, added) = manifest_editor
         .permissions(&permissions)
