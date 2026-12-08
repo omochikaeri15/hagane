@@ -8,11 +8,11 @@ use super::record::{self, APPLICATION, META, NAME, NAME_ID, ROOT, VALUE, VALUE_I
 
 const RESOURCE: &str = "resource";
 
-pub(super) fn apply(tree: &mut XMLTree, wanted: &BTreeMap<String, String>) -> Result<bool, String> {
-    let mut changed = false;
+pub(super) fn apply(tree: &mut XMLTree, wanted: &BTreeMap<String, String>) -> Result<usize, String> {
+    let mut changed = 0;
 
     for (name, text) in wanted {
-        changed |= set(tree, name, typed(text))?;
+        changed += usize::from(set(tree, name, typed(text))?);
     }
 
     Ok(changed)

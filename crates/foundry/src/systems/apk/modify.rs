@@ -108,6 +108,20 @@ impl ApkEditor {
         }
     }
 
+    pub(crate) fn set_min_sdk(&mut self, level: u32) -> Result<(), String> {
+        let pool = &self.manifest.string_pool;
+        let held = self
+            .manifest
+            .root
+            .get_element_mut(&["manifest", "uses-sdk"], pool)
+            .and_then(|sdk| sdk.get_attribute_mut("minSdkVersion", pool))
+            .ok_or("AndroidManifest.xml states no minimum Android version")?;
+
+        held.typed_value.data = ResValueType::IntDec(level);
+
+        Ok(())
+    }
+
     #[instrument(skip_all)]
     pub(crate) fn get_version_info(&self) -> Option<(u32, String)> {
         trace!("Extracting version information from XML tree");
@@ -161,11 +175,11 @@ impl ApkEditor {
         Ok(())
     }
 
-    pub(crate) fn permissions(&mut self, changes: &[(Change, String)]) -> Result<bool, String> {
+    pub(crate) fn permissions(&mut self, changes: &[(Change, String)]) -> Result<(usize, usize), String> {
         permission::apply(&mut self.manifest, changes)
     }
 
-    pub(crate) fn meta(&mut self, wanted: &BTreeMap<String, String>) -> Result<bool, String> {
+    pub(crate) fn meta(&mut self, wanted: &BTreeMap<String, String>) -> Result<usize, String> {
         meta::apply(&mut self.manifest, wanted)
     }
 
@@ -450,7 +464,7 @@ impl ModIcons {
 }
 
 pub(crate) enum Injecting {
-    Planned { files: usize, bytes: u64 },
+    Planned { files: usize, bytes: u64, icons: usize },
     Injected(usize),
 }
 
@@ -543,7 +557,7 @@ pub(crate) fn inject_and_build_apk(
     let files = planned.len() - entries.tails.iter().filter(|(_, path)| path.exists()).count() + rendered.len();
     let bytes = planned.iter().sum::<u64>() + rendered.iter().map(|(_, bytes)| bytes.len() as u64).sum::<u64>();
 
-    watch(Injecting::Planned { files, bytes });
+    watch(Injecting::Planned { files, bytes, icons: rendered.len() });
 
     for index in 0..archive.len() {
         let archive_file = archive.by_index(index).map_err(|error| error.to_string())?;

@@ -11,6 +11,7 @@ use tracing::{debug, error, info, warn};
 use zip::ZipArchive;
 use zip::result::ZipError;
 
+use crate::common::console;
 use crate::domains::mods::FILES;
 use crate::systems::apk::patch::Edit;
 use crate::systems::apk::placement;
@@ -46,7 +47,6 @@ pub(super) struct Order<'a> {
 pub(super) struct Edited {
     pub(super) extra: Vec<(String, PathBuf)>,
     pub(super) amends: Vec<Amend>,
-    pub(super) pruned: usize,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -99,6 +99,7 @@ pub(super) fn run(
     keys: &Keys,
     bundled: Option<&Built>,
     into: &Path,
+    log: &impl Fn(String),
 ) -> Result<Edited, String> {
     let mut archive = lines::open(apk)?;
     let mut listings: BTreeMap<Home, Listing> = BTreeMap::new();
@@ -113,10 +114,11 @@ pub(super) fn run(
     }
 
     let dropped = if prune { older(&listings, order.own) } else { Dropped::new() };
-    let pruned = dropped.values().map(BTreeSet::len).sum();
+    let pruned: usize = dropped.values().map(BTreeSet::len).sum();
 
     if pruned > 0 {
         info!(copies = pruned, packs = dropped.len(), "Leaving the game's older copies of a file out of its pack lists");
+        log(console::info(format!("{pruned} older file copies left out")));
     }
 
     let mut homes: HashMap<&str, BTreeSet<&Home>> = HashMap::new();
@@ -176,6 +178,7 @@ pub(super) fn run(
 
     if added > 0 {
         info!(files = added, pack = order.own, "Mod files no pack lists are added to the APK's own pack");
+        log(console::info(format!("{added} files added to {}{PACK}", order.own)));
     }
 
     fs::create_dir_all(into).map_err(|reason| format!("Could not create {}: {reason}", into.display()))?;
@@ -200,9 +203,10 @@ pub(super) fn run(
 
     stems.insert(order.own);
 
-    let mut edited = Edited { pruned, ..Edited::default() };
+    let mut edited = Edited::default();
+    let steps = console::Steps::new(stems.len(), console::STEPS);
 
-    for stem in stems {
+    for (index, stem) in stems.into_iter().enumerate() {
         let home = Home::Local(stem.to_string());
         let local = Local {
             stem,
@@ -214,6 +218,7 @@ pub(super) fn run(
         let (pack, list) = rebuild_local(&mut archive, &local, order.cipher, keys, &into.join("packs"))?;
 
         edited.extra.extend([(format!("{ASSETS}{stem}{PACK}"), pack), (format!("{ASSETS}{stem}{LIST}"), list)]);
+        steps.reached(index + 1, || log(console::work(format!("Edited {} packs", index + 1))));
     }
 
     let mut payloads: BTreeMap<&str, Vec<Work<'_>>> = BTreeMap::new();
@@ -228,10 +233,17 @@ pub(super) fn run(
     }
 
     if let Some(bundled) = bundled {
+        let mut downloads = 0;
+
         for zip in bundled.names() {
             if let Some(stems) = payloads.remove(zip) {
                 edited.amends.extend(rework_payload(zip, bundled, &stems, keys)?);
+                downloads += 1;
             }
+        }
+
+        if downloads > 0 {
+            log(console::info(format!("{downloads} downloads edited")));
         }
     }
 
@@ -719,7 +731,7 @@ mod tests {
         let cipher = cipher();
         let order = Order { own: "DownloadLocal", editable: true, cipher: &cipher, unlisted: &unlisted, elsewhere: &elsewhere, languages: None, cull: false };
 
-        let edited = run(&original, &order, &wanted, &keys(), None, &root.join("work")).expect("edited");
+        let edited = run(&original, &order, &wanted, &keys(), None, &root.join("work"), &|_| {}).expect("edited");
         let patched = root.join("patched.apk");
         rebuilt(&original, &patched, &edited);
 
@@ -810,19 +822,19 @@ mod tests {
         let order = Order { own: "DownloadLocal", editable: true, cipher: &cipher, unlisted: &unlisted, elsewhere: &[], languages: Some(&["en"]), cull: false };
 
         let wanted = BTreeMap::from([("text.tsv".to_string(), Source::Edits(vec![&edit]))]);
-        let edited = run(&original, &order, &wanted, &keys(), None, &root.join("work")).expect("edited");
+        let edited = run(&original, &order, &wanted, &keys(), None, &root.join("work"), &|_| {}).expect("edited");
         let patched = root.join("patched.apk");
         rebuilt(&original, &patched, &edited);
 
         let lone = Edit { file: "only.tsv".to_string(), ..edit.clone() };
-        let refused = run(&original, &order, &BTreeMap::from([("only.tsv".to_string(), Source::Edits(vec![&lone]))]), &keys(), None, &root.join("refused"));
+        let refused = run(&original, &order, &BTreeMap::from([("only.tsv".to_string(), Source::Edits(vec![&lone]))]), &keys(), None, &root.join("refused"), &|_| {});
 
         // A culled pack leaves the APK, so not even the mod's own copy of a file may be written back into it.
         let modded = root.join("text.tsv");
         fs::write(&modded, "row\tMod\n").expect("mod file");
 
         let culling = Order { cull: true, ..order };
-        let culled = run(&original, &culling, &BTreeMap::from([("text.tsv".to_string(), Source::File(modded))]), &keys(), None, &root.join("culled")).expect("culled");
+        let culled = run(&original, &culling, &BTreeMap::from([("text.tsv".to_string(), Source::File(modded))]), &keys(), None, &root.join("culled"), &|_| {}).expect("culled");
         let rewritten: Vec<&str> = culled.extra.iter().map(|(name, _)| name.as_str()).collect();
 
         assert_eq!(read(&patched, "DataLocal")["text.tsv"], b"row\tPatched\n");
@@ -852,7 +864,7 @@ mod tests {
         let cipher = cipher();
         let order = Order { own: "DownloadLocal", editable: false, cipher: &cipher, unlisted: &unlisted, elsewhere: &[], languages: None, cull: false };
 
-        let edited = run(&original, &order, &wanted, &keys(), None, &root.join("work")).expect("edited");
+        let edited = run(&original, &order, &wanted, &keys(), None, &root.join("work"), &|_| {}).expect("edited");
         let patched = root.join("patched.apk");
         rebuilt(&original, &patched, &edited);
 

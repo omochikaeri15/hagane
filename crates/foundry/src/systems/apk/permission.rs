@@ -8,26 +8,26 @@ use super::record::{self, NAME, NAME_ID, NO_ROOT, ROOT, Value};
 const PERMISSIONS: [&str; 2] = ["uses-permission", "uses-permission-sdk-23"];
 const PERMISSION: &str = "uses-permission";
 
-pub(crate) fn apply(tree: &mut XMLTree, changes: &[(Change, String)]) -> Result<bool, String> {
-    let mut changed = false;
+pub(crate) fn apply(tree: &mut XMLTree, changes: &[(Change, String)]) -> Result<(usize, usize), String> {
+    let (mut removed, mut added) = (0, 0);
 
     for (change, permission) in changes {
         match change {
             Change::Remove if present(tree, permission)? => {
                 debug!(permission = %permission, "The patch removes a permission");
                 remove(tree, permission)?;
-                changed = true;
+                removed += 1;
             }
             Change::Add if !present(tree, permission)? => {
                 debug!(permission = %permission, "The patch adds a permission");
                 record::add(tree, permission, PERMISSION, &[(NAME, NAME_ID, Value::Text(permission))], false)?;
-                changed = true;
+                added += 1;
             }
             _ => {}
         }
     }
 
-    Ok(changed)
+    Ok((removed, added))
 }
 
 fn declares(node: &XMLTreeNode, permission: &str, pool: &StringPoolHandler) -> bool {

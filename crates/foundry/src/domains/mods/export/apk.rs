@@ -16,7 +16,7 @@ use crate::domains::import::engine::keys;
 use crate::domains::mods::{CACHE, METADATA, ciphers};
 use crate::domains::settings::{CloudIdentity, ExportBehavior};
 
-use crate::systems::apk::{bcx, merge, modify, native, sign, strings};
+use crate::systems::apk::{bcx, floor::{self, Floor}, merge, modify, native, sign, strings};
 
 use super::{bundle, contents::{self, Contents, Kept}, inplace::{self, Order, Source}, lines, pack, DOWNLOAD_LOCAL, PATCH_LOCAL, SERVER_LOCAL};
 
@@ -95,7 +95,11 @@ pub fn run(
         let merged = merge::run(&working_apk, &merged_temp_path, &|line: String| debug!("{}", line))
             .inspect_err(|error| error!("XAPK Merge failed: {}", error))?;
 
-        log_callback(console::done(format!("Merged {merged} APKs")));
+        if merged.skipped > 0 {
+            log_callback(console::warn(format!("Left out {} splits, unreadable or not this game's", merged.skipped)));
+        }
+
+        log_callback(console::done(format!("Merged {} APKs", merged.parts)));
         working_apk = merged_temp_path;
     }
 
@@ -194,10 +198,20 @@ pub fn run(
         input_apk_path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()
     });
 
-    log_callback(console::info(app_name));
+    let region = Region::from_package(&current_pkg).unwrap_or(target_region);
+
+    log_callback(console::info(&app_name));
     log_callback(console::info(&current_pkg));
 
-    if let Some(level) = apk_editor.min_sdk() {
+    if let Some((_, name)) = &apk_version_info {
+        log_callback(console::info(name));
+    }
+
+    log_callback(console::info(region.metadata().display_name));
+
+    let stamped = apk_editor.min_sdk();
+
+    if let Some(level) = stamped {
         log_callback(console::info(android(level)));
     }
 
@@ -211,7 +225,7 @@ pub fn run(
         return Err("InstallPack.apk missing, this APK holds none of the game's packs".to_string());
     }
 
-    log_callback(console::done(if updating { "Updating APK" } else { "Creating APK" }));
+    log_callback(console::done("APK analyzed"));
 
     let final_id = if is_update_patch {
         target_package
@@ -222,6 +236,7 @@ pub fn run(
                     error!("Failed saving patched binaries: {}", error);
                     return Err(format!("Failed to save binaries: {}", error));
                 }
+
                 new_package_id
             },
             Err(error) => {
@@ -247,7 +262,7 @@ pub fn run(
     let patched = !patch_files.is_empty();
 
     let game = native::Game {
-        region: Region::from_package(&current_pkg).unwrap_or(target_region),
+        region,
         version: apk_version_info.as_ref().map(|(_, name)| name.as_str()),
     };
 
@@ -268,15 +283,46 @@ pub fn run(
     }
 
     held.take().into_iter().for_each(&log_callback);
+    log_callback(console::done("Mod indexed"));
 
     let native::Plan { mut extra, renames, mut dropped, lines: patch, library, applied } = natives?;
 
     for native::Applied { source, patches, abis } in &applied {
-        log_callback(format!("'{source}' ABIs"));
+        let named = if bcx::is_bcx(source) { "BCX".to_string() } else { format!("'{source}'") };
+
+        log_callback(format!("Reading {named} ABIs"));
         abis.iter().for_each(|abi| log_callback(console::info(abi)));
-        log_callback(format!("'{source}' Patches"));
+        log_callback(console::done(format!("Read {} ABIs", abis.len())));
+        log_callback(format!("Reading {named} patches"));
         patches.iter().for_each(|name| log_callback(console::info(name)));
+        log_callback(console::done(format!("Read {} patches", patches.len())));
     }
+
+    let floor = floor::settle(patch.floor, stamped, &working_apk, &extra, &dropped, extracted_arsc.then_some(arsc_path.as_path()))?;
+    let (lowered, densified) = match floor {
+        Floor::Lowered { level, dense } => (Some(level), dense),
+        Floor::Held(_) | Floor::Stays => (None, false),
+    };
+
+    log_callback(if updating { "Updating APK" } else { "Creating APK" }.to_string());
+    log_callback(console::info(Some(app_title.trim()).filter(|title| !is_update_patch && !title.is_empty()).unwrap_or(&app_name)));
+    log_callback(console::info(&final_id));
+
+    if let Some((_, name)) = &apk_version_info {
+        log_callback(console::info(name));
+    }
+
+    log_callback(console::info(region.metadata().display_name));
+
+    if let Some(level) = lowered.or(stamped) {
+        log_callback(console::info(android(level)));
+    }
+
+    if let Floor::Held(reason) = floor {
+        log_callback(console::warn(format!("Staying at {}, {reason}", stamped.map_or_else(String::new, android))));
+    }
+
+    log_callback(console::done(if updating { "Identity updated" } else { "Identity created" }));
 
     let identity = (!patch.downloads.is_empty()).then(CloudIdentity::load);
 
@@ -289,29 +335,68 @@ pub fn run(
         format!("Failed to parse APK binaries: {}", error)
     })?;
 
+    let mut changes = Vec::new();
     let permissions: Vec<_> = patch.permissions.iter().cloned().collect();
-    let permissions_changed = manifest_editor
+    let (removed, added) = manifest_editor
         .permissions(&permissions)
         .inspect_err(|error| error!("Permission change failed: {}", error))?;
+    let permissions_changed = removed + added > 0;
 
-    let retitled = strings::apply(extracted_arsc.then_some(arsc_path.as_path()), &patch.strings)
+    if removed > 0 {
+        changes.push(console::info(format!("{removed} permissions removed")));
+    }
+
+    if added > 0 {
+        changes.push(console::info(format!("{added} permissions added")));
+    }
+
+    let texts = strings::apply(extracted_arsc.then_some(arsc_path.as_path()), &patch.strings)
         .inspect_err(|error| error!("Changing the patch's strings failed: {}", error))?;
+    let retitled = texts > 0;
 
-    let marked = manifest_editor
+    if retitled {
+        changes.push(console::info(format!("{texts} strings set")));
+    }
+
+    let tags = manifest_editor
         .meta(&patch.meta)
         .inspect_err(|error| error!("Setting the patch's meta-data failed: {}", error))?;
+    let marked = tags > 0;
 
-    if permissions_changed || marked {
+    if marked {
+        changes.push(console::info(format!("{tags} meta-data set")));
+    }
+
+    if let Some(level) = lowered {
+        manifest_editor.set_min_sdk(level).inspect_err(|error| error!("Lowering the minimum Android version failed: {}", error))?;
+    }
+
+    if !changes.is_empty() {
+        log_callback("Applying patch changes".to_string());
+        changes.into_iter().for_each(&log_callback);
+        log_callback(console::done("Patch applied"));
+    }
+
+    if permissions_changed || marked || lowered.is_some() {
         manifest_editor.save_to_paths(&manifest_path, None).map_err(|error| {
             error!("Failed saving the manifest after the patch's changes: {}", error);
             format!("Failed to save binaries: {}", error)
         })?;
     }
 
-    let manifest_changed = !is_update_patch || permissions_changed || marked;
+    let manifest_changed = !is_update_patch || permissions_changed || marked || lowered.is_some();
+
+    let mut edits = Vec::new();
 
     if !stale.is_empty() {
+        let packs = stale.iter().filter(|name| name.ends_with(PACK)).count();
+
         debug!(files = stale.len(), "Taking out the packs an earlier export made");
+
+        if packs > 0 {
+            edits.push(console::info(format!("{packs} packs from last export left out")));
+        }
+
         dropped.extend(stale);
     }
 
@@ -338,8 +423,11 @@ pub fn run(
 
     if !culled.is_empty() {
         info!(files = culled.len(), languages = ?languages, "Leaving out the assets of languages the patch does not bundle");
+        edits.push(console::info(format!("{} language assets left out", culled.len())));
         dropped.extend(culled);
     }
+
+    let mut loose = 0;
 
     for name in asset_names {
         if generated(&name) || culls(&name) {
@@ -352,6 +440,21 @@ pub fn run(
         trace!(file = %name, path = %path.display(), "Mod file replaces a loose APK asset");
         elsewhere.push(entry.clone());
         extra.push((entry, path));
+        loose += 1;
+    }
+
+    if loose > 0 {
+        edits.push(console::info(format!("{loose} loose assets replaced")));
+    }
+
+    if !patch.files.is_empty() {
+        edits.push(console::info(format!("{} files placed", patch.files.len())));
+    }
+
+    let tables: BTreeSet<&str> = patch.edits.iter().map(|edit| edit.file.as_str()).collect();
+
+    if !tables.is_empty() {
+        edits.push(console::info(format!("{} tables edited", tables.len())));
     }
 
     let keys = ciphers(&user_keys)?;
@@ -389,10 +492,11 @@ pub fn run(
     wanted.insert(METADATA.to_string(), Source::File(meta));
 
     log_callback("Running asset edits".to_string());
+    edits.into_iter().for_each(&log_callback);
 
     let assets = wanted.keys().filter(|name| !name.starts_with('.')).count();
     let order = Order { own: DOWNLOAD_LOCAL, editable: patch.editable, cipher: &cipher, unlisted: &unlisted, elsewhere: &elsewhere, languages, cull: patch.cull };
-    let edited = inplace::run(&working_apk, &order, &wanted, &keys, bundled.as_ref().map(|bundle| &bundle.built), &app_dir.join("inplace"))?;
+    let edited = inplace::run(&working_apk, &order, &wanted, &keys, bundled.as_ref().map(|bundle| &bundle.built), &app_dir.join("inplace"), &log_callback)?;
     let mut tails = Vec::new();
 
     extra.extend(edited.extra);
@@ -404,19 +508,20 @@ pub fn run(
         tails.extend(shipped.tail);
     }
 
-    if edited.pruned > 0 {
-        log_callback(console::info(format!("{} older file copies left out", edited.pruned)));
-    }
-
     log_callback(console::done(format!("Edited {assets} assets")));
     log_callback("Injecting assets".to_string());
 
     let unsigned_apk_path = app_dir.join("unsigned_final.apk");
     let steps = OnceCell::new();
     let watch = |event: modify::Injecting| match event {
-        modify::Injecting::Planned { files, bytes } => {
+        modify::Injecting::Planned { files, bytes, icons: scaled } => {
             log_callback(console::info(format!("{files} files total")));
             log_callback(console::info(format!("{} size total", console::size(bytes))));
+
+            if scaled > 0 {
+                log_callback(console::info(format!("{scaled} icons scaled")));
+            }
+
             steps.get_or_init(|| console::Steps::new(files, console::STEPS));
         }
         modify::Injecting::Injected(count) => {
@@ -434,7 +539,7 @@ pub fn run(
         modify::Entries { extra: &extra, tails: &tails, renames: &renames, dropped: &dropped },
         modify::Binaries {
             manifest: manifest_changed.then_some(manifest_path.as_path()),
-            table: (extracted_arsc && (!is_update_patch || retitled)).then_some(arsc_path.as_path()),
+            table: (extracted_arsc && (!is_update_patch || retitled || densified)).then_some(arsc_path.as_path()),
         },
         &watch,
     ) {

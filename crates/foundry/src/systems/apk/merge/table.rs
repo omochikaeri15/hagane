@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::pool::{self, Pool};
 use super::{fit, half, put_half, put_word, span, word};
@@ -20,6 +20,7 @@ const NO_ENTRY: u32 = 0xFFFF_FFFF;
 const NO_SHORT_ENTRY: u16 = 0xFFFF;
 const SPARSE: u8 = 1;
 const SHORT: u8 = 2;
+const LAYOUTS: u8 = SPARSE | SHORT;
 const COMPLEX: u16 = 1;
 const COMPACT: u16 = 8;
 const STRING: u8 = 3;
@@ -33,6 +34,17 @@ const STRING_TYPE: &str = "string";
 enum Part {
     Package(Package),
     Other(Vec<u8>),
+}
+
+pub(in crate::systems::apk) enum Dense {
+    Rewritten(usize),
+    Held(&'static str),
+}
+
+enum Shape {
+    Plain,
+    Dense(Vec<u8>),
+    Fixed(&'static str),
 }
 
 pub(in crate::systems::apk) struct Table {
@@ -195,6 +207,71 @@ fn detach(chunk: &mut Vec<u8>, slot: usize) -> Result<Option<u32>, String> {
     }
 
     Ok(held)
+}
+
+fn listed(spec: &[u8]) -> Option<usize> {
+    let header = usize::from(half(spec, 2).ok()?);
+    let count = span(spec, ENTRY_COUNT).ok()?;
+
+    (count > 0 && count.checked_mul(4)?.checked_add(header)? <= spec.len()).then_some(count)
+}
+
+fn shape(chunk: &[u8], listed: Option<usize>) -> Result<Shape, String> {
+    let flags = *chunk.get(KIND_FLAGS).ok_or("A resource type chunk is cut short")?;
+
+    if flags & !LAYOUTS != 0 {
+        return Ok(Shape::Fixed("its resources use a layout Hagane does not know"));
+    }
+
+    if flags & SHORT != 0 {
+        return Ok(Shape::Fixed("its resources use 16-bit offsets"));
+    }
+
+    let held = slots(chunk)?;
+
+    for (_, at) in &held {
+        if half(chunk, at + 2)? & COMPACT != 0 {
+            return Ok(Shape::Fixed("its resources use compact entries"));
+        }
+    }
+
+    let count = span(chunk, ENTRY_COUNT)?;
+
+    if flags & SPARSE == 0 && (count == 0 || listed == Some(count)) {
+        return Ok(Shape::Plain);
+    }
+
+    let Some(listed) = listed.filter(|listed| held.iter().all(|(index, _)| index < listed)) else {
+        return Ok(Shape::Fixed("its resources hold entries their type does not list"));
+    };
+    let header = usize::from(half(chunk, 2)?);
+    let start = span(chunk, ENTRIES_START)?;
+    let mut offsets = vec![NO_ENTRY; listed];
+
+    for (index, at) in held {
+        if let Some(offset) = offsets.get_mut(index).filter(|offset| **offset == NO_ENTRY) {
+            *offset = fit(at - start)?;
+        }
+    }
+
+    let entries = chunk.get(start..).ok_or("A resource type chunk is cut short")?;
+    let mut dense = Vec::with_capacity(header + listed * 4 + entries.len());
+
+    dense.extend(chunk.get(..header).ok_or("A resource type chunk is cut short")?);
+    dense.extend(offsets.into_iter().flat_map(u32::to_le_bytes));
+    dense.extend(entries);
+
+    if let Some(held) = dense.get_mut(KIND_FLAGS) {
+        *held = flags & !SPARSE;
+    }
+
+    let size = fit(dense.len())?;
+
+    put_word(&mut dense, 4, size)?;
+    put_word(&mut dense, ENTRY_COUNT, fit(listed)?)?;
+    put_word(&mut dense, ENTRIES_START, fit(header + listed * 4)?)?;
+
+    Ok(Shape::Dense(dense))
 }
 
 impl Package {
@@ -469,6 +546,47 @@ impl Table {
         Ok(texts)
     }
 
+    pub(in crate::systems::apk) fn densify(&mut self) -> Result<Dense, String> {
+        let mut dense = Vec::new();
+
+        for (part_index, part) in self.parts.iter().enumerate() {
+            let Part::Package(held) = part else {
+                continue;
+            };
+
+            let mut specs = HashMap::new();
+
+            for (chunk_index, chunk) in held.chunks.iter().enumerate() {
+                match kind_of(chunk) {
+                    Some((SPEC, id)) => {
+                        if let Some(count) = listed(chunk) {
+                            specs.insert(id, count);
+                        }
+                    }
+                    Some((TYPE, id)) => match shape(chunk, specs.get(&id).copied())? {
+                        Shape::Plain => {}
+                        Shape::Dense(bytes) => dense.push((part_index, chunk_index, bytes)),
+                        Shape::Fixed(reason) => return Ok(Dense::Held(reason)),
+                    },
+                    _ => {}
+                }
+            }
+        }
+
+        let rewritten = dense.len();
+
+        for (part_index, chunk_index, bytes) in dense {
+            let chunk = match self.parts.get_mut(part_index) {
+                Some(Part::Package(held)) => held.chunks.get_mut(chunk_index),
+                _ => None,
+            };
+
+            *chunk.ok_or("A resource chunk moved while it was edited")? = bytes;
+        }
+
+        Ok(Dense::Rewritten(rewritten))
+    }
+
     pub(in crate::systems::apk) fn write(&self) -> Result<Vec<u8>, String> {
         let mut body = self.values.write()?;
         let mut packages = 0u32;
@@ -655,6 +773,61 @@ mod tests {
         let split = table(&["y"], &["layout"], &["a"], vec![spec(1, &[0]), kind(1, false, &[Some((0, 0))])]);
 
         assert!(base.absorb(split).is_err());
+    }
+
+    // Android 7 reads no sparse chunk, and refuses a type chunk whose entry count is not its spec's.
+    // A split lists fewer entries than the base, so a merged table has short chunks as well.
+    #[test]
+    fn every_chunk_is_rewritten_dense_at_its_specs_count_with_the_same_entries() {
+        let mut held = table(
+            &["res/xml/a.xml", "res/xml/d.xml", "res/xml-v26/b.xml", "One"],
+            &["xml", "string"],
+            &["a", "b", "c", "d", "one"],
+            vec![
+                spec(1, &[0, 0, 0, 0, 0]),
+                kind(1, true, &[Some((0, 0)), None, None, Some((3, 1))]),
+                kind(1, false, &[None, Some((1, 2))]),
+                spec(2, &[0]),
+                kind(2, false, &[Some((4, 3))]),
+            ],
+        );
+        let before: Vec<_> = package(&held).chunks.iter().filter(|chunk| kind_of(chunk).is_some_and(|(kind, _)| kind == TYPE)).map(|chunk| entries(&held, chunk)).collect();
+
+        assert!(matches!(held.densify().unwrap(), Dense::Rewritten(2)));
+
+        let after = Table::parse(&held.write().unwrap()).unwrap();
+        let chunks = &package(&after).chunks;
+
+        assert_eq!([entries(&after, &chunks[1]), entries(&after, &chunks[2]), entries(&after, &chunks[4])], before[..]);
+        assert_eq!(before[0], [(0, "a".to_string(), "res/xml/a.xml".to_string()), (3, "d".to_string(), "res/xml/d.xml".to_string())]);
+        assert_eq!(before[1], [(1, "b".to_string(), "res/xml-v26/b.xml".to_string())]);
+
+        for chunk in [&chunks[1], &chunks[2]] {
+            assert_eq!(chunk[KIND_FLAGS], 0);
+            assert_eq!(span(chunk, ENTRY_COUNT).unwrap(), 5, "the count is the spec's, past the last entry held");
+            assert_eq!(span(chunk, ENTRIES_START).unwrap(), 28 + 5 * 4);
+            assert_eq!(word(chunk, 28 + 4 * 4).unwrap(), NO_ENTRY);
+        }
+
+        assert!(matches!(held.densify().unwrap(), Dense::Rewritten(0)));
+    }
+
+    #[test]
+    fn a_layout_that_cannot_be_brought_down_leaves_the_table_alone() {
+        let mut short = kind(1, false, &[Some((0, 0))]);
+        short[KIND_FLAGS] = SHORT;
+
+        let mut compact = kind(1, false, &[Some((0, 0))]);
+        let flags = span(&compact, ENTRIES_START).unwrap() + 2;
+        compact[flags] = COMPACT.to_le_bytes()[0];
+
+        for (chunk, reason) in [(short, "16-bit"), (compact, "compact"), (kind(1, true, &[None, Some((0, 0))]), "does not list")] {
+            let mut held = table(&["res/xml/a.xml"], &["xml"], &["a"], vec![spec(1, &[0]), kind(1, true, &[Some((0, 0))]), chunk]);
+            let before = held.write().unwrap();
+
+            assert!(matches!(held.densify().unwrap(), Dense::Held(why) if why.contains(reason)));
+            assert_eq!(held.write().unwrap(), before);
+        }
     }
 
     #[test]

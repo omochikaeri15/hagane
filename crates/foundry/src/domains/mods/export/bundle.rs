@@ -167,6 +167,9 @@ pub(super) fn run(library: &[u8], order: &Order<'_>, mod_cache: &Path, work: &Pa
 
     if let Some(built) = store::cached(shelf, &key) {
         info!(key, "The bundled downloads are already in the mod's cache");
+        log(format!("Reusing {SERVER_LOCAL}.pack"));
+        log(console::info(format!("{} file size", console::size(built.size()))));
+        log(console::done(format!("{SERVER_LOCAL}.pack reused")));
         return Ok(Bundle { built, languages: covered });
     }
 
@@ -177,6 +180,10 @@ pub(super) fn run(library: &[u8], order: &Order<'_>, mod_cache: &Path, work: &Pa
 
     let (kept, wanted): (Vec<&String>, Vec<&String>) = names.iter().partition(|name| held.contains(name.as_str()));
     info!(total = names.len(), cached = kept.len(), "Bundling the game's downloads");
+
+    if !kept.is_empty() {
+        log(console::info(format!("{} files already held", kept.len())));
+    }
 
     let mut fetched = HashMap::new();
 
@@ -227,6 +234,7 @@ pub(super) fn run(library: &[u8], order: &Order<'_>, mod_cache: &Path, work: &Pa
 
     if absent > 0 {
         info!(absent, "Some listed downloads are not on the server, the game ships them itself");
+        log(console::info(format!("{absent} files not on server")));
     }
 
     info!(bundled = bundled.len(), "The game's downloads are ready to bundle");

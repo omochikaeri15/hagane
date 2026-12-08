@@ -20,6 +20,8 @@ const DT_STRSZ: u64 = 10;
 const DT_SONAME: u64 = 14;
 const GNU: &str = "GNU";
 const NT_GNU_BUILD_ID: u32 = 3;
+const ANDROID: &str = "Android";
+const NT_ANDROID_IDENT: u32 = 1;
 const NOTE_HEADER: usize = 12;
 const NOTE_ALIGN: usize = 4;
 const WIDE_NOTE_ALIGN: u64 = 8;
@@ -101,6 +103,10 @@ impl Library {
         let note = self.note(GNU, NT_GNU_BUILD_ID)?;
 
         (!note.descriptor.is_empty()).then(|| note.descriptor.iter().map(|byte| format!("{byte:02x}")).collect())
+    }
+
+    pub fn api_level(&self) -> Option<u32> {
+        self.note(ANDROID, NT_ANDROID_IDENT)?.descriptor.first_chunk().copied().map(u32::from_le_bytes)
     }
 }
 
@@ -349,6 +355,8 @@ mod tests {
     use super::*;
 
     const BASE: u64 = 0x1000;
+    // the API level, then the start of the NDK's own version text
+    const IDENT: [u8; 8] = [24, 0, 0, 0, b'r', b'2', b'8', b'c'];
 
     fn header(class: u8, kind: u16, machine: u16) -> Vec<u8> {
         let mut bytes = vec![0u8; 64];
@@ -388,7 +396,7 @@ mod tests {
     // table with two dependencies and a soname, and a note segment with two notes.
     fn proxy() -> Vec<u8> {
         let strings = b"\0libc.so\0libponos-lib.so\0libhb_offline.so\0".to_vec();
-        let notes = [note(GNU, NT_GNU_BUILD_ID, &[0xb1, 0x18, 0xf0, 0x42]), note("Habaki", 1, b"format 1\nrequired true\n")].concat();
+        let notes = [note(GNU, NT_GNU_BUILD_ID, &[0xb1, 0x18, 0xf0, 0x42]), note("Habaki", 1, b"format 1\nrequired true\n"), note(ANDROID, NT_ANDROID_IDENT, &IDENT)].concat();
 
         let phdrs_at = 64u64;
         let strings_at = phdrs_at + 3 * 56;
@@ -442,6 +450,7 @@ mod tests {
         assert!(library.needs("libponos-lib.so"));
         assert_eq!(library.soname.as_deref(), Some("libhb_offline.so"));
         assert_eq!(library.build_id().as_deref(), Some("b118f042"));
+        assert_eq!(library.api_level(), Some(24));
         assert_eq!(library.note("Habaki", 1).map(|note| note.descriptor.as_slice()), Some(&b"format 1\nrequired true\n"[..]));
     }
 

@@ -388,13 +388,14 @@ fn apply(choice: Choice, abi: Abi, folder: Folder, plan: &mut Plan, log: &impl F
             }
 
             debug!(file = %candidate.name, abi = directory, "Mod file replaces a native library");
+            log(console::info(format!("Replaced {directory} library")));
             plan.extra.push((abi.entry(LIBRARY), candidate.path));
         }
-        Choice::Vanilla => restore(abi, &folder, plan),
+        Choice::Vanilla => restore(abi, &folder, plan, log),
         Choice::Unpatched => {
             warn!(abi = directory, "The optional patch has no library for this architecture");
             log(console::warn(format!("The patch has no {directory} library, that one stays unpatched")));
-            restore(abi, &folder, plan);
+            restore(abi, &folder, plan, log);
         }
         Choice::Drop => {
             debug!(abi = directory, files = folder.entries.len(), "Dropping an architecture the required patch does not cover");
@@ -404,12 +405,13 @@ fn apply(choice: Choice, abi: Abi, folder: Folder, plan: &mut Plan, log: &impl F
     }
 }
 
-fn restore(abi: Abi, folder: &Folder, plan: &mut Plan) {
+fn restore(abi: Abi, folder: &Folder, plan: &mut Plan, log: &impl Fn(String)) {
     if !folder.original {
         return;
     }
 
     debug!(abi = abi.directory(), "Restoring the game's own library");
+    log(console::info(format!("Restored {} library", abi.directory())));
     plan.dropped.push(abi.entry(LIBRARY));
     plan.renames.push((abi.entry(ORIGINAL), abi.entry(LIBRARY)));
 }

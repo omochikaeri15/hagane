@@ -14,7 +14,7 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use manifest::Identity;
 
-pub(super) use table::Table;
+pub(super) use table::{Dense, Table};
 
 const EXTENSIONS: [&str; 3] = ["xapk", "apkm", "apks"];
 const APK: &str = ".apk";
@@ -68,11 +68,16 @@ struct Part {
     identity: Identity,
 }
 
+pub(crate) struct Merged {
+    pub(crate) parts: usize,
+    pub(crate) skipped: usize,
+}
+
 pub(crate) fn is_split(path: &Path) -> bool {
     path.extension().and_then(OsStr::to_str).is_some_and(|held| EXTENSIONS.iter().any(|known| held.eq_ignore_ascii_case(known)))
 }
 
-pub(crate) fn run(bundle: &Path, output: &Path, log: &impl Fn(String)) -> Result<usize, String> {
+pub(crate) fn run(bundle: &Path, output: &Path, log: &impl Fn(String)) -> Result<Merged, String> {
     info!("Merging split APKs: {:?} -> {:?}", bundle, output);
 
     let scratch = output.with_extension(PARTS);
@@ -138,11 +143,11 @@ fn signature(name: &str) -> bool {
     upper.starts_with(SIGNATURES) && SIGNATURE_ENDS.iter().any(|end| upper.ends_with(end))
 }
 
-fn code(name: &str) -> bool {
+pub(super) fn code(name: &str) -> bool {
     name.strip_prefix(CODE).and_then(|rest| rest.strip_suffix(DEX)).is_some_and(|number| number.chars().all(|held| held.is_ascii_digit()))
 }
 
-fn assemble(paths: &[PathBuf], output: &Path, log: &impl Fn(String)) -> Result<usize, String> {
+fn assemble(paths: &[PathBuf], output: &Path, log: &impl Fn(String)) -> Result<Merged, String> {
     let mut parts: Vec<Part> = paths
         .iter()
         .filter_map(|path| {
@@ -237,7 +242,7 @@ fn assemble(paths: &[PathBuf], output: &Path, log: &impl Fn(String)) -> Result<u
     writer.finish().map_err(|error| format!("Could not finish the merged APK: {error}"))?;
     info!("Merged {} files into {:?}", written.len(), output);
 
-    Ok(parts.len() + 1)
+    Ok(Merged { parts: parts.len() + 1, skipped: paths.len() - parts.len() - 1 })
 }
 
 fn stored(writer: &mut ZipWriter<File>, name: &str, bytes: &[u8], raw: bool) -> Result<(), String> {

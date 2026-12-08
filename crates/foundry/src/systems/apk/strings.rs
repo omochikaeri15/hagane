@@ -6,9 +6,9 @@ use tracing::{debug, error};
 
 use super::merge::Table;
 
-pub(crate) fn apply(table: Option<&Path>, wanted: &BTreeMap<String, String>) -> Result<bool, String> {
+pub(crate) fn apply(table: Option<&Path>, wanted: &BTreeMap<String, String>) -> Result<usize, String> {
     if wanted.is_empty() {
-        return Ok(false);
+        return Ok(0);
     }
 
     let Some(path) = table else {
@@ -23,7 +23,7 @@ pub(crate) fn apply(table: Option<&Path>, wanted: &BTreeMap<String, String>) -> 
 
     let bytes = fs::read(path).map_err(|reason| failed(reason.to_string()))?;
     let mut parsed = Table::parse(&bytes).map_err(failed)?;
-    let mut changed = false;
+    let mut changed = 0;
 
     for (name, text) in wanted {
         let Some(previous) = parsed.set_string(name, text).map_err(failed)? else {
@@ -33,11 +33,11 @@ pub(crate) fn apply(table: Option<&Path>, wanted: &BTreeMap<String, String>) -> 
 
         if previous != *text {
             debug!(name = %name, "The patch sets a string");
-            changed = true;
+            changed += 1;
         }
     }
 
-    if changed {
+    if changed > 0 {
         fs::write(path, parsed.write().map_err(failed)?).map_err(|reason| failed(reason.to_string()))?;
     }
 

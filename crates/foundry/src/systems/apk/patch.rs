@@ -12,6 +12,7 @@ const DOWNLOADS: &str = "downloads";
 const LANGUAGES: [&str; 9] = ["en", "ja", "tw", "ko", "fr", "it", "de", "es", "th"];
 const EDITABLE: &str = "editable";
 const CULL: &str = "cull";
+const MINIMUM: &str = "minimum";
 const TABLES: [(&str, u8); 2] = [("tsv", b'\t'), ("csv", b',')];
 const UNSAFE: [char; 3] = ['/', '\\', ','];
 const ESCAPE: char = '%';
@@ -50,6 +51,7 @@ pub(crate) struct Lines {
     pub(crate) cull: bool,
     pub(crate) strings: BTreeMap<String, String>,
     pub(crate) meta: BTreeMap<String, String>,
+    pub(crate) floor: Option<u32>,
 }
 
 impl Lines {
@@ -72,6 +74,8 @@ impl Lines {
             Some("strings to set")
         } else if self.meta != other.meta {
             Some("meta-data to set")
+        } else if self.floor != other.floor {
+            Some("sdk minimum line")
         } else {
             None
         }
@@ -204,6 +208,13 @@ impl Manifest {
 
                     lines.meta.insert(name, value);
                 }
+                "sdk" => {
+                    if let Some(level) = Self::floor(value)?
+                        && lines.floor.replace(level).is_some_and(|held| held != level)
+                    {
+                        return Err("sets the minimum sdk twice to different levels".to_string());
+                    }
+                }
                 _ => {}
             }
         }
@@ -280,6 +291,17 @@ impl Manifest {
         }
 
         Ok((name, decoded(text)?))
+    }
+
+    fn floor(value: &str) -> Result<Option<u32>, String> {
+        let fields: Vec<&str> = value.split_whitespace().collect();
+        let refused = || format!("has an sdk line '{value}' that is not a minimum and its API level");
+
+        match fields[..] {
+            [MINIMUM, level] if level.bytes().all(|digit| digit.is_ascii_digit()) => level.parse().map(Some).map_err(|_| refused()),
+            [MINIMUM, ..] => Err(refused()),
+            _ => Ok(None),
+        }
     }
 
     fn placeable(word: &str, line: &str) -> Result<String, String> {
@@ -454,6 +476,22 @@ mod tests {
         );
         assert!(with("meta a.b one\nmeta a.b two").is_err());
         assert!(with("meta only_a_name").is_err());
+    }
+
+    // An older Hagane skips the whole line, so only a minimum that cannot be read is refused.
+    #[test]
+    fn an_sdk_minimum_is_one_level_and_any_other_sdk_line_is_skipped() {
+        assert_eq!(with("sdk minimum 24").expect("the note parses").lines.floor, Some(24));
+        assert_eq!(with("sdk minimum 24\nsdk minimum 24").expect("the same level twice parses").lines.floor, Some(24));
+        assert_eq!(with("sdk target 35").expect("an unknown sdk line is ignored").lines.floor, None);
+        assert_eq!(with("asset a.tsv").expect("the note parses").lines.floor, None);
+
+        assert!(with("sdk minimum 24\nsdk minimum 26").is_err());
+        assert!(with("sdk minimum").is_err());
+        assert!(with("sdk minimum +24").is_err());
+        assert!(with("sdk minimum 0x18").is_err());
+        assert!(with("sdk minimum 24 26").is_err());
+        assert!(with("sdk minimum 99999999999").is_err());
     }
 
     #[test]
