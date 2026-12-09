@@ -335,7 +335,12 @@ pub fn run(
         format!("Failed to parse APK binaries: {}", error)
     })?;
 
-    let mut changes: Vec<String> = culled.iter().map(|entry| console::info(format!("{entry} left out"))).collect();
+    let mut changes = Vec::new();
+
+    if !culled.is_empty() {
+        changes.push(console::info(format!("{} {} removed", culled.len(), if culled.len() == 1 { "library" } else { "libraries" })));
+    }
+
     let permissions: Vec<_> = patch.permissions.iter().cloned().collect();
     let (removed, added) = manifest_editor
         .permissions(&permissions)
