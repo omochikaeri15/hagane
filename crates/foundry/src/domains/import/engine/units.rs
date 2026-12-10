@@ -711,6 +711,7 @@ mod tests {
     use codex::pack::cryptology;
 
     use super::*;
+    use crate::domains::import::engine::source::Source;
     use crate::domains::settings::ImportStructure;
 
     fn picture(width: u32, height: u32, alpha: u8, tint: u8) -> Vec<u8> {
@@ -761,6 +762,7 @@ mod tests {
                     region_code: region.clone(),
                     chrono_score: *version,
                     is_loose: true,
+                    source: Source::Disk,
                 });
             }
 

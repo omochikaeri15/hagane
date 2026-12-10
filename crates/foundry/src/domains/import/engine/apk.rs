@@ -1,20 +1,28 @@
-use std::fs;
+use std::collections::HashMap;
+use std::ffi::{OsStr, OsString};
+use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use rayon::prelude::*;
-use zip::ZipArchive;
+use tracing::warn;
+use zip::read::ZipFile;
+use zip::{CompressionMethod, ZipArchive};
 
 use crate::domains::mining::Build;
+use crate::systems::apk::merge;
 use crate::systems::apk::modify::ApkEditor;
+
+use super::source::{Archive, Handle, Listing, Source};
 
 const MANIFEST: &str = "AndroidManifest.xml";
 
 const BUNDLE_MANIFEST: &str = "manifest.json";
 
-const JUNK_NAMES: [&str; 2] = ["save_data.old", "stamp-cert-sha256"];
+const JUNK_NAMES: [&str; 3] = ["save_data.old", "stamp-cert-sha256", "dsa_page.html"];
 
-const JUNK_EXTENSIONS: [&str; 3] = ["proto", "properties", "txt"];
+const JUNK_EXTENSIONS: [&str; 5] = ["proto", "properties", "txt", "js", "svg"];
 
 const TELEMETRY: &str = "firebase";
 
@@ -23,6 +31,12 @@ const TELEMETRY_PREFIX: &str = "aqs.";
 const SESSION: &str = "session";
 
 const SESSION_SUFFIXES: [&str; 2] = [".data", ".version"];
+
+const JUNK_ENTRIES: [&str; 5] = [".dex", ".arsc", ".xml", ".dat", ".lock"];
+
+const ASSETS: &str = "assets";
+
+const APK: &str = ".apk";
 
 pub(crate) fn find_files(
     search_directory: &Path,
@@ -58,7 +72,10 @@ pub(crate) fn find_files(
             "list" => {
                 list_paths.push(item_path);
             }
-            "apk" | "xapk" => {
+            "apk" => {
+                apk_paths.push(item_path);
+            }
+            _ if merge::is_split(&item_path) => {
                 apk_paths.push(item_path);
             }
             "pack" | "json" | "dat" | "lock" => {
@@ -96,7 +113,7 @@ pub(crate) fn builds(apk_paths: &[PathBuf]) -> Vec<Build> {
 }
 
 fn read_build(apk_path: &Path) -> Option<Build> {
-    let archive_file = fs::File::open(apk_path).ok()?;
+    let archive_file = File::open(apk_path).ok()?;
     let mut archive = ZipArchive::new(archive_file).ok()?;
 
     if let Some(build) = entry(&mut archive, MANIFEST).and_then(|bytes| binary_build(&bytes, apk_path)) {
@@ -106,7 +123,7 @@ fn read_build(apk_path: &Path) -> Option<Build> {
     entry(&mut archive, BUNDLE_MANIFEST).and_then(|bytes| bundle_build(&bytes, apk_path))
 }
 
-fn entry(archive: &mut ZipArchive<fs::File>, name: &str) -> Option<Vec<u8>> {
+fn entry(archive: &mut ZipArchive<File>, name: &str) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     archive.by_name(name).ok()?.read_to_end(&mut bytes).ok()?;
 
@@ -149,100 +166,181 @@ fn stem(apk_path: &Path) -> String {
     apk_path.file_stem().unwrap_or_default().to_string_lossy().into_owned()
 }
 
-pub(crate) fn extract_all(apk_paths: &[PathBuf]) -> (Vec<PathBuf>, Vec<PathBuf>, Vec<PathBuf>) {
-    if apk_paths.is_empty() {
-        return (Vec::new(), Vec::new(), Vec::new());
+#[derive(Default)]
+pub(super) struct Opened {
+    pub(super) listings: Vec<Listing>,
+    pub(super) folders: Vec<PathBuf>,
+    pub(super) loose: Vec<(PathBuf, Source)>,
+}
+
+pub(super) fn open_all(apk_paths: &[PathBuf]) -> Opened {
+    let opened: Vec<Opened> = apk_paths.par_iter().map(|apk_path| open(apk_path)).collect();
+
+    opened.into_iter().fold(Opened::default(), |mut all, mut one| {
+        all.listings.append(&mut one.listings);
+        all.folders.append(&mut one.folders);
+        all.loose.append(&mut one.loose);
+        all
+    })
+}
+
+fn open(apk_path: &Path) -> Opened {
+    let parent = apk_path.parent().unwrap_or(Path::new(""));
+    let folder = parent.join(apk_path.file_stem().unwrap_or_default());
+
+    if merge::is_split(apk_path) {
+        return unbundle(apk_path, &folder);
     }
 
-    let parallel_results: Vec<(Vec<PathBuf>, PathBuf, Vec<PathBuf>)> = apk_paths
-        .par_iter()
-        .filter_map(|apk_file_path| {
-            let parent_directory = apk_file_path.parent().unwrap_or(Path::new(""));
-            let apk_stem_name = apk_file_path.file_stem().unwrap_or_default().to_string_lossy();
-            let extraction_directory = parent_directory.join(apk_stem_name.to_string());
+    scan(Archive::File(Arc::from(apk_path)), folder)
+}
 
-            if !extraction_directory.exists() {
-                let _ = fs::create_dir_all(&extraction_directory);
+fn unbundle(bundle: &Path, folder: &Path) -> Opened {
+    let mut all = Opened::default();
+
+    let Some(mut zip) = File::open(bundle).ok().and_then(|file| ZipArchive::new(file).ok()) else {
+        return all;
+    };
+
+    let shared: Arc<Path> = Arc::from(bundle);
+
+    for index in 0..zip.len() {
+        let Ok(mut entry) = zip.by_index(index) else {
+            continue;
+        };
+
+        if entry.is_dir() || !entry.name().to_ascii_lowercase().ends_with(APK) {
+            continue;
+        }
+
+        let Some(stem) = Path::new(entry.name()).file_stem().map(OsStr::to_os_string) else {
+            continue;
+        };
+
+        let archive = if entry.compression() == CompressionMethod::Stored
+            && let Some(start) = entry.data_start()
+        {
+            Archive::Window { path: Arc::clone(&shared), start, length: entry.size() }
+        } else {
+            let mut bytes = Vec::new();
+
+            if let Err(error) = entry.read_to_end(&mut bytes) {
+                warn!("Could not read {} from {}: {}", entry.name(), bundle.display(), error);
+                continue;
             }
 
-            let mut extracted_lists = Vec::new();
-            let mut extracted_loose = Vec::new();
+            Archive::Held(bytes.into())
+        };
 
-            let Ok(input_zip_file) = fs::File::open(apk_file_path) else {
-                return Some((extracted_lists, extraction_directory, extracted_loose));
-            };
+        let mut one = scan(archive, folder.join(stem));
 
-            let Ok(mut archive_reader) = ZipArchive::new(input_zip_file) else {
-                return Some((extracted_lists, extraction_directory, extracted_loose));
-            };
+        all.listings.append(&mut one.listings);
+        all.folders.append(&mut one.folders);
+        all.loose.append(&mut one.loose);
+    }
 
-            for index in 0..archive_reader.len() {
-                let Ok(mut current_file) = archive_reader.by_index(index) else {
-                    continue;
-                };
+    all
+}
 
-                if current_file.is_dir() {
-                    continue;
-                }
+fn scan(archive: Archive, folder: PathBuf) -> Opened {
+    let zip = archive.open().ok().and_then(|handle| ZipArchive::new(handle).ok());
 
-                let file_name_string = current_file.name().to_string();
-                let path_object = Path::new(&file_name_string);
+    let Some(mut zip) = zip else {
+        return Opened { folders: vec![folder], ..Opened::default() };
+    };
 
-                let is_list_or_pack = file_name_string.ends_with(".list") || file_name_string.ends_with(".pack");
-                let is_shallow_directory = path_object.parent() == Some(Path::new("assets"))
-                    || path_object.parent() == Some(Path::new(""));
+    let mut latest: HashMap<OsString, Source> = HashMap::new();
+    let mut lists: Vec<OsString> = Vec::new();
+    let mut loose: Vec<OsString> = Vec::new();
 
-                if !is_list_or_pack && !is_shallow_directory {
-                    continue;
-                }
+    for index in 0..zip.len() {
+        let Ok(mut entry) = zip.by_index(index) else {
+            continue;
+        };
 
-                let is_junk_metadata = file_name_string.starts_with("META-INF")
-                    || file_name_string.ends_with(".dex")
-                    || file_name_string.ends_with(".arsc")
-                    || file_name_string.ends_with(".xml")
-                    || file_name_string.ends_with(".dat")
-                    || file_name_string.ends_with(".lock");
+        if entry.is_dir() {
+            continue;
+        }
 
-                if is_junk_metadata {
-                    continue;
-                }
+        let name = entry.name().to_string();
+        let path = Path::new(&name);
 
-                let Some(safe_file_name) = path_object.file_name() else {
-                    continue;
-                };
+        let is_list = name.ends_with(".list");
+        let is_pack = name.ends_with(".pack");
+        let is_asset = path.parent() == Some(Path::new(ASSETS));
 
-                let destination_path = extraction_directory.join(safe_file_name);
+        if !is_list && !is_pack && !is_asset {
+            continue;
+        }
 
-                if let Ok(mut output_file) = fs::File::create(&destination_path) {
-                    let _ = std::io::copy(&mut current_file, &mut output_file);
-                }
+        if name.starts_with("META-INF") || JUNK_ENTRIES.iter().any(|suffix| name.ends_with(suffix)) || junk(path) {
+            continue;
+        }
 
-                if file_name_string.ends_with(".list") {
-                    extracted_lists.push(destination_path);
-                } else if !file_name_string.ends_with(".pack") {
-                    extracted_loose.push(destination_path);
-                }
-            }
+        let Some(file_name) = path.file_name() else {
+            continue;
+        };
 
-            Some((extracted_lists, extraction_directory, extracted_loose))
+        let Some(source) = locate(&mut entry, &archive, index, is_pack) else {
+            continue;
+        };
+
+        latest.insert(file_name.to_os_string(), source);
+
+        if is_list {
+            lists.push(file_name.to_os_string());
+        } else if !is_pack {
+            loose.push(file_name.to_os_string());
+        }
+    }
+
+    let listings = lists
+        .into_iter()
+        .filter_map(|name| {
+            let path = folder.join(&name);
+            let list = latest.get(&name)?.clone();
+            let pack = path.with_extension("pack").file_name().and_then(|pack| latest.get(pack)).cloned();
+
+            Some(Listing { path, list, pack })
         })
         .collect();
 
-    let mut final_list_paths = Vec::new();
-    let mut final_temporary_directories = Vec::new();
-    let mut final_loose_paths = Vec::new();
+    let loose = loose.into_iter().filter_map(|name| Some((folder.join(&name), latest.get(&name)?.clone()))).collect();
 
-    for (lists, temporary_directory, loose) in parallel_results {
-        final_list_paths.extend(lists);
-        final_temporary_directories.push(temporary_directory);
-        final_loose_paths.extend(loose);
+    Opened { listings, folders: vec![folder], loose }
+}
+
+fn locate(entry: &mut ZipFile<'_, Handle<'_>>, archive: &Archive, index: usize, pack: bool) -> Option<Source> {
+    let length = entry.size();
+
+    if entry.compression() == CompressionMethod::Stored
+        && let Some(start) = entry.data_start()
+    {
+        return Some(Source::Stored { archive: archive.clone(), start, length });
     }
 
-    (final_list_paths, final_temporary_directories, final_loose_paths)
+    if !pack {
+        return Some(Source::Compressed { archive: archive.clone(), index, length });
+    }
+
+    let mut bytes = Vec::new();
+
+    if let Err(error) = entry.read_to_end(&mut bytes) {
+        warn!("Could not read {}: {}", entry.name(), error);
+        return None;
+    }
+
+    Some(Source::Stored { archive: Archive::Held(bytes.into()), start: 0, length })
 }
 #[cfg(test)]
 mod tests {
+    use std::io::{Cursor, Write};
+
+    use zip::write::SimpleFileOptions;
+    use zip::ZipWriter;
+
     use super::*;
+    use crate::domains::import::engine::manifest;
 
     // Save state and build leftovers the game ships alongside its data; importing
     // them caused bogus one-file imports. PONOS uses csv/tsv, never txt.
@@ -257,11 +355,15 @@ mod tests {
         assert!(junk(Path::new("/pull/build.PROPERTIES")));
         assert!(junk(Path::new("/pull/aqs.675772a8433d40caa51bbd6efa6a4d01")));
         assert!(junk(Path::new("/pull/FirebaseHeartBeatW0RFRkFVTFRd+MTo0NTMw.preferences_pb")));
+        assert!(junk(Path::new("assets/omsdk-v1.js")));
+        assert!(junk(Path::new("assets/pob_info_button.svg")));
+        assert!(junk(Path::new("assets/dsa_page.html")));
 
         assert!(!junk(Path::new("/pull/SAVE_DATA")), "only the .OLD backup is dropped");
         assert!(!junk(Path::new("/pull/unit001.csv")));
         assert!(!junk(Path::new("/pull/sessionless.png")), "the suffixes still have to match");
         assert!(!junk(Path::new("/pull/aqs_banner.png")), "only the dotted telemetry prefix is dropped");
+        assert!(!junk(Path::new("assets/charaname_en.html")), "the game's own pages stay");
     }
 
     // An .xapk is a wrapper: no binary AndroidManifest.xml at its root, just the
@@ -288,5 +390,122 @@ mod tests {
     fn a_bundle_without_a_version_name_reports_nothing() {
         assert!(bundle_build(br#"{"package_name":"jp.co.ponos.battlecats"}"#, Path::new("x.xapk")).is_none());
         assert!(bundle_build(b"not json", Path::new("x.xapk")).is_none());
+    }
+
+    fn zipped(entries: &[(&str, CompressionMethod, &[u8])]) -> Vec<u8> {
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+
+        for (name, method, bytes) in entries {
+            writer.start_file(*name, SimpleFileOptions::default().compression_method(*method)).expect("entry");
+            writer.write_all(bytes).expect("bytes");
+        }
+
+        writer.finish().expect("finish").into_inner()
+    }
+
+    fn fresh(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).expect("root");
+        root
+    }
+
+    fn loaded(opened: &Opened) -> Vec<(PathBuf, Vec<u8>)> {
+        opened.loose.iter().map(|(path, source)| (path.clone(), source.load(path).expect("loose"))).collect()
+    }
+
+    // APKs used to be unpacked into a folder right beside them, which is often the user's own
+    // Documents or Downloads. Every entry has to come straight out of the archive now, and only
+    // the game's assets come along, never the SDK and build leftovers around them.
+    #[test]
+    fn an_apk_is_read_in_place_and_nothing_lands_beside_it() {
+        let root = fresh("hagane-apk-in-place");
+        let apk = root.join("sample.apk");
+
+        let bytes = zipped(&[
+            ("assets/Sample.list", CompressionMethod::Stored, b"listed"),
+            ("assets/Sample.pack", CompressionMethod::Deflated, &[7; 300]),
+            ("assets/art.png", CompressionMethod::Stored, b"stored art"),
+            ("assets/notes.tsv", CompressionMethod::Deflated, &[b'a'; 500]),
+            ("assets/omsdk-v1.js", CompressionMethod::Deflated, b"script"),
+            ("assets/remote_config_defaults.json", CompressionMethod::Deflated, b"{}"),
+            ("classes.dex", CompressionMethod::Stored, b"code"),
+            ("billing.properties", CompressionMethod::Deflated, b"version=1"),
+            ("DebugProbesKt.bin", CompressionMethod::Deflated, b"probe"),
+        ]);
+
+        fs::write(&apk, bytes).expect("apk");
+
+        let opened = open_all(std::slice::from_ref(&apk));
+        let folder = root.join("sample");
+
+        assert_eq!(opened.folders, std::slice::from_ref(&folder));
+
+        let [listing] = opened.listings.as_slice() else {
+            panic!("one list");
+        };
+
+        assert_eq!(listing.list.load(&listing.path).expect("list"), b"listed");
+        assert_eq!(listing.pack.as_ref().expect("pack").hash(Path::new("")).expect("hash"), manifest::hash(&[7; 300]));
+        assert_eq!(loaded(&opened), [
+            (folder.join("art.png"), b"stored art".to_vec()),
+            (folder.join("notes.tsv"), vec![b'a'; 500]),
+            (folder.join("remote_config_defaults.json"), b"{}".to_vec()),
+        ]);
+
+        assert_eq!(fs::read_dir(&root).expect("root").count(), 1, "only the apk itself");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // Bundles used to have their APKs copied into game/raw as if they were game files, and the
+    // game data inside them was never read. Stored and compressed APKs both have to open.
+    #[test]
+    fn a_bundle_imports_the_apks_inside_it_and_none_of_its_own_files() {
+        let root = fresh("hagane-apk-bundle");
+        let bundle = root.join("sample.xapk");
+
+        let update = zipped(&[
+            ("assets/Sample.list", CompressionMethod::Stored, b"listed"),
+            ("assets/Sample.pack", CompressionMethod::Stored, &[7; 300]),
+            ("assets/notes.tsv", CompressionMethod::Deflated, &[b'a'; 500]),
+        ]);
+
+        let base = zipped(&[
+            ("assets/art.png", CompressionMethod::Stored, b"stored art"),
+            ("assets/words.tsv", CompressionMethod::Deflated, &[b'w'; 400]),
+        ]);
+
+        let bytes = zipped(&[
+            ("manifest.json", CompressionMethod::Deflated, b"{}"),
+            ("icon.png", CompressionMethod::Stored, b"icon"),
+            ("InstallPack.apk", CompressionMethod::Deflated, &update),
+            ("base.apk", CompressionMethod::Stored, &base),
+        ]);
+
+        fs::write(&bundle, bytes).expect("bundle");
+
+        let opened = open_all(std::slice::from_ref(&bundle));
+        let (update, base) = (root.join("sample").join("InstallPack"), root.join("sample").join("base"));
+
+        assert_eq!(opened.folders, [update.clone(), base.clone()]);
+
+        let [listing] = opened.listings.as_slice() else {
+            panic!("one list");
+        };
+
+        assert_eq!(listing.path, update.join("Sample.list"));
+        assert_eq!(listing.list.load(&listing.path).expect("list"), b"listed");
+        assert_eq!(listing.pack.as_ref().expect("pack").hash(Path::new("")).expect("hash"), manifest::hash(&[7; 300]));
+
+        assert_eq!(loaded(&opened), [
+            (update.join("notes.tsv"), vec![b'a'; 500]),
+            (base.join("art.png"), b"stored art".to_vec()),
+            (base.join("words.tsv"), vec![b'w'; 400]),
+        ]);
+
+        assert_eq!(fs::read_dir(&root).expect("root").count(), 1, "only the bundle itself");
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

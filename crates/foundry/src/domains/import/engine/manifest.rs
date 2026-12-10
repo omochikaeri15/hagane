@@ -200,11 +200,14 @@ pub(crate) fn holds(path: &Path, size: usize, checksum: u64) -> bool {
 }
 
 pub(crate) fn hash_file(path: &Path) -> std::io::Result<u64> {
-    let mut file = File::open(path)?;
+    hash_reader(File::open(path)?)
+}
+
+pub(crate) fn hash_reader(mut reader: impl Read) -> std::io::Result<u64> {
     let mut current_hash: u64 = 0xcbf29ce484222325;
     let mut buffer = vec![0u8; 65536];
     loop {
-        let bytes_read = file.read(&mut buffer)?;
+        let bytes_read = reader.read(&mut buffer)?;
         if bytes_read == 0 {
             break;
         }

@@ -1,5 +1,8 @@
+use std::net::{SocketAddr, TcpStream};
 use std::thread;
 use std::time::Duration;
+
+use rayon::prelude::*;
 
 use crate::common::process;
 
@@ -78,9 +81,15 @@ pub(crate) fn connect_to_address(ip_address: &str) -> Result<String, String> {
     Ok(target_address)
 }
 
-pub(crate) fn find_emulator() -> Option<String> {
-    let default_ports = [7555, 5555, 62001, 21503, 16384];
+const EMULATOR_PORTS: [u16; 5] = [7555, 5555, 62001, 21503, 16384];
 
+const PORT_PROBE: Duration = Duration::from_millis(250);
+
+fn listening(port: u16) -> bool {
+    TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], port)), PORT_PROBE).is_ok()
+}
+
+pub(crate) fn find_emulator() -> Option<String> {
     if let Ok(devices_output) = run_command(&["devices"]) {
         for line in devices_output.lines().skip(1) {
             if line.trim().is_empty() { continue; }
@@ -97,7 +106,9 @@ pub(crate) fn find_emulator() -> Option<String> {
         }
     }
 
-    for port_number in default_ports {
+    let open_ports: Vec<u16> = EMULATOR_PORTS.par_iter().copied().filter(|port| listening(*port)).collect();
+
+    for port_number in open_ports {
         let address = format!("127.0.0.1:{}", port_number);
         let Ok(connection_output) = run_command(&["connect", &address]) else { continue; };
 

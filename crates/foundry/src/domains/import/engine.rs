@@ -6,11 +6,11 @@ pub(crate) mod manifest;
 pub(crate) mod router;
 pub mod rules;
 pub mod sort;
+mod source;
 mod units;
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 
@@ -31,6 +31,8 @@ use crate::domains::settings::ImportStructure;
 use crate::domains::settings::RuleHandling;
 use crate::domains::settings::UserKeys;
 
+use source::{Listing, Source};
+
 #[derive(Clone)]
 struct UniversalTask {
     pub pack_path: PathBuf,
@@ -41,6 +43,7 @@ struct UniversalTask {
     pub region_code: String,
     pub chrono_score: u64,
     pub is_loose: bool,
+    pub source: Source,
 }
 
 impl UniversalTask {
@@ -65,29 +68,10 @@ struct Reader<'a> {
 impl Reader<'_> {
     fn read(&self, task: &UniversalTask) -> Result<Vec<u8>, String> {
         if task.is_loose {
-            return fs::read(&task.pack_path).map_err(|error| format!("Could not read loose file {}: {}", task.pack_path.display(), error));
+            return task.source.load(&task.pack_path).map_err(|error| format!("Could not read loose file {}: {}", task.pack_path.display(), error));
         }
 
-        let pack = task.pack_path.display();
-
-        let mut source = fs::File::open(&task.pack_path).map_err(|_| format!("Could not open {} while extracting {}", pack, task.final_name))?;
-
-        let aligned = task.byte_size.div_ceil(16) * 16;
-        let remaining = source.metadata().map_or(aligned, |data| data.len().saturating_sub(task.byte_offset) as usize);
-
-        if remaining == 0 && task.byte_size > 0 {
-            return Err(format!("{} starts past the end of {}", task.final_name, pack));
-        }
-
-        let mut encrypted = vec![0u8; aligned.min(remaining)];
-
-        source
-            .seek(SeekFrom::Start(task.byte_offset))
-            .map_err(|_| format!("Could not seek to {} in {}", task.byte_offset, pack))?;
-
-        source
-            .read_exact(&mut encrypted)
-            .map_err(|error| format!("Could not read {} from {}: {}", task.final_name, pack, error))?;
+        let encrypted = source::window(task, task.byte_size.div_ceil(16) * 16)?;
 
         let (mut decrypted, _) = cryptology::decrypt_chunk(&encrypted, &task.original_name, self.keys);
 
@@ -174,12 +158,6 @@ fn absorb_pack_hashes(ledger: &mut manifest::Ledger, hashes: HashMap<String, Has
     fresh
 }
 
-fn cleanup_temporary_directories(directories: &[PathBuf]) {
-    for directory in directories {
-        let _ = fs::remove_dir_all(directory);
-    }
-}
-
 pub(crate) fn run_universal_import(
     source_directories: &[PathBuf],
     structure: ImportStructure,
@@ -218,14 +196,13 @@ pub(crate) fn run_universal_import(
 
     let mut detected_builds: Vec<mining::Build> = seed_builds;
     let mut universal_task_map: HashMap<String, Vec<UniversalTask>> = HashMap::new();
-    let mut global_temporary_directories: Vec<PathBuf> = Vec::new();
+    let mut apk_folders: Vec<PathBuf> = Vec::new();
     let mut current_pack_hashes: HashMap<String, HashMap<String, u64>> = HashMap::new();
 
     let mut has_notified_extraction = false;
 
     for source_directory in source_directories {
         if abort_flag.load(Ordering::Relaxed) {
-            cleanup_temporary_directories(&global_temporary_directories);
             return Err("Job Aborted".into());
         }
 
@@ -265,16 +242,17 @@ pub(crate) fn run_universal_import(
             }
         }
 
-        let (mut new_list_paths, mut new_temporary_dirs, mut new_loose_paths) = apk::extract_all(&discovered_apk_files);
+        let opened = apk::open_all(&discovered_apk_files);
 
-        discovered_list_files.append(&mut new_list_paths);
-        global_temporary_directories.append(&mut new_temporary_dirs);
-        discovered_loose_files.append(&mut new_loose_paths);
+        let listings: Vec<Listing> = discovered_list_files.into_iter().map(Listing::disk).chain(opened.listings).collect();
+        let loose_sources = discovered_loose_files.into_iter().map(|path| (path, Source::Disk)).chain(opened.loose);
 
-        for loose_path in discovered_loose_files {
+        apk_folders.extend(opened.folders);
+
+        for (loose_path, loose_source) in loose_sources {
             let filename = loose_path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            let byte_size = fs::metadata(&loose_path).map(|m| m.len() as usize).unwrap_or(0);
-            let file_chrono_score = chronology::calculate_weight(&loose_path, &global_temporary_directories);
+            let byte_size = loose_source.size(&loose_path) as usize;
+            let file_chrono_score = chronology::calculate_weight(&loose_path, &apk_folders);
 
             let matched_user_rule = compiled_regex_set
                 .matches(&filename)
@@ -340,15 +318,17 @@ pub(crate) fn run_universal_import(
                 region_code: current_region_code.to_string(),
                 chrono_score: file_chrono_score,
                 is_loose: true,
+                source: loose_source,
             };
 
             universal_task_map.entry(final_resolved_filename).or_default().push(extraction_task);
         }
 
-        let weighed_packs: Vec<(String, String, u64)> = discovered_list_files
+        let weighed_packs: Vec<(String, String, u64)> = listings
             .par_iter()
-            .filter_map(|item_path| {
-                let pack_path = item_path.with_extension("pack");
+            .filter_map(|listing| {
+                let pack_source = listing.pack.as_ref()?;
+                let pack_path = listing.path.with_extension("pack");
                 let pack_filename = pack_path.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 let region_code = determine_region_code(&pack_filename, current_region_code);
 
@@ -356,7 +336,7 @@ pub(crate) fn run_universal_import(
                     return None;
                 }
 
-                manifest::hash_file(&pack_path).ok().map(|checksum| (pack_filename, region_code, checksum))
+                pack_source.hash(&pack_path).ok().map(|checksum| (pack_filename, region_code, checksum))
             })
             .collect();
 
@@ -364,17 +344,18 @@ pub(crate) fn run_universal_import(
             current_pack_hashes.entry(pack_filename).or_default().entry(region_code).or_insert(checksum);
         }
 
-        for item_path in discovered_list_files {
-            let corresponding_pack_path = item_path.with_extension("pack");
-            if !corresponding_pack_path.exists() {
+        for listing in listings {
+            let Some(pack_source) = listing.pack else {
                 continue;
-            }
+            };
+
+            let corresponding_pack_path = listing.path.with_extension("pack");
 
             let pack_filename = corresponding_pack_path.file_name().unwrap_or_default().to_string_lossy().into_owned();
             let final_region_code = determine_region_code(&pack_filename, current_region_code);
-            let file_chrono_score = chronology::calculate_weight(&corresponding_pack_path, &global_temporary_directories);
+            let file_chrono_score = chronology::calculate_weight(&corresponding_pack_path, &apk_folders);
 
-            let Ok(list_file_data) = fs::read(&item_path) else {
+            let Ok(list_file_data) = listing.list.load(&listing.path) else {
                 continue;
             };
 
@@ -449,6 +430,7 @@ pub(crate) fn run_universal_import(
                     region_code: final_region_code.clone(),
                     chrono_score: file_chrono_score,
                     is_loose: false,
+                    source: pack_source.clone(),
                 };
 
                 universal_task_map.entry(final_resolved_filename).or_default().push(extraction_task);
@@ -538,7 +520,6 @@ pub(crate) fn run_universal_import(
             ledger.save();
         }
 
-        cleanup_temporary_directories(&global_temporary_directories);
         return Ok(());
     }
 
@@ -761,7 +742,6 @@ pub(crate) fn run_universal_import(
     updated_placements.extend(loose_placements);
 
     if abort_flag.load(Ordering::Relaxed) {
-        cleanup_temporary_directories(&global_temporary_directories);
         return Err("Job Aborted".into());
     }
 
@@ -795,8 +775,6 @@ pub(crate) fn run_universal_import(
 
     absorb_pack_hashes(&mut ledger, current_pack_hashes);
     ledger.save();
-
-    cleanup_temporary_directories(&global_temporary_directories);
 
     let recognized = recognized_count.load(Ordering::Relaxed);
 

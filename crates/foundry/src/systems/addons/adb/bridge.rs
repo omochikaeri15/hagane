@@ -3,6 +3,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
+use tracing::warn;
+
 use crate::common::region::Region;
 use crate::domains::import::{AdbImportType, AdbTarget};
 use crate::domains::mining::Build;
@@ -11,11 +13,32 @@ use super::driver;
 
 const BASE_APK: &str = "base.apk";
 const MODIFIED_APP: &str = "File modification suspected, do a clean install on device.";
+const AUTHORIZATION_TIMEOUT: &str = "adb_allowed_connection_time";
 
 #[derive(Default)]
 pub(crate) struct Pull {
     pub(crate) directories: Vec<PathBuf>,
     pub(crate) builds: Vec<Build>,
+}
+
+struct Server;
+
+impl Server {
+    fn start() -> Self {
+        let _ = driver::run_command(&["kill-server"]);
+        thread::sleep(Duration::from_millis(500));
+        let _ = driver::run_command(&["start-server"]);
+
+        Self
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        if let Err(error) = driver::run_command(&["kill-server"]) {
+            warn!("Could not stop the ADB server: {error}");
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -33,9 +56,7 @@ pub(crate) fn execute_pull(
 ) -> Result<Pull, String> {
 
     emit_log("Starting ADB Server...".to_string());
-    let _ = driver::run_command(&["kill-server"]);
-    thread::sleep(Duration::from_millis(500));
-    let _ = driver::run_command(&["start-server"]);
+    let _server = Server::start();
 
     if abort_flag.load(Ordering::Relaxed) { return Err("Aborted".into()); }
 
@@ -67,8 +88,6 @@ pub(crate) fn execute_pull(
             base_output_directory, options, emit_log, &mut pulled
         );
     }
-
-    let _ = driver::run_command(&["kill-server"]);
 
     if pulled.directories.is_empty() {
         return Err("No regions were successfully pulled.".to_string());
@@ -113,7 +132,7 @@ fn establish_connection(emit_log: &(dyn Fn(String) + Sync)) -> Result<(String, O
         return Ok((serial, None));
     }
 
-    if let Some(serial) = try_waydroid_connection(emit_log) {
+    if cfg!(target_os = "linux") && let Some(serial) = try_waydroid_connection(emit_log) {
         return Ok((serial, None));
     }
 
@@ -157,6 +176,11 @@ fn try_waydroid_connection(_emit_log: &(dyn Fn(String) + Sync)) -> Option<String
     let waydroid_ip = "192.168.240.112:5555";
     driver::connect_to_address(waydroid_ip).ok()?;
     driver::verify_connection(waydroid_ip).ok()?;
+
+    if let Err(error) = driver::run_command(&["-s", waydroid_ip, "shell", "settings", "put", "global", AUTHORIZATION_TIMEOUT, "0"]) {
+        warn!("Could not keep Waydroid's debugging approval from expiring: {error}");
+    }
+
     Some(waydroid_ip.to_string())
 }
 
@@ -215,7 +239,7 @@ fn pull_region_data(
 
     let target_directory = base_output_directory.join(&package_name);
 
-    let Err(process_error) = process_single_region_adb(emit_log, current_serial, &package_name, &target_directory, options) else {
+    let Err(process_error) = process_single_region_adb(emit_log, current_serial, &package_name, &check_installed_output, &target_directory, options) else {
         pulled.directories.push(target_directory);
         return;
     };
@@ -238,20 +262,18 @@ fn pull_region_data(
     }
 
     *current_serial = rescue_ip_address.clone();
-    if process_single_region_adb(emit_log, current_serial, &package_name, &target_directory, options).is_ok() {
+    if process_single_region_adb(emit_log, current_serial, &package_name, &check_installed_output, &target_directory, options).is_ok() {
         emit_log("Rescue Successful!".to_string());
         pulled.directories.push(target_directory);
     }
 }
 
-fn process_single_region_adb(emit_log: &(dyn Fn(String) + Sync), serial_number: &str, package_name: &str, output_directory: &Path, options: PullOptions) -> Result<(), String> {
+fn process_single_region_adb(emit_log: &(dyn Fn(String) + Sync), serial_number: &str, package_name: &str, package_manager_output: &str, output_directory: &Path, options: PullOptions) -> Result<(), String> {
     if options.import_mode == AdbImportType::All {
         pull_game_data_files(serial_number, package_name, output_directory)?;
     }
 
-    let package_manager_output = driver::run_command(&["-s", serial_number, "shell", "pm", "path", package_name]).unwrap_or_default();
-
-    if pull_target_apk(serial_number, &package_manager_output, "split_InstallPack.apk", output_directory).is_ok() {
+    if pull_target_apk(serial_number, package_manager_output, "split_InstallPack.apk", output_directory).is_ok() {
         return Ok(());
     }
 
@@ -266,7 +288,7 @@ fn process_single_region_adb(emit_log: &(dyn Fn(String) + Sync), serial_number: 
 
     emit_log(MODIFIED_APP.to_string());
     emit_log("Importing the base app instead.".to_string());
-    pull_target_apk(serial_number, &package_manager_output, BASE_APK, output_directory)
+    pull_target_apk(serial_number, package_manager_output, BASE_APK, output_directory)
 }
 
 fn pull_game_data_files(serial_number: &str, package_name: &str, output_directory: &Path) -> Result<(), String> {
