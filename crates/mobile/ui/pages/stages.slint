@@ -447,7 +447,8 @@ component EnemyLabel inherits Rectangle {
     clip: true;
     wrapped := Text { x: 0; y: 0; visible: false; text: root.name; font-size: 11px; wrap: word-wrap; width: root.width; }
     single := Text { x: 0; y: 0; visible: false; text: "0"; font-size: 11px; wrap: no-wrap; }
-    Text { text: root.named ? root.name : root.id; color: Theme.text; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; wrap: word-wrap; width: root.width; height: root.height; }
+    Text { text: root.name; visible: root.named; color: Theme.text; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; wrap: word-wrap; width: root.width; height: root.height; }
+    Text { text: root.id; visible: !root.named; color: Theme.text; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; wrap: word-wrap; width: root.width; height: root.height; }
 }
 
 component Battleground inherits Section {
