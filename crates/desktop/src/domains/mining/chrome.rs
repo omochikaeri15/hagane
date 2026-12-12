@@ -360,6 +360,7 @@ impl State {
             ("New Count", self.ready.fresh.len()),
             ("Changed Count", self.ready.changed.len()),
             ("Localized Count", self.ready.spoken.len()),
+            ("Relocalized Count", self.ready.respoken.len()),
             ("True Form Count", forms(forms::TRUE_FORM)),
             ("Ultra Form Count", forms(forms::ULTRA_FORM)),
             ("Talent Count", talents(false)),

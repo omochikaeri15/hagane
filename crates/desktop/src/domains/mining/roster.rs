@@ -138,17 +138,39 @@ fn ledger<'a>(
         panel = panel.push(labeled("Abilities", ability_groups(abilities, icons)));
     }
 
-    Some(
-        container(panel)
-            .padding(CHIP_PADDING)
-            .width(Length::Fill)
-            .style(move |_theme: &Theme| container::Style {
-                background: Some(tint.into()),
-                border: iced::border::rounded(CHIP_RADIUS),
-                ..Default::default()
-            })
-            .into(),
-    )
+    Some(tinted_panel(panel, tint))
+}
+
+fn tongue_row<'a>(identity: Element<'a, Message>, held: &localized::Localized) -> Row<'a, Message> {
+    let mut header = row![
+        light_box(identity, Length::Fixed(UNIT_BOX_HEIGHT)),
+        light_box(strong(format!("ID: {}", held.id), UNIT_NAME_SIZE), Length::Fixed(UNIT_BOX_HEIGHT)),
+    ]
+    .spacing(CELL_SPACING)
+    .align_y(Vertical::Center);
+
+    if let Some(form) = held.form {
+        let badge = format!("{} FORM", cat_files::form_name(form).to_uppercase());
+
+        header = header.push(light_box(strong(badge, UNIT_NAME_SIZE), Length::Fixed(UNIT_BOX_HEIGHT)));
+    }
+
+    header.push(light_box(strong(tongues(&held.languages), UNIT_NAME_SIZE), Length::Fixed(UNIT_BOX_HEIGHT)))
+}
+
+fn swapped<'a>(title: &'static str, swap: &localized::Swap) -> Element<'a, Message> {
+    let worded = |text: &str| {
+        dark_box(strong(text, VALUE_TEXT_SIZE).color(CHIP_TEXT).wrapping(Wrapping::WordOrGlyph), Length::Shrink)
+    };
+
+    column![
+        strong(title, LEDGER_TITLE_SIZE),
+        tinted_panel(labeled("Removal", worded(&swap.before)), REMOVAL_TINT),
+        tinted_panel(labeled("Addition", worded(&swap.after)), ADDITION_TINT),
+    ]
+    .spacing(CARD_SPACING)
+    .width(Length::Fill)
+    .into()
 }
 
 fn change_row<'a>(change: &forms::Change) -> Element<'a, Message> {
@@ -313,6 +335,22 @@ impl State {
             }));
         }
 
+        if !self.ready.respoken.is_empty() {
+            listed = true;
+
+            body = body.push(self.view_fold(Tab::Cats, "Relocalized", self.ready.respoken.len(), Horizontal::Left, || {
+                let cards: Vec<Element<'a, Message>> = self
+                    .ready
+                    .respoken
+                    .iter()
+                    .filter_map(|slot| self.respoken_cats.get(*slot))
+                    .map(|held| self.view_respoken(held, cats))
+                    .collect();
+
+                uniform_grid(cards, CARD_SPACING).columns(cards_per_row(width, RESPOKEN_MIN_WIDTH)).into()
+            }));
+        }
+
         if !self.ready.changed.is_empty() {
             listed = true;
 
@@ -403,30 +441,39 @@ impl State {
         self.view_tongues(identity.into(), held)
     }
 
+    fn view_respoken<'a>(&'a self, held: &'a localized::Relocalized, cats: &'a [CatEntry]) -> Element<'a, Message> {
+        let spoken = &held.spoken;
+        let cat = self.entry(cats, spoken.id);
+        let form = self.spoken_form(cats, spoken);
+
+        let identity = button(self.view_identity(cat, form, spoken.id))
+            .padding(0)
+            .style(button::text)
+            .on_press_maybe(cat.map(|_| Message::OpenForm(spoken.id, form)));
+
+        let header = tongue_row(identity.into(), spoken).wrap().vertical_spacing(CELL_SPACING);
+        let swaps = [("Name", &held.name), ("Description", &held.description)];
+
+        let body = Column::new()
+            .spacing(CARD_SPACING)
+            .width(Length::Fill)
+            .extend(swaps.into_iter().filter_map(|(title, swap)| swap.as_ref().map(|swap| swapped(title, swap))));
+
+        let card = column![header, rule::horizontal(1), body].spacing(10).width(Length::Fill);
+
+        container(card).padding(CARD_PADDING).width(Length::Fill).style(theme::card_container).into()
+    }
+
     pub(super) fn view_tongues<'a>(
         &'a self,
         identity: Element<'a, Message>,
         held: &'a localized::Localized,
     ) -> Element<'a, Message> {
-        let mut card = row![
-            light_box(identity, Length::Fixed(UNIT_BOX_HEIGHT)),
-            light_box(strong(format!("ID: {}", held.id), UNIT_NAME_SIZE), Length::Fixed(UNIT_BOX_HEIGHT)),
-        ]
-        .spacing(CELL_SPACING)
-        .align_y(Vertical::Center);
-
-        if let Some(form) = held.form {
-            let badge = format!("{} FORM", cat_files::form_name(form).to_uppercase());
-
-            card = card.push(light_box(strong(badge, UNIT_NAME_SIZE), Length::Fixed(UNIT_BOX_HEIGHT)));
-        }
-
-        let card = card.push(light_box(
-            strong(tongues(&held.languages), UNIT_NAME_SIZE),
-            Length::Fixed(UNIT_BOX_HEIGHT),
-        ));
-
-        container(card).padding(CARD_PADDING).width(Length::Shrink).style(theme::card_container).into()
+        container(tongue_row(identity, held))
+            .padding(CARD_PADDING)
+            .width(Length::Shrink)
+            .style(theme::card_container)
+            .into()
     }
 
     pub(super) fn view_identity<'a>(&'a self, cat: Option<&'a CatEntry>, form: usize, id: u32) -> Element<'a, Message> {

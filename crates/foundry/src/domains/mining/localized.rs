@@ -1,4 +1,6 @@
-use std::collections::BTreeMap;
+use std::array;
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 
 use codex::cat::unit::UnitExplanation;
@@ -19,6 +21,8 @@ const MAP_NAMES: &str = "Map_Name";
 const CSV: &str = ".csv";
 const TSV: &str = ".tsv";
 const CODE_LENGTH: usize = 2;
+const ORIGINAL: &str = "ja";
+const DONORS: [&str; 2] = ["en", ORIGINAL];
 
 type Spoken = BTreeMap<(u32, Option<usize>), Vec<String>>;
 
@@ -34,6 +38,42 @@ pub struct Localized {
     pub id: u32,
     pub form: Option<usize>,
     pub languages: Vec<String>,
+}
+
+pub struct Swap {
+    pub before: String,
+    pub after: String,
+}
+
+pub struct Relocalized {
+    pub spoken: Localized,
+    pub name: Option<Swap>,
+    pub description: Option<Swap>,
+}
+
+#[derive(Default)]
+pub struct Cats {
+    pub localized: Vec<Localized>,
+    pub relocalized: Vec<Relocalized>,
+}
+
+struct Telling {
+    id: u32,
+    code: String,
+    was: Option<UnitExplanation>,
+    now: UnitExplanation,
+}
+
+impl Telling {
+    fn before(&self) -> &UnitExplanation {
+        self.was.as_ref().unwrap_or(&self.now)
+    }
+}
+
+struct Rewrite<'a> {
+    code: &'a str,
+    name: Option<Swap>,
+    description: Option<Swap>,
 }
 
 pub(crate) fn mineable(filename: &str) -> bool {
@@ -52,38 +92,138 @@ pub(crate) fn charts(filename: &str) -> bool {
     atlas(filename).is_some()
 }
 
-pub fn cats(diff: &Diff, vfs: &Vfs) -> Vec<Localized> {
-    let arrivals: Vec<((u32, Option<usize>), String)> = diff
+pub fn cats(diff: &Diff, vfs: &Vfs, priority: &[String]) -> Cats {
+    let tellings: Vec<Telling> = diff
         .files
         .par_iter()
         .filter_map(|delta| {
             let (id, code) = explanation(&delta.file)?;
             let bytes = quarried(vfs, &delta.file)?;
             let after = String::from_utf8_lossy(&bytes);
-            let now = named(after.as_bytes());
 
             let was = match delta.status {
-                Status::Baseline => [false; FORMS],
-                Status::Changed => named(restore(&after, delta).as_bytes()),
+                Status::Baseline => UnitExplanation::default(),
+                Status::Changed => told(restore(&after, delta).as_bytes()),
             };
 
-            let spoken: Vec<((u32, Option<usize>), String)> = (0..FORMS)
-                .filter(|form| now[*form] && !was[*form])
-                .map(|form| ((id, Some(form)), code.clone()))
-                .collect();
-
-            Some(spoken)
+            Some(Telling { id, code, was: Some(was), now: told(after.as_bytes()) })
         })
-        .flatten()
         .collect();
 
     let mut found: Spoken = BTreeMap::new();
 
-    for (key, code) in &arrivals {
-        record(&mut found, *key, code);
+    for telling in &tellings {
+        let (was, now) = (named(telling.before()), named(&telling.now));
+
+        for form in (0..FORMS).filter(|form| now[*form] && !was[*form]) {
+            record(&mut found, (telling.id, Some(form)), &telling.code);
+        }
     }
 
-    gather(found)
+    Cats { localized: gather(found), relocalized: relocalized(&tellings, vfs, priority) }
+}
+
+fn relocalized(tellings: &[Telling], vfs: &Vfs, priority: &[String]) -> Vec<Relocalized> {
+    let drafts: Vec<(&Telling, Vec<(usize, Rewrite<'_>)>)> = tellings
+        .iter()
+        .filter(|telling| telling.code != ORIGINAL)
+        .map(|telling| (telling, rewrites(telling)))
+        .filter(|(_, rewritten)| !rewritten.is_empty())
+        .collect();
+
+    let moved: HashMap<(u32, &str), &Telling> =
+        tellings.iter().map(|telling| ((telling.id, telling.code.as_str()), telling)).collect();
+
+    let wanted: HashSet<(u32, &str)> = drafts
+        .iter()
+        .flat_map(|(telling, _)| DONORS.map(|donor| (telling.id, donor)))
+        .filter(|key| !moved.contains_key(key))
+        .collect();
+
+    let still: Vec<Telling> = wanted.into_par_iter().filter_map(|(id, donor)| resting(vfs, id, donor)).collect();
+
+    let mut donors = moved;
+
+    donors.extend(still.iter().map(|telling| ((telling.id, telling.code.as_str()), telling)));
+
+    let mut found: BTreeMap<(u32, usize), Vec<Rewrite<'_>>> = BTreeMap::new();
+
+    for (telling, rewritten) in drafts {
+        let borrowed = DONORS
+            .iter()
+            .filter(|donor| **donor != telling.code)
+            .filter_map(|donor| donors.get(&(telling.id, *donor)))
+            .fold([false; FORMS], |held, donor| array::from_fn(|form| held[form] || borrows(telling, donor, form)));
+
+        for (form, rewrite) in rewritten.into_iter().filter(|(form, _)| !borrowed[*form]) {
+            found.entry((telling.id, form)).or_default().push(rewrite);
+        }
+    }
+
+    found
+        .into_iter()
+        .filter_map(|((id, form), mut held)| {
+            held.sort_by(|left, right| ranked(priority, left.code, right.code));
+
+            let languages = held.iter().map(|rewrite| rewrite.code.to_string()).collect();
+            let lead = held.into_iter().next()?;
+
+            Some(Relocalized {
+                spoken: Localized { id, form: Some(form), languages },
+                name: lead.name,
+                description: lead.description,
+            })
+        })
+        .collect()
+}
+
+fn rewrites(telling: &Telling) -> Vec<(usize, Rewrite<'_>)> {
+    let (was, now) = (telling.before(), &telling.now);
+
+    (0..FORMS)
+        .filter_map(|form| {
+            let (before, after) = (was.names[form].as_deref()?, now.names[form].as_deref()?);
+
+            let name = swap(before, after);
+            let description = was.descriptions[form]
+                .as_ref()
+                .zip(now.descriptions[form].as_ref())
+                .and_then(|(before, after)| swap(&before.join("\n"), &after.join("\n")));
+
+            (name.is_some() || description.is_some())
+                .then(|| (form, Rewrite { code: &telling.code, name, description }))
+        })
+        .collect()
+}
+
+fn swap(before: &str, after: &str) -> Option<Swap> {
+    (!alike(before, after)).then(|| Swap { before: before.to_string(), after: after.to_string() })
+}
+
+fn alike(left: &str, right: &str) -> bool {
+    worded(left).eq(worded(right))
+}
+
+fn worded(text: &str) -> impl Iterator<Item = char> {
+    text.chars().filter(|glyph| !glyph.is_whitespace())
+}
+
+fn borrows(telling: &Telling, donor: &Telling, form: usize) -> bool {
+    copies(telling.before(), donor.before(), form) || copies(&telling.now, &donor.now, form)
+}
+
+fn copies(own: &UnitExplanation, donor: &UnitExplanation, form: usize) -> bool {
+    match (&own.descriptions[form], &donor.descriptions[form]) {
+        (Some(own), Some(donor)) => alike(&own.concat(), &donor.concat()),
+        (Some(_), None) => false,
+        (None, _) => own.names[form].is_some() && own.names[form] == donor.names[form],
+    }
+}
+
+fn resting(vfs: &Vfs, id: u32, code: &str) -> Option<Telling> {
+    let bytes = quarried(vfs, &format!("{}{}_{}{}", EXPLANATION, id + 1, code, CSV))?;
+
+    Some(Telling { id, code: code.to_string(), was: None, now: told(&bytes) })
 }
 
 pub fn enemies(diff: &Diff, vfs: &Vfs) -> Vec<Localized> {
@@ -197,16 +337,21 @@ fn record(found: &mut Spoken, key: (u32, Option<usize>), code: &str) {
 
 fn gather(found: Spoken) -> Vec<Localized> {
     let order = lang::default_priority();
-    let rank = |code: &String| order.iter().position(|entry| entry == code).unwrap_or(usize::MAX);
 
     found
         .into_iter()
         .map(|((id, form), mut languages)| {
-            languages.sort_by(|left, right| rank(left).cmp(&rank(right)).then_with(|| left.cmp(right)));
+            languages.sort_by(|left, right| ranked(&order, left, right));
 
             Localized { id, form, languages }
         })
         .collect()
+}
+
+fn ranked(order: &[String], left: &str, right: &str) -> Ordering {
+    let rank = |code: &str| order.iter().position(|entry| entry == code).unwrap_or(usize::MAX);
+
+    rank(left).cmp(&rank(right)).then_with(|| left.cmp(right))
 }
 
 fn code(rest: &str) -> Option<String> {
@@ -260,9 +405,12 @@ fn reads(table: Table, line: &str, filename: &str) -> bool {
     }
 }
 
-fn named(bytes: &[u8]) -> [bool; FORMS] {
-    UnitExplanation::parse(bytes, None)
-        .map_or([false; FORMS], |held| held.names.map(|name| name.is_some()))
+fn told(bytes: &[u8]) -> UnitExplanation {
+    UnitExplanation::parse(bytes, None).unwrap_or_default()
+}
+
+fn named(held: &UnitExplanation) -> [bool; FORMS] {
+    array::from_fn(|form| held.names[form].is_some())
 }
 
 #[cfg(test)]
@@ -304,9 +452,9 @@ mod tests {
 
         let after = "Normal Cat|A cat.\nEvolved Cat|B cat.\nTrue Cat|C cat.\nUltra Cat|An ultra form.";
 
-        assert_eq!(named(after.as_bytes()), [true; FORMS]);
+        assert_eq!(named(&told(after.as_bytes())), [true; FORMS]);
         assert_eq!(
-            named(restore(after, &arrived).as_bytes()),
+            named(&told(restore(after, &arrived).as_bytes())),
             [true, true, true, false],
             "the earlier forms were already named before the ultra form landed"
         );
@@ -320,7 +468,86 @@ mod tests {
             ..arrived
         };
 
-        assert_eq!(named(restore("Normal Cat|A cat.", &fresh).as_bytes()), [false; FORMS]);
+        assert_eq!(named(&told(restore("Normal Cat|A cat.", &fresh).as_bytes())), [false; FORMS]);
+    }
+
+    fn telling(code: &str, was: &str, now: &str) -> Telling {
+        Telling { id: 7, code: code.to_string(), was: Some(told(was.as_bytes())), now: told(now.as_bytes()) }
+    }
+
+    fn reworded(tellings: &[Telling]) -> Vec<Relocalized> {
+        relocalized(tellings, &Vfs::with_priority(&[]), &lang::default_priority())
+    }
+
+    #[test]
+    fn a_reworded_form_carries_both_sides() {
+        let found = reworded(&[telling("en", "Plain Cat|Dull text.|Old end.", "Fancy Cat|Bright text.|New end.")]);
+
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].spoken.id, found[0].spoken.form), (7, Some(0)));
+
+        let name = found[0].name.as_ref().expect("the name moved");
+        let description = found[0].description.as_ref().expect("the description moved");
+
+        assert_eq!((name.before.as_str(), name.after.as_str()), ("Plain Cat", "Fancy Cat"));
+        assert_eq!((description.before.as_str(), description.after.as_str()), ("Dull text.\nOld end.", "Bright text.\nNew end."));
+    }
+
+    #[test]
+    fn only_the_side_that_moved_is_reported() {
+        let found = reworded(&[telling("en", "Plain Cat|Same text.", "Fancy Cat|Same text.")]);
+
+        assert!(found[0].name.is_some());
+        assert!(found[0].description.is_none());
+    }
+
+    // The whole point of the section: text showing up for the first time is Localized, never this.
+    #[test]
+    fn a_first_localization_is_not_a_relocalization() {
+        assert!(reworded(&[telling("en", "|||", "Fancy Cat|Bright text.")]).is_empty());
+        assert!(reworded(&[telling("en", "7-1|temp", "Fancy Cat|Bright text.")]).is_empty());
+        assert!(reworded(&[telling("en", "", "Fancy Cat|Bright text.")]).is_empty());
+    }
+
+    // An untranslated file ships the English text as a stand-in, so a name is there before
+    // anyone has translated it.
+    #[test]
+    fn translating_borrowed_english_is_not_a_relocalization() {
+        let english = telling("en", "Plain Cat|Dull text.", "Plain Cat|Dull text.");
+        let german = telling("de", "Plain Cat|Dull text.", "Schlichte Katze|Heller Text.");
+
+        assert!(reworded(&[english, german]).is_empty());
+
+        // When the English moves and the stand-in follows it, only the English was relocalized.
+        let english = telling("en", "Plain Cat|Dull text.", "Plain Cat|Bright text.");
+        let german = telling("de", "Plain Cat|Dull text.", "Plain Cat|Bright text.");
+        let found = reworded(&[german, english]);
+
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].spoken.languages, ["en"]);
+    }
+
+    #[test]
+    fn moved_line_breaks_and_original_edits_are_left_out() {
+        assert!(reworded(&[telling("en", "Plain Cat|Dull text here.", "Plain Cat|Dull|text here.")]).is_empty());
+        assert!(reworded(&[telling("ja", "\u{30cd}\u{30b3},\u{524d}", "\u{30cd}\u{30b3},\u{5f8c}")]).is_empty());
+    }
+
+    #[test]
+    fn the_preferred_language_leads_the_card() {
+        let held = [
+            telling("de", "Alte Katze|Alt.", "Neue Katze|Neu."),
+            telling("en", "Plain Cat|Dull text.", "Fancy Cat|Bright text."),
+        ];
+
+        let shown = |priority: &[String]| {
+            let found = relocalized(&held, &Vfs::with_priority(&[]), priority);
+
+            found[0].name.as_ref().map(|name| name.after.to_string())
+        };
+
+        assert_eq!(shown(&lang::led_by("en")).as_deref(), Some("Fancy Cat"));
+        assert_eq!(shown(&lang::led_by("de")).as_deref(), Some("Neue Katze"));
     }
 
     // codex owns what counts as a placeholder; the section only asks it the question.
@@ -342,7 +569,7 @@ mod tests {
         assert!(!reads(Table::Names, "ダミー", "Enemyname_en.tsv"));
         assert!(!reads(Table::Names, "   ", "Enemyname_en.tsv"));
 
-        assert!(named(b"Ragnarok|A fallen angel.")[0]);
-        assert!(!named(b"301|")[0], "a bare identifier is not a name");
+        assert!(named(&told(b"Ragnarok|A fallen angel."))[0]);
+        assert!(!named(&told(b"301|"))[0], "a bare identifier is not a name");
     }
 }

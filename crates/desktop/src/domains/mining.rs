@@ -75,6 +75,7 @@ const SCROLL_ID: &str = "mining_body";
 const SCROLLBAR_RESERVE: f32 = 24.0;
 const CARD_PADDING: f32 = 12.0;
 const UNIT_MIN_WIDTH: f32 = 440.0;
+const RESPOKEN_MIN_WIDTH: f32 = 560.0;
 const FOE_MIN_WIDTH: f32 = 420.0;
 const STAGE_MIN_WIDTH: f32 = 300.0;
 const META_MIN_WIDTH: f32 = 340.0;
@@ -271,6 +272,7 @@ pub struct State {
     foes: Vec<enemies::Changed>,
     fresh_foes: Vec<u32>,
     spoken_cats: Vec<localized::Localized>,
+    respoken_cats: Vec<localized::Relocalized>,
     spoken_foes: Vec<localized::Localized>,
     spoken_lands: Vec<localized::Localized>,
     surfaced: Vec<u32>,
@@ -321,6 +323,7 @@ impl Default for State {
             foes: Vec::new(),
             fresh_foes: Vec::new(),
             spoken_cats: Vec::new(),
+            respoken_cats: Vec::new(),
             spoken_foes: Vec::new(),
             spoken_lands: Vec::new(),
             surfaced: Vec::new(),
@@ -483,7 +486,13 @@ impl State {
             .as_ref()
             .map_or_else(Vec::new, |held| held.files.iter().flat_map(enemies::fresh).collect());
 
-        self.spoken_cats = self.diff.as_ref().map_or_else(Vec::new, |held| localized::cats(held, vfs));
+        let spoken = self
+            .diff
+            .as_ref()
+            .map_or_else(localized::Cats::default, |held| localized::cats(held, vfs, &settings.general.language_priority));
+
+        self.spoken_cats = spoken.localized;
+        self.respoken_cats = spoken.relocalized;
         self.spoken_foes = self.diff.as_ref().map_or_else(Vec::new, |held| localized::enemies(held, vfs));
         self.spoken_lands = self.diff.as_ref().map_or_else(Vec::new, |held| localized::stages(held, vfs));
 
@@ -626,15 +635,15 @@ impl State {
             .spoken_cats
             .iter()
             .enumerate()
-            .filter(|(_, held)| !self.debuted(held.id) && listable.contains(&held.id))
-            .filter(|(_, held)| {
-                held.form.is_none_or(|form| {
-                    !self.unlocks(held.id, form)
-                        && self
-                            .entry(cats, held.id)
-                            .is_some_and(|entry| entry.forms.get(form).copied().unwrap_or(false))
-                })
-            })
+            .filter(|(_, held)| listable.contains(&held.id) && self.established(held, cats))
+            .map(|(slot, _)| slot)
+            .collect();
+
+        let respoken: Vec<usize> = self
+            .respoken_cats
+            .iter()
+            .enumerate()
+            .filter(|(_, held)| listable.contains(&held.spoken.id) && self.established(&held.spoken, cats))
             .map(|(slot, _)| slot)
             .collect();
 
@@ -708,9 +717,13 @@ impl State {
 
         let mut shots: Vec<(u32, usize)> = fresh.iter().map(|id| (*id, FIRST_FORM)).collect();
 
-        shots.extend(spoken.iter().filter_map(|slot| self.spoken_cats.get(*slot)).map(|held| {
-            (held.id, self.spoken_form(cats, held))
-        }));
+        shots.extend(
+            spoken
+                .iter()
+                .filter_map(|slot| self.spoken_cats.get(*slot))
+                .chain(respoken.iter().filter_map(|slot| self.respoken_cats.get(*slot)).map(|held| &held.spoken))
+                .map(|held| (held.id, self.spoken_form(cats, held))),
+        );
 
         shots.extend(changed.iter().filter_map(|(slot, _)| self.changes.get(*slot)).map(|held| (held.cat_id, held.form)));
         shots.extend(unlocked.iter().filter_map(|(slot, _)| self.forms.get(*slot)).map(|held| (held.cat_id, held.form)));
@@ -745,6 +758,7 @@ impl State {
         Ready {
             fresh,
             spoken,
+            respoken,
             changed,
             unlocked,
             talents,
@@ -1006,6 +1020,7 @@ impl State {
     fn has_finds(&self) -> bool {
         !self.ready.fresh.is_empty()
             || !self.ready.spoken.is_empty()
+            || !self.ready.respoken.is_empty()
             || !self.ready.changed.is_empty()
             || !self.ready.unlocked.is_empty()
             || !self.ready.talents.is_empty()
@@ -1029,6 +1044,16 @@ impl State {
         self.arrived(cat_id)
             || self.debuts.contains(&cat_id)
             || self.units.as_ref().is_some_and(|units| units.fresh.contains(&cat_id))
+    }
+
+    fn established(&self, held: &localized::Localized, cats: &[CatEntry]) -> bool {
+        !self.debuted(held.id)
+            && held.form.is_none_or(|form| {
+                !self.unlocks(held.id, form)
+                    && self
+                        .entry(cats, held.id)
+                        .is_some_and(|entry| entry.forms.get(form).copied().unwrap_or(false))
+            })
     }
 
     fn portrait(&self, path: &Path) -> Option<Handle> {

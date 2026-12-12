@@ -39,6 +39,7 @@ pub(super) struct Drawn {
 pub(super) struct Ready {
     pub(super) fresh: Vec<u32>,
     pub(super) spoken: Vec<usize>,
+    pub(super) respoken: Vec<usize>,
     pub(super) changed: Vec<(usize, forms::Diff)>,
     pub(super) unlocked: Vec<(usize, forms::Diff)>,
     pub(super) talents: Vec<usize>,

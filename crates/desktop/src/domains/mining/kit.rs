@@ -59,6 +59,18 @@ pub(super) fn dark_box<'a>(content: impl Into<Element<'a, Message>>, height: Len
         .into()
 }
 
+pub(super) fn tinted_panel<'a>(content: impl Into<Element<'a, Message>>, tint: Color) -> Element<'a, Message> {
+    container(content)
+        .padding(CHIP_PADDING)
+        .width(Length::Fill)
+        .style(move |_theme: &Theme| container::Style {
+            background: Some(tint.into()),
+            border: iced::border::rounded(CHIP_RADIUS),
+            ..Default::default()
+        })
+        .into()
+}
+
 pub(super) fn light_box<'a>(content: impl Into<Element<'a, Message>>, height: Length) -> Element<'a, Message> {
     container(content)
         .padding(BOX_PADDING)
