@@ -103,6 +103,8 @@ pub fn talents(subject: Subject<'_>) -> Option<TalentsData> {
     let levels = subject.talent_levels.unwrap_or(&none);
     let traits = get_final_stats(base_stats, cat.curve.as_ref(), subject.current_level, Some(talent_data), Some(levels), global.treasure);
     let combo_names = global.vault.vds.cats.combo_names(vfs);
+    let costs = global.vault.vds.cats.talent_costs(vfs);
+    let descriptions = global.vault.vds.cats.descriptions(vfs);
     let scaling = talent_logic::Scaling { curve: cat.curve.as_ref(), level: subject.current_level, treasure: global.treasure };
 
     let cards = talent_data
@@ -127,11 +129,11 @@ pub fn talents(subject: Subject<'_>) -> Option<TalentsData> {
             TalentCard {
                 item: AbilityItem { identity: known.map_or(Identity::Unknown, |def| def.identity), icon_id, text: name, custom_icon, border_id: None, mark: Mark::None, dimmed: false, switchable: false },
                 plate: (picture > 0).then(|| vfs.find(&format!("Skill_name_{picture:03}.png"))).flatten().map(|path| vfs.source(&path)),
-                description: talent_logic::describe(group, &cat.skill_descriptions, &combo_names),
+                description: talent_logic::describe(group, &descriptions, &combo_names),
                 ultra: group.is_ultra(),
                 level,
                 max_level: group.max_level.max(1),
-                cost: talent_logic::get_talent_np_cost(group.cost_id, level, &cat.talent_costs),
+                cost: talent_logic::get_talent_np_cost(group.cost_id, level, &costs),
                 lines: reading.lines().map(str::to_owned).collect(),
             }
         })
@@ -139,7 +141,7 @@ pub fn talents(subject: Subject<'_>) -> Option<TalentsData> {
 
     Some(TalentsData {
         head: head(cat, subject.form, global, Some((LEVEL_LABEL.to_owned(), subject.level_input.to_owned()))),
-        cost: talent_logic::get_total_np_cost(talent_data, levels, &cat.talent_costs),
+        cost: talent_logic::get_total_np_cost(talent_data, levels, &costs),
         cards,
     })
 }
@@ -314,4 +316,72 @@ fn build_spirit_data(ctx: &RenderContext<'_>, foe: Option<Foe>) -> Option<(Spiri
     };
 
     Some((data, stats.controls()))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use codex::cat::unit::{Talent, TalentGroup, UnitBuy, UnitEvolve};
+    use codex::files::{Localizable, Param};
+
+    use crate::systems::combat::NameBook;
+    use crate::systems::treasure::Bonus;
+    use crate::{Memory, Vault};
+
+    use super::*;
+
+    // The website's entries come from its worker, and the shared talent tables do not survive the trip.
+    #[test]
+    fn talents_are_priced_without_the_entrys_shared_tables() {
+        let held = |body: &str| -> Arc<[u8]> { body.as_bytes().into() };
+        let row = vec!["1"; 60].join(",");
+        let files = vec![
+            (files::stats_file(0).into(), held(&[row.as_str(); 4].join("\n"))),
+            (files::SKILL_LEVEL.into(), held("lvID,lv1,lv2,lv3\n1,25,5,5\n2,50\n")),
+            (files::SKILL_DESCRIPTIONS.into(), held("textID|text\n1|Hits harder\n")),
+        ];
+        let vault = Vault::with_priority(&[]);
+
+        vault.vfs.create(Memory { key: "game", files }).unwrap();
+
+        let group = |cost_id, max_level| TalentGroup { ability_id: 1, text_id: 1, cost_id, max_level, ..Default::default() };
+        let cat = CatEntry {
+            id: 0,
+            image_path: None,
+            banner_paths: Default::default(),
+            deploy_icon_paths: Default::default(),
+            names: Default::default(),
+            description: Default::default(),
+            forms: [true; 4],
+            stats: Default::default(),
+            curve: None,
+            atk_anim_frames: Default::default(),
+            egg_ids: None,
+            talent_data: Some(Talent { id: 0, type_id: 0, groups: vec![group(1, 3), group(2, 1)] }),
+            unitbuy: UnitBuy::default(),
+            evolve_text: UnitEvolve::default(),
+            talent_costs: Arc::default(),
+            skill_descriptions: Arc::default(),
+        };
+        let levels = HashMap::from([(0, 3), (1, 1)]);
+        let (param, localizable, treasure, names) = (Param::default(), Localizable::default(), Bonus::default(), NameBook::default());
+        let data = talents(Subject {
+            cat: &cat,
+            form: 2,
+            current_level: 50,
+            level_input: "50",
+            talent_levels: Some(&levels),
+            is_conjure_expanded: false,
+            global: GlobalContext { param: &param, localizable: &localizable, vault: &vault, treasure: &treasure, names: &names },
+            grants: None,
+            lens: Lens::default(),
+            orbs: &[],
+        })
+        .unwrap();
+
+        assert_eq!(data.cost, 85);
+        assert_eq!(data.cards.iter().map(|card| card.cost).collect::<Vec<_>>(), [35, 50]);
+        assert_eq!(data.cards.iter().map(|card| card.description.as_str()).collect::<Vec<_>>(), ["Hits harder", "Hits harder"]);
+    }
 }
