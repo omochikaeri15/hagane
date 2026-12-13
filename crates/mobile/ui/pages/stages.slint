@@ -674,6 +674,7 @@ component AttributesDialog inherits Dialog {
     title: "Battleground Attributes";
     open <=> Stages.attributes-open;
     kind: DialogKind.stage-attributes;
+    panel-width: 630px;
     body-height: 9999px;
     Flickable { interactive: !Shell.swiping && !Shell.sliding;
         mouse-drag-pan-enabled: true;

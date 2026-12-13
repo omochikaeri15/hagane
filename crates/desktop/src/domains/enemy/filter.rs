@@ -14,7 +14,7 @@ use crate::widget::popup;
 pub use crate::systems::combat::enemy_filter::Message;
 
 const PROFILE: Profile = Profile {
-    spec: popup::Spec::new(popup::Kind::EnemyFilter, Size::new(600.0, 528.0)),
+    spec: popup::Spec::new(popup::Kind::EnemyFilter, Size::new(630.0, 560.0)),
     title: "Advanced Enemy Filter",
     scroll_id: "enemy-filter-scroll",
     magnification: "100",

@@ -118,7 +118,8 @@ component FilterDialog inherits Dialog {
     title: "Advanced Enemy Filter";
     open <=> Enemies.filter-open;
     kind: DialogKind.enemy-filter;
-    body-height: Shell.app-height / 2;
+    panel-width: 630px;
+    body-height: Shell.app-height * 0.56;
     VerticalLayout {
         host := Rectangle {
             Flickable { interactive: !Shell.swiping && !Shell.sliding;

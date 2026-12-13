@@ -6,11 +6,12 @@ use slint::{ComponentHandle, ModelRc, SharedString, StyledText, VecModel};
 use crate::pages::Context;
 use crate::{AppWindow, Help};
 
-const PAGES: [(&str, &str); 4] = [
+const PAGES: [(&str, &str); 5] = [
     ("General", include_str!("../../help/0-GENERAL.md")),
     ("Import", include_str!("../../help/1-IMPORT.md")),
     ("Mods", include_str!("../../help/2-MODS.md")),
     ("Sandbox", include_str!("../../help/3-SANDBOX.md")),
+    ("Filter", include_str!("../../help/4-FILTER.md")),
 ];
 
 pub struct State {

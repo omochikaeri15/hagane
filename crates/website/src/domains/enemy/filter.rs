@@ -82,7 +82,7 @@ pub(crate) fn FilterPopup(enemies: Entries, globals: Shared) -> Element {
     let filter = state.filter.read().clone();
 
     rsx! {
-        Popup { title: "Advanced Enemy Filter", open: state.filter_open,
+        Popup { title: "Advanced Enemy Filter", open: state.filter_open, width: 630.0,
             Content {
                 available: available(),
                 globals,

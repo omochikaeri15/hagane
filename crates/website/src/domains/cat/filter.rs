@@ -108,7 +108,7 @@ pub(crate) fn FilterPopup(cats: Entries, globals: Shared) -> Element {
     }));
 
     rsx! {
-        Popup { title: "Advanced Cat Filter", open: state.filter_open,
+        Popup { title: "Advanced Cat Filter", open: state.filter_open, width: 630.0,
             Content { available: available(), globals }
         }
     }

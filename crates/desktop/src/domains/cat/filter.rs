@@ -23,7 +23,7 @@ const STAT_KEYS: [&str; 9] = [
     "Attack", "Dps", "Range", "Atk Cycle (f)", "Hitpoints", "Knockbacks", "Speed", "Cooldown (f)", "Cost",
 ];
 
-const POPUP: Size = Size::new(600.0, 528.0);
+const POPUP: Size = Size::new(630.0, 560.0);
 const ICON_SPACING: f32 = 4.0;
 const CONTENT_PADDING: f32 = 24.0;
 const CLEAR_BTN_CLEARANCE: f32 = 56.0;

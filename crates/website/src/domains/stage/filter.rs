@@ -680,7 +680,7 @@ pub(crate) fn FilterPopup(data: Loaded, globals: Shared) -> Element {
             }
         }
         if let Some((index, attributes)) = attributes {
-            Popup { title: "Battleground Attributes", open: attributes_open, summons,
+            Popup { title: "Battleground Attributes", open: attributes_open, summons, width: 630.0,
                 Content {
                     available: available(),
                     globals: globals.clone(),

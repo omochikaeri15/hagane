@@ -19,7 +19,7 @@ use crate::widget::{popup, range_row, section, smooth_scroll};
 
 const POPUP: popup::Spec = popup::Spec::new(popup::Kind::StageFilter, Size::new(720.0, 528.0));
 const ATTRIBUTES: Profile = Profile {
-    spec: popup::Spec::new(popup::Kind::StageAttributes, Size::new(600.0, 528.0)),
+    spec: popup::Spec::new(popup::Kind::StageAttributes, Size::new(630.0, 560.0)),
     title: "Battleground Attributes",
     scroll_id: "stage-attributes-scroll",
     magnification: "Stage",

@@ -162,7 +162,8 @@ component ToggleGrid inherits Rectangle {
 
 export component FilterDialog inherits Dialog {
     title: "Advanced Cat Filter";
-    body-height: Shell.app-height / 2;
+    panel-width: 630px;
+    body-height: Shell.app-height * 0.56;
     VerticalLayout {
         host := Rectangle {
             Flickable { interactive: !Shell.swiping && !Shell.sliding;
