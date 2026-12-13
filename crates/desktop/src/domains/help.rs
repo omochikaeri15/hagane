@@ -120,7 +120,7 @@ impl State {
 
     fn view_content<'a>(&'a self, ui_theme: &Theme) -> Element<'a, Message> {
         let Some(page) = self.pages.get(self.active_page) else {
-            return container(text("No help pages found")).center_x(Length::Fill).center_y(Length::Fill).into();
+            return container(text("No manual pages found")).center_x(Length::Fill).center_y(Length::Fill).into();
         };
 
         let body = container(markdown::view(&page.items, markdown::Settings::with_text_size(CONTENT_TEXT_SIZE, theme::markdown_style(ui_theme))).map(Message::OpenUrl))

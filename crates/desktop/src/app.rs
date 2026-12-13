@@ -91,7 +91,7 @@ impl Page {
             Self::Studio => "Studio",
             Self::Utilities => "Utilities",
             Self::Prototype => "Prototype",
-            Self::Help => "Help",
+            Self::Help => "Manual",
             Self::Settings => "Settings",
         }
     }

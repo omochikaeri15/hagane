@@ -283,7 +283,7 @@ impl State {
 
             text("Other").size(18.0),
             Space::new().height(10.0),
-            nav_row(&[("Studio", Page::Studio), ("Utilities", Page::Utilities), ("Help", Page::Help), ("Settings", Page::Settings)]),
+            nav_row(&[("Studio", Page::Studio), ("Utilities", Page::Utilities), ("Manual", Page::Help), ("Settings", Page::Settings)]),
         ]
             .push(nightly.then(|| Space::new().height(SPACE_BETWEEN_SECTIONS)))
             .push(nightly.then(|| nav_row(&[("Prototype", Page::Prototype)])))
