@@ -1,13 +1,13 @@
 use std::collections::HashSet;
 
 use iced::alignment::{Horizontal, Vertical};
-use iced::widget::{button, column, container, image as iced_image, operation, pick_list, row, scrollable, stack, text, text_input, tooltip, Id, Space};
+use iced::widget::{button, column, container, image as iced_image, operation, row, scrollable, stack, text, text_input, tooltip, Id, Space};
 use iced::{Element, Length, Size, Task};
 use codex::combat::{AttrUnit, Identity, REGISTRY};
 
 use foundry::domains::enemy::filter::evaluation::get_identity_name;
 use foundry::systems::combat::NameBook;
-use foundry::domains::enemy::filter::{EnemyFilterState, MatchMode, ATTACK_TYPE_IDENTITIES};
+use foundry::domains::enemy::filter::{EnemyFilterState, ATTACK_TYPE_IDENTITIES};
 use foundry::domains::enemy::scanner::EnemyEntry;
 use foundry::systems::combat::present_identities;
 use foundry::systems::combat::registry::{get_display_def, AbilityIcon, DisplayGroup};
@@ -16,8 +16,7 @@ use crate::app::theme;
 use crate::common::ability_icon;
 use crate::common::{CustomAssets, SpriteSheet};
 use crate::widget::popup;
-use crate::widget::range_row;
-use crate::widget::{fallback_icon, icons_per_row, smooth_scroll, ICON_SIZE};
+use crate::widget::{fallback_icon, icons_per_row, ringed, rule_legend, rule_range_row, smooth_scroll, ICON_SIZE};
 
 const STAT_KEYS: [&str; 8] = [
     "Attack", "Dps", "Range", "Atk Cycle (f)", "Hitpoints", "Knockbacks", "Speed", "Cash Drop",
@@ -32,11 +31,12 @@ pub enum Message {
     Popup(popup::Message),
     Toggle,
     Clear,
-    MatchModeChanged(MatchMode),
     MagChanged(String),
+    StatCycled(&'static str),
     StatMinChanged(&'static str, String),
     StatMaxChanged(&'static str, String),
-    IdentityToggled(Identity),
+    IdentityCycled(Identity),
+    AdvCycled(Identity, &'static str),
     AdvMinChanged(Identity, &'static str, String),
     AdvMaxChanged(Identity, &'static str, String),
     Scrolled(f32),
@@ -95,29 +95,22 @@ impl Panel {
                 }
             }
             Message::Toggle => filter.is_open = popup::toggled(self.profile.spec.kind(), filter.is_open),
-            Message::Clear => {
-                *filter = EnemyFilterState { is_open: filter.is_open, treasure: filter.treasure, ..Default::default() };
-            }
-            Message::MatchModeChanged(mode) => filter.match_mode = mode,
+            Message::Clear => filter.clear(),
             Message::MagChanged(mag) => filter.mag_input = mag,
+            Message::StatCycled(stat) => filter.stat_ranges.entry(stat).or_default().cycle(),
             Message::StatMinChanged(stat, value) => {
-                filter.stat_ranges.entry(stat).or_default().min = value;
+                filter.stat_ranges.entry(stat).or_default().set_min(value);
             }
             Message::StatMaxChanged(stat, value) => {
-                filter.stat_ranges.entry(stat).or_default().max = value;
+                filter.stat_ranges.entry(stat).or_default().set_max(value);
             }
-            Message::IdentityToggled(identity) => {
-                if filter.active_identities.contains(&identity) {
-                    filter.active_identities.remove(&identity);
-                } else {
-                    filter.active_identities.insert(identity);
-                }
-            }
+            Message::IdentityCycled(identity) => filter.cycle(identity),
+            Message::AdvCycled(identity, attr) => filter.adv_ranges.entry(identity).or_default().entry(attr).or_default().cycle(),
             Message::AdvMinChanged(identity, attr, val) => {
-                filter.adv_ranges.entry(identity).or_default().entry(attr).or_default().min = val;
+                filter.adv_ranges.entry(identity).or_default().entry(attr).or_default().set_min(val);
             }
             Message::AdvMaxChanged(identity, attr, val) => {
-                filter.adv_ranges.entry(identity).or_default().entry(attr).or_default().max = val;
+                filter.adv_ranges.entry(identity).or_default().entry(attr).or_default().set_max(val);
             }
             Message::Scrolled(offset) => self.scroll_offset = offset,
         }
@@ -148,15 +141,6 @@ struct Face<'a> {
 
 impl<'a> Face<'a> {
     fn content_view(self) -> Element<'a, Message> {
-        let match_mode_label = if self.filter.match_mode == MatchMode::And { "And" } else { "Or" };
-
-        let mode_row = row![
-            text("Mode:").align_y(Vertical::Center),
-            pick_list(vec!["And", "Or"], Some(match_mode_label), |s| {
-                Message::MatchModeChanged(if s == "And" { MatchMode::And } else { MatchMode::Or })
-            }).style(theme::combo_box).menu_style(theme::combo_box_menu),
-        ].spacing(8).align_y(Vertical::Center);
-
         let mag_row = row![
             text("Target Magnification:").align_y(Vertical::Center),
             text_input(self.magnification, &self.filter.mag_input)
@@ -212,9 +196,7 @@ impl<'a> Face<'a> {
         }
 
         let content = column![
-            text("Attributes").size(18),
-            mode_row,
-            Space::new().height(Length::Fixed(16.0)),
+            rule_legend(),
             text("Stats").size(18),
             mag_row,
             stats_col,
@@ -281,12 +263,12 @@ impl<'a> Face<'a> {
     fn icon_row_with_label(self, identity: Identity) -> Element<'a, Message> {
         let name = get_identity_name(identity, self.names);
         let schema = ability_schema(identity);
-        let expanded = self.filter.active_identities.contains(&identity) && !schema.is_empty();
+        let expanded = self.filter.rule(identity).is_set() && !schema.is_empty();
 
         let label_btn = button(text(name))
             .padding(0)
             .style(button::text)
-            .on_press(Message::IdentityToggled(identity));
+            .on_press(Message::IdentityCycled(identity));
 
         let header = row![
             self.icon_button(identity),
@@ -313,25 +295,27 @@ impl<'a> Face<'a> {
         let min = range.map_or("", |r| r.min.as_str());
         let max = range.map_or("", |r| r.max.as_str());
 
-        range_row(
+        rule_range_row(
             attr,
+            range.and_then(|r| r.rule.tone()),
             min,
             max,
+            Message::AdvCycled(identity, attr),
             move |v| Message::AdvMinChanged(identity, attr, v),
             move |v| Message::AdvMaxChanged(identity, attr, v),
         )
     }
 
     fn icon_button(self, identity: Identity) -> Element<'a, Message> {
-        button(self.icon_image(identity))
+        button(ringed(self.icon_image(identity), self.filter.rule(identity).tone()))
             .padding(0)
             .style(button::text)
-            .on_press(Message::IdentityToggled(identity))
+            .on_press(Message::IdentityCycled(identity))
             .into()
     }
 
     fn icon_image(self, identity: Identity) -> Element<'a, Message> {
-        let opacity: f32 = if self.filter.active_identities.contains(&identity) { 1.0 } else { 0.4 };
+        let opacity: f32 = if self.filter.rule(identity).is_set() { 1.0 } else { 0.4 };
         let display_def = get_display_def(identity);
 
         match display_def.icon {
@@ -382,10 +366,12 @@ fn stat_range_field<'a>(stat: &'static str, filter_state: &'a EnemyFilterState) 
     let min = range.map_or("", |r| r.min.as_str());
     let max = range.map_or("", |r| r.max.as_str());
 
-    range_row(
+    rule_range_row(
         stat,
+        range.and_then(|r| r.rule.tone()),
         min,
         max,
+        Message::StatCycled(stat),
         move |v| Message::StatMinChanged(stat, v),
         move |v| Message::StatMaxChanged(stat, v),
     )

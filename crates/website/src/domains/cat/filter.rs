@@ -5,14 +5,14 @@ use dioxus::prelude::*;
 
 use codex::combat::{AttrUnit, Identity, REGISTRY};
 use foundry::domains::cat::combo::{self, ComboEffects};
-use foundry::domains::cat::filter::{ATTACK_TYPE_ICONS, CatFilterState, MatchMode, TalentFilterMode, icons as filter_icons};
+use foundry::domains::cat::filter::{ATTACK_TYPE_ICONS, CatFilterState, Rule, TalentFilterMode, icons as filter_icons};
 use foundry::systems::combat::registry::{AbilityIcon, DisplayGroup, get_display_def};
 use foundry::systems::combat::{CustomIcon, TalentIdentities, present_identities, talent_identities};
 
 use crate::systems::context::Shared;
 use crate::systems::images;
 use crate::systems::library::Library;
-use crate::widget::{Popup, RangeRow, Tip};
+use crate::widget::{Popup, RuleLegend, RuleRow, Tip, rule_style};
 
 use super::icons::{self, ICON_SIZE};
 use super::list::Entries;
@@ -46,12 +46,12 @@ fn ability_schema(icon: AbilityIcon) -> &'static [(&'static str, AttrUnit)] {
     REGISTRY.iter().find(|def| get_display_def(def.identity).icon == icon).map_or(&[], |def| def.schema)
 }
 
-fn toggle_icon(mut state: super::CatState, icon: AbilityIcon) {
-    let mut held = state.filter.write();
+fn cycle_icon(mut state: super::CatState, icon: AbilityIcon) {
+    state.filter.write().cycle_icon(icon);
+}
 
-    if !held.active_icons.remove(&icon) {
-        held.active_icons.insert(icon);
-    }
+fn rule_class(rule: Rule) -> &'static str {
+    if rule.is_set() { "btn btn-toggle ruled" } else { "btn btn-toggle" }
 }
 
 fn gainable(filter: &CatFilterState, available: &Available, identity: Identity) -> bool {
@@ -157,14 +157,15 @@ fn Content(available: Found, globals: Shared) -> Element {
             div { class: "icon-row filter-icons",
                 for icon in items.iter().copied() {
                     {
-                        let active = filter.active_icons.contains(&icon);
+                        let rule = filter.rule(icon);
                         let name = filter_icons::get_icon_name(&icon, &globals.0.names);
 
                         rsx! {
                             Tip { text: name,
                                 button {
-                                    class: if active { "icon-toggle active" } else { "icon-toggle" },
-                                    onclick: move |_| toggle_icon(state, icon),
+                                    class: if rule.is_set() { "icon-toggle active" } else { "icon-toggle" },
+                                    style: rule_style(rule),
+                                    onclick: move |_| cycle_icon(state, icon),
                                     {icons::ability_icon(&pictures, icon, ICON_SIZE, "?")}
                                 }
                             }
@@ -179,7 +180,8 @@ fn Content(available: Found, globals: Shared) -> Element {
             div { class: "filter-labeled",
                 for icon in items.iter().copied() {
                     {
-                        let active = filter.active_icons.contains(&icon);
+                        let rule = filter.rule(icon);
+                        let active = rule.is_set();
                         let name = filter_icons::get_icon_name(&icon, &globals.0.names);
                         let schema = ability_schema(icon);
                         let expanded = active && !schema.is_empty();
@@ -187,10 +189,10 @@ fn Content(available: Found, globals: Shared) -> Element {
                         rsx! {
                             div { class: if expanded { "card filter-ability expanded" } else { "filter-ability" },
                                 div { class: "filter-ability-header",
-                                    button { class: if active { "icon-toggle active" } else { "icon-toggle" }, onclick: move |_| toggle_icon(state, icon),
+                                    button { class: if active { "icon-toggle active" } else { "icon-toggle" }, style: rule_style(rule), onclick: move |_| cycle_icon(state, icon),
                                         {icons::ability_icon(&pictures, icon, ICON_SIZE, "?")}
                                     }
-                                    button { class: "btn btn-text", onclick: move |_| toggle_icon(state, icon), "{name}" }
+                                    button { class: "btn btn-text", onclick: move |_| cycle_icon(state, icon), "{name}" }
                                 }
                                 if expanded {
                                     div { class: "filter-ranges",
@@ -201,12 +203,14 @@ fn Content(available: Found, globals: Shared) -> Element {
                                                 let max = range.map_or(String::new(), |range| range.max.clone());
 
                                                 rsx! {
-                                                    RangeRow {
+                                                    RuleRow {
                                                         label: attr,
+                                                        rule: range.map_or(Rule::Off, |range| range.rule),
                                                         min,
                                                         max,
-                                                        on_min: move |value| { state.filter.write().adv_ranges.entry(icon).or_default().entry(attr).or_default().min = value; },
-                                                        on_max: move |value| { state.filter.write().adv_ranges.entry(icon).or_default().entry(attr).or_default().max = value; },
+                                                        on_cycle: move |_| state.filter.write().adv_ranges.entry(icon).or_default().entry(attr).or_default().cycle(),
+                                                        on_min: move |value| state.filter.write().adv_ranges.entry(icon).or_default().entry(attr).or_default().set_min(value),
+                                                        on_max: move |value| state.filter.write().adv_ranges.entry(icon).or_default().entry(attr).or_default().set_max(value),
                                                     }
                                                 }
                                             }
@@ -229,21 +233,14 @@ fn Content(available: Found, globals: Shared) -> Element {
                         for effect in group.iter().copied() {
                             if let Some(label) = available.combos.labels.get(&effect) {
                                 {
-                                    let active = filter.combo_effects.contains(&effect);
+                                    let rule = filter.combo_rule(effect);
                                     let units = Rc::clone(&available);
 
                                     rsx! {
                                         button {
-                                            class: if active { "btn btn-toggle active" } else { "btn btn-toggle" },
-                                            onclick: move |_| {
-                                                let mut held = state.filter.write();
-
-                                                if !held.combo_effects.remove(&effect) {
-                                                    held.combo_effects.insert(effect);
-                                                }
-
-                                                held.combo_units = held.combo_effects.iter().filter_map(|effect| units.combos.units.get(effect)).flatten().copied().collect();
-                                            },
+                                            class: rule_class(rule),
+                                            style: rule_style(rule),
+                                            onclick: move |_| state.filter.write().cycle_combo(effect, &units.combos),
                                             "{label}"
                                         }
                                     }
@@ -259,12 +256,14 @@ fn Content(available: Found, globals: Shared) -> Element {
     rsx! {
         div { class: "filter-content",
             div { class: "filter-section",
+                RuleLegend {}
                 div { class: "filter-heading", "Attributes" }
                 div { class: "toggle-row",
                     for (index, label) in RARITY_LABELS.iter().enumerate() {
                         button {
-                            class: if filter.rarities[index] { "btn btn-toggle active" } else { "btn btn-toggle" },
-                            onclick: move |_| { let mut held = state.filter.write(); held.rarities[index] = !held.rarities[index]; },
+                            class: rule_class(filter.rarities[index]),
+                            style: rule_style(filter.rarities[index]),
+                            onclick: move |_| { let mut held = state.filter.write(); held.rarities[index] = held.rarities[index].next(); },
                             "{label}"
                         }
                     }
@@ -272,20 +271,14 @@ fn Content(available: Found, globals: Shared) -> Element {
                 div { class: "toggle-row",
                     for (index, label) in FORM_FILTER_LABELS.iter().enumerate() {
                         button {
-                            class: if filter.forms[index] { "btn btn-toggle active" } else { "btn btn-toggle" },
-                            onclick: move |_| { let mut held = state.filter.write(); held.forms[index] = !held.forms[index]; },
+                            class: rule_class(filter.forms[index]),
+                            style: rule_style(filter.forms[index]),
+                            onclick: move |_| { let mut held = state.filter.write(); held.forms[index] = held.forms[index].next(); },
                             "{label}"
                         }
                     }
                 }
                 div { class: "mode-row",
-                    label { "Mode:"
-                        select { class: "combo", value: if filter.match_mode == MatchMode::And { "And" } else { "Or" },
-                            onchange: move |event| state.filter.write().match_mode = if event.value() == "And" { MatchMode::And } else { MatchMode::Or },
-                            option { value: "And", selected: filter.match_mode == MatchMode::And, "And" }
-                            option { value: "Or", selected: filter.match_mode == MatchMode::Or, "Or" }
-                        }
-                    }
                     label { "Talents:"
                         select { class: "combo", value: "{filter.talent_mode.label()}",
                             onchange: move |event| state.filter.write().talent_mode = talent_mode(&event.value()),
@@ -318,12 +311,14 @@ fn Content(available: Found, globals: Shared) -> Element {
                             let max = range.map_or(String::new(), |range| range.max.clone());
 
                             rsx! {
-                                RangeRow {
+                                RuleRow {
                                     label: stat,
+                                    rule: range.map_or(Rule::Off, |range| range.rule),
                                     min,
                                     max,
-                                    on_min: move |value| { state.filter.write().stat_ranges.entry(stat).or_default().min = value; },
-                                    on_max: move |value| { state.filter.write().stat_ranges.entry(stat).or_default().max = value; },
+                                    on_cycle: move |_| state.filter.write().stat_ranges.entry(stat).or_default().cycle(),
+                                    on_min: move |value| state.filter.write().stat_ranges.entry(stat).or_default().set_min(value),
+                                    on_max: move |value| state.filter.write().stat_ranges.entry(stat).or_default().set_max(value),
                                 }
                             }
                         }
@@ -352,7 +347,7 @@ fn Content(available: Found, globals: Shared) -> Element {
             }
             {combos}
             div { class: "filter-clear",
-                button { class: "btn btn-danger", onclick: move |_| { let open = (state.filter_open)(); state.filter.set(CatFilterState { is_open: open, ..CatFilterState::default() }); }, "Clear Filter" }
+                button { class: "btn btn-danger", onclick: move |_| state.filter.write().clear(), "Clear Filter" }
             }
         }
     }

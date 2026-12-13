@@ -5,7 +5,7 @@ use dioxus::prelude::*;
 
 use codex::combat::{AttrUnit, Identity, REGISTRY};
 use foundry::domains::enemy::filter::evaluation::get_identity_name;
-use foundry::domains::enemy::filter::{ATTACK_TYPE_IDENTITIES, EnemyFilterState, MatchMode};
+use foundry::domains::enemy::filter::{ATTACK_TYPE_IDENTITIES, EnemyFilterState, Rule};
 use foundry::domains::enemy::scanner::EnemyEntry;
 use foundry::systems::combat::present_identities;
 use foundry::systems::combat::registry::{DisplayGroup, get_display_def};
@@ -13,7 +13,7 @@ use foundry::systems::combat::registry::{DisplayGroup, get_display_def};
 use crate::domains::cat::icons::{self, ICON_SIZE};
 use crate::systems::context::Shared;
 use crate::systems::images;
-use crate::widget::{Popup, RangeRow, Tip};
+use crate::widget::{Popup, RuleLegend, RuleRow, Tip, rule_style};
 
 use super::list::Entries;
 use super::state;
@@ -53,12 +53,6 @@ fn edited(base: &EnemyFilterState, on_change: EventHandler<EnemyFilterState>, ed
 
     edit(&mut next);
     on_change.call(next);
-}
-
-fn toggle(filter: &mut EnemyFilterState, identity: Identity) {
-    if !filter.active_identities.remove(&identity) {
-        filter.active_identities.insert(identity);
-    }
 }
 
 fn group_identities(available: &HashSet<Identity>, target: DisplayGroup) -> Vec<Identity> {
@@ -125,7 +119,7 @@ pub(crate) fn Content(available: Found, globals: Shared, filter: Edited, magnifi
             div { class: "icon-row filter-icons",
                 for identity in items.iter().copied() {
                     {
-                        let active = filter.active_identities.contains(&identity);
+                        let rule = filter.rule(identity);
                         let name = get_identity_name(identity, &globals.0.names);
                         let display = get_display_def(identity);
                         let base = Rc::clone(&filter);
@@ -133,8 +127,9 @@ pub(crate) fn Content(available: Found, globals: Shared, filter: Edited, magnifi
                         rsx! {
                             Tip { text: name,
                                 button {
-                                    class: if active { "icon-toggle active" } else { "icon-toggle" },
-                                    onclick: move |_| edited(&base, on_change, |next| toggle(next, identity)),
+                                    class: if rule.is_set() { "icon-toggle active" } else { "icon-toggle" },
+                                    style: rule_style(rule),
+                                    onclick: move |_| edited(&base, on_change, |next| next.cycle(identity)),
                                     {icons::ability_icon(&pictures, display.icon, ICON_SIZE, "?")}
                                 }
                             }
@@ -149,7 +144,8 @@ pub(crate) fn Content(available: Found, globals: Shared, filter: Edited, magnifi
             div { class: "filter-labeled",
                 for identity in items.iter().copied() {
                     {
-                        let active = filter.active_identities.contains(&identity);
+                        let rule = filter.rule(identity);
+                        let active = rule.is_set();
                         let name = get_identity_name(identity, &globals.0.names);
                         let display = get_display_def(identity);
                         let schema = ability_schema(identity);
@@ -160,10 +156,10 @@ pub(crate) fn Content(available: Found, globals: Shared, filter: Edited, magnifi
                         rsx! {
                             div { class: if expanded { "card filter-ability expanded" } else { "filter-ability" },
                                 div { class: "filter-ability-header",
-                                    button { class: if active { "icon-toggle active" } else { "icon-toggle" }, onclick: move |_| edited(&base, on_change, |next| toggle(next, identity)),
+                                    button { class: if active { "icon-toggle active" } else { "icon-toggle" }, style: rule_style(rule), onclick: move |_| edited(&base, on_change, |next| next.cycle(identity)),
                                         {icons::ability_icon(&pictures, display.icon, ICON_SIZE, "?")}
                                     }
-                                    button { class: "btn btn-text", onclick: move |_| edited(&base_label, on_change, |next| toggle(next, identity)), "{name}" }
+                                    button { class: "btn btn-text", onclick: move |_| edited(&base_label, on_change, |next| next.cycle(identity)), "{name}" }
                                 }
                                 if expanded {
                                     div { class: "filter-ranges",
@@ -172,16 +168,19 @@ pub(crate) fn Content(available: Found, globals: Shared, filter: Edited, magnifi
                                                 let range = filter.adv_ranges.get(&identity).and_then(|ranges| ranges.get(attr));
                                                 let min = range.map_or(String::new(), |range| range.min.clone());
                                                 let max = range.map_or(String::new(), |range| range.max.clone());
+                                                let base_cycle = Rc::clone(&filter);
                                                 let base_min = Rc::clone(&filter);
                                                 let base_max = Rc::clone(&filter);
 
                                                 rsx! {
-                                                    RangeRow {
+                                                    RuleRow {
                                                         label: attr,
+                                                        rule: range.map_or(Rule::Off, |range| range.rule),
                                                         min,
                                                         max,
-                                                        on_min: move |value: String| edited(&base_min, on_change, |next| { next.adv_ranges.entry(identity).or_default().entry(attr).or_default().min = value; }),
-                                                        on_max: move |value: String| edited(&base_max, on_change, |next| { next.adv_ranges.entry(identity).or_default().entry(attr).or_default().max = value; }),
+                                                        on_cycle: move |_| edited(&base_cycle, on_change, |next| next.adv_ranges.entry(identity).or_default().entry(attr).or_default().cycle()),
+                                                        on_min: move |value: String| edited(&base_min, on_change, |next| next.adv_ranges.entry(identity).or_default().entry(attr).or_default().set_min(value)),
+                                                        on_max: move |value: String| edited(&base_max, on_change, |next| next.adv_ranges.entry(identity).or_default().entry(attr).or_default().set_max(value)),
                                                     }
                                                 }
                                             }
@@ -195,25 +194,13 @@ pub(crate) fn Content(available: Found, globals: Shared, filter: Edited, magnifi
             }
         }
     };
-    let base_mode = Rc::clone(&filter);
     let base_mag = Rc::clone(&filter);
     let base_clear = Rc::clone(&filter);
 
     rsx! {
         div { class: "filter-content",
             div { class: "filter-section",
-                div { class: "filter-heading", "Attributes" }
-                div { class: "mode-row",
-                    label { "Mode:"
-                        select { class: "combo", value: if filter.match_mode == MatchMode::And { "And" } else { "Or" },
-                            onchange: move |event: Event<FormData>| edited(&base_mode, on_change, |next| next.match_mode = if event.value() == "And" { MatchMode::And } else { MatchMode::Or }),
-                            option { value: "And", selected: filter.match_mode == MatchMode::And, "And" }
-                            option { value: "Or", selected: filter.match_mode == MatchMode::Or, "Or" }
-                        }
-                    }
-                }
-            }
-            div { class: "filter-section",
+                RuleLegend {}
                 div { class: "filter-heading", "Stats" }
                 label { class: "level-filter", "Target Magnification:"
                     input { class: "input", r#type: "text", inputmode: "numeric", placeholder: "{magnification_hint}", value: "{filter.mag_input}",
@@ -226,16 +213,19 @@ pub(crate) fn Content(available: Found, globals: Shared, filter: Edited, magnifi
                             let range = filter.stat_ranges.get(stat);
                             let min = range.map_or(String::new(), |range| range.min.clone());
                             let max = range.map_or(String::new(), |range| range.max.clone());
+                            let base_cycle = Rc::clone(&filter);
                             let base_min = Rc::clone(&filter);
                             let base_max = Rc::clone(&filter);
 
                             rsx! {
-                                RangeRow {
+                                RuleRow {
                                     label: stat,
+                                    rule: range.map_or(Rule::Off, |range| range.rule),
                                     min,
                                     max,
-                                    on_min: move |value: String| edited(&base_min, on_change, |next| { next.stat_ranges.entry(stat).or_default().min = value; }),
-                                    on_max: move |value: String| edited(&base_max, on_change, |next| { next.stat_ranges.entry(stat).or_default().max = value; }),
+                                    on_cycle: move |_| edited(&base_cycle, on_change, |next| next.stat_ranges.entry(stat).or_default().cycle()),
+                                    on_min: move |value: String| edited(&base_min, on_change, |next| next.stat_ranges.entry(stat).or_default().set_min(value)),
+                                    on_max: move |value: String| edited(&base_max, on_change, |next| next.stat_ranges.entry(stat).or_default().set_max(value)),
                                 }
                             }
                         }
@@ -261,7 +251,7 @@ pub(crate) fn Content(available: Found, globals: Shared, filter: Edited, magnifi
             div { class: "filter-clear",
                 button {
                     class: "btn btn-danger",
-                    onclick: move |_| edited(&base_clear, on_change, |next| *next = EnemyFilterState { is_open: next.is_open, treasure: next.treasure, ..EnemyFilterState::default() }),
+                    onclick: move |_| edited(&base_clear, on_change, EnemyFilterState::clear),
                     "Clear Filter"
                 }
             }

@@ -50,15 +50,14 @@ pub(crate) fn Roster(cats: Entries, selected: Option<u32>) -> Element {
     let entries = Rc::clone(&cats.0);
     let shown = use_memo(use_reactive!(|(cats, general)| {
         let query = state.search.read().to_lowercase();
-        let mut filter = state.filter.read().clone();
-
-        filter.treasure = state.treasure_or(general);
+        let filter = state.filter.read().clone();
+        let treasure = state.treasure_or(general);
 
         Rc::new(
             cats.0
                 .iter()
                 .enumerate()
-                .filter(|(_, cat)| evaluation::entity_passes_filter(cat, &filter))
+                .filter(|(_, cat)| evaluation::entity_passes_filter(cat, &filter, &treasure))
                 .filter(|(_, cat)| query.is_empty() || matches(cat, &query))
                 .map(|(index, _)| index)
                 .collect::<Vec<usize>>(),

@@ -16,7 +16,7 @@ use foundry::common::context::GlobalContext;
 use foundry::common::{glyphs, io};
 use foundry::domains::cat::combo::{self, ComboEffects};
 use foundry::domains::cat::filter::evaluation::entity_passes_filter;
-use foundry::domains::cat::filter::{ATTACK_TYPE_ICONS, CatFilterState, MatchMode, TalentFilterMode, icons as filter_icons};
+use foundry::domains::cat::filter::{ATTACK_TYPE_ICONS, CatFilterState, RULES, Rule, TalentFilterMode, icons as filter_icons};
 use foundry::domains::cat::game::stats::{get_final_stats, seeded_level};
 use foundry::domains::sandbox::jailbreak::Grants;
 use foundry::domains::cat::level;
@@ -42,7 +42,7 @@ use crate::images::{self, Images};
 use crate::pages::detail::{self, IMG015, IMG022};
 use crate::pages::{Context, sandbox};
 use crate::roster::{Entry, Roster};
-use crate::{AbilityIcon, AbilityLine, AppWindow, Cats, ComboCard, ComboEffect, ComboSlot, DialogKind, FilterIcon, FilterLabeled, HeaderBtn, Material, Page, RangeField, Sandbox, Shell, StatCell, TalentRow, Tone};
+use crate::{AbilityIcon, AbilityLine, AppWindow, Cats, ComboCard, ComboEffect, ComboSlot, DialogKind, FilterIcon, FilterLabeled, HeaderBtn, Material, Page, RangeField, RuleChip, Rules, Sandbox, Shell, StatCell, TalentRow, Tone};
 
 const FORM_LABELS: [&str; 4] = ["Normal", "Evolved", "True", "Ultra"];
 const TAB_LABELS: [&str; 4] = ["Abilities", "Talents", "Details", "Animation"];
@@ -198,6 +198,10 @@ fn ring_of(mark: Mark) -> Option<Image> {
         rings.borrow_mut().insert(mark, image.clone());
         Some(image)
     })
+}
+
+pub fn rule_tone(rule: Rule) -> Color {
+    rule.tone().map_or(Color::from_argb_u8(0, 0, 0, 0), |tone| Color::from_argb_u8(tone[3], tone[0], tone[1], tone[2]))
 }
 
 fn tone_of(mark: Mark) -> Color {
@@ -744,7 +748,7 @@ impl State {
         self.stats.entry(id).or_insert_with(|| unitid(&vault.vfs, id as i32).map(Arc::new)).clone()
     }
 
-    fn shown(&self) -> Vec<usize> {
+    fn shown(&self, treasure: &Bonus) -> Vec<usize> {
         let Some(cats) = &self.cats else {
             return Vec::new();
         };
@@ -752,7 +756,7 @@ impl State {
 
         cats.iter()
             .enumerate()
-            .filter(|(_, cat)| entity_passes_filter(cat, &self.filter))
+            .filter(|(_, cat)| entity_passes_filter(cat, &self.filter, treasure))
             .filter(|(_, cat)| query.is_empty() || matches(cat, &query))
             .map(|(index, _)| index)
             .collect()
@@ -828,7 +832,7 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
     cats.on_search_changed(move |text| {
         held.borrow_mut().search = text.to_string();
 
-        let shown = held.borrow().shown();
+        let shown = held.borrow().shown(&ctx.treasure());
 
         held.borrow().roster.show(shown.clone());
 
@@ -1140,6 +1144,9 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
 fn wire_filter(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
     let cats = window.global::<Cats>();
     let on = |state: &Shared, context: &Rc<Context>, window: &AppWindow| (Rc::clone(state), Rc::clone(context), window.as_weak());
+    let chips: Vec<RuleChip> = RULES.iter().map(|rule| RuleChip { label: rule.label().into(), tone: rule_tone(*rule) }).collect();
+
+    window.global::<Rules>().set_chips(ModelRc::new(VecModel::from(chips)));
 
     fn edited(ui: &AppWindow, held: &Shared, ctx: &Rc<Context>, change: impl FnOnce(&mut CatFilterState)) {
         let active = with_filter(held, ctx, |filter| {
@@ -1152,7 +1159,7 @@ fn wire_filter(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
             ui.global::<Sandbox>().set_filter_active(active);
             sandbox::refilter(ui, &pages.sandbox, ctx);
         } else {
-            let shown = held.borrow().shown();
+            let shown = held.borrow().shown(&ctx.treasure());
 
             held.borrow().roster.show(shown.clone());
             ui.global::<Cats>().set_roster_count(shown.len() as i32);
@@ -1167,7 +1174,7 @@ fn wire_filter(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
         if let Some(ui) = weak.upgrade() {
             edited(&ui, &held, &ctx, |filter| {
                 if let Some(slot) = filter.rarities.get_mut(index.max(0) as usize) {
-                    *slot = !*slot;
+                    *slot = slot.next();
                 }
             });
         }
@@ -1178,16 +1185,9 @@ fn wire_filter(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
         if let Some(ui) = weak.upgrade() {
             edited(&ui, &held, &ctx, |filter| {
                 if let Some(slot) = filter.forms.get_mut(index.max(0) as usize) {
-                    *slot = !*slot;
+                    *slot = slot.next();
                 }
             });
-        }
-    });
-
-    let (held, ctx, weak) = on(state, context, window);
-    cats.on_filter_mode_set(move |index| {
-        if let Some(ui) = weak.upgrade() {
-            edited(&ui, &held, &ctx, |filter| filter.match_mode = if index == 0 { MatchMode::And } else { MatchMode::Or });
         }
     });
 
@@ -1217,7 +1217,7 @@ fn wire_filter(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
         if let Some(ui) = weak.upgrade()
             && let Some(stat) = STAT_KEYS.get(index.max(0) as usize)
         {
-            edited(&ui, &held, &ctx, |filter| filter.stat_ranges.entry(stat).or_default().min = value.to_string());
+            edited(&ui, &held, &ctx, |filter| filter.stat_ranges.entry(stat).or_default().set_min(value.to_string()));
         }
     });
 
@@ -1226,7 +1226,16 @@ fn wire_filter(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
         if let Some(ui) = weak.upgrade()
             && let Some(stat) = STAT_KEYS.get(index.max(0) as usize)
         {
-            edited(&ui, &held, &ctx, |filter| filter.stat_ranges.entry(stat).or_default().max = value.to_string());
+            edited(&ui, &held, &ctx, |filter| filter.stat_ranges.entry(stat).or_default().set_max(value.to_string()));
+        }
+    });
+
+    let (held, ctx, weak) = on(state, context, window);
+    cats.on_filter_stat_cycle(move |index| {
+        if let Some(ui) = weak.upgrade()
+            && let Some(stat) = STAT_KEYS.get(index.max(0) as usize)
+        {
+            edited(&ui, &held, &ctx, |filter| filter.stat_ranges.entry(stat).or_default().cycle());
         }
     });
 
@@ -1235,11 +1244,7 @@ fn wire_filter(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
         if let Some(ui) = weak.upgrade() {
             let icon = icon_from_code(code);
 
-            edited(&ui, &held, &ctx, |filter| {
-                if !filter.active_icons.remove(&icon) {
-                    filter.active_icons.insert(icon);
-                }
-            });
+            edited(&ui, &held, &ctx, |filter| filter.cycle_icon(icon));
         }
     });
 
@@ -1249,7 +1254,7 @@ fn wire_filter(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
             let icon = icon_from_code(code);
 
             if let Some((attr, _)) = ability_schema(icon).get(index.max(0) as usize).copied() {
-                edited(&ui, &held, &ctx, |filter| filter.adv_ranges.entry(icon).or_default().entry(attr).or_default().min = value.to_string());
+                edited(&ui, &held, &ctx, |filter| filter.adv_ranges.entry(icon).or_default().entry(attr).or_default().set_min(value.to_string()));
             }
         }
     });
@@ -1260,7 +1265,18 @@ fn wire_filter(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
             let icon = icon_from_code(code);
 
             if let Some((attr, _)) = ability_schema(icon).get(index.max(0) as usize).copied() {
-                edited(&ui, &held, &ctx, |filter| filter.adv_ranges.entry(icon).or_default().entry(attr).or_default().max = value.to_string());
+                edited(&ui, &held, &ctx, |filter| filter.adv_ranges.entry(icon).or_default().entry(attr).or_default().set_max(value.to_string()));
+            }
+        }
+    });
+
+    let (held, ctx, weak) = on(state, context, window);
+    cats.on_filter_range_cycle(move |code, index| {
+        if let Some(ui) = weak.upgrade() {
+            let icon = icon_from_code(code);
+
+            if let Some((attr, _)) = ability_schema(icon).get(index.max(0) as usize).copied() {
+                edited(&ui, &held, &ctx, |filter| filter.adv_ranges.entry(icon).or_default().entry(attr).or_default().cycle());
             }
         }
     });
@@ -1270,22 +1286,16 @@ fn wire_filter(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
         if let Some(ui) = weak.upgrade() {
             let available = held.borrow().available.clone();
 
-            edited(&ui, &held, &ctx, |filter| {
-                if !filter.combo_effects.remove(&effect) {
-                    filter.combo_effects.insert(effect);
-                }
-
-                if let Some(available) = available {
-                    filter.combo_units = filter.combo_effects.iter().filter_map(|effect| available.combos.units.get(effect)).flatten().copied().collect();
-                }
-            });
+            if let Some(available) = available {
+                edited(&ui, &held, &ctx, |filter| filter.cycle_combo(effect, &available.combos));
+            }
         }
     });
 
     let (held, ctx, weak) = on(state, context, window);
     cats.on_filter_clear(move || {
         if let Some(ui) = weak.upgrade() {
-            edited(&ui, &held, &ctx, |filter| *filter = CatFilterState::default());
+            edited(&ui, &held, &ctx, CatFilterState::clear);
         }
     });
 }
@@ -1310,7 +1320,7 @@ pub fn sync(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
                     held.seeded_for = None;
                 }
 
-                let shown = state.borrow().shown();
+                let shown = state.borrow().shown(&context.treasure());
 
                 state.borrow().roster.fill(context.engine.vault(), entries, shown.clone());
                 cats.set_roster_count(shown.len() as i32);
@@ -1842,19 +1852,18 @@ fn refresh_filter(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
 
     state.borrow_mut().available = Some(Rc::clone(&available));
 
-    let filter = with_filter(state, context, |filter| {
-        filter.treasure = globals.treasure;
-        filter.clone()
-    });
+    let filter = with_filter(state, context, |filter| filter.clone());
     let icon_item = |icon: RegistryIcon| {
         let name = filter_icons::get_icon_name(&icon, &globals.names);
+        let rule = filter.rule(icon);
 
-        FilterIcon { icon: icon_of(images, &vault, icon, "?", &name), active: filter.active_icons.contains(&icon), name: name.into(), id: icon_code(icon) }
+        FilterIcon { icon: icon_of(images, &vault, icon, "?", &name), active: rule.is_set(), name: name.into(), id: icon_code(icon), tone: rule_tone(rule) }
     };
     let labeled_item = |icon: RegistryIcon| {
         let name = filter_icons::get_icon_name(&icon, &globals.names);
         let schema = ability_schema(icon);
-        let active = filter.active_icons.contains(&icon);
+        let rule = filter.rule(icon);
+        let active = rule.is_set();
         let ranges: Vec<RangeField> = schema
             .iter()
             .map(|(attr, _)| {
@@ -1866,11 +1875,12 @@ fn refresh_filter(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
                     max: range.map_or(SharedString::default(), |range| range.max.as_str().into()),
                     owner: icon_code(icon),
                     decimal: false,
+                    tone: rule_tone(range.map_or(Rule::Off, |range| range.rule)),
                 }
             })
             .collect();
 
-        FilterLabeled { icon: icon_of(images, &vault, icon, "?", &name), active, name: name.into(), id: icon_code(icon), expanded: active && !schema.is_empty(), ranges: ModelRc::new(VecModel::from(ranges)) }
+        FilterLabeled { icon: icon_of(images, &vault, icon, "?", &name), active, name: name.into(), id: icon_code(icon), expanded: active && !schema.is_empty(), ranges: ModelRc::new(VecModel::from(ranges)), tone: rule_tone(rule) }
     };
     let traits: Vec<FilterIcon> = REGISTRY
         .iter()
@@ -1907,9 +1917,8 @@ fn refresh_filter(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
     let icons = |items: &[RegistryIcon]| ModelRc::new(VecModel::from(items.iter().copied().map(icon_item).collect::<Vec<_>>()));
     let labeled = |items: &[RegistryIcon]| ModelRc::new(VecModel::from(items.iter().copied().map(labeled_item).collect::<Vec<_>>()));
 
-    cats.set_filter_rarities(ModelRc::new(VecModel::from(filter.rarities.to_vec())));
-    cats.set_filter_forms(ModelRc::new(VecModel::from(filter.forms.to_vec())));
-    cats.set_filter_mode(if filter.match_mode == MatchMode::And { 0 } else { 1 });
+    cats.set_filter_rarities(ModelRc::new(VecModel::from(filter.rarities.map(rule_tone).to_vec())));
+    cats.set_filter_forms(ModelRc::new(VecModel::from(filter.forms.map(rule_tone).to_vec())));
     cats.set_filter_talents(TALENT_MODES.iter().position(|mode| *mode == filter.talent_mode).unwrap_or(0) as i32);
     cats.set_filter_ultra(TALENT_MODES.iter().position(|mode| *mode == filter.ultra_talent_mode).unwrap_or(0) as i32);
     cats.set_filter_level(filter.level_input.as_str().into());
@@ -1925,6 +1934,7 @@ fn refresh_filter(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
                     max: range.map_or(SharedString::default(), |range| range.max.as_str().into()),
                     owner: -1,
                     decimal: false,
+                    tone: rule_tone(range.map_or(Rule::Off, |range| range.rule)),
                 }
             })
             .collect::<Vec<_>>(),
@@ -1947,7 +1957,7 @@ fn refresh_filter(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
                 group
                     .iter()
                     .copied()
-                    .filter_map(|effect| available.combos.labels.get(&effect).map(|label| ComboEffect { label: label.as_str().into(), active: filter.combo_effects.contains(&effect), id: effect }))
+                    .filter_map(|effect| available.combos.labels.get(&effect).map(|label| ComboEffect { label: label.as_str().into(), tone: rule_tone(filter.combo_rule(effect)), id: effect }))
                     .collect::<Vec<_>>(),
             ))
         })

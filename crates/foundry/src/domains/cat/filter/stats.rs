@@ -2,12 +2,13 @@ use codex::cat::unit::UnitBuy;
 use codex::combat::Entity;
 use tracing::trace;
 
-use crate::domains::cat::filter::{CatFilterState, FilterCounts};
+use crate::domains::cat::filter::CatFilterState;
 use crate::domains::cat::scanner::CatEntry;
+use crate::systems::combat::criteria::Tally;
 use crate::systems::combat::registry::{StatContext, CAT_STATS_REGISTRY};
 use crate::systems::treasure::Bonus;
 
-pub(crate) fn get_stat_value(battle_stats: &Entity, stat_name: &str, animation_frames: Option<i32>, unitbuy: Option<&UnitBuy>, treasure: &Bonus) -> i32 {
+fn get_stat_value(battle_stats: &Entity, stat_name: &str, animation_frames: Option<i32>, unitbuy: Option<&UnitBuy>, treasure: &Bonus) -> i32 {
     let registry_name = match stat_name {
         "Cooldown (f)" => "Cooldown",
         "Atk Cycle (f)" => "Atk Cycle",
@@ -19,36 +20,25 @@ pub(crate) fn get_stat_value(battle_stats: &Entity, stat_name: &str, animation_f
         .map_or(0, |definition| (definition.get_value)(&StatContext::cat(battle_stats, animation_frames, unitbuy, treasure)))
 }
 
-pub(crate) fn evaluate_stat_ranges(
+pub(crate) fn weigh_stats(
     cat: &CatEntry,
     form_index: usize,
     filter: &CatFilterState,
     stats_min: &Entity,
     stats_max: &Entity,
-    counts: &mut FilterCounts
-) {
+    treasure: &Bonus
+) -> Tally {
     let animation_frames = cat.atk_anim_frames[form_index];
     let unitbuy_ref = Some(&cat.unitbuy);
+    let mut tally = Tally::default();
     trace!("evaluating statistical filters");
 
-    for (stat_name, target_range) in &filter.stat_ranges {
-        if target_range.min.is_empty() && target_range.max.is_empty() { continue; }
+    for (stat_name, target_range) in filter.stat_ranges.iter().filter(|(_, range)| range.is_active()) {
+        let value_a = get_stat_value(stats_min, stat_name, animation_frames, unitbuy_ref, treasure);
+        let value_b = get_stat_value(stats_max, stat_name, animation_frames, unitbuy_ref, treasure);
 
-        counts.active += 1;
-
-        let value_a = get_stat_value(stats_min, stat_name, animation_frames, unitbuy_ref, &filter.treasure);
-        let value_b = get_stat_value(stats_max, stat_name, animation_frames, unitbuy_ref, &filter.treasure);
-
-        let actual_min = value_a.min(value_b);
-        let actual_max = value_a.max(value_b);
-
-        let required_min = target_range.min.parse::<i32>().unwrap_or(i32::MIN);
-        let required_max = target_range.max.parse::<i32>().unwrap_or(i32::MAX);
-
-        if actual_min <= required_max && actual_max >= required_min {
-            counts.passed += 1;
-        } else {
-            counts.failed += 1;
-        }
+        tally.note(target_range.rule, target_range.holds(f64::from(value_a.min(value_b)), f64::from(value_a.max(value_b))));
     }
+
+    tally
 }

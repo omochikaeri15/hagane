@@ -43,6 +43,8 @@ const WEAKENINGS: [TreasureEffect; 5] = [
 
 const OUTSIDE_STORY: usize = SLOTS;
 
+pub(crate) const FRUIT_SCALED: [Identity; 5] = [Identity::Freeze, Identity::Slow, Identity::Weaken, Identity::Curse, Identity::Dodge];
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Bonus {
     pub(crate) cat_health: i32,
@@ -154,6 +156,14 @@ impl Bonus {
         let (low, high) = self.fruit_span(stats);
 
         (low.scale_duration(frames, raise), high.scale_duration(frames, raise))
+    }
+
+    pub(crate) fn lasting(&self, stats: &Entity, identity: Identity, frames: i32) -> (i32, i32) {
+        if !FRUIT_SCALED.contains(&identity) {
+            return (frames, frames);
+        }
+
+        self.fruit_frames(stats, frames, stats.effect_up(identity))
     }
 
     pub(crate) fn scaled(&self, stats: &Entity, stat: i32, percent: i32, crown: i32) -> i32 {

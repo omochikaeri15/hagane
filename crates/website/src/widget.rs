@@ -22,7 +22,7 @@ pub(crate) use fit_width::{FitWidth, Fitted};
 pub(crate) use hold::{Hold, Live};
 pub(crate) use name_box::{NameBox, header};
 pub(crate) use popup::Popup;
-pub(crate) use range_row::RangeRow;
+pub(crate) use range_row::{RangeRow, RuleLegend, RuleRow, rule_style};
 pub(crate) use row_list::RowList;
 pub(crate) use settled::Settled;
 pub(crate) use slider::Slider;

@@ -160,7 +160,6 @@ mod tests {
     use codex::chapter::stage::ScatCpuSetting;
     use codex::combat::{Entity, Faction, Identity};
 
-    use crate::domains::enemy::filter::RangeInput;
     use crate::domains::enemy::scanner::EnemyEntry;
     use crate::systems::treasure::Bonus;
     use crate::{ItemStore, Vfs};
@@ -178,7 +177,7 @@ mod tests {
 
     fn card(identity: Identity) -> EnemyFilter {
         let mut filter = EnemyFilter::default();
-        filter.attributes.active_identities.insert(identity);
+        filter.attributes.cycle(identity);
 
         filter
     }
@@ -222,14 +221,14 @@ mod tests {
 
         // 1000 attack at the row's own 600% is 6000, so the stage magnification is what clears the bar.
         let mut strong_floating = card(Identity::TraitFloating);
-        strong_floating.attributes.stat_ranges.insert("Attack", RangeInput { min: "5000".into(), max: String::new() });
+        strong_floating.attributes.stat_ranges.entry("Attack").or_default().set_min("5000".into());
         let strong_floating = strong_floating.compile();
 
         assert!(strong_floating.matches(&stage, &buffed_floating, 1, &ctx));
         assert!(!strong_floating.matches(&stage, &late_red, 1, &ctx));
 
         let mut strong_red = card(Identity::TraitRed);
-        strong_red.attributes.stat_ranges.insert("Attack", RangeInput { min: "5000".into(), max: String::new() });
+        strong_red.attributes.stat_ranges.entry("Attack").or_default().set_min("5000".into());
         let strong_red = strong_red.compile();
 
         assert!(!strong_red.matches(&stage, &late_red, 1, &ctx), "the red borrowed the floating row's attack");

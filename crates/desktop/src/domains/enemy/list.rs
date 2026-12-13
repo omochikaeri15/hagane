@@ -6,6 +6,7 @@ use image::{imageops, Pixel, RgbaImage};
 use foundry::domains::enemy::filter::evaluation::entity_passes_filter;
 use foundry::domains::enemy::filter::EnemyFilterState;
 use foundry::domains::enemy::scanner::EnemyEntry;
+use foundry::systems::treasure::Bonus;
 
 use crate::common::udi_loader::Composite;
 use crate::editor::Target;
@@ -41,8 +42,8 @@ impl Roster for EnemyRoster {
         Some(Target::EnemyRow(entry.id))
     }
 
-    fn passes_filter(entry: &EnemyEntry, filter: &EnemyFilterState) -> bool {
-        entity_passes_filter(entry, filter)
+    fn passes_filter(entry: &EnemyEntry, filter: &EnemyFilterState, treasure: &Bonus) -> bool {
+        entity_passes_filter(entry, filter, treasure)
     }
 
     fn matches_query(entry: &EnemyEntry, query: &str) -> bool {

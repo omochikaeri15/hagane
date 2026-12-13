@@ -1,13 +1,13 @@
-use codex::combat::{Entity, Faction, Identity, REGISTRY};
+use codex::combat::{get_ability, Entity, Faction, Identity};
 
-use crate::systems::combat::displayed;
-use crate::systems::combat::registry::{Magnification, StatContext, ENEMY_STATS_REGISTRY};
-use crate::domains::enemy::filter::{EnemyFilterState, MatchMode};
+use crate::domains::enemy::filter::{EnemyFilterState, ATTACK_TYPE_IDENTITIES};
 use crate::domains::enemy::scanner::EnemyEntry;
+use crate::systems::combat::criteria::{attributes_hold, Sections, Tally};
+use crate::systems::combat::registry::{Magnification, StatContext, ENEMY_STATS_REGISTRY};
 use crate::systems::combat::NameBook;
 use crate::systems::treasure::Bonus;
 
-pub(crate) fn get_stat_value(s: &Entity, stat: &str, anim_frames: Option<i32>, magnification: Magnification, treasure: &Bonus) -> i32 {
+fn get_stat_value(s: &Entity, stat: &str, anim_frames: Option<i32>, magnification: Magnification, treasure: &Bonus) -> i32 {
     let reg_name = match stat {
         "Atk Cycle (f)" => "Atk Cycle",
         _ => stat,
@@ -22,14 +22,8 @@ pub fn get_identity_name(identity: Identity, names: &NameBook) -> String {
     names.ability(identity, Faction::Enemy).to_string()
 }
 
-pub(crate) fn has_trait_or_ability(s: &Entity, identity: Identity) -> bool {
-    REGISTRY.iter().find(|d| d.identity == identity).is_some_and(|def| {
-        !(def.attributes)(s).is_empty()
-    })
-}
-
-pub fn entity_passes_filter(enemy: &EnemyEntry, filter: &EnemyFilterState) -> bool {
-    passes_at(enemy, filter, target_magnification(filter).unwrap_or_default(), &filter.treasure)
+pub fn entity_passes_filter(enemy: &EnemyEntry, filter: &EnemyFilterState, treasure: &Bonus) -> bool {
+    passes_at(enemy, filter, target_magnification(filter).unwrap_or_default(), treasure)
 }
 
 pub(crate) fn target_magnification(filter: &EnemyFilterState) -> Option<Magnification> {
@@ -37,92 +31,28 @@ pub(crate) fn target_magnification(filter: &EnemyFilterState) -> Option<Magnific
 }
 
 pub(crate) fn passes_at(enemy: &EnemyEntry, filter: &EnemyFilterState, magnification: Magnification, treasure: &Bonus) -> bool {
-    let has_stat_filters = filter.stat_ranges.values().any(|r| !r.min.is_empty() || !r.max.is_empty());
-    let has_identity_filters = !filter.active_identities.is_empty();
-
-    if !has_stat_filters && !has_identity_filters {
-        return true;
-    }
-
     let stats = &enemy.stats;
-    let mut active_conditions = 0;
-    let mut passed_conditions = 0;
-    let mut failed_conditions = 0;
+    let mut ranged = Tally::default();
 
-    if has_stat_filters {
-        for (stat_name, range) in &filter.stat_ranges {
-            if range.min.is_empty() && range.max.is_empty() { continue; }
-            active_conditions += 1;
+    for (stat_name, range) in filter.stat_ranges.iter().filter(|(_, range)| range.is_active()) {
+        let val = f64::from(get_stat_value(stats, stat_name, enemy.atk_anim_frames, magnification, treasure));
 
-            let val = get_stat_value(stats, stat_name, enemy.atk_anim_frames, magnification, treasure);
-
-            let r_min = range.min.parse::<i32>().unwrap_or(i32::MIN);
-            let r_max = range.max.parse::<i32>().unwrap_or(i32::MAX);
-
-            if val <= r_max && val >= r_min {
-                passed_conditions += 1;
-            } else {
-                failed_conditions += 1;
-            }
-        }
+        ranged.note(range.rule, range.holds(val, val));
     }
 
-    if has_identity_filters {
-        for &identity in &filter.active_identities {
-            active_conditions += 1;
-
-            let has_inherent = has_trait_or_ability(stats, identity);
-            let mut identity_passed = false;
-
-            let ability_def = REGISTRY.iter().find(|d| d.identity == identity);
-
-            if has_inherent {
-                if let Some(adv_map) = filter.adv_ranges.get(&identity) {
-                    let mut build_passed_all_attrs = true;
-
-                    let attrs = ability_def.map(|def| (def.attributes)(stats)).unwrap_or_default();
-
-                    for (attr, range) in adv_map {
-                        let val = attrs.iter()
-                            .find(|(k, _, _)| k == attr)
-                            .map_or(0.0, |(_, v, unit)| displayed(*v, *unit));
-
-                        if let Ok(min) = range.min.parse::<i32>()
-                            && val < f64::from(min) {
-                            build_passed_all_attrs = false;
-                            break;
-                        }
-
-                        if let Ok(max) = range.max.parse::<i32>()
-                            && val > f64::from(max) {
-                            build_passed_all_attrs = false;
-                            break;
-                        }
-                    }
-
-                    if build_passed_all_attrs {
-                        identity_passed = true;
-                    }
-                } else {
-                    identity_passed = true;
-                }
-            }
-
-            if identity_passed {
-                passed_conditions += 1;
-            } else {
-                failed_conditions += 1;
-            }
-        }
+    if !ranged.passes() {
+        return false;
     }
 
-    if active_conditions == 0 {
-        return true;
+    let mut sections = Sections::default();
+
+    for (identity, rule) in filter.identities.iter().filter(|(_, rule)| rule.is_set()) {
+        let ability_def = get_ability(*identity);
+        let has_inherent = ability_def.is_some_and(|def| !(def.attributes)(stats).is_empty());
+        let held = has_inherent && attributes_hold(ability_def, stats, filter.adv_ranges.get(identity), treasure);
+
+        sections.note(Some(*identity), ATTACK_TYPE_IDENTITIES.contains(identity), *rule, held);
     }
 
-    if filter.match_mode == MatchMode::And {
-        failed_conditions == 0
-    } else {
-        passed_conditions > 0
-    }
+    sections.meets() && !sections.barred()
 }

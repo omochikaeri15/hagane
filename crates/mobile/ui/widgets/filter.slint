@@ -3,9 +3,38 @@ import { Theme } from "../theme.slint";
 import { Btn, Tone, Input, Label } from "basics.slint";
 import { AbilityIcon, IconBox } from "detail.slint";
 
-export struct RangeField { label: string, min: string, max: string, owner: int, decimal: bool }
-export struct FilterIcon { icon: AbilityIcon, active: bool, name: string, id: int }
-export struct FilterLabeled { icon: AbilityIcon, active: bool, name: string, id: int, expanded: bool, ranges: [RangeField] }
+export struct RangeField { label: string, min: string, max: string, owner: int, decimal: bool, tone: color }
+export struct FilterIcon { icon: AbilityIcon, active: bool, name: string, id: int, tone: color }
+export struct FilterLabeled { icon: AbilityIcon, active: bool, name: string, id: int, expanded: bool, ranges: [RangeField], tone: color }
+export struct RuleChip { label: string, tone: color }
+
+export global Rules {
+    in property <[RuleChip]> chips;
+}
+
+export component RuleLegend inherits HorizontalLayout {
+    spacing: 6px;
+    alignment: start;
+    Label { text: "Tap to cycle"; font-size: 12px; weak: true; vertical-alignment: center; }
+    for chip in Rules.chips: Rectangle {
+        height: 22px;
+        border-radius: Theme.radius-sm;
+        border-width: 2px;
+        border-color: chip.tone;
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            Label { text: chip.label; font-size: 12px; wrap: no-wrap; vertical-alignment: center; }
+        }
+    }
+}
+
+component Ring inherits Rectangle {
+    in property <color> tone;
+    border-radius: Theme.radius-sm;
+    border-width: 2px;
+    border-color: root.tone;
+}
 
 export component FilterIconsWrap inherits VerticalLayout {
     in property <[FilterIcon]> items;
@@ -22,8 +51,8 @@ export component FilterIconsWrap inherits VerticalLayout {
             visible: self.at < root.items.length && col < root.per-row;
             width: self.at < root.items.length && col < root.per-row ? 40px : 0px;
             height: 40px;
-            opacity: self.at < root.items.length && root.items[self.at].active ? 1.0 : 0.4;
-            if self.at < root.items.length: IconBox { icon: root.items[parent.at].icon; size: 40px; }
+            if self.at < root.items.length: IconBox { icon: root.items[parent.at].icon; size: 40px; opacity: root.items[parent.at].active ? 1.0 : 0.4; }
+            if self.at < root.items.length: Ring { tone: root.items[parent.at].tone; }
             if self.at < root.items.length: Tap { enabled: !Shell.swiping; tapped => { root.toggled(root.items[parent.at].id); } }
         }
     }
@@ -33,11 +62,17 @@ export component RangeRows inherits VerticalLayout {
     in property <[RangeField]> fields;
     callback min-edited(int, string);
     callback max-edited(int, string);
+    callback cycled(int);
     spacing: 6px;
     for field[index] in root.fields: HorizontalLayout {
         spacing: 4px;
         alignment: start;
-        Label { text: field.label; width: 110px; vertical-alignment: center; }
+        Rectangle {
+            width: 110px;
+            Ring { tone: field.tone; }
+            Label { text: field.label; x: 6px; width: parent.width - 12px; height: parent.height; vertical-alignment: center; }
+            Tap { enabled: !Shell.swiping; tapped => { root.cycled(index); } }
+        }
         Input { width: 55px; text: field.min; placeholder: "Min"; text-size: 13px; input-type: field.decimal ? InputType.decimal : InputType.number; edited(value) => { root.min-edited(index, value); } }
         Label { text: "~"; vertical-alignment: center; }
         Input { width: 55px; text: field.max; placeholder: "Max"; text-size: 13px; input-type: field.decimal ? InputType.decimal : InputType.number; edited(value) => { root.max-edited(index, value); } }
@@ -49,6 +84,7 @@ export component FilterLabeledList inherits VerticalLayout {
     callback toggled(int);
     callback range-min(int, int, string);
     callback range-max(int, int, string);
+    callback range-cycle(int, int);
     spacing: 4px;
     for item in root.items: Rectangle {
         background: item.expanded ? Theme.card-bg : transparent;
@@ -61,13 +97,14 @@ export component FilterLabeledList inherits VerticalLayout {
                 spacing: 10px;
                 alignment: start;
                 Rectangle {
-                    width: 40px; height: 40px; opacity: item.active ? 1.0 : 0.4;
-                    IconBox { icon: item.icon; size: 40px; }
+                    width: 40px; height: 40px;
+                    IconBox { icon: item.icon; size: 40px; opacity: item.active ? 1.0 : 0.4; }
+                    Ring { tone: item.tone; }
                     Tap { enabled: !Shell.swiping; tapped => { root.toggled(item.id); } }
                 }
                 Btn { tone: Tone.text; label: item.name; pad-x: 0px; clicked => { root.toggled(item.id); } }
             }
-            if item.expanded: RangeRows { fields: item.ranges; min-edited(index, value) => { root.range-min(item.id, index, value); } max-edited(index, value) => { root.range-max(item.id, index, value); } }
+            if item.expanded: RangeRows { fields: item.ranges; min-edited(index, value) => { root.range-min(item.id, index, value); } max-edited(index, value) => { root.range-max(item.id, index, value); } cycled(index) => { root.range-cycle(item.id, index); } }
         }
     }
 }

@@ -8,6 +8,7 @@ use image::{imageops, RgbaImage};
 use foundry::common::gfx;
 use foundry::domains::cat::filter::{evaluation, CatFilterState};
 use foundry::domains::cat::scanner::CatEntry;
+use foundry::systems::treasure::Bonus;
 
 use crate::common::udi_loader::Composite;
 use crate::editor::Target;
@@ -44,8 +45,8 @@ impl Roster for CatRoster {
             .or_else(|| entry.banner_paths.iter().flatten().next().cloned())
     }
 
-    fn passes_filter(entry: &CatEntry, filter: &CatFilterState) -> bool {
-        evaluation::entity_passes_filter(entry, filter)
+    fn passes_filter(entry: &CatEntry, filter: &CatFilterState, treasure: &Bonus) -> bool {
+        evaluation::entity_passes_filter(entry, filter, treasure)
     }
 
     fn matches_query(entry: &CatEntry, query: &str) -> bool {

@@ -4,7 +4,7 @@ import { SwipeGuard, Tap, DialogKind } from "../shell.slint";
 import { Btn, Tone, Input, Combo, Label, Status, Dialog, Panel, Rule, VRule, Card, OutlinedCard, TapTip } from "../widgets/basics.slint";
 import { Drawer, EdgeGrab } from "../widgets/drawer.slint";
 import { Line, StatCell, HeaderBtn, Lines, StatGrid, HeaderToggle, Zebra } from "../widgets/detail.slint";
-import { FilterIcon, FilterLabeled, RangeField, FilterIconsWrap, FilterLabeledList, RangeRows } from "../widgets/filter.slint";
+import { FilterIcon, FilterLabeled, RangeField, FilterIconsWrap, FilterLabeledList, RangeRows, RuleLegend } from "../widgets/filter.slint";
 import { Shell } from "../shell.slint";
 
 export struct PickRow { label: string, selected: bool }
@@ -95,7 +95,6 @@ export global Stages {
     in property <[FilterCard]> material-cards;
 
     in-out property <bool> attributes-open;
-    in property <int> attr-mode;
     in property <string> attr-mag;
     in property <[RangeField]> attr-stats;
     in property <[FilterIcon]> attr-traits;
@@ -129,11 +128,12 @@ export global Stages {
     callback filter-card-attributes(int);
     callback filter-card-add(int);
     callback filter-clear();
-    callback attr-mode-set(int);
     callback attr-mag-edited(string);
     callback attr-stat(int, string, bool);
+    callback attr-stat-cycle(int);
     callback attr-icon(int);
     callback attr-range(int, int, string, bool);
+    callback attr-range-cycle(int, int);
     callback attr-clear();
 }
 
@@ -685,15 +685,7 @@ component AttributesDialog inherits Dialog {
             spacing: 16px;
             VerticalLayout {
                 spacing: 8px;
-                Label { text: "Attributes"; font-size: 18px; }
-                HorizontalLayout {
-                    spacing: 8px; alignment: start;
-                    Label { text: "Mode:"; vertical-alignment: center; }
-                    Combo { options: ["And", "Or"]; current: Stages.attr-mode; selected(index) => { Stages.attr-mode-set(index); } }
-                }
-            }
-            VerticalLayout {
-                spacing: 8px;
+                RuleLegend { }
                 Label { text: "Stats"; font-size: 18px; }
                 HorizontalLayout {
                     spacing: 8px; alignment: start;
@@ -701,7 +693,7 @@ component AttributesDialog inherits Dialog {
                     Input { width: 70px; text: Stages.attr-mag; placeholder: "Stage"; edited(value) => { Stages.attr-mag-edited(value); } }
                     Label { text: "%"; vertical-alignment: center; }
                 }
-                RangeRows { fields: Stages.attr-stats; min-edited(index, value) => { Stages.attr-stat(index, value, true); } max-edited(index, value) => { Stages.attr-stat(index, value, false); } }
+                RangeRows { fields: Stages.attr-stats; min-edited(index, value) => { Stages.attr-stat(index, value, true); } max-edited(index, value) => { Stages.attr-stat(index, value, false); } cycled(index) => { Stages.attr-stat-cycle(index); } }
             }
             VerticalLayout { spacing: 8px; Label { text: "Trait Type"; font-size: 18px; } FilterIconsWrap { items: Stages.attr-traits; toggled(id) => { Stages.attr-icon(id); } } }
             VerticalLayout { spacing: 8px; Label { text: "Attack Type"; font-size: 18px; } FilterIconsWrap { items: Stages.attr-attack-types; toggled(id) => { Stages.attr-icon(id); } } }
@@ -710,8 +702,8 @@ component AttributesDialog inherits Dialog {
                 Label { text: "Abilities"; font-size: 18px; }
                 if Stages.attr-headline-1.length > 0: FilterIconsWrap { items: Stages.attr-headline-1; toggled(id) => { Stages.attr-icon(id); } }
                 if Stages.attr-headline-2.length > 0: FilterIconsWrap { items: Stages.attr-headline-2; toggled(id) => { Stages.attr-icon(id); } }
-                if Stages.attr-body-1.length > 0: FilterLabeledList { items: Stages.attr-body-1; toggled(id) => { Stages.attr-icon(id); } range-min(owner, index, value) => { Stages.attr-range(owner, index, value, true); } range-max(owner, index, value) => { Stages.attr-range(owner, index, value, false); } }
-                if Stages.attr-body-2.length > 0: FilterLabeledList { items: Stages.attr-body-2; toggled(id) => { Stages.attr-icon(id); } range-min(owner, index, value) => { Stages.attr-range(owner, index, value, true); } range-max(owner, index, value) => { Stages.attr-range(owner, index, value, false); } }
+                if Stages.attr-body-1.length > 0: FilterLabeledList { items: Stages.attr-body-1; toggled(id) => { Stages.attr-icon(id); } range-min(owner, index, value) => { Stages.attr-range(owner, index, value, true); } range-max(owner, index, value) => { Stages.attr-range(owner, index, value, false); } range-cycle(owner, index) => { Stages.attr-range-cycle(owner, index); } }
+                if Stages.attr-body-2.length > 0: FilterLabeledList { items: Stages.attr-body-2; toggled(id) => { Stages.attr-icon(id); } range-min(owner, index, value) => { Stages.attr-range(owner, index, value, true); } range-max(owner, index, value) => { Stages.attr-range(owner, index, value, false); } range-cycle(owner, index) => { Stages.attr-range-cycle(owner, index); } }
                 if Stages.attr-footer.length > 0: FilterIconsWrap { items: Stages.attr-footer; toggled(id) => { Stages.attr-icon(id); } }
             }
             HorizontalLayout {

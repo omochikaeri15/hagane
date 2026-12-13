@@ -19,6 +19,7 @@ use slint::{ComponentHandle, Timer, TimerMode};
 use tracing::info;
 
 use foundry::common::architecture;
+use foundry::systems::treasure::Bonus;
 
 use crate::catalog::Catalogs;
 use crate::context::Globals;
@@ -103,6 +104,10 @@ impl Context {
 
     pub fn globals(&self) -> Option<Rc<Globals>> {
         self.globals.borrow().clone()
+    }
+
+    pub fn treasure(&self) -> Bonus {
+        self.globals().map_or_else(Bonus::default, |globals| globals.treasure)
     }
 
     pub fn pages(&self) -> Option<Rc<Pages>> {

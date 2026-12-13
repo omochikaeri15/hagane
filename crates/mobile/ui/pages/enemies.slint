@@ -3,7 +3,7 @@ import { Theme } from "../theme.slint";
 import { Btn, Tone, Input, Combo, Label, Status, Dialog, Panel, Rule, VRule, TapTip } from "../widgets/basics.slint";
 import { Drawer, EdgeGrab } from "../widgets/drawer.slint";
 import { Line, AbilityIcon, AbilityLine, StatCell, HeaderBtn, RosterRow, Lines, IconRow, AbilityRows, StatGrid, HeaderToggle } from "../widgets/detail.slint";
-import { FilterIcon, FilterLabeled, RangeField, FilterIconsWrap, FilterLabeledList, RangeRows } from "../widgets/filter.slint";
+import { FilterIcon, FilterLabeled, RangeField, FilterIconsWrap, FilterLabeledList, RangeRows, RuleLegend } from "../widgets/filter.slint";
 import { AnimViewer, Viewer, DebugToggles } from "../widgets/viewer.slint";
 import { Shell, Tap, DialogKind } from "../shell.slint";
 
@@ -53,7 +53,6 @@ export global Enemies {
     in property <string> hit-hint;
     in property <[string]> mode-options;
     in-out property <int> mode-index;
-    in property <int> filter-mode;
     in property <string> filter-mag;
     in property <[RangeField]> filter-stats;
     in property <[FilterIcon]> filter-traits;
@@ -74,13 +73,14 @@ export global Enemies {
     callback mode-picked(int);
     callback versus-toggled();
     callback appearances();
-    callback filter-mode-set(int);
     callback filter-mag-edited(string);
     callback filter-stat-min(int, string);
     callback filter-stat-max(int, string);
+    callback filter-stat-cycle(int);
     callback filter-icon(int);
     callback filter-range-min(int, int, string);
     callback filter-range-max(int, int, string);
+    callback filter-range-cycle(int, int);
     callback filter-clear();
 }
 
@@ -133,15 +133,7 @@ component FilterDialog inherits Dialog {
                     spacing: 16px;
                     VerticalLayout {
                         spacing: 8px;
-                        Label { text: "Attributes"; font-size: 18px; }
-                        HorizontalLayout {
-                            spacing: 8px; alignment: start;
-                            Label { text: "Mode:"; vertical-alignment: center; }
-                            Combo { options: ["And", "Or"]; current: Enemies.filter-mode; selected(index) => { Enemies.filter-mode-set(index); } }
-                        }
-                    }
-                    VerticalLayout {
-                        spacing: 8px;
+                        RuleLegend { }
                         Label { text: "Stats"; font-size: 18px; }
                         HorizontalLayout {
                             spacing: 8px; alignment: start;
@@ -149,7 +141,7 @@ component FilterDialog inherits Dialog {
                             Input { width: 70px; text: Enemies.filter-mag; placeholder: "100"; edited(value) => { Enemies.filter-mag-edited(value); } }
                             Label { text: "%"; vertical-alignment: center; }
                         }
-                        RangeRows { fields: Enemies.filter-stats; min-edited(index, value) => { Enemies.filter-stat-min(index, value); } max-edited(index, value) => { Enemies.filter-stat-max(index, value); } }
+                        RangeRows { fields: Enemies.filter-stats; min-edited(index, value) => { Enemies.filter-stat-min(index, value); } max-edited(index, value) => { Enemies.filter-stat-max(index, value); } cycled(index) => { Enemies.filter-stat-cycle(index); } }
                     }
                     VerticalLayout { spacing: 8px; Label { text: "Trait Type"; font-size: 18px; } FilterIconsWrap { items: Enemies.filter-traits; toggled(id) => { Enemies.filter-icon(id); } } }
                     VerticalLayout { spacing: 8px; Label { text: "Attack Type"; font-size: 18px; } FilterIconsWrap { items: Enemies.filter-attack-types; toggled(id) => { Enemies.filter-icon(id); } } }
@@ -158,8 +150,8 @@ component FilterDialog inherits Dialog {
                         Label { text: "Abilities"; font-size: 18px; }
                         if Enemies.filter-headline-1.length > 0: FilterIconsWrap { items: Enemies.filter-headline-1; toggled(id) => { Enemies.filter-icon(id); } }
                         if Enemies.filter-headline-2.length > 0: FilterIconsWrap { items: Enemies.filter-headline-2; toggled(id) => { Enemies.filter-icon(id); } }
-                        if Enemies.filter-body-1.length > 0: FilterLabeledList { items: Enemies.filter-body-1; toggled(id) => { Enemies.filter-icon(id); } range-min(owner, index, value) => { Enemies.filter-range-min(owner, index, value); } range-max(owner, index, value) => { Enemies.filter-range-max(owner, index, value); } }
-                        if Enemies.filter-body-2.length > 0: FilterLabeledList { items: Enemies.filter-body-2; toggled(id) => { Enemies.filter-icon(id); } range-min(owner, index, value) => { Enemies.filter-range-min(owner, index, value); } range-max(owner, index, value) => { Enemies.filter-range-max(owner, index, value); } }
+                        if Enemies.filter-body-1.length > 0: FilterLabeledList { items: Enemies.filter-body-1; toggled(id) => { Enemies.filter-icon(id); } range-min(owner, index, value) => { Enemies.filter-range-min(owner, index, value); } range-max(owner, index, value) => { Enemies.filter-range-max(owner, index, value); } range-cycle(owner, index) => { Enemies.filter-range-cycle(owner, index); } }
+                        if Enemies.filter-body-2.length > 0: FilterLabeledList { items: Enemies.filter-body-2; toggled(id) => { Enemies.filter-icon(id); } range-min(owner, index, value) => { Enemies.filter-range-min(owner, index, value); } range-max(owner, index, value) => { Enemies.filter-range-max(owner, index, value); } range-cycle(owner, index) => { Enemies.filter-range-cycle(owner, index); } }
                         if Enemies.filter-footer.length > 0: FilterIconsWrap { items: Enemies.filter-footer; toggled(id) => { Enemies.filter-icon(id); } }
                     }
                     HorizontalLayout {

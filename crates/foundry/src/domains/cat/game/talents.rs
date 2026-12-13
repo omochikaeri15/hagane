@@ -1,16 +1,15 @@
 use std::collections::HashMap;
 
 use codex::cat::unit::{LevelCurve, Talent, TalentCost, TalentGroup};
-use codex::combat::{get_talent, range_of, targets_traits, Ability, Attribute, AttrUnit, Entity, Identity};
+use codex::combat::{get_talent, range_of, targets_traits, Ability, Attribute, AttrUnit, Entity};
 
 use crate::common::frames;
 use crate::common::glyphs::ARROW;
 use crate::domains::cat::game::stats;
 use crate::systems::combat::comparable;
 use crate::systems::combat::registry::{get_display_def, StatContext, CAT_STATS_REGISTRY};
-use crate::systems::treasure::Bonus;
+use crate::systems::treasure::{Bonus, FRUIT_SCALED};
 
-const FRUIT_SCALED: [Identity; 5] = [Identity::Freeze, Identity::Slow, Identity::Weaken, Identity::Curse, Identity::Dodge];
 const NO_DESCRIPTION: &str = "No skill description found";
 const NAME_SLOT: &str = "%s";
 const SPAN_KEY: &str = "Width";

@@ -277,7 +277,7 @@ impl EnemyState {
     }
 
     pub(crate) fn set_treasure(&mut self, treasure: Bonus) {
-        self.filter.filter_state.treasure = treasure;
+        self.list.set_treasure(treasure);
         self.list.refresh(&self.data.enemies, &self.search_query, &self.filter.filter_state);
     }
 

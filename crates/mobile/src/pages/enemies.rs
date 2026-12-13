@@ -10,7 +10,7 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use codex::combat::{AttrUnit, Entity, Foe, Identity, Terms, REGISTRY};
 use foundry::Vault;
 use foundry::domains::enemy::filter::evaluation::{entity_passes_filter, get_identity_name};
-use foundry::domains::enemy::filter::{ATTACK_TYPE_IDENTITIES, EnemyFilterState, MatchMode};
+use foundry::domains::enemy::filter::{ATTACK_TYPE_IDENTITIES, EnemyFilterState, Rule};
 use foundry::domains::enemy::scanner::{self, EnemyEntry};
 use foundry::domains::enemy::statblock::{self as enemy_statblock, Subject};
 use foundry::systems::combat::lens::{self, Lens, Pace, MODES, ONE_HIT};
@@ -18,11 +18,12 @@ use foundry::systems::combat::registry::{
     DisplayGroup, Magnification, STAT_ATK_CYCLE, STAT_ATTACK, STAT_CASH_DROP, STAT_DPS, STAT_HITPOINTS, STAT_KNOCKBACKS, STAT_RANGE, STAT_SPEED, StatContext, get_display_def,
 };
 use foundry::systems::combat::{RenderContext, present_identities};
+use foundry::systems::treasure::Bonus;
 
 use crate::catalog::Load;
 use crate::context::Globals;
 use crate::images::{self, Images};
-use crate::pages::cats::{ability_rows, frames_cell, headers, icon_of, icon_row, name_size, text_cell, value_cell};
+use crate::pages::cats::{ability_rows, frames_cell, headers, icon_of, icon_row, name_size, rule_tone, text_cell, value_cell};
 use crate::pages::detail::{self, EXPORT_IDLE};
 use crate::pages::Context;
 use crate::roster::{Entry, Roster};
@@ -144,7 +145,7 @@ impl State {
         self.enemies.as_ref()?.iter().find(|enemy| enemy.id == id).cloned()
     }
 
-    fn shown(&self) -> Vec<usize> {
+    fn shown(&self, treasure: &Bonus) -> Vec<usize> {
         let Some(enemies) = &self.enemies else {
             return Vec::new();
         };
@@ -153,7 +154,7 @@ impl State {
         enemies
             .iter()
             .enumerate()
-            .filter(|(_, enemy)| entity_passes_filter(enemy, &self.filter))
+            .filter(|(_, enemy)| entity_passes_filter(enemy, &self.filter, treasure))
             .filter(|(_, enemy)| query.is_empty() || matches(enemy, &query))
             .map(|(index, _)| index)
             .collect()
@@ -213,11 +214,11 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
         }
     });
 
-    let (held, _, weak) = on(&state, context, window);
+    let (held, ctx, weak) = on(&state, context, window);
     enemies.on_search_changed(move |text| {
         held.borrow_mut().search = text.to_string();
 
-        let shown = held.borrow().shown();
+        let shown = held.borrow().shown(&ctx.treasure());
 
         held.borrow().roster.show(shown.clone());
 
@@ -334,20 +335,13 @@ fn wire_filter(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
     fn edited(ui: &AppWindow, held: &Shared, ctx: &Rc<Context>, change: impl FnOnce(&mut EnemyFilterState)) {
         change(&mut held.borrow_mut().filter);
 
-        let shown = held.borrow().shown();
+        let shown = held.borrow().shown(&ctx.treasure());
 
         held.borrow().roster.show(shown.clone());
         ui.global::<Enemies>().set_roster_count(shown.len() as i32);
         ui.global::<Enemies>().set_filter_active(held.borrow().filter.is_active());
         refresh_filter(ui, held, ctx);
     }
-
-    let (held, ctx, weak) = on(state, context, window);
-    enemies.on_filter_mode_set(move |index| {
-        if let Some(ui) = weak.upgrade() {
-            edited(&ui, &held, &ctx, |filter| filter.match_mode = if index == 0 { MatchMode::And } else { MatchMode::Or });
-        }
-    });
 
     let (held, ctx, weak) = on(state, context, window);
     enemies.on_filter_mag_edited(move |value| {
@@ -361,7 +355,7 @@ fn wire_filter(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
         if let Some(ui) = weak.upgrade()
             && let Some(stat) = STAT_KEYS.get(index.max(0) as usize)
         {
-            edited(&ui, &held, &ctx, |filter| filter.stat_ranges.entry(stat).or_default().min = value.to_string());
+            edited(&ui, &held, &ctx, |filter| filter.stat_ranges.entry(stat).or_default().set_min(value.to_string()));
         }
     });
 
@@ -370,18 +364,23 @@ fn wire_filter(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
         if let Some(ui) = weak.upgrade()
             && let Some(stat) = STAT_KEYS.get(index.max(0) as usize)
         {
-            edited(&ui, &held, &ctx, |filter| filter.stat_ranges.entry(stat).or_default().max = value.to_string());
+            edited(&ui, &held, &ctx, |filter| filter.stat_ranges.entry(stat).or_default().set_max(value.to_string()));
+        }
+    });
+
+    let (held, ctx, weak) = on(state, context, window);
+    enemies.on_filter_stat_cycle(move |index| {
+        if let Some(ui) = weak.upgrade()
+            && let Some(stat) = STAT_KEYS.get(index.max(0) as usize)
+        {
+            edited(&ui, &held, &ctx, |filter| filter.stat_ranges.entry(stat).or_default().cycle());
         }
     });
 
     let (held, ctx, weak) = on(state, context, window);
     enemies.on_filter_icon(move |code| {
         if let (Some(ui), Some(identity)) = (weak.upgrade(), identity_from_code(code)) {
-            edited(&ui, &held, &ctx, |filter| {
-                if !filter.active_identities.remove(&identity) {
-                    filter.active_identities.insert(identity);
-                }
-            });
+            edited(&ui, &held, &ctx, |filter| filter.cycle(identity));
         }
     });
 
@@ -390,7 +389,7 @@ fn wire_filter(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
         if let (Some(ui), Some(identity)) = (weak.upgrade(), identity_from_code(code))
             && let Some((attr, _)) = ability_schema(identity).get(index.max(0) as usize).copied()
         {
-            edited(&ui, &held, &ctx, |filter| filter.adv_ranges.entry(identity).or_default().entry(attr).or_default().min = value.to_string());
+            edited(&ui, &held, &ctx, |filter| filter.adv_ranges.entry(identity).or_default().entry(attr).or_default().set_min(value.to_string()));
         }
     });
 
@@ -399,14 +398,23 @@ fn wire_filter(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
         if let (Some(ui), Some(identity)) = (weak.upgrade(), identity_from_code(code))
             && let Some((attr, _)) = ability_schema(identity).get(index.max(0) as usize).copied()
         {
-            edited(&ui, &held, &ctx, |filter| filter.adv_ranges.entry(identity).or_default().entry(attr).or_default().max = value.to_string());
+            edited(&ui, &held, &ctx, |filter| filter.adv_ranges.entry(identity).or_default().entry(attr).or_default().set_max(value.to_string()));
+        }
+    });
+
+    let (held, ctx, weak) = on(state, context, window);
+    enemies.on_filter_range_cycle(move |code, index| {
+        if let (Some(ui), Some(identity)) = (weak.upgrade(), identity_from_code(code))
+            && let Some((attr, _)) = ability_schema(identity).get(index.max(0) as usize).copied()
+        {
+            edited(&ui, &held, &ctx, |filter| filter.adv_ranges.entry(identity).or_default().entry(attr).or_default().cycle());
         }
     });
 
     let (held, ctx, weak) = on(state, context, window);
     enemies.on_filter_clear(move || {
         if let Some(ui) = weak.upgrade() {
-            edited(&ui, &held, &ctx, |filter| *filter = EnemyFilterState { is_open: filter.is_open, treasure: filter.treasure, ..EnemyFilterState::default() });
+            edited(&ui, &held, &ctx, EnemyFilterState::clear);
         }
     });
 }
@@ -433,7 +441,7 @@ fn sync(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
                 held.available = None;
             }
 
-            let shown = state.borrow().shown();
+            let shown = state.borrow().shown(&context.treasure());
 
             state.borrow().roster.fill(context.engine.vault(), entries, shown.clone());
             enemies.set_roster_count(shown.len() as i32);
@@ -632,8 +640,6 @@ fn refresh_filter(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
     let available = {
         let mut held = state.borrow_mut();
 
-        held.filter.treasure = globals.treasure;
-
         match (&held.available, &held.enemies) {
             (Some(available), _) => Rc::clone(available),
             (None, Some(enemies)) => {
@@ -648,7 +654,6 @@ fn refresh_filter(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
     let filter = state.borrow().filter.clone();
     let view = filter_view(&filter, &available, &globals, &vault, images);
 
-    enemies.set_filter_mode(view.mode);
     enemies.set_filter_mag(view.mag);
     enemies.set_filter_stats(view.stats);
     enemies.set_filter_traits(view.traits);
@@ -661,7 +666,6 @@ fn refresh_filter(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
 }
 
 pub struct FilterView {
-    pub mode: i32,
     pub mag: SharedString,
     pub stats: ModelRc<RangeField>,
     pub traits: ModelRc<FilterIcon>,
@@ -678,13 +682,16 @@ pub fn filter_view(filter: &EnemyFilterState, available: &HashSet<Identity>, glo
         let name = get_identity_name(identity, &globals.names);
         let display = get_display_def(identity);
 
-        FilterIcon { icon: icon_of(images, vault, display.icon, "?", &name), active: filter.active_identities.contains(&identity), name: name.into(), id: identity_code(identity) }
+        let rule = filter.rule(identity);
+
+        FilterIcon { icon: icon_of(images, vault, display.icon, "?", &name), active: rule.is_set(), name: name.into(), id: identity_code(identity), tone: rule_tone(rule) }
     };
     let labeled_item = |identity: Identity| {
         let name = get_identity_name(identity, &globals.names);
         let display = get_display_def(identity);
         let schema = ability_schema(identity);
-        let active = filter.active_identities.contains(&identity);
+        let rule = filter.rule(identity);
+        let active = rule.is_set();
         let ranges: Vec<RangeField> = schema
             .iter()
             .map(|(attr, _)| {
@@ -696,11 +703,12 @@ pub fn filter_view(filter: &EnemyFilterState, available: &HashSet<Identity>, glo
                     max: range.map_or(SharedString::default(), |range| range.max.as_str().into()),
                     owner: identity_code(identity),
                     decimal: false,
+                    tone: rule_tone(range.map_or(Rule::Off, |range| range.rule)),
                 }
             })
             .collect();
 
-        FilterLabeled { icon: icon_of(images, vault, display.icon, "?", &name), active, name: name.into(), id: identity_code(identity), expanded: active && !schema.is_empty(), ranges: ModelRc::new(VecModel::from(ranges)) }
+        FilterLabeled { icon: icon_of(images, vault, display.icon, "?", &name), active, name: name.into(), id: identity_code(identity), expanded: active && !schema.is_empty(), ranges: ModelRc::new(VecModel::from(ranges)), tone: rule_tone(rule) }
     };
     let types: Vec<Identity> = REGISTRY.iter().map(|def| def.identity).filter(|identity| available.contains(identity)).filter(|identity| get_display_def(*identity).group == DisplayGroup::Trait).collect();
     let icons = |items: &[Identity]| ModelRc::new(VecModel::from(items.iter().copied().map(icon_item).collect::<Vec<_>>()));
@@ -716,12 +724,12 @@ pub fn filter_view(filter: &EnemyFilterState, available: &HashSet<Identity>, glo
                 max: range.map_or(SharedString::default(), |range| range.max.as_str().into()),
                 owner: -1,
                 decimal: false,
+                tone: rule_tone(range.map_or(Rule::Off, |range| range.rule)),
             }
         })
         .collect();
 
     FilterView {
-        mode: if filter.match_mode == MatchMode::And { 0 } else { 1 },
         mag: filter.mag_input.as_str().into(),
         stats: ModelRc::new(VecModel::from(stats)),
         traits: icons(&types),

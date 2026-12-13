@@ -850,14 +850,13 @@ pub(super) fn SandboxRoster(
     let general = context::globals().map_or_else(Bonus::default, |globals| globals.0.treasure);
     let shown = use_memo(use_reactive!(|(cats, banner_form, general)| {
         let query = cat_state.search.read().to_lowercase();
-        let mut filter = cat_state.filter.read().clone();
-
-        filter.treasure = cat_state.treasure_or(general);
+        let filter = cat_state.filter.read().clone();
+        let treasure = cat_state.treasure_or(general);
 
         Rc::new(
             cats.0
                 .iter()
-                .filter(|cat| evaluation::entity_passes_filter(cat, &filter))
+                .filter(|cat| evaluation::entity_passes_filter(cat, &filter, &treasure))
                 .filter(|cat| query.is_empty() || cat.base_id_str().contains(&query) || cat.names.iter().flatten().any(|name| name.to_lowercase().contains(&query)))
                 .map(|cat| {
                     let form = shown_form(cat, banner_form);

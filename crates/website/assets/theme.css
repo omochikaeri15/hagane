@@ -320,12 +320,19 @@ img { user-select: none; -webkit-user-select: none; }
 .mode-row label { display: flex; align-items: center; gap: 8px; }
 .level-filter { display: flex; align-items: center; gap: 8px; }
 .level-filter .input { width: 60px; }
-.stat-ranges { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 6px 16px; }
+.stat-ranges { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 6px 16px; }
 .range-row { display: flex; align-items: center; gap: 4px; }
 .range-label { width: 110px; }
 .range-input { width: 55px; }
 .icon-toggle { display: block; opacity: 0.4; }
 .icon-toggle.active { opacity: 1; }
+.icon-toggle.active { position: relative; }
+.icon-toggle.active::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius-sm); box-shadow: inset 0 0 0 2px var(--rule, transparent); pointer-events: none; }
+.btn-toggle.ruled { box-shadow: inset 0 0 0 2px var(--rule, transparent); }
+.rule-label { width: 118px; padding: 2px 4px; text-align: left; color: var(--text); border-radius: var(--radius-sm); box-shadow: inset 0 0 0 2px var(--rule, transparent); cursor: pointer; }
+.rule-label:hover { background: var(--bg-strong); }
+.rule-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; }
+.rule-chip { padding: 2px 8px; border-radius: var(--radius-sm); box-shadow: inset 0 0 0 2px var(--rule, transparent); }
 .filter-labeled { display: flex; flex-direction: column; gap: 4px; }
 .filter-ability { display: flex; flex-direction: column; gap: 6px; }
 .filter-ability.expanded { padding: 8px; }

@@ -155,13 +155,10 @@ pub fn fill_roster(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
 fn shown_rows(state: &Shared, cats: &[CatEntry], treasure: Bonus) -> Vec<usize> {
     let held = state.borrow();
     let query = held.saved().search.to_lowercase();
-    let mut filter = held.filter.clone();
-
-    filter.treasure = treasure;
 
     cats.iter()
         .enumerate()
-        .filter(|(_, cat)| entity_passes_filter(cat, &filter))
+        .filter(|(_, cat)| entity_passes_filter(cat, &held.filter, &treasure))
         .filter(|(_, cat)| query.is_empty() || matches(cat, &query))
         .map(|(index, _)| index)
         .collect()

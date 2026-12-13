@@ -5,13 +5,13 @@ import { Drawer, EdgeGrab } from "../widgets/drawer.slint";
 import { Line, Seg, AbilityIcon, AbilityLine, StatCell, HeaderBtn, RosterRow, Lines, IconBox, IconRow, AbilityRows, StatGrid, HeaderToggle, OrbSlot, OrbPicture } from "../widgets/detail.slint";
 import { AnimViewer, Viewer, DebugToggles } from "../widgets/viewer.slint";
 import { Shell, Tap, DialogKind } from "../shell.slint";
-import { FilterIcon, FilterLabeled, RangeField, FilterIconsWrap, FilterLabeledList, RangeRows } from "../widgets/filter.slint";
+import { FilterIcon, FilterLabeled, RangeField, FilterIconsWrap, FilterLabeledList, RangeRows, RuleLegend } from "../widgets/filter.slint";
 
 export struct TalentRow { index: int, ultra: bool, icon: AbilityIcon, name-image: image, has-name-image: bool, name: string, expanded: bool, description: [Line], np-cost: string, max-level: int, level: int, input: string, shown: [Line], has-shown: bool }
 export struct Material { icon: image, has-icon: bool, id-label: string, quantity: string, tip: string }
 export struct ComboSlot { icon: image, has-icon: bool, label: string, tip: string, cat-id: int, form: int, jumpable: bool }
 export struct ComboCard { name: string, effect: string, restriction: string, slots: [ComboSlot] }
-export struct ComboEffect { label: string, active: bool, id: int }
+export struct ComboEffect { label: string, tone: color, id: int }
 
 export global Cats {
     in property <[RosterRow]> roster;
@@ -97,9 +97,8 @@ export global Cats {
 
     in-out property <bool> filter-open;
     in-out property <bool> more-open;
-    in property <[bool]> filter-rarities;
-    in property <[bool]> filter-forms;
-    in property <int> filter-mode;
+    in property <[color]> filter-rarities;
+    in property <[color]> filter-forms;
     in property <int> filter-talents;
     in property <int> filter-ultra;
     in property <string> filter-level;
@@ -136,28 +135,29 @@ export global Cats {
     callback jump-cat(int, int);
     callback filter-rarity(int);
     callback filter-form(int);
-    callback filter-mode-set(int);
     callback filter-talents-set(int);
     callback filter-ultra-set(int);
     callback filter-level-edited(string);
     callback filter-stat-min(int, string);
     callback filter-stat-max(int, string);
+    callback filter-stat-cycle(int);
     callback filter-icon(int);
     callback filter-range-min(int, int, string);
     callback filter-range-max(int, int, string);
+    callback filter-range-cycle(int, int);
     callback filter-combo(int);
     callback filter-clear();
 }
 
 component ToggleGrid inherits Rectangle {
     in property <[string]> labels;
-    in property <[bool]> active;
+    in property <[color]> tones;
     in property <int> columns: 3;
     callback toggled(int);
     property <length> gap: 4px;
     property <length> cell: (self.width - self.gap * (self.columns - 1)) / self.columns;
     height: ceil(root.labels.length / root.columns) * 36px - 4px;
-    for label[index] in root.labels: Btn { tone: Tone.toggle; active: root.active[index]; label: label; text-size: 12px; pad-x: 4px; width: root.cell; height: 32px; x: mod(index, root.columns) * (root.cell + root.gap); y: floor(index / root.columns) * 36px; clicked => { root.toggled(index); } }
+    for label[index] in root.labels: Btn { tone: Tone.toggle; border-width: 2px; border-color: root.tones[index]; label: label; text-size: 12px; pad-x: 4px; width: root.cell; height: 32px; x: mod(index, root.columns) * (root.cell + root.gap); y: floor(index / root.columns) * 36px; clicked => { root.toggled(index); } }
 }
 
 export component FilterDialog inherits Dialog {
@@ -177,14 +177,10 @@ export component FilterDialog inherits Dialog {
                     spacing: 16px;
                     VerticalLayout {
                         spacing: 8px;
+                        RuleLegend { }
                         Label { text: "Attributes"; font-size: 18px; }
-                        ToggleGrid { labels: ["Normal", "Special", "Rare", "Super Rare", "Uber Rare", "Legend Rare"]; active: Cats.filter-rarities; toggled(index) => { Cats.filter-rarity(index); } }
-                        ToggleGrid { labels: ["Normal Form", "Evolved Form", "True Form", "Ultra Form"]; active: Cats.filter-forms; toggled(index) => { Cats.filter-form(index); } }
-                        HorizontalLayout {
-                            spacing: 8px; alignment: start;
-                            Label { text: "Mode:"; vertical-alignment: center; }
-                            Combo { options: ["And", "Or"]; current: Cats.filter-mode; selected(index) => { Cats.filter-mode-set(index); } }
-                        }
+                        ToggleGrid { labels: ["Normal", "Special", "Rare", "Super Rare", "Uber Rare", "Legend Rare"]; tones: Cats.filter-rarities; toggled(index) => { Cats.filter-rarity(index); } }
+                        ToggleGrid { labels: ["Normal Form", "Evolved Form", "True Form", "Ultra Form"]; tones: Cats.filter-forms; toggled(index) => { Cats.filter-form(index); } }
                         HorizontalLayout {
                             spacing: 8px; alignment: start;
                             Label { text: "Talents:"; vertical-alignment: center; }
@@ -204,7 +200,7 @@ export component FilterDialog inherits Dialog {
                             Label { text: "Target Level:"; vertical-alignment: center; }
                             Input { width: 60px; text: Cats.filter-level; placeholder: "Any"; input-type: InputType.number; edited(value) => { Cats.filter-level-edited(value); } }
                         }
-                        RangeRows { fields: Cats.filter-stats; min-edited(index, value) => { Cats.filter-stat-min(index, value); } max-edited(index, value) => { Cats.filter-stat-max(index, value); } }
+                        RangeRows { fields: Cats.filter-stats; min-edited(index, value) => { Cats.filter-stat-min(index, value); } max-edited(index, value) => { Cats.filter-stat-max(index, value); } cycled(index) => { Cats.filter-stat-cycle(index); } }
                     }
                     VerticalLayout { spacing: 8px; Label { text: "Target Traits"; font-size: 18px; } FilterIconsWrap { items: Cats.filter-traits; toggled(id) => { Cats.filter-icon(id); } } }
                     VerticalLayout { spacing: 8px; Label { text: "Attack Type"; font-size: 18px; } FilterIconsWrap { items: Cats.filter-attack-types; toggled(id) => { Cats.filter-icon(id); } } }
@@ -213,8 +209,8 @@ export component FilterDialog inherits Dialog {
                         Label { text: "Abilities"; font-size: 18px; }
                         if Cats.filter-headline-1.length > 0: FilterIconsWrap { items: Cats.filter-headline-1; toggled(id) => { Cats.filter-icon(id); } }
                         if Cats.filter-headline-2.length > 0: FilterIconsWrap { items: Cats.filter-headline-2; toggled(id) => { Cats.filter-icon(id); } }
-                        if Cats.filter-body-1.length > 0: FilterLabeledList { items: Cats.filter-body-1; toggled(id) => { Cats.filter-icon(id); } range-min(owner, index, value) => { Cats.filter-range-min(owner, index, value); } range-max(owner, index, value) => { Cats.filter-range-max(owner, index, value); } }
-                        if Cats.filter-body-2.length > 0: FilterLabeledList { items: Cats.filter-body-2; toggled(id) => { Cats.filter-icon(id); } range-min(owner, index, value) => { Cats.filter-range-min(owner, index, value); } range-max(owner, index, value) => { Cats.filter-range-max(owner, index, value); } }
+                        if Cats.filter-body-1.length > 0: FilterLabeledList { items: Cats.filter-body-1; toggled(id) => { Cats.filter-icon(id); } range-min(owner, index, value) => { Cats.filter-range-min(owner, index, value); } range-max(owner, index, value) => { Cats.filter-range-max(owner, index, value); } range-cycle(owner, index) => { Cats.filter-range-cycle(owner, index); } }
+                        if Cats.filter-body-2.length > 0: FilterLabeledList { items: Cats.filter-body-2; toggled(id) => { Cats.filter-icon(id); } range-min(owner, index, value) => { Cats.filter-range-min(owner, index, value); } range-max(owner, index, value) => { Cats.filter-range-max(owner, index, value); } range-cycle(owner, index) => { Cats.filter-range-cycle(owner, index); } }
                         if Cats.filter-footer.length > 0: FilterIconsWrap { items: Cats.filter-footer; toggled(id) => { Cats.filter-icon(id); } }
                         if Cats.filter-talent-icons.length > 0: Label { text: "Talents"; font-size: 18px; }
                         if Cats.filter-talent-icons.length > 0: FilterIconsWrap { items: Cats.filter-talent-icons; toggled(id) => { Cats.filter-icon(id); } }
@@ -225,7 +221,7 @@ export component FilterDialog inherits Dialog {
                         for group in Cats.filter-combos: Rectangle {
                             property <length> cell: (self.width - 8px) / 3;
                             height: ceil(group.length / 3) * 36px - 4px;
-                            for effect[index] in group: Btn { tone: Tone.toggle; active: effect.active; label: effect.label; text-size: 12px; pad-x: 4px; width: parent.cell; height: 32px; x: mod(index, 3) * (parent.cell + 4px); y: floor(index / 3) * 36px; clicked => { Cats.filter-combo(effect.id); } }
+                            for effect[index] in group: Btn { tone: Tone.toggle; border-width: 2px; border-color: effect.tone; label: effect.label; text-size: 12px; pad-x: 4px; width: parent.cell; height: 32px; x: mod(index, 3) * (parent.cell + 4px); y: floor(index / 3) * 36px; clicked => { Cats.filter-combo(effect.id); } }
                         }
                     }
                     HorizontalLayout {

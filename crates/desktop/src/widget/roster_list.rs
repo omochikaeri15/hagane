@@ -13,6 +13,7 @@ use image::RgbaImage;
 use tracing::{info, warn};
 
 use foundry::common::assets;
+use foundry::systems::treasure::Bonus;
 
 use crate::app::theme;
 use crate::common::row_window::{self, RowWindow};
@@ -72,7 +73,7 @@ pub(crate) trait Roster {
 
     fn image_path(entry: &Self::Entry, variant: Option<usize>) -> Option<PathBuf>;
 
-    fn passes_filter(entry: &Self::Entry, filter: &Self::Filter) -> bool;
+    fn passes_filter(entry: &Self::Entry, filter: &Self::Filter, treasure: &Bonus) -> bool;
 
     fn matches_query(entry: &Self::Entry, query: &str) -> bool;
 
@@ -112,6 +113,8 @@ pub(crate) struct State<R: Roster> {
     last_search_query: String,
     last_unit_count: usize,
     last_filter_state: R::Filter,
+    treasure: Bonus,
+    last_treasure: Bonus,
     cached_indices: Vec<usize>,
     cached_ids: Vec<u32>,
     pending_scroll: bool,
@@ -150,6 +153,8 @@ impl<R: Roster> Default for State<R> {
             last_search_query: String::new(),
             last_unit_count: usize::MAX,
             last_filter_state: R::Filter::default(),
+            treasure: Bonus::default(),
+            last_treasure: Bonus::default(),
             cached_indices: Vec::new(),
             cached_ids: Vec::new(),
             pending_scroll: false,
@@ -263,10 +268,15 @@ impl<R: Roster> State<R> {
         self.last_unit_count = usize::MAX;
     }
 
+    pub(crate) fn set_treasure(&mut self, treasure: Bonus) {
+        self.treasure = treasure;
+    }
+
     pub(crate) fn refresh(&mut self, entries: &[R::Entry], query: &str, filter_state: &R::Filter) {
         let listing = query != self.last_search_query
             || entries.len() != self.last_unit_count
-            || filter_state != &self.last_filter_state;
+            || filter_state != &self.last_filter_state
+            || self.treasure != self.last_treasure;
 
         if !listing && !self.dirty {
             return;
@@ -283,6 +293,7 @@ impl<R: Roster> State<R> {
         self.last_search_query = query.to_string();
         self.last_unit_count = entries.len();
         self.last_filter_state = filter_state.clone();
+        self.last_treasure = self.treasure;
 
         let previous = std::mem::take(&mut self.cached_ids);
         self.cached_indices.clear();
@@ -290,7 +301,7 @@ impl<R: Roster> State<R> {
         let query_lower = query.to_lowercase();
 
         for (index, entry) in entries.iter().enumerate() {
-            if !R::passes_filter(entry, filter_state) {
+            if !R::passes_filter(entry, filter_state, &self.treasure) {
                 continue;
             }
 

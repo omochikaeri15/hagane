@@ -7,7 +7,7 @@ use codex::combat::{AttrUnit, Identity, REGISTRY};
 
 use foundry::domains::cat::combo::{self, ComboEffects};
 use foundry::systems::combat::NameBook;
-use foundry::domains::cat::filter::{icons, ATTACK_TYPE_ICONS, CatFilterState, MatchMode, TalentFilterMode};
+use foundry::domains::cat::filter::{icons, ATTACK_TYPE_ICONS, CatFilterState, Rule, TalentFilterMode};
 use foundry::domains::cat::scanner::CatEntry;
 use foundry::Vault;
 use foundry::systems::combat::registry::{get_display_def, AbilityIcon, DisplayGroup};
@@ -17,8 +17,7 @@ use crate::app::theme;
 use crate::common::ability_icon;
 use crate::common::{CustomAssets, SpriteSheet};
 use crate::widget::popup;
-use crate::widget::range_row;
-use crate::widget::{fallback_icon, icons_per_row, smooth_scroll, ICON_SIZE};
+use crate::widget::{fallback_icon, icons_per_row, ringed, rule_legend, rule_range_row, smooth_scroll, ICON_SIZE};
 
 const STAT_KEYS: [&str; 9] = [
     "Attack", "Dps", "Range", "Atk Cycle (f)", "Hitpoints", "Knockbacks", "Speed", "Cooldown (f)", "Cost",
@@ -35,18 +34,19 @@ pub enum Message {
     Popup(popup::Message),
     Toggle,
     Clear,
-    MatchModeChanged(MatchMode),
     TalentModeChanged(TalentFilterMode),
     UltraTalentModeChanged(TalentFilterMode),
-    RarityToggled(usize),
-    FormToggled(usize),
-    IconToggled(AbilityIcon),
+    RarityCycled(usize),
+    FormCycled(usize),
+    IconCycled(AbilityIcon),
+    AdvCycled(AbilityIcon, &'static str),
     AdvMinChanged(AbilityIcon, &'static str, String),
     AdvMaxChanged(AbilityIcon, &'static str, String),
     LevelInputChanged(String),
+    StatCycled(&'static str),
     StatMinChanged(&'static str, String),
     StatMaxChanged(&'static str, String),
-    ComboToggled(i32),
+    ComboCycled(i32),
     Scrolled(f32),
 }
 
@@ -119,19 +119,7 @@ impl State {
 
     pub(super) fn refresh_combos(&mut self, vault: &Vault) {
         self.combos = combo::effects(vault);
-        self.filter_state.combo_effects.retain(|effect| self.combos.units.contains_key(effect));
-        self.resolve_combo_units();
-    }
-
-    fn resolve_combo_units(&mut self) {
-        self.filter_state.combo_units = self
-            .filter_state
-            .combo_effects
-            .iter()
-            .filter_map(|effect| self.combos.units.get(effect))
-            .flatten()
-            .copied()
-            .collect();
+        self.filter_state.settle_combos(&self.combos);
     }
 
     fn combo_section(&self) -> Option<Element<'_, Message>> {
@@ -147,11 +135,7 @@ impl State {
             for effect in group {
                 let Some(label) = self.combos.labels.get(effect) else { continue };
 
-                group_row = group_row.push(toggle_button(
-                    label,
-                    self.filter_state.combo_effects.contains(effect),
-                    Message::ComboToggled(*effect),
-                ));
+                group_row = group_row.push(rule_button(label, self.filter_state.combo_rule(*effect), Message::ComboCycled(*effect)));
             }
 
             section = section.push(group_row.wrap());
@@ -164,8 +148,7 @@ impl State {
         self.inherent = available.inherent;
         self.gainable = available.gainable;
         self.combos = available.combos;
-        self.filter_state.combo_effects.retain(|effect| self.combos.units.contains_key(effect));
-        self.resolve_combo_units();
+        self.filter_state.settle_combos(&self.combos);
 
         self.restore_scroll()
     }
@@ -178,49 +161,36 @@ impl State {
                 }
             }
             Message::Toggle => self.filter_state.is_open = popup::toggled(self.spec.kind(), self.filter_state.is_open),
-            Message::Clear => {
-                self.filter_state = CatFilterState { is_open: self.filter_state.is_open, ..Default::default() };
-            }
-            Message::MatchModeChanged(mode) => self.filter_state.match_mode = mode,
+            Message::Clear => self.filter_state.clear(),
             Message::TalentModeChanged(mode) => self.filter_state.talent_mode = mode,
             Message::UltraTalentModeChanged(mode) => self.filter_state.ultra_talent_mode = mode,
-            Message::RarityToggled(index) => {
-                if let Some(active) = self.filter_state.rarities.get_mut(index) {
-                    *active = !*active;
+            Message::RarityCycled(index) => {
+                if let Some(rule) = self.filter_state.rarities.get_mut(index) {
+                    *rule = rule.next();
                 }
             }
-            Message::FormToggled(index) => {
-                if let Some(active) = self.filter_state.forms.get_mut(index) {
-                    *active = !*active;
+            Message::FormCycled(index) => {
+                if let Some(rule) = self.filter_state.forms.get_mut(index) {
+                    *rule = rule.next();
                 }
             }
-            Message::IconToggled(icon) => {
-                if self.filter_state.active_icons.contains(&icon) {
-                    self.filter_state.active_icons.remove(&icon);
-                } else {
-                    self.filter_state.active_icons.insert(icon);
-                }
-            }
+            Message::IconCycled(icon) => self.filter_state.cycle_icon(icon),
+            Message::AdvCycled(icon, attr) => self.filter_state.adv_ranges.entry(icon).or_default().entry(attr).or_default().cycle(),
             Message::AdvMinChanged(icon, attr, value) => {
-                self.filter_state.adv_ranges.entry(icon).or_default().entry(attr).or_default().min = value;
+                self.filter_state.adv_ranges.entry(icon).or_default().entry(attr).or_default().set_min(value);
             }
             Message::AdvMaxChanged(icon, attr, value) => {
-                self.filter_state.adv_ranges.entry(icon).or_default().entry(attr).or_default().max = value;
+                self.filter_state.adv_ranges.entry(icon).or_default().entry(attr).or_default().set_max(value);
             }
             Message::LevelInputChanged(input) => self.filter_state.level_input = input,
+            Message::StatCycled(stat) => self.filter_state.stat_ranges.entry(stat).or_default().cycle(),
             Message::StatMinChanged(stat, value) => {
-                self.filter_state.stat_ranges.entry(stat).or_default().min = value;
+                self.filter_state.stat_ranges.entry(stat).or_default().set_min(value);
             }
             Message::StatMaxChanged(stat, value) => {
-                self.filter_state.stat_ranges.entry(stat).or_default().max = value;
+                self.filter_state.stat_ranges.entry(stat).or_default().set_max(value);
             }
-            Message::ComboToggled(effect) => {
-                if !self.filter_state.combo_effects.remove(&effect) {
-                    self.filter_state.combo_effects.insert(effect);
-                }
-
-                self.resolve_combo_units();
-            }
+            Message::ComboCycled(effect) => self.filter_state.cycle_combo(effect, &self.combos),
             Message::Scrolled(offset) => self.scroll_offset = offset,
         }
     }
@@ -237,22 +207,16 @@ impl State {
         let rarity_labels = ["Normal", "Special", "Rare", "Super Rare", "Uber Rare", "Legend Rare"];
         let mut rarity_row = row![].spacing(4);
         for (i, &label) in rarity_labels.iter().enumerate() {
-            rarity_row = rarity_row.push(toggle_button(label, self.filter_state.rarities[i], Message::RarityToggled(i)));
+            rarity_row = rarity_row.push(rule_button(label, self.filter_state.rarities[i], Message::RarityCycled(i)));
         }
 
         let form_labels = ["Normal Form", "Evolved Form", "True Form", "Ultra Form"];
         let mut forms_row = row![].spacing(4);
         for (i, &label) in form_labels.iter().enumerate() {
-            forms_row = forms_row.push(toggle_button(label, self.filter_state.forms[i], Message::FormToggled(i)));
+            forms_row = forms_row.push(rule_button(label, self.filter_state.forms[i], Message::FormCycled(i)));
         }
 
-        let match_mode_label = if self.filter_state.match_mode == MatchMode::And { "And" } else { "Or" };
-
         let mode_row = row![
-            text("Mode:").align_y(Vertical::Center),
-            pick_list(vec!["And", "Or"], Some(match_mode_label), |s| {
-                Message::MatchModeChanged(if s == "And" { MatchMode::And } else { MatchMode::Or })
-            }).style(theme::combo_box).menu_style(theme::combo_box_menu),
             text("Talents:").align_y(Vertical::Center),
             pick_list(vec!["Ignore", "Consider", "Only"], Some(self.filter_state.talent_mode.label()), |s| {
                 Message::TalentModeChanged(talent_mode_from_label(s))
@@ -343,6 +307,7 @@ impl State {
         }
 
         let content = column![
+            rule_legend(),
             text("Attributes").size(18),
             rarity_row,
             forms_row,
@@ -418,29 +383,27 @@ impl State {
     }
 
     fn icon_with_tooltip<'a>(&'a self, icon: AbilityIcon, sheets: &'a [SpriteSheet], assets: &'a CustomAssets, names: &NameBook) -> Element<'a, Message> {
-        let is_active = self.filter_state.active_icons.contains(&icon);
         let name = icons::get_icon_name(&icon, names);
 
         tooltip(
-            self.icon_button(icon, sheets, assets, is_active),
+            self.icon_button(icon, sheets, assets),
             container(text(name)).padding(6).style(container::bordered_box),
             tooltip::Position::Top,
         ).into()
     }
 
     fn icon_row_with_label<'a>(&'a self, icon: AbilityIcon, sheets: &'a [SpriteSheet], assets: &'a CustomAssets, names: &NameBook) -> Element<'a, Message> {
-        let is_active = self.filter_state.active_icons.contains(&icon);
         let name = icons::get_icon_name(&icon, names);
         let schema = ability_schema(icon);
-        let expanded = is_active && !schema.is_empty();
+        let expanded = self.filter_state.rule(icon).is_set() && !schema.is_empty();
 
         let label_btn = button(text(name))
             .padding(0)
             .style(button::text)
-            .on_press(Message::IconToggled(icon));
+            .on_press(Message::IconCycled(icon));
 
         let header = row![
-            self.icon_button(icon, sheets, assets, is_active),
+            self.icon_button(icon, sheets, assets),
             label_btn,
         ].spacing(10).align_y(Vertical::Center);
 
@@ -464,21 +427,25 @@ impl State {
         let min = range.map_or("", |r| r.min.as_str());
         let max = range.map_or("", |r| r.max.as_str());
 
-        range_row(
+        rule_range_row(
             attr,
+            range.and_then(|r| r.rule.tone()),
             min,
             max,
+            Message::AdvCycled(icon, attr),
             move |v| Message::AdvMinChanged(icon, attr, v),
             move |v| Message::AdvMaxChanged(icon, attr, v),
         )
     }
 
-    fn icon_button<'a>(&'a self, icon: AbilityIcon, sheets: &'a [SpriteSheet], assets: &'a CustomAssets, is_active: bool) -> Element<'a, Message> {
-        let icon_el = self.icon_image(icon, sheets, assets, is_active);
-        button(icon_el)
+    fn icon_button<'a>(&'a self, icon: AbilityIcon, sheets: &'a [SpriteSheet], assets: &'a CustomAssets) -> Element<'a, Message> {
+        let rule = self.filter_state.rule(icon);
+        let icon_el = self.icon_image(icon, sheets, assets, rule.is_set());
+
+        button(ringed(icon_el, rule.tone()))
             .padding(0)
             .style(button::text)
-            .on_press(Message::IconToggled(icon))
+            .on_press(Message::IconCycled(icon))
             .into()
     }
 
@@ -540,10 +507,10 @@ fn ability_schema(icon: AbilityIcon) -> &'static [(&'static str, AttrUnit)] {
         .unwrap_or(&[])
 }
 
-fn toggle_button<'a>(label: &'a str, active: bool, on_press: Message) -> Element<'a, Message> {
+fn rule_button<'a>(label: &'a str, rule: Rule, on_press: Message) -> Element<'a, Message> {
     button(text(label))
         .on_press(on_press)
-        .style(move |t: &Theme, status| theme::toggle_button(t, status, active))
+        .style(move |t: &Theme, status| theme::rule_button(t, status, rule.tone()))
         .into()
 }
 
@@ -552,10 +519,12 @@ fn stat_range_field<'a>(stat: &'static str, filter_state: &'a CatFilterState) ->
     let min = range.map_or("", |r| r.min.as_str());
     let max = range.map_or("", |r| r.max.as_str());
 
-    range_row(
+    rule_range_row(
         stat,
+        range.and_then(|r| r.rule.tone()),
         min,
         max,
+        Message::StatCycled(stat),
         move |v| Message::StatMinChanged(stat, v),
         move |v| Message::StatMaxChanged(stat, v),
     )

@@ -193,6 +193,40 @@ pub fn toggle_button(theme: &Theme, status: button::Status, is_active: bool) -> 
     }
 }
 
+const RULE_OUTLINE_WIDTH: f32 = 2.0;
+
+pub fn tone_color(tone: [u8; 4]) -> Color {
+    Color::from_rgba8(tone[0], tone[1], tone[2], f32::from(tone[3]) / 255.0)
+}
+
+fn rule_border(tone: Option<[u8; 4]>) -> Border {
+    Border {
+        color: tone.map_or(Color::TRANSPARENT, tone_color),
+        width: tone.map_or(0.0, |_| RULE_OUTLINE_WIDTH),
+        radius: Radius::from(RADIUS_SM),
+    }
+}
+
+pub fn rule_button(theme: &Theme, status: button::Status, tone: Option<[u8; 4]>) -> button::Style {
+    button::Style { border: rule_border(tone), ..toggle_button(theme, status, false) }
+}
+
+pub fn rule_label(theme: &Theme, status: button::Status, tone: Option<[u8; 4]>) -> button::Style {
+    let palette = theme.extended_palette();
+    let hovered = status == button::Status::Hovered;
+
+    button::Style {
+        background: hovered.then_some(Background::Color(palette.background.strong.color)),
+        text_color: theme.palette().text,
+        border: rule_border(tone),
+        ..button::Style::default()
+    }
+}
+
+pub fn rule_outline(tone: Option<[u8; 4]>) -> container::Style {
+    container::Style { border: rule_border(tone), ..container::Style::default() }
+}
+
 pub fn header_toggle_button(theme: &Theme, status: button::Status, is_selected: bool, is_available: bool) -> button::Style {
     let palette = theme.palette();
     let border_color = lighten_color(palette.background, 0.4);

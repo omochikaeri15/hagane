@@ -40,16 +40,14 @@ pub(crate) fn Roster(enemies: Entries, selected: Option<u32>) -> Element {
     let entries = Rc::clone(&enemies.0);
     let shown = use_memo(use_reactive!(|(enemies, general)| {
         let query = state.search.read().to_lowercase();
-        let mut filter = state.filter.read().clone();
-
-        filter.treasure = general;
+        let filter = state.filter.read().clone();
 
         Rc::new(
             enemies
                 .0
                 .iter()
                 .enumerate()
-                .filter(|(_, enemy)| entity_passes_filter(enemy, &filter))
+                .filter(|(_, enemy)| entity_passes_filter(enemy, &filter, &general))
                 .filter(|(_, enemy)| query.is_empty() || matches(enemy, &query))
                 .map(|(index, _)| index)
                 .collect::<Vec<usize>>(),

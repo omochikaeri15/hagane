@@ -6,9 +6,12 @@ use std::collections::{HashMap, HashSet};
 
 use codex::files::img015;
 
-use crate::systems::combat::CustomIcon;
+use crate::domains::cat::combo::ComboEffects;
+use crate::systems::combat::criteria;
 use crate::systems::combat::registry::AbilityIcon;
-use crate::systems::treasure::Bonus;
+use crate::systems::combat::CustomIcon;
+
+pub use crate::systems::combat::criteria::{RangeInput, Rule, RULES};
 
 pub const ATTACK_TYPE_ICONS: &[AbilityIcon] = &[
     AbilityIcon::Standard(img015::ICON_SINGLE_ATTACK),
@@ -36,73 +39,56 @@ impl TalentFilterMode {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Default, Debug)]
-pub enum MatchMode {
-    #[default]
-    And,
-    Or,
-}
-
 #[derive(Clone, PartialEq, Default)]
-pub struct RangeInput {
-    pub min: String,
-    pub max: String,
-}
-
-#[derive(Default)]
-pub(crate) struct FilterCounts {
-    pub(crate) active: i32,
-    pub(crate) passed: i32,
-    pub(crate) failed: i32,
-}
-
-#[derive(Clone, PartialEq)]
 pub struct CatFilterState {
     pub is_open: bool,
-    pub active_icons: HashSet<AbilityIcon>,
-    pub rarities: [bool; 6],
-    pub forms: [bool; 4],
-    pub match_mode: MatchMode,
+    pub icons: HashMap<AbilityIcon, Rule>,
+    pub rarities: [Rule; 6],
+    pub forms: [Rule; 4],
     pub talent_mode: TalentFilterMode,
     pub ultra_talent_mode: TalentFilterMode,
     pub adv_ranges: HashMap<AbilityIcon, HashMap<&'static str, RangeInput>>,
     pub level_input: String,
     pub stat_ranges: HashMap<&'static str, RangeInput>,
-    pub combo_effects: HashSet<i32>,
-    pub combo_units: HashSet<u32>,
-    pub treasure: Bonus,
-}
-
-impl Default for CatFilterState {
-    fn default() -> Self {
-        Self {
-            is_open: false,
-            active_icons: HashSet::new(),
-            rarities: [false; 6],
-            forms: [false; 4],
-            match_mode: MatchMode::And,
-            talent_mode: TalentFilterMode::Ignore,
-            ultra_talent_mode: TalentFilterMode::Ignore,
-            adv_ranges: HashMap::new(),
-            level_input: String::new(),
-            stat_ranges: HashMap::new(),
-            combo_effects: HashSet::new(),
-            combo_units: HashSet::new(),
-            treasure: Bonus::default(),
-        }
-    }
+    pub combos: HashMap<i32, Rule>,
+    pub(crate) combo_units: HashMap<i32, HashSet<u32>>,
 }
 
 impl CatFilterState {
+    pub fn rule(&self, icon: AbilityIcon) -> Rule {
+        self.icons.get(&icon).copied().unwrap_or_default()
+    }
+
+    pub fn cycle_icon(&mut self, icon: AbilityIcon) {
+        criteria::cycle(&mut self.icons, icon);
+    }
+
+    pub fn combo_rule(&self, effect: i32) -> Rule {
+        self.combos.get(&effect).copied().unwrap_or_default()
+    }
+
+    pub fn cycle_combo(&mut self, effect: i32, effects: &ComboEffects) {
+        criteria::cycle(&mut self.combos, effect);
+        self.settle_combos(effects);
+    }
+
+    pub fn settle_combos(&mut self, effects: &ComboEffects) {
+        self.combos.retain(|effect, rule| rule.is_set() && effects.units.contains_key(effect));
+        self.combo_units = self.combos.keys().filter_map(|effect| effects.units.get(effect).map(|units| (*effect, units.clone()))).collect();
+    }
+
+    pub fn clear(&mut self) {
+        *self = Self { is_open: self.is_open, ..Self::default() };
+    }
+
     pub fn is_active(&self) -> bool {
-        let has_icons = !self.active_icons.is_empty();
-        let has_rarities = self.rarities.iter().any(|&is_selected| is_selected);
-        let has_forms = self.forms.iter().any(|&is_selected| is_selected);
+        let has_icons = self.icons.values().any(|rule| rule.is_set());
+        let has_rarities = self.rarities.iter().any(|rule| rule.is_set());
+        let has_forms = self.forms.iter().any(|rule| rule.is_set());
         let normal_talent_required = self.talent_mode == TalentFilterMode::Only;
         let ultra_talent_required = self.ultra_talent_mode == TalentFilterMode::Only;
-        let has_stat_ranges = self.stat_ranges.values().any(|range_input| !range_input.min.is_empty() || !range_input.max.is_empty());
-
-        let has_combos = !self.combo_effects.is_empty();
+        let has_stat_ranges = self.stat_ranges.values().any(RangeInput::is_active);
+        let has_combos = self.combos.values().any(|rule| rule.is_set());
 
         has_icons || has_rarities || has_forms || normal_talent_required || ultra_talent_required || has_stat_ranges || has_combos
     }

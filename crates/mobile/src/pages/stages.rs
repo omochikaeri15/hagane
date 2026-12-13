@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::time::Instant;
 use std::sync::Arc;
 
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{Color, ComponentHandle, ModelRc, SharedString, VecModel};
 use tracing::warn;
 
 use codex::chapter::Category;
@@ -1201,16 +1201,6 @@ fn wire_filter(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
     };
 
     let (held, ctx, weak) = on(state, context, window);
-    stages.on_attr_mode_set(move |index| {
-        attribute(&held, &|filter| filter.match_mode = if index == 0 { foundry::domains::enemy::filter::MatchMode::And } else { foundry::domains::enemy::filter::MatchMode::Or });
-
-        if let Some(ui) = weak.upgrade() {
-            edited(&ui, &held, &ctx, |_| {});
-            refresh_attributes(&ui, &held, &ctx);
-        }
-    });
-
-    let (held, ctx, weak) = on(state, context, window);
     stages.on_attr_mag_edited(move |value| {
         attribute(&held, &|filter| filter.mag_input = value.to_string());
 
@@ -1227,9 +1217,9 @@ fn wire_filter(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
                 let slot = filter.stat_ranges.entry(stat).or_default();
 
                 if min {
-                    slot.min = value.to_string();
+                    slot.set_min(value.to_string());
                 } else {
-                    slot.max = value.to_string();
+                    slot.set_max(value.to_string());
                 }
             });
         }
@@ -1241,13 +1231,21 @@ fn wire_filter(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
     });
 
     let (held, ctx, weak) = on(state, context, window);
+    stages.on_attr_stat_cycle(move |index| {
+        if let Some(stat) = enemies::STAT_KEYS.get(index.max(0) as usize) {
+            attribute(&held, &|filter| filter.stat_ranges.entry(stat).or_default().cycle());
+        }
+
+        if let Some(ui) = weak.upgrade() {
+            edited(&ui, &held, &ctx, |_| {});
+            refresh_attributes(&ui, &held, &ctx);
+        }
+    });
+
+    let (held, ctx, weak) = on(state, context, window);
     stages.on_attr_icon(move |code| {
         if let Some(identity) = enemies::identity_from_code(code) {
-            attribute(&held, &|filter| {
-                if !filter.active_identities.remove(&identity) {
-                    filter.active_identities.insert(identity);
-                }
-            });
+            attribute(&held, &|filter| filter.cycle(identity));
         }
 
         if let Some(ui) = weak.upgrade() {
@@ -1265,9 +1263,9 @@ fn wire_filter(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
                 let slot = filter.adv_ranges.entry(identity).or_default().entry(attr).or_default();
 
                 if min {
-                    slot.min = value.to_string();
+                    slot.set_min(value.to_string());
                 } else {
-                    slot.max = value.to_string();
+                    slot.set_max(value.to_string());
                 }
             });
         }
@@ -1279,8 +1277,22 @@ fn wire_filter(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
     });
 
     let (held, ctx, weak) = on(state, context, window);
+    stages.on_attr_range_cycle(move |code, index| {
+        if let Some(identity) = enemies::identity_from_code(code)
+            && let Some((attr, _)) = enemies::ability_schema(identity).get(index.max(0) as usize).copied()
+        {
+            attribute(&held, &|filter| filter.adv_ranges.entry(identity).or_default().entry(attr).or_default().cycle());
+        }
+
+        if let Some(ui) = weak.upgrade() {
+            edited(&ui, &held, &ctx, |_| {});
+            refresh_attributes(&ui, &held, &ctx);
+        }
+    });
+
+    let (held, ctx, weak) = on(state, context, window);
     stages.on_attr_clear(move || {
-        attribute(&held, &|filter| *filter = EnemyFilterState { is_open: filter.is_open, treasure: filter.treasure, ..EnemyFilterState::default() });
+        attribute(&held, &|filter| filter.clear());
 
         if let Some(ui) = weak.upgrade() {
             edited(&ui, &held, &ctx, |_| {});
@@ -1810,7 +1822,7 @@ fn range_fields(filter: &mut StageFilterState, ranges: &[Range]) -> ModelRc<Rang
         .map(|(index, range)| {
             let value = range_mut(filter, *range).clone();
 
-            RangeField { label: range_label(*range).into(), min: value.min.into(), max: value.max.into(), owner: index as i32, decimal: false }
+            RangeField { label: range_label(*range).into(), min: value.min.into(), max: value.max.into(), owner: index as i32, decimal: false, tone: Color::default() }
         })
         .collect();
 
@@ -1835,7 +1847,7 @@ fn card(kind: i32, index: usize, exclude: bool, name: &str, fields: Vec<RangeFie
 }
 
 fn field(label: &str, range: &StatRange, owner: usize) -> RangeField {
-    RangeField { label: label.into(), min: range.min.as_str().into(), max: range.max.as_str().into(), owner: owner as i32, decimal: false }
+    RangeField { label: label.into(), min: range.min.as_str().into(), max: range.max.as_str().into(), owner: owner as i32, decimal: false, tone: Color::default() }
 }
 
 fn refresh_filter(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
@@ -1933,7 +1945,6 @@ fn refresh_attributes(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
     };
     let view = enemies::filter_view(&filter, &available, &globals, &vault, &context.images);
 
-    stages.set_attr_mode(view.mode);
     stages.set_attr_mag(view.mag);
     stages.set_attr_stats(view.stats);
     stages.set_attr_traits(view.traits);
