@@ -1,4 +1,5 @@
 pub mod changes;
+pub mod combos;
 pub mod enemies;
 pub mod forms;
 pub mod localized;
@@ -55,6 +56,7 @@ enum Keying {
 const MINEABLE: &[(&str, Keying)] = &[
     (cat_files::SKILL_ACQUISITION, Keying::Column),
     (cat_files::UNIT_BUY, Keying::Line),
+    (cat_files::NYANCOMBO_DATA, Keying::Line),
     (enemy_files::STATS, Keying::Line),
     (stages::MAP_OPTION, Keying::Column),
 ];
@@ -105,6 +107,7 @@ fn shard(filename: &str) -> Option<Shard> {
     if cat_files::stats_id(filename).is_some()
         || filename == cat_files::UNIT_BUY
         || filename == cat_files::SKILL_ACQUISITION
+        || filename == cat_files::NYANCOMBO_DATA
         || localized::explains(filename)
     {
         return Some(Shard::Cat);
@@ -779,7 +782,7 @@ mod tests {
     // covers less than an import does.
     #[test]
     fn every_remembered_table_routes_to_a_shard() {
-        let cat = [cat_files::UNIT_BUY, cat_files::SKILL_ACQUISITION, "unit440.csv", "Unit_Explanation441_ko.csv"];
+        let cat = [cat_files::UNIT_BUY, cat_files::SKILL_ACQUISITION, cat_files::NYANCOMBO_DATA, "unit440.csv", "Unit_Explanation441_ko.csv"];
         let foe = [enemy_files::STATS, "Enemyname_en.tsv", "EnemyPictureBook.csv"];
         let land = [stages::MAP_OPTION, "Map_Name_en.csv", "MapStageDataN_003.csv", "stageRN000_01.csv"];
 

@@ -63,16 +63,26 @@ pub fn combo_lines(vault: &Vault, cat_id: u32, form: usize) -> Vec<usize> {
 pub fn combos(ctx: GlobalContext<'_>, cat_id: u32, form: usize) -> Vec<CatCombo> {
     trace!(cat_id = cat_id, form = form, "resolving the combos a cat takes part in");
 
-    resolve(ctx, &[], |row| joins(row, cat_id, form))
+    resolve(ctx, &[], |_, row| joins(row, cat_id, form))
 }
 
 pub fn every(ctx: GlobalContext<'_>, cats: &[CatEntry]) -> Vec<CatCombo> {
     trace!("resolving every combo the game declares");
 
-    resolve(ctx, cats, NyancomboData::is_active)
+    resolve(ctx, cats, |_, row| row.is_active())
 }
 
-fn resolve(ctx: GlobalContext<'_>, cats: &[CatEntry], wanted: impl Fn(&NyancomboData) -> bool) -> Vec<CatCombo> {
+pub fn listed(ctx: GlobalContext<'_>, cats: &[CatEntry], lines: &[usize]) -> Vec<CatCombo> {
+    trace!(lines = lines.len(), "resolving the combos on the given lines");
+
+    resolve(ctx, cats, |line, row| row.is_active() && lines.contains(&line))
+}
+
+pub(crate) fn shown(row: &NyancomboData) -> bool {
+    row.is_active() && row.members().next().is_some()
+}
+
+fn resolve(ctx: GlobalContext<'_>, cats: &[CatEntry], wanted: impl Fn(usize, &NyancomboData) -> bool) -> Vec<CatCombo> {
     let vfs = &ctx.vault.vfs;
     let vds = &ctx.vault.vds;
 
@@ -86,7 +96,7 @@ fn resolve(ctx: GlobalContext<'_>, cats: &[CatEntry], wanted: impl Fn(&Nyancombo
     let joined: Vec<(usize, &NyancomboData)> = rows
         .iter()
         .enumerate()
-        .filter(|(_, row)| wanted(row) && row.slots().into_iter().any(|slot| slot.is_occupied()))
+        .filter(|(line, row)| wanted(*line, row) && row.members().next().is_some())
         .collect();
 
     if joined.is_empty() {

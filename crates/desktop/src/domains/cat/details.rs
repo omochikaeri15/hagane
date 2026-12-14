@@ -1,23 +1,21 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::PathBuf;
 
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::image::Handle;
-use iced::widget::{button, column, container, image as iced_image, row, scrollable, stack, text, tooltip, Space};
-use iced::{font, Border, Color, Element, Font, Length, Padding, Theme};
+use iced::widget::{column, container, image as iced_image, row, scrollable, stack, text, tooltip, Space};
+use iced::{font, Element, Font, Length, Padding};
 
 use foundry::common::context::GlobalContext;
 use foundry::common::io;
-use foundry::domains::cat::combo::{self, CatCombo, ComboMember};
+use foundry::domains::cat::combo::{self, CatCombo};
 use foundry::domains::cat::scanner::CatEntry;
 use foundry::Vfs;
-use foundry::Source;
 
 use crate::app::theme;
-use crate::common::item_icon;
+use crate::common::{combo_card, item_icon};
 use crate::editor;
-use crate::widget::{fit_column, roster_list, smooth_scroll};
+use crate::widget::{roster_list, smooth_scroll};
 
 use super::Message;
 
@@ -36,17 +34,6 @@ const XP_TEXT_SIZE: f32 = 18.0;
 const XP_SPACING: f32 = 5.0;
 const EVOLVE_TEXT_LINES: usize = 3;
 const DESCRIPTION_LINES: usize = 3;
-const COMBO_UNI_SIZE: f32 = 68.0;
-const COMBO_NAME_SIZE: f32 = 18.0;
-const COMBO_DESCRIPTION_SIZE: f32 = 14.0;
-const COMBO_CHARAGROUP_SIZE: f32 = 11.0;
-const COMBO_BLOCK_GAP: f32 = 4.0;
-const COMBO_CARD_GAP: f32 = 8.0;
-const COMBO_CARD_PADDING: Padding = Padding { top: 4.0, right: 12.0, bottom: 4.0, left: 12.0 };
-const COMBO_BODY_GAP: f32 = 16.0;
-const COMBO_SLOT_SPACING: f32 = 4.0;
-const COMBO_SLOT_LABEL_SIZE: f32 = 10.0;
-const COMBO_TEXT_FLOOR: f32 = 8.0;
 const SCROLLBAR_SPACING: f32 = 6.0;
 
 const MIN_WINDOW_WIDTH: f32 = 800.0;
@@ -71,7 +58,7 @@ pub(super) struct State {
     boxed_icons: RefCell<HashMap<i32, Option<Handle>>>,
     trimmed_icons: RefCell<HashMap<i32, Option<TrimmedIcon>>>,
     combos: ComboMemo,
-    slot_icons: RefCell<HashMap<PathBuf, Option<Handle>>>,
+    slots: combo_card::Cache,
     inspecting: bool,
 }
 
@@ -92,7 +79,7 @@ impl State {
 
     pub(super) fn clear_combos(&self) {
         self.combos.borrow_mut().take();
-        self.slot_icons.borrow_mut().clear();
+        self.slots.clear();
     }
 
     fn boxed_icon(&self, id: i32, vfs: &Vfs) -> Option<Handle> {
@@ -115,16 +102,6 @@ impl State {
             .map(|(handle, width, height)| TrimmedIcon { handle, width, height });
         self.trimmed_icons.borrow_mut().insert(id, loaded.clone());
         loaded
-    }
-
-    fn slot_icon(&self, source: &Source) -> Option<Handle> {
-        if let Some(cached) = self.slot_icons.borrow().get(&source.path) {
-            return cached.clone();
-        }
-
-        let handle = item_icon::load_boxed(source, COMBO_UNI_SIZE as u32);
-        self.slot_icons.borrow_mut().insert(source.path.clone(), handle.clone());
-        handle
     }
 
     fn resolve_combos(&self, key: ComboKey, ctx: GlobalContext<'_>) {
@@ -185,10 +162,12 @@ impl State {
             return None;
         }
 
-        let mut cards = column![].spacing(COMBO_CARD_GAP).width(Length::Fixed(DESCRIPTION_AREA_WIDTH));
+        let mut cards = column![].spacing(combo_card::CARD_GAP).width(Length::Fixed(DESCRIPTION_AREA_WIDTH));
 
         for combo in combos {
-            cards = cards.push(self.view_combo(combo, cat_id));
+            let card = combo_card::card(combo, &self.slots, |id, form| (id != cat_id && !self.inspecting).then_some(Message::JumpToUnit(id, form)));
+
+            cards = cards.push(editor::target(card, editor::Target::CatCombo(combo.line)));
         }
 
         Some(
@@ -201,97 +180,6 @@ impl State {
                 .width(Length::Fill)
                 .into(),
         )
-    }
-
-    fn view_combo(&self, combo: &CatCombo, cat_id: u32) -> Element<'static, Message> {
-        let mut lines = vec![(combo.name.clone(), COMBO_NAME_SIZE)];
-
-        if !combo.effect.trim().is_empty() {
-            lines.push((combo.effect.clone(), COMBO_DESCRIPTION_SIZE));
-        }
-
-        if let Some(restriction) = &combo.restriction {
-            lines.push((restriction.clone(), COMBO_CHARAGROUP_SIZE));
-        }
-
-        let block = fit_column(lines, COMBO_BLOCK_GAP, COMBO_TEXT_FLOOR);
-
-        let mut slots = row![].spacing(COMBO_SLOT_SPACING);
-
-        for member in &combo.members {
-            slots = slots.push(self.view_member(member, cat_id));
-        }
-
-        let card = container(
-            row![
-                container(block).width(Length::Fill).center_x(Length::Fill),
-                slots,
-            ]
-                .spacing(COMBO_BODY_GAP)
-                .align_y(Vertical::Center),
-        )
-            .padding(COMBO_CARD_PADDING)
-            .width(Length::Fill)
-            .style(theme::card_container_outlined);
-
-        editor::target(card, editor::Target::CatCombo(combo.line))
-    }
-
-    fn view_member(&self, member: &ComboMember, cat_id: u32) -> Element<'static, Message> {
-        let icon: Element<'static, Message> = member
-            .icon
-            .as_ref()
-            .and_then(|source| self.slot_icon(source))
-            .map_or_else(
-                || container(Space::new())
-                    .width(Length::Fixed(COMBO_UNI_SIZE))
-                    .height(Length::Fixed(COMBO_UNI_SIZE))
-                    .style(placeholder_style)
-                    .into(),
-                |handle| iced_image(handle)
-                    .width(Length::Fixed(COMBO_UNI_SIZE))
-                    .height(Length::Fixed(COMBO_UNI_SIZE))
-                    .into(),
-            );
-
-        let label = member.label();
-
-        let slot: Element<'static, Message> = match &label {
-            Some(text_id) => stack![
-                icon,
-                container(
-                    container(text(text_id.clone()).size(COMBO_SLOT_LABEL_SIZE))
-                        .padding(Padding { top: 1.0, right: 3.0, bottom: 1.0, left: 3.0 })
-                        .style(badge_style)
-                )
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .center_x(Length::Fill)
-                    .center_y(Length::Fill),
-            ]
-                .width(Length::Fixed(COMBO_UNI_SIZE))
-                .height(Length::Fixed(COMBO_UNI_SIZE))
-                .into(),
-            None => icon,
-        };
-
-        let jump = member.id.filter(|id| *id != cat_id && !self.inspecting).map(|id| Message::JumpToUnit(id, member.form));
-
-        let slot: Element<'static, Message> = match jump {
-            Some(message) => button(slot).padding(0).style(slot_button_style).on_press(message).into(),
-            None => slot,
-        };
-
-        let Some(hint) = member.name.clone().or(label) else {
-            return slot;
-        };
-
-        tooltip(
-            slot,
-            container(text(hint)).padding(6).style(container::bordered_box),
-            tooltip::Position::Top,
-        )
-            .into()
     }
 
     fn view_evolve<'a>(&'a self, cat: &'a CatEntry, form: usize, ctx: GlobalContext<'a>) -> Option<Element<'a, Message>> {
@@ -351,7 +239,7 @@ impl State {
                 .height(Length::Fixed(MATERIAL_SIZE))
                 .center_x(Length::Fill)
                 .center_y(Length::Fill)
-                .style(placeholder_style)
+                .style(theme::placeholder_box)
                 .into(),
             |handle| iced_image(handle)
                 .width(Length::Fixed(MATERIAL_SIZE))
@@ -361,7 +249,7 @@ impl State {
 
         let badge = container(text(format!("×{}", amount)).size(AMOUNT_TEXT_SIZE))
             .padding(Padding { top: 1.0, right: 4.0, bottom: 1.0, left: 4.0 })
-            .style(badge_style);
+            .style(theme::dark_badge);
 
         let stacked = stack![
             icon,
@@ -393,7 +281,7 @@ impl State {
                 .height(Length::Fixed(XP_ICON_HEIGHT))
                 .center_x(Length::Fill)
                 .center_y(Length::Fill)
-                .style(placeholder_style)
+                .style(theme::placeholder_box)
                 .into(),
             |icon| {
                 let display_width = if icon.height > 0 {
@@ -416,28 +304,5 @@ impl State {
             .spacing(XP_SPACING)
             .align_y(Vertical::Center)
             .into()
-    }
-}
-
-fn slot_button_style(_theme: &Theme, _status: button::Status) -> button::Style {
-    button::Style::default()
-}
-
-fn placeholder_style(theme: &Theme) -> container::Style {
-    let palette = theme.extended_palette();
-
-    container::Style {
-        background: Some(palette.background.weak.color.into()),
-        border: Border { radius: 4.0.into(), ..Border::default() },
-        ..container::Style::default()
-    }
-}
-
-fn badge_style(_theme: &Theme) -> container::Style {
-    container::Style {
-        background: Some(Color { a: 0.63, ..Color::BLACK }.into()),
-        text_color: Some(Color::WHITE),
-        border: Border { radius: 4.0.into(), ..Border::default() },
-        ..container::Style::default()
     }
 }

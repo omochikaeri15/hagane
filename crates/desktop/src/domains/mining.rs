@@ -23,6 +23,7 @@ use codex::combat::{Entity, REGISTRY};
 
 use foundry::common::formats::SpriteSheet as CoreSpriteSheet;
 use foundry::systems::combat::NameBook;
+use foundry::domains::cat::combo::{self, CatCombo};
 use foundry::domains::cat::files as cat_files;
 use foundry::domains::cat::game::stats as cat_stats;
 use foundry::domains::cat::game::talents as talent_logic;
@@ -31,7 +32,7 @@ use foundry::domains::enemy::scanner::{self as enemy_scanner, EnemyEntry};
 use foundry::domains::stage::{GlobalMapId, GlobalStageId, StageRegistry};
 use codex::chapter::Category;
 use foundry::domains::import;
-use foundry::domains::mining::{self, changes, enemies, forms, localized, stages, talents, units, Build, Diff, Status};
+use foundry::domains::mining::{self, changes, combos, enemies, forms, localized, stages, talents, units, Build, Diff, Status};
 
 use foundry::domains::settings::{ScannerConfig, Settings};
 use foundry::systems::combat::registry::{get_display_def, is_trait, AbilityIcon, STAT_RARITY};
@@ -59,7 +60,7 @@ use crate::common::feedback::{Slot, CONFIRM_LABEL};
 use crate::common::fonts;
 use crate::common::glyphs::Ruler;
 use crate::common::item_icon;
-use crate::common::{ability_icon, img015, skill_name, CustomAssets, SpriteSheet};
+use crate::common::{ability_icon, combo_card, img015, skill_name, CustomAssets, SpriteSheet};
 use iced::widget::image::Handle;
 use crate::widget::{fallback_icon, list_row, smooth_scroll, strong_superscript, tinted_superscript, uniform_grid};
 
@@ -269,6 +270,7 @@ pub struct State {
     units: Option<units::Report>,
     forms: Vec<forms::Unlocked>,
     changes: Vec<changes::Changed>,
+    combos: Vec<usize>,
     foes: Vec<enemies::Changed>,
     fresh_foes: Vec<u32>,
     spoken_cats: Vec<localized::Localized>,
@@ -300,6 +302,7 @@ pub struct State {
     plates: skill_name::Cache,
     portraits: RefCell<HashMap<(PathBuf, bool), Option<Handle>>>,
     art: RefCell<HashMap<PathBuf, Option<Handle>>>,
+    slots: combo_card::Cache,
     assets: CustomAssets,
 }
 
@@ -320,6 +323,7 @@ impl Default for State {
             units: None,
             forms: Vec::new(),
             changes: Vec::new(),
+            combos: Vec::new(),
             foes: Vec::new(),
             fresh_foes: Vec::new(),
             spoken_cats: Vec::new(),
@@ -351,6 +355,7 @@ impl Default for State {
             plates: skill_name::Cache::default(),
             portraits: RefCell::new(HashMap::new()),
             art: RefCell::new(HashMap::new()),
+            slots: combo_card::Cache::default(),
             assets: CustomAssets::new(),
         }
     }
@@ -475,6 +480,12 @@ impl State {
             .diff
             .as_ref()
             .map_or_else(Vec::new, |held| held.files.iter().flat_map(changes::read).collect());
+
+        self.combos = self
+            .diff
+            .as_ref()
+            .and_then(|held| held.file(cat_files::NYANCOMBO_DATA))
+            .map_or_else(Vec::new, combos::read);
 
         self.foes = self
             .diff
@@ -755,6 +766,8 @@ impl State {
             .filter_map(|id| enemy_scanner::icon(vfs, id, &strict).map(|path| (id, path)))
             .collect();
 
+        let combos = if self.combos.is_empty() { Vec::new() } else { combo::listed(global, cats, &self.combos) };
+
         Ready {
             fresh,
             spoken,
@@ -762,6 +775,7 @@ impl State {
             changed,
             unlocked,
             talents,
+            combos,
             art,
             foe_art,
             foes_new,
@@ -860,6 +874,7 @@ impl State {
         self.plates.borrow_mut().clear();
         self.portraits.borrow_mut().clear();
         self.art.borrow_mut().clear();
+        self.slots.clear();
         self.tiles.clear();
 
         for sheet in &mut self.img015_sheets {
@@ -1024,6 +1039,7 @@ impl State {
             || !self.ready.changed.is_empty()
             || !self.ready.unlocked.is_empty()
             || !self.ready.talents.is_empty()
+            || !self.ready.combos.is_empty()
     }
 
     fn surged(&self, enemy_id: u32) -> bool {

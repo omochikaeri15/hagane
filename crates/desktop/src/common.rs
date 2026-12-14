@@ -1,4 +1,5 @@
 pub mod ability_icon;
+pub(crate) mod combo_card;
 pub mod dialog;
 pub(crate) mod digest;
 pub mod feedback;

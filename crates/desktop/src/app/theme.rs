@@ -552,6 +552,27 @@ pub fn status_badge(theme: &Theme, ok: bool) -> container::Style {
     }
 }
 
+const BADGE_SHADE: f32 = 0.63;
+
+pub fn placeholder_box(theme: &Theme) -> container::Style {
+    let palette = theme.extended_palette();
+
+    container::Style {
+        background: Some(palette.background.weak.color.into()),
+        border: Border { radius: Radius::from(RADIUS_SM), ..Border::default() },
+        ..container::Style::default()
+    }
+}
+
+pub fn dark_badge(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Color { a: BADGE_SHADE, ..Color::BLACK }.into()),
+        text_color: Some(Color::WHITE),
+        border: Border { radius: Radius::from(RADIUS_SM), ..Border::default() },
+        ..container::Style::default()
+    }
+}
+
 const PROGRESS_TRACK_SHADE: f32 = 0.55;
 
 pub fn fading_rail(theme: &Theme, reveal: f32) -> scrollable::Style {

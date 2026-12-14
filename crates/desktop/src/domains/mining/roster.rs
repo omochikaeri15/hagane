@@ -401,6 +401,21 @@ impl State {
             }));
         }
 
+        if !self.ready.combos.is_empty() {
+            listed = true;
+
+            body = body.push(self.view_fold(Tab::Cats, "Combos", self.ready.combos.len(), Horizontal::Left, || {
+                let cards: Vec<Element<'a, Message>> = self
+                    .ready
+                    .combos
+                    .iter()
+                    .map(|combo| combo_card::card(combo, &self.slots, |id, form| Some(Message::OpenForm(id, form))))
+                    .collect();
+
+                uniform_grid(cards, combo_card::CARD_GAP).columns(cards_per_row(width, combo_card::MIN_WIDTH)).into()
+            }));
+        }
+
         if !listed {
             return notice("No ore available, import a game data to see its diff");
         }
