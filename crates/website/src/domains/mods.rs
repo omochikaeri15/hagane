@@ -104,12 +104,16 @@ fn bundle_name(file: &str) -> String {
 }
 
 impl ModsState {
-    pub(crate) fn app(&self) -> String {
+    pub(crate) fn enabled(&self) -> Option<String> {
         if self.mounted.peek().is_none() {
-            return VANILLA_APP.to_owned();
+            return None;
         }
 
-        self.held.peek().as_ref().map_or_else(|| VANILLA_APP.to_owned(), |info| if info.title.is_empty() { info.name.clone() } else { info.title.clone() })
+        self.held.peek().as_ref().map(|info| if info.title.is_empty() { info.name.clone() } else { info.title.clone() })
+    }
+
+    pub(crate) fn app(&self) -> String {
+        self.enabled().unwrap_or_else(|| VANILLA_APP.to_owned())
     }
 
     fn notify(self, platform: &Platform, text: String) {

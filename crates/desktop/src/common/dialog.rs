@@ -19,6 +19,15 @@ pub async fn files(label: &'static str, extensions: &'static [&'static str]) -> 
         .unwrap_or_default()
 }
 
+pub async fn save(name: &'static str, label: &'static str, extensions: &'static [&'static str]) -> Option<PathBuf> {
+    AsyncFileDialog::new()
+        .set_file_name(name)
+        .add_filter(label, extensions)
+        .save_file()
+        .await
+        .map(|handle| handle.path().to_path_buf())
+}
+
 pub async fn folder() -> Option<PathBuf> {
     AsyncFileDialog::new()
         .pick_folder()

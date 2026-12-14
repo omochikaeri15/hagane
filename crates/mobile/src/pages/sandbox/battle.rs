@@ -1,21 +1,28 @@
+use std::fs;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, StyledText, Timer, TimerMode, VecModel};
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
-use emulator::runtime::phone_activity;
+use emulator::runtime::{VERSION, phone_activity};
+use foundry::common::dirs;
 use foundry::domains::sandbox::purpose::{self, Reason};
 use foundry::domains::sandbox::replay::Insets;
+use foundry::domains::sandbox::snag::{self, Snag};
+use foundry::domains::sandbox::vintage;
 
-use crate::platform;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+use crate::picker;
+use crate::{paths, platform};
 use crate::host::{self, Canvas, Command, Diagnostics, Event, Launch, Occupant, Phase, Standing, Touch};
 use crate::pages::Context;
 use crate::settings::Orientation;
 use crate::{AppWindow, Page, Sandbox, Shell, VitalRow};
 
 use super::state::Volume;
-use super::{Shared, refresh, report};
+use super::{Shared, refresh};
 
 const LEAVE_HOLD_MS: u64 = 2000;
 const LEAVE_HINT: &str = "Hold to Exit";
@@ -25,10 +32,15 @@ const TOUCH_DOWN: i32 = 0;
 const TOUCH_MOVE: i32 = 1;
 const TOUCH_UP: i32 = 2;
 const DOUBLE_TAP: Duration = Duration::from_millis(400);
+const REPORT_DIR: &str = "report";
+const NO_FOLDER: &str = "there is no folder to stage it in";
 
 pub struct Part {
     pub standing: Standing,
     pub failure: Option<String>,
+    pub snag: Option<Snag>,
+    pub refused: bool,
+    pub files: Option<String>,
     pub frame: Option<Image>,
     pub scene_live: bool,
     pub immersed: bool,
@@ -48,6 +60,9 @@ impl Default for Part {
         Self {
             standing: Standing::default(),
             failure: None,
+            snag: None,
+            refused: false,
+            files: None,
             frame: None,
             scene_live: false,
             immersed: false,
@@ -88,6 +103,7 @@ pub fn launch(ui: &AppWindow, state: &Shared, context: &Rc<Context>, launch: Lau
         };
 
         held.battle.failure = None;
+        held.battle.refused = false;
         held.battle.frame = None;
         held.battle.scene_live = false;
         held.battle.bounds = (launch.width, launch.height);
@@ -103,7 +119,6 @@ pub fn launch(ui: &AppWindow, state: &Shared, context: &Rc<Context>, launch: Lau
         }
     }
 
-    state.borrow_mut().status.clear();
     refresh(ui, state, context);
 }
 
@@ -111,9 +126,94 @@ fn answer(state: &Shared, command: Command) {
     let mut held = state.borrow_mut();
 
     held.battle.standing.purpose = None;
+    held.battle.standing.snagged = false;
 
     if let Some(arena) = &held.arena {
         arena.send(command);
+    }
+}
+
+fn show_snag(ui: &AppWindow, state: &Shared, snag: Snag, refused: bool) {
+    let sandbox = ui.global::<Sandbox>();
+    let files = vintage::highest();
+    let outdated = files.as_deref().filter(|files| snag.engine() && vintage::older(files, VERSION)).map(|files| snag::outdated(files, VERSION));
+
+    sandbox.set_snag_title(snag.title().into());
+    sandbox.set_snag_lead(snag.lead().into());
+    sandbox.set_snag_closing(snag.closing().unwrap_or_default().into());
+    sandbox.set_snag_fatal(snag.fatal());
+    sandbox.set_snag_error(snag.error.as_str().into());
+    sandbox.set_snag_outdated(outdated.unwrap_or_default().into());
+
+    let mut held = state.borrow_mut();
+
+    held.battle.snag = Some(snag);
+    held.battle.refused = refused;
+    held.battle.files = files;
+}
+
+pub fn refuse(ui: &AppWindow, state: &Shared, error: String) {
+    warn!("emu: {error}");
+    show_snag(ui, state, Snag::unopened(error), true);
+    sync(ui, state);
+}
+
+fn notify(ui: &AppWindow, text: &str) {
+    let sandbox = ui.global::<Sandbox>();
+
+    sandbox.set_snag_saved_text(text.into());
+    sandbox.set_snag_saved_open(true);
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+fn deliver(ui: &AppWindow, context: &Rc<Context>, path: PathBuf) {
+    let staged = path.clone();
+
+    picker::save(
+        ui,
+        context,
+        path,
+        Box::new(move |ui, _, done| {
+            if let Err(err) = fs::remove_file(&staged) {
+                warn!("The staged sandbox error report {} could not be removed: {err}", staged.display());
+            }
+
+            if done {
+                notify(ui, snag::SAVED);
+            }
+        }),
+    );
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn deliver(ui: &AppWindow, _context: &Rc<Context>, path: PathBuf) {
+    info!(file = %path.display(), "The sandbox error report was written");
+    notify(ui, snag::SAVED);
+}
+
+fn report_snag(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
+    let text = {
+        let held = state.borrow();
+        let Some(snag) = held.battle.snag.as_ref() else {
+            return;
+        };
+        let modded = context.engine.mounted();
+
+        snag::Report { platform: std::env::consts::OS, replicated: VERSION, files: held.battle.files.as_deref(), modded: modded.as_deref(), snag }.text()
+    };
+    let folder = if platform::SAVE_DIALOG { dirs::cache().map(|cache| cache.join(REPORT_DIR)) } else { Some(PathBuf::from(paths::EXPORTS)) };
+    let written = folder.ok_or_else(|| NO_FOLDER.to_owned()).and_then(|folder| {
+        let path = folder.join(snag::FILE);
+
+        fs::create_dir_all(&folder).and_then(|()| fs::write(&path, text)).map(|()| path).map_err(|err| err.to_string())
+    });
+
+    match written {
+        Ok(path) => deliver(ui, context, path),
+        Err(reason) => {
+            error!("The sandbox error report could not be written: {reason}");
+            notify(ui, &format!("{}: {reason}", snag::UNSAVED));
+        }
     }
 }
 
@@ -153,6 +253,33 @@ pub fn wire(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
 
         if let Some(ui) = weak.upgrade() {
             sync(&ui, &held);
+        }
+    });
+
+    let (held, _, weak) = on(state, context, window);
+    sandbox.on_snag_exit(move || {
+        if !std::mem::take(&mut held.borrow_mut().battle.refused) {
+            answer(&held, Command::Abandon);
+        }
+
+        if let Some(ui) = weak.upgrade() {
+            sync(&ui, &held);
+        }
+    });
+
+    let (held, _, weak) = on(state, context, window);
+    sandbox.on_snag_continue(move || {
+        answer(&held, Command::Proceed);
+
+        if let Some(ui) = weak.upgrade() {
+            sync(&ui, &held);
+        }
+    });
+
+    let (held, ctx, weak) = on(state, context, window);
+    sandbox.on_snag_report(move || {
+        if let Some(ui) = weak.upgrade() {
+            report_snag(&ui, &held, &ctx);
         }
     });
 
@@ -355,17 +482,8 @@ pub fn wire(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
 pub fn event(ui: &AppWindow, state: &Shared, context: &Rc<Context>, event: Event) {
     match event {
         Event::Standing(standing) => {
-            let was_faulted = state.borrow().battle.standing.phase == Phase::Faulted;
-            let failed = state.borrow().battle.failure.clone();
-
-            if standing.phase != Phase::Faulted
-                && let Some(text) = failed
-            {
+            if standing.phase != Phase::Faulted {
                 state.borrow_mut().battle.failure = None;
-
-                if !was_faulted {
-                    report(ui, state, context, text);
-                }
             }
 
             if standing.phase == Phase::Idle {
@@ -427,6 +545,7 @@ pub fn event(ui: &AppWindow, state: &Shared, context: &Rc<Context>, event: Event
             state.borrow_mut().battle.standing = standing;
             refresh(ui, state, context);
         }
+        Event::Snag(snag) => show_snag(ui, state, *snag, false),
         Event::Painted(painted) => {
             let image = Image::from_rgba8_premultiplied(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&painted.pixels, painted.width, painted.height));
             let mut held = state.borrow_mut();
@@ -539,6 +658,7 @@ pub fn sync(ui: &AppWindow, state: &Shared) {
     sandbox.set_hint(battle.hint.as_str().into());
     sandbox.set_fault_open(standing.phase == Phase::Faulted);
     sandbox.set_purpose_open(standing.purpose.is_some());
+    sandbox.set_snag_open(standing.snagged || battle.refused);
     sandbox.set_fault_reason(battle.failure.clone().unwrap_or_default().into());
     sandbox.set_diagnostics_open(battle.diagnosing && battle.probe.is_some());
 

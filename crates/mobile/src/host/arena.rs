@@ -11,6 +11,7 @@ use emulator::runtime::{BattleOptions, Setup};
 use foundry::Vault;
 use foundry::domains::sandbox::purpose::Reason;
 use foundry::domains::sandbox::replay::Insets;
+use foundry::domains::sandbox::snag::Snag;
 use foundry::domains::settings::{CombatLook, ReplaySource, SavedBcvName};
 
 use crate::{AppWindow, bridge, engine};
@@ -76,16 +77,18 @@ pub struct Standing {
     pub surfaced: bool,
     pub watching: bool,
     pub purpose: Option<Reason>,
+    pub snagged: bool,
 }
 
 impl Default for Standing {
     fn default() -> Self {
-        Self { phase: Phase::Idle, covered: false, surfaced: false, watching: false, purpose: None }
+        Self { phase: Phase::Idle, covered: false, surfaced: false, watching: false, purpose: None, snagged: false }
     }
 }
 
 pub enum Event {
     Standing(Standing),
+    Snag(Box<Snag>),
     Painted(Painted),
     Scene(Box<Scene>),
     Failure(Option<String>),
@@ -279,7 +282,15 @@ impl Stage {
         };
         let settled = self.shared.settled() && Arc::ptr_eq(&self.vault, &self.shared.vault());
         let changed = session.tick(&self.vault.vfs, settled);
-        let standing = Standing { phase: session.phase(), covered: session.covered(), surfaced: session.surfaced(), watching: session.watching(), purpose: session.purpose() };
+        let standing = Standing {
+            phase: session.phase(),
+            covered: session.covered(),
+            surfaced: session.surfaced(),
+            watching: session.watching(),
+            purpose: session.purpose(),
+            snagged: session.snag().is_some(),
+        };
+        let snag = session.snag().filter(|_| !self.standing.snagged).cloned();
         let failure = session.failure().map(str::to_owned);
         let options = session.take_options();
         let cut = session.take_cut();
@@ -293,6 +304,10 @@ impl Stage {
 
         if changed {
             self.paint();
+        }
+
+        if let Some(snag) = snag {
+            self.post(Event::Snag(Box::new(snag)));
         }
 
         if standing != self.standing {

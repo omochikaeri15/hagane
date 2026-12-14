@@ -10,9 +10,8 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
 
-use slint::{ComponentHandle, Timer, TimerMode, VecModel};
+use slint::{ComponentHandle, Timer, VecModel};
 use tracing::info;
 
 use codex::chapter::Category;
@@ -23,7 +22,7 @@ use foundry::domains::sandbox::altar::Altars;
 use foundry::domains::sandbox::base::Parts;
 use foundry::domains::sandbox::config::{self as sandbox_config, CatGod, Gimmicks};
 use foundry::domains::sandbox::jailbreak::{Board, Grants};
-use foundry::domains::sandbox::purpose;
+use foundry::domains::sandbox::{purpose, snag};
 use foundry::domains::sandbox::replay::VANILLA_APP;
 use foundry::domains::sandbox::rules::Rules;
 use foundry::domains::sandbox::{Arrangement, Cell, Member, TECHS, TERMS, scored};
@@ -46,7 +45,6 @@ use self::state::{Device, Saved, Store, Tab, Volume};
 const BULLET: &str = "\u{2022} ";
 const OUTBREAK_TAG: &str = "Outbreak";
 const INVASION_TAG: &str = "Invasion";
-const STATUS_MS: u64 = 2000;
 
 pub struct Staging {
     pub entry: StageEntry,
@@ -79,8 +77,6 @@ pub struct State {
     pub battle: battle::Part,
     pub arena: Option<Arena>,
     pub arena_ticket: Option<bridge::Ticket>,
-    pub status: String,
-    pub timer: Timer,
     pub delete_timer: Timer,
     pub entered: bool,
     pub jail: Option<(jailbreak::Key, Option<Rc<Board>>)>,
@@ -120,8 +116,6 @@ impl State {
             battle: battle::Part::default(),
             arena: None,
             arena_ticket: None,
-            status: String::new(),
-            timer: Timer::default(),
             delete_timer: Timer::default(),
             entered: false,
             jail: None,
@@ -354,6 +348,10 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
     sandbox.set_purpose_title(purpose::TITLE.into());
     sandbox.set_purpose_okay(purpose::OKAY.into());
     sandbox.set_purpose_ignore(purpose::IGNORE.into());
+    sandbox.set_snag_exit_label(snag::EXIT.into());
+    sandbox.set_snag_continue_label(snag::CONTINUE.into());
+    sandbox.set_snag_report_label(snag::REPORT.into());
+    sandbox.set_snag_okay_label(snag::OKAY.into());
     sandbox.set_fullscreen(state.borrow().saved().fullscreen);
     sandbox.set_roster(slint::ModelRc::from(Rc::clone(&state.borrow().roster) as Rc<dyn slint::Model<Data = crate::RosterRow>>));
 
@@ -578,23 +576,6 @@ pub fn parts(state: &Shared, context: &Rc<Context>) -> Rc<Parts> {
     parts
 }
 
-pub fn report(ui: &AppWindow, state: &Shared, context: &Rc<Context>, text: String) {
-    state.borrow_mut().status = text;
-
-    let landing = Rc::clone(state);
-    let ctx = Rc::clone(context);
-    let weak = ui.as_weak();
-
-    state.borrow().timer.start(TimerMode::SingleShot, Duration::from_millis(STATUS_MS), move || {
-        landing.borrow_mut().status.clear();
-
-        if let Some(ui) = weak.upgrade() {
-            refresh(&ui, &landing, &ctx);
-        }
-    });
-    refresh(ui, state, context);
-}
-
 fn options(saved: &Saved) -> BattleOptions {
     BattleOptions { music: Volume::nearest(saved.music_volume).percent(), effects: Volume::nearest(saved.effects_volume).percent(), two_rows: saved.two_rows, vibrate: saved.vibrate }
 }
@@ -660,7 +641,6 @@ pub fn refresh(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
 
     sandbox.set_tab(tab.index());
     sandbox.set_agreed(agreed);
-    sandbox.set_status(state.borrow().status.as_str().into());
     sandbox.set_lineup_note(staged.as_ref().and_then(|staged| staged.rules.deck().note()).unwrap_or_default().into());
     jailbreak::sync(ui, state, context, staged.as_ref());
 

@@ -204,18 +204,20 @@ impl Ledger {
 
 pub type SharedLedger = Rc<RefCell<Ledger>>;
 
+pub type SharedMisses = Rc<RefCell<Vec<Box<str>>>>;
+
 pub struct Assets {
     files: Rc<dyn Files>,
     sheets: Rc<RefCell<SheetCache>>,
     ledger: SharedLedger,
     priority: Vec<String>,
     aliases: RefCell<BTreeMap<Box<str>, Option<Box<str>>>>,
-    missing: Vec<Box<str>>,
+    missing: SharedMisses,
 }
 
 impl Assets {
-    pub fn new(files: Rc<dyn Files>, sheets: Rc<RefCell<SheetCache>>, ledger: SharedLedger, priority: &[String]) -> Self {
-        Self { files, sheets, ledger, priority: priority.to_vec(), aliases: RefCell::new(BTreeMap::new()), missing: Vec::new() }
+    pub fn new(files: Rc<dyn Files>, sheets: Rc<RefCell<SheetCache>>, ledger: SharedLedger, priority: &[String], missing: SharedMisses) -> Self {
+        Self { files, sheets, ledger, priority: priority.to_vec(), aliases: RefCell::new(BTreeMap::new()), missing }
     }
 
     fn note(&self, name: &str) {
@@ -553,9 +555,9 @@ impl AssetSource for Assets {
 
         let found = self.table(name);
 
-        if found.is_none() && !self.missing.iter().any(|seen| seen.as_ref() == name) {
+        if found.is_none() && !self.missing.borrow().iter().any(|seen| seen.as_ref() == name) {
             debug!("emu: no file named {name}");
-            self.missing.push(Box::from(name));
+            self.missing.borrow_mut().push(Box::from(name));
         }
 
         found
@@ -615,7 +617,7 @@ mod tests {
 
         ledger.borrow_mut().arm();
 
-        let mut assets = Assets::new(Rc::new(files), Rc::default(), Rc::clone(&ledger), &["en".to_owned()]);
+        let mut assets = Assets::new(Rc::new(files), Rc::default(), Rc::clone(&ledger), &["en".to_owned()], Rc::default());
         let served = assets.open(b"localizable.tsv", 0, 0).map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
 
         assert_eq!(served.as_deref(), Some("greeting\tHello\nrun_text\tDatsugoku\n"), "its own wording wins, the missing key is borrowed");

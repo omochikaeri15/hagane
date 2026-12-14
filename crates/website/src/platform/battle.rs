@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use emulator::runtime::{BATTLE_ITEMS, BattleOptions, CatGod, PartLevels, RoguelikePicks, RosterPick, Setup, SetupUnit, StageEntry, StageVariant, TECH_COUNT, TREASURE_CHAPTERS, TREASURE_STAGES, TechLevel, TutorialFlags};
 
 use foundry::domains::sandbox::purpose::Reason;
+use foundry::domains::sandbox::snag::Snag;
 use foundry::domains::sandbox::replay::Save;
 use foundry::domains::settings::{CombatLook, ReplaySource};
 
@@ -352,6 +353,7 @@ pub struct Standing {
     pub surfaced: bool,
     pub watching: bool,
     pub purpose: Option<Reason>,
+    pub snagged: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -363,6 +365,7 @@ pub enum BattleEvent {
     Options(OptionsWire),
     Diagnostics(Diagnostics),
     Failure(String),
+    Snag(Box<Snag>),
     Warming { done: usize, total: usize },
     Latest(Option<Box<Recorded>>),
     Exporting(f32),

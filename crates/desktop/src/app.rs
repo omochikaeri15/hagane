@@ -298,6 +298,8 @@ enum ActivePopup {
     SandboxAcknowledge,
     SandboxFault,
     SandboxPurpose,
+    SandboxSnag,
+    SandboxSnagSaved,
     SandboxFilter,
     SandboxUnit,
     SandboxOrb,
@@ -325,7 +327,7 @@ enum ActivePopup {
 
 impl ActivePopup {
     #[cfg(test)]
-    const ALL: [Self; 53] = [
+    const ALL: [Self; 55] = [
         Self::InitErrors,
         Self::Updater,
         Self::VersionNotice,
@@ -356,6 +358,8 @@ impl ActivePopup {
         Self::SandboxAcknowledge,
         Self::SandboxFault,
         Self::SandboxPurpose,
+        Self::SandboxSnag,
+        Self::SandboxSnagSaved,
         Self::SandboxFilter,
         Self::SandboxUnit,
         Self::SandboxOrb,
@@ -423,6 +427,8 @@ impl ActivePopup {
             Self::SandboxAcknowledge => popup::Kind::Acknowledgment,
             Self::SandboxFault => popup::Kind::Fault,
             Self::SandboxPurpose => popup::Kind::Purpose,
+            Self::SandboxSnag => popup::Kind::Snag,
+            Self::SandboxSnagSaved => popup::Kind::SnagSaved,
             Self::SandboxFilter => popup::Kind::SandboxFilter,
             Self::SandboxUnit => popup::Kind::SandboxUnit,
             Self::SandboxOrb => popup::Kind::SandboxOrb,
@@ -2103,6 +2109,10 @@ impl HaganeApp {
                     self.sandbox_state.watch(self.window_size.width, self.window_size.height, &self.app_state.sandbox, source, checked);
                 }
 
+                if matches!(msg, sandbox::Message::SnagReport) {
+                    self.sandbox_state.set_modded(self.mods_state.active_mod());
+                }
+
                 let mut gathering: Option<Task<Message>> = None;
 
                 if let sandbox::Message::Play(checked) = msg
@@ -2397,6 +2407,8 @@ impl HaganeApp {
             self.sandbox_state.diagnostics_view(self.window_size),
             self.sandbox_state.fault_view(self.window_size),
             self.sandbox_state.purpose_view(self.window_size, self.theme()),
+            self.sandbox_state.snag_view(self.window_size),
+            self.sandbox_state.snag_saved_view(self.window_size),
             Some(self.sandbox_state.cut_toast()),
             Some(self.sandbox_state.quality_toast()),
         ]
@@ -2569,6 +2581,8 @@ impl HaganeApp {
         self.sync_popup(ActivePopup::SandboxAcknowledge, self.sandbox_state.prompt_open());
         self.sync_popup(ActivePopup::SandboxFault, self.sandbox_state.fault_open());
         self.sync_popup(ActivePopup::SandboxPurpose, self.sandbox_state.purpose_open());
+        self.sync_popup(ActivePopup::SandboxSnag, self.sandbox_state.snag_open());
+        self.sync_popup(ActivePopup::SandboxSnagSaved, self.sandbox_state.snag_saved_open());
         self.sync_popup(ActivePopup::SandboxDiagnostics, self.sandbox_state.diagnostics_open());
         self.sync_popup(ActivePopup::SandboxFilter, self.sandbox_state.filter_popup_open());
         self.sync_popup(ActivePopup::SandboxUnit, self.sandbox_state.unit_popup_open());
@@ -2872,7 +2886,11 @@ impl HaganeApp {
 
                         self.studio_state.export_popup_view(self.window_size).map(|view| view.map(Message::Studio))
                     }
-                    ActivePopup::SandboxFault | ActivePopup::SandboxPurpose | ActivePopup::SandboxDiagnostics => None,
+                    ActivePopup::SandboxFault
+                    | ActivePopup::SandboxPurpose
+                    | ActivePopup::SandboxSnag
+                    | ActivePopup::SandboxSnagSaved
+                    | ActivePopup::SandboxDiagnostics => None,
                     ActivePopup::SandboxFilter => {
                         if !matches!(self.current_page, Page::Sandbox)
                             || self.app_state.sandbox.tab != crate::app::state::SandboxTab::Lineup

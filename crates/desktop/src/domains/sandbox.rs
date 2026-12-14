@@ -7,7 +7,7 @@ mod replay;
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{button, column, container, markdown, row, rule, scrollable, stack, text, Space};
 use iced::{Alignment, Element, Length, Size, Task, Theme};
-use tracing::warn;
+use tracing::{error, warn};
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -25,6 +25,7 @@ use foundry::domains::sandbox::altar::Altars;
 use foundry::domains::sandbox::jailbreak::Board;
 use foundry::domains::sandbox::vintage;
 use foundry::domains::sandbox::purpose;
+use foundry::domains::sandbox::snag::{self, Snag};
 use foundry::domains::sandbox::{TECHS, TERMS};
 use foundry::domains::sandbox::replay as replay_tape;
 use foundry::domains::settings::{CombatLook, ReplaySource, SavedBcvName, ScannerConfig, Settings};
@@ -37,6 +38,7 @@ use crate::app::theme;
 use crate::domains::{cat, stage};
 use crate::systems::host::{Action, Diagnostics, Frame as EmuFrame, Guard, Label, Occupant, Session, Vitals};
 use crate::systems::host::SheetCache;
+use crate::common::dialog;
 use crate::common::feedback::Slot;
 use crate::widget::{headline, popup, smooth_scroll, toast, Tone};
 
@@ -44,6 +46,10 @@ const BULLET: &str = "- ";
 const ACKNOWLEDGE_POPUP: popup::Spec = popup::Spec::new(popup::Kind::Acknowledgment, Size::new(560.0, 485.0));
 const FAULT_POPUP: popup::Spec = popup::Spec::new(popup::Kind::Fault, Size::new(460.0, 260.0));
 const PURPOSE_POPUP: popup::Spec = popup::Spec::new(popup::Kind::Purpose, Size::new(520.0, 420.0));
+const SNAG_POPUP: popup::Spec = popup::Spec::new(popup::Kind::Snag, Size::new(520.0, 360.0));
+const SNAG_SAVED_POPUP: popup::Spec = popup::Spec::new(popup::Kind::SnagSaved, Size::new(380.0, 170.0));
+const REPORT_FILTER: &str = "Text";
+const REPORT_EXTENSIONS: [&str; 1] = ["txt"];
 const DIAGNOSTICS_POPUP: popup::Spec = popup::Spec::new(popup::Kind::Diagnostics, Size::new(520.0, 360.0));
 const VERSION_POPUP: popup::Spec = popup::Spec::new(popup::Kind::ReplayVersion, Size::new(460.0, 372.0));
 const BODY_SIZE: f32 = 14.0;
@@ -55,7 +61,6 @@ const READOUT_GAP: f32 = 16.0;
 const SPEED_UP_ITEM: i32 = 0;
 const CAT_CPU_ITEM: i32 = 3;
 const SNIPER_ITEM: i32 = 5;
-const STATUS_LIFETIME: std::time::Duration = std::time::Duration::from_secs(2);
 const CUT_LIFETIME: std::time::Duration = std::time::Duration::from_secs(3);
 const REPLAY_TERMINATED: &str = "Replay Terminated!";
 const QUALITY_LIFETIME: std::time::Duration = std::time::Duration::from_secs(2);
@@ -91,12 +96,18 @@ pub enum Message {
     PurposePopup(popup::Message),
     PurposeOkay,
     PurposeIgnore,
+    SnagPopup(popup::Message),
+    SnagExit,
+    SnagContinue,
+    SnagReport,
+    SnagSaved(Option<Result<(), String>>),
+    SnagSavedPopup(popup::Message),
+    SnagSavedOkay,
     DiagnosticsPopup(popup::Message),
     Terminate,
     Continue,
     Key(String, bool),
     Unfocused,
-    StatusExpired,
     CutExpired,
     QualityExpired,
     Replay(replay::Message),
@@ -121,13 +132,19 @@ pub struct State {
     notice: Vec<markdown::Item>,
     noticed: Option<std::time::Instant>,
     unlocks_in: u32,
+    snag: popup::State,
+    snag_saved: popup::State,
+    snagged: bool,
+    files: Option<String>,
+    outdated: Option<String>,
+    refused: Option<Snag>,
+    modded: Option<String>,
+    saved: Option<String>,
     diagnostics: popup::State,
     diagnosing: bool,
     probe: Option<Diagnostics>,
     readout: Readout,
     terms: Vec<markdown::Item>,
-    status: String,
-    reported: String,
     cut: Slot<()>,
     quality: Slot<()>,
     quality_notice: String,
@@ -160,13 +177,19 @@ impl Default for State {
             notice: Vec::new(),
             noticed: None,
             unlocks_in: purpose::WAIT_SECONDS,
+            snag: popup::State::default(),
+            snag_saved: popup::State::default(),
+            snagged: false,
+            files: None,
+            outdated: None,
+            refused: None,
+            modded: None,
+            saved: None,
             diagnostics: popup::State::default(),
             diagnosing: false,
             probe: None,
             readout: Readout::default(),
             terms: crate::common::markdown::parse(&TERMS.text(BULLET)),
-            status: String::new(),
-            reported: String::new(),
             cut: Slot::default(),
             quality: Slot::default(),
             quality_notice: String::new(),
@@ -371,6 +394,10 @@ impl State {
 
     pub(crate) fn set_settled(&mut self, settled: bool) {
         self.settled = settled;
+    }
+
+    pub(crate) fn set_modded(&mut self, modded: Option<String>) {
+        self.modded = modded;
     }
 
     pub(crate) fn unwatch(&mut self) {
@@ -693,8 +720,7 @@ impl State {
         session.set_lag(options.lag());
         session.resize(width, height);
         session.watch(reel, source);
-        self.status = String::new();
-        self.reported = String::new();
+        self.refused = None;
     }
 
     pub fn resize(&mut self, width: f32, height: f32) {
@@ -742,8 +768,7 @@ impl State {
             vibrate: options.vibrate,
         });
         session.begin();
-        self.status = String::new();
-        self.reported = String::new();
+        self.refused = None;
     }
 
     pub(crate) fn update(&mut self, message: Message, settings: &mut Settings, app_state: &mut AppState, ctx: GlobalContext<'_>) -> Task<Message> {
@@ -801,8 +826,6 @@ impl State {
                     return Task::none();
                 };
 
-                self.status = "Updating the replay's version…".to_owned();
-
                 Task::perform(smol::unblock(move || replay_tape::restamp(&target, VERSION)), Message::Restamped)
             }
             Message::Keepsakes(ticket, files) => {
@@ -814,18 +837,17 @@ impl State {
 
                 Task::none()
             }
-            Message::Restamped(outcome) => {
-                self.status.clear();
+            Message::Restamped(outcome) => match outcome {
+                Ok(()) => Task::done(Message::Watch(true)),
+                Err(reason) => {
+                    warn!("The replay's version could not be updated: {reason}");
+                    self.refused = Some(Snag::unopened(format!("The replay's version could not be updated: {reason}")));
+                    self.files = vintage::highest();
+                    popup::raise(SNAG_POPUP.kind());
 
-                match outcome {
-                    Ok(()) => Task::done(Message::Watch(true)),
-                    Err(reason) => {
-                        self.status = format!("The replay's version could not be updated: {reason}");
-
-                        Task::future(smol::Timer::after(STATUS_LIFETIME)).map(|_| Message::StatusExpired)
-                    }
+                    Task::none()
                 }
-            }
+            },
             Message::Replay(msg) => self.replay.update(msg, settings, app_state, ctx).map(Message::Replay),
             Message::DiagnosticsPopup(msg) => {
                 if self.diagnostics.update(msg, DIAGNOSTICS_POPUP) {
@@ -877,6 +899,77 @@ impl State {
 
                 Task::none()
             }
+            Message::SnagPopup(msg) => {
+                if self.snag.update(msg, SNAG_POPUP) {
+                    return Task::done(Message::SnagExit);
+                }
+
+                Task::none()
+            }
+            Message::SnagExit => {
+                if self.refused.take().is_none()
+                    && let Some(session) = self.session.as_mut()
+                {
+                    session.abandon();
+                }
+
+                Task::none()
+            }
+            Message::SnagContinue => {
+                if let Some(session) = self.session.as_mut() {
+                    session.proceed();
+                }
+
+                Task::none()
+            }
+            Message::SnagReport => {
+                let Some(held) = self.held_snag() else {
+                    return Task::none();
+                };
+                let report = snag::Report {
+                    platform: std::env::consts::OS,
+                    replicated: VERSION,
+                    files: self.files.as_deref(),
+                    modded: self.modded.as_deref(),
+                    snag: held,
+                }
+                    .text();
+
+                Task::perform(
+                    async move {
+                        let path = dialog::save(snag::FILE, REPORT_FILTER, &REPORT_EXTENSIONS).await?;
+
+                        Some(std::fs::write(&path, report).map_err(|err| {
+                            error!("The sandbox error report could not be written to {}: {err}", path.display());
+
+                            err.to_string()
+                        }))
+                    },
+                    Message::SnagSaved,
+                )
+            }
+            Message::SnagSaved(outcome) => {
+                self.saved = match outcome {
+                    Some(Ok(())) => Some(snag::SAVED.to_owned()),
+                    Some(Err(reason)) => Some(format!("{}: {reason}", snag::UNSAVED)),
+                    None => return Task::none(),
+                };
+                popup::raise(SNAG_SAVED_POPUP.kind());
+
+                Task::none()
+            }
+            Message::SnagSavedPopup(msg) => {
+                if self.snag_saved.update(msg, SNAG_SAVED_POPUP) {
+                    self.saved = None;
+                }
+
+                Task::none()
+            }
+            Message::SnagSavedOkay => {
+                self.saved = None;
+
+                Task::none()
+            }
             Message::CutExpired => {
                 self.cut.expire();
 
@@ -884,11 +977,6 @@ impl State {
             }
             Message::QualityExpired => {
                 self.quality.expire();
-
-                Task::none()
-            }
-            Message::StatusExpired => {
-                self.status.clear();
 
                 Task::none()
             }
@@ -1057,6 +1145,21 @@ impl State {
                         }
                     }
 
+                    match (session.snag(), self.snagged) {
+                        (Some(held), false) => {
+                            self.snagged = true;
+                            self.refused = None;
+                            self.files = vintage::highest();
+                            self.outdated = self.files.as_deref().filter(|files| held.engine() && vintage::older(files, VERSION)).map(|files| snag::outdated(files, VERSION));
+                        }
+                        (None, true) => {
+                            self.snagged = false;
+                            self.outdated = None;
+                            self.saved = None;
+                        }
+                        _ => {}
+                    }
+
                     match session.diagnose().filter(|_| self.diagnosing) {
                         Some(probe) => {
                             if self.probe.as_ref() != Some(&probe) {
@@ -1078,17 +1181,8 @@ impl State {
                     }
 
                     let cut = session.take_cut().then(|| self.cut.set_after((), Message::CutExpired, CUT_LIFETIME));
-                    let failure = session.failure().filter(|_| !session.faulted()).map_or_else(String::new, str::to_owned);
+
                     replays = Task::batch([replays, cut.unwrap_or_else(Task::none)]);
-
-                    if failure != self.reported {
-                        self.reported.clone_from(&failure);
-                        self.status = failure;
-
-                        if !self.status.is_empty() {
-                            return Task::batch([replays, Task::future(smol::Timer::after(STATUS_LIFETIME)).map(|_| Message::StatusExpired)]);
-                        }
-                    }
                 }
 
                 replays
@@ -1224,6 +1318,77 @@ impl State {
                 ignore,
             ]
                 .spacing(CHOICE_SPACING),
+        ]
+            .align_x(Alignment::Center)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding(BODY_PADDING)
+            .into()
+    }
+
+    fn held_snag(&self) -> Option<&Snag> {
+        self.session.as_ref().and_then(Session::snag).or(self.refused.as_ref())
+    }
+
+    pub fn snag_open(&self) -> bool {
+        self.held_snag().is_some()
+    }
+
+    pub fn snag_view(&self, window: Size) -> Option<Element<'_, Message>> {
+        let held = self.held_snag()?;
+        let outdated = self.outdated.as_deref().filter(|_| self.refused.is_none());
+
+        Some(self.snag.view(held.title(), SNAG_POPUP, window, Message::SnagPopup, move || Self::snag_content(held, outdated), None))
+    }
+
+    fn snag_content<'a>(held: &'a Snag, outdated: Option<&'a str>) -> Element<'a, Message> {
+        let shown: Element<'a, Message> = match outdated {
+            Some(notice) => theme::bold_text(notice).size(BODY_SIZE).into(),
+            None => text(held.error.as_str()).size(BODY_SIZE).into(),
+        };
+        let mut body = column![].spacing(OPTION_SPACING).width(Length::Fill).height(Length::Fill);
+
+        if outdated.is_none() {
+            body = body.push(text(held.lead()).size(BODY_SIZE));
+        }
+
+        body = body.push(smooth_scroll(scrollable(shown).width(Length::Fill).height(Length::Fill).spacing(SCROLLBAR_GAP)));
+
+        if let Some(closing) = held.closing() {
+            body = body.push(text(closing).size(BODY_SIZE));
+        }
+
+        let mut choices = row![theme::sized_button(snag::EXIT, theme::POPUP_ACTION_BUTTON_WIDTH, theme::success_button).on_press(Message::SnagExit)].spacing(CHOICE_SPACING);
+
+        if !held.fatal() {
+            choices = choices.push(theme::sized_button(snag::CONTINUE, theme::POPUP_ACTION_BUTTON_WIDTH, theme::danger_button).on_press(Message::SnagContinue));
+        }
+
+        choices = choices.push(theme::sized_button(snag::REPORT, theme::POPUP_ACTION_BUTTON_WIDTH, theme::neutral_button).on_press(Message::SnagReport));
+
+        column![body, Space::new().height(CHOICE_GAP), choices]
+            .align_x(Alignment::Center)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding(BODY_PADDING)
+            .into()
+    }
+
+    pub fn snag_saved_open(&self) -> bool {
+        self.saved.is_some()
+    }
+
+    pub fn snag_saved_view(&self, window: Size) -> Option<Element<'_, Message>> {
+        let notice = self.saved.as_deref()?;
+
+        Some(self.snag_saved.view(snag::REPORT, SNAG_SAVED_POPUP, window, Message::SnagSavedPopup, move || Self::snag_saved_content(notice), None))
+    }
+
+    fn snag_saved_content(notice: &str) -> Element<'_, Message> {
+        column![
+            smooth_scroll(scrollable(text(notice).size(BODY_SIZE)).width(Length::Fill).height(Length::Fill).spacing(SCROLLBAR_GAP)),
+            Space::new().height(CHOICE_GAP),
+            theme::sized_button(snag::OKAY, theme::POPUP_ACTION_BUTTON_WIDTH, theme::success_button).on_press(Message::SnagSavedOkay),
         ]
             .align_x(Alignment::Center)
             .width(Length::Fill)
@@ -1410,14 +1575,7 @@ impl State {
             theme::sized_button("Play", PLAY_WIDTH, theme::primary_button).on_press_maybe(playable.then_some(Message::Play(false)))
         };
 
-        let play = container(
-            column![
-                text(self.status.as_str()).size(BODY_SIZE),
-                launch,
-            ]
-                .spacing(4)
-                .align_x(Alignment::Center),
-        )
+        let play = container(launch)
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(Horizontal::Center)

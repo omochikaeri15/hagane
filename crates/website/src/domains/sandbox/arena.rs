@@ -9,6 +9,7 @@ use futures_util::StreamExt;
 use tracing::{debug, warn};
 
 use foundry::domains::sandbox::keybind::Bind;
+use foundry::domains::sandbox::snag::Snag;
 
 use crate::systems::host::{Action, Bounds, Canvas, Diagnostics, Phase, Touch};
 use crate::platform::Platform;
@@ -29,7 +30,6 @@ const PAGE_LINES: f32 = 10.0;
 const SPREAD_PER_LINE: f32 = 28.0;
 const RESTART_WINDOW_MS: f64 = 400.0;
 const NOTICE_MS: u32 = 2000;
-const STATUS_MS: u32 = 2000;
 const CUT_MS: u32 = 3000;
 const ENDED_MS: u32 = 2000;
 const SETTLED_MS: u32 = 3000;
@@ -86,7 +86,8 @@ const SPACE_NAME: &str = "Space";
 pub(crate) struct Battle {
     pub(crate) standing: Signal<Standing>,
     pub(crate) failure: Signal<Option<String>>,
-    pub(crate) status: Signal<Option<String>>,
+    pub(crate) snag: Signal<Option<Snag>>,
+    pub(crate) refused: Signal<Option<Snag>>,
     pub(crate) warming: Signal<Option<(usize, usize)>>,
     pub(crate) notice: Signal<Option<String>>,
     pub(crate) diagnostics: Signal<Option<Diagnostics>>,
@@ -101,7 +102,6 @@ pub(crate) struct Battle {
     pub(crate) launching: Signal<bool>,
     turning: Signal<Option<bool>>,
     notice_round: Signal<u32>,
-    status_round: Signal<u32>,
     cut_round: Signal<u32>,
     export_round: Signal<u32>,
     upload_round: Signal<u32>,
@@ -143,10 +143,6 @@ impl Battle {
 
     pub(crate) fn notify(self, platform: &Platform, text: String) {
         hold(platform, self.notice, self.notice_round, Some(text), None, NOTICE_MS);
-    }
-
-    pub(crate) fn report(self, platform: &Platform, text: String) {
-        hold(platform, self.status, self.status_round, Some(text), None, STATUS_MS);
     }
 
     fn progress(self, stage: &str, ratio: f32) {
@@ -248,9 +244,10 @@ impl Battle {
 
 pub(crate) fn provide(platform: &Platform) -> Battle {
     let battle = use_context_provider(|| Battle {
-        standing: Signal::new(Standing { phase: Phase::Idle, covered: false, surfaced: false, watching: false, purpose: None }),
+        standing: Signal::new(Standing { phase: Phase::Idle, covered: false, surfaced: false, watching: false, purpose: None, snagged: false }),
         failure: Signal::new(None),
-        status: Signal::new(None),
+        snag: Signal::new(None),
+        refused: Signal::new(None),
         warming: Signal::new(None),
         notice: Signal::new(None),
         diagnostics: Signal::new(None),
@@ -265,7 +262,6 @@ pub(crate) fn provide(platform: &Platform) -> Battle {
         launching: Signal::new(false),
         turning: Signal::new(None),
         notice_round: Signal::new(0),
-        status_round: Signal::new(0),
         cut_round: Signal::new(0),
         export_round: Signal::new(0),
         upload_round: Signal::new(0),
@@ -294,17 +290,8 @@ pub(crate) fn provide(platform: &Platform) -> Battle {
             while let Some(event) = events.next().await {
                 match event {
                     BattleEvent::Standing(standing) => {
-                        let failed = battle.failure.peek().clone();
-                        let was_faulted = battle.standing.peek().phase == Phase::Faulted;
-
-                        if standing.phase != Phase::Faulted
-                            && let Some(text) = failed
-                        {
+                        if standing.phase != Phase::Faulted && battle.failure.peek().is_some() {
                             battle.failure.set(None);
-
-                            if !was_faulted {
-                                battle.report(&platform, text);
-                            }
                         }
 
                         if standing.phase == Phase::Idle {
@@ -342,6 +329,10 @@ pub(crate) fn provide(platform: &Platform) -> Battle {
                         battle.standing.set(standing);
                     }
                     BattleEvent::Failure(text) => battle.failure.set(Some(text)),
+                    BattleEvent::Snag(snag) => {
+                        battle.refused.set(None);
+                        battle.snag.set(Some(*snag));
+                    }
                     BattleEvent::Options(options) => state::apply(&platform, sandbox, |next| {
                         next.music_volume = options.music;
                         next.effects_volume = options.effects;
@@ -368,7 +359,7 @@ pub(crate) fn provide(platform: &Platform) -> Battle {
                     }
                     BattleEvent::Rejected(reason) => {
                         battle.launched();
-                        battle.report(&platform, reason);
+                        battle.refused.set(Some(Snag::unopened(reason)));
                     }
                     BattleEvent::Cut => hold(&platform, battle.cut, battle.cut_round, true, false, CUT_MS),
                     BattleEvent::Warming { done, total } => battle.warming.set((done < total).then_some((done, total))),

@@ -262,9 +262,11 @@ pub enum Kind {
     SeedtrackPeek,
     SeedtrackOdds,
     Purpose,
+    Snag,
+    SnagSaved,
 }
 
-pub(crate) const KIND_COUNT: usize = 187;
+pub(crate) const KIND_COUNT: usize = 189;
 
 const KINDS: [Kind; KIND_COUNT] = [
     Kind::CatFilter,
@@ -454,6 +456,8 @@ const KINDS: [Kind; KIND_COUNT] = [
     Kind::SeedtrackPeek,
     Kind::SeedtrackOdds,
     Kind::Purpose,
+    Kind::Snag,
+    Kind::SnagSaved,
 ];
 
 impl Kind {
@@ -646,6 +650,8 @@ impl Kind {
             Self::SeedtrackPeek => "seedtrack_peek",
             Self::SeedtrackOdds => "seedtrack_odds",
             Self::Purpose => "purpose",
+            Self::Snag => "snag",
+            Self::SnagSaved => "snag_saved",
         }
     }
 

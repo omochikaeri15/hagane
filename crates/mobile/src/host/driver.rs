@@ -21,7 +21,7 @@ use foundry::domains::sandbox::replay::{self as tape, Cue, Forgiven, Recording};
 use foundry::domains::sandbox::stash::Stash;
 
 use super::collision;
-use super::assets::{DiskAssets, FileIndex, Ledger, SharedLedger, SharedStash, SheetCache};
+use super::assets::{DiskAssets, FileIndex, Ledger, SharedLedger, SharedMisses, SharedStash, SheetCache};
 use super::diagnostics::{self, Diagnostics};
 use super::input::{Touch, TouchQueue};
 use super::keys::{Keys, LEAVE_AFTER};
@@ -55,6 +55,33 @@ const PAIRED_DROP_ITEM: i32 = 0x3ea;
 const PAIRED_DROP_UNIT: i32 = 0x1b;
 const UNIT_REWARD: i32 = 1;
 const STASH_SAVER: &str = "sandbox_cache_save";
+const LOAD: [Step; 10] = [
+    Step::Tables,
+    Step::Data,
+    Step::Outfit,
+    Step::Supplies,
+    Step::Stage,
+    Step::Variant,
+    Step::Run,
+    Step::Entry,
+    Step::Dungeon,
+    Step::Fade,
+];
+const BOOTED: usize = 3;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Step {
+    Tables,
+    Data,
+    Outfit,
+    Supplies,
+    Stage,
+    Variant,
+    Run,
+    Entry,
+    Dungeon,
+    Fade,
+}
 
 enum Tape {
     Off,
@@ -90,7 +117,10 @@ pub(super) struct Driver {
     keys: Keys,
     reach: i32,
     idle: u32,
-    booted: bool,
+    progress: usize,
+    lenient: bool,
+    passed: Vec<String>,
+    missing: SharedMisses,
     forgiven: HashSet<Site>,
     tripped: Option<Site>,
     reason: String,
@@ -179,7 +209,10 @@ impl Driver {
             keys: Keys::default(),
             reach: FINGER_GAP,
             idle: 0,
-            booted: false,
+            progress: 0,
+            lenient: false,
+            passed: Vec::new(),
+            missing: SharedMisses::default(),
             forgiven: HashSet::new(),
             tripped: None,
             reason: String::new(),
@@ -208,8 +241,10 @@ impl Driver {
     }
 
     fn host(&mut self) {
+        self.missing.borrow_mut().clear();
+
         let ctx = &mut self.ctx;
-        let assets = DiskAssets::new(Rc::clone(&self.files), Rc::clone(&self.sheets), Rc::clone(&self.ledger), Rc::clone(&self.stash));
+        let assets = DiskAssets::new(Rc::clone(&self.files), Rc::clone(&self.sheets), Rc::clone(&self.ledger), Rc::clone(&self.stash), Rc::clone(&self.missing));
         let wanted = assets.limits();
         let applied = set_limits(ctx, wanted);
 
@@ -218,7 +253,7 @@ impl Driver {
         }
 
         ctx.set_assets(Box::new(assets));
-        ctx.set_platform(Box::new(DevicePlatform::new(InertPlatform { profile: Rc::clone(&self.profile) }, DiskAssets::new(Rc::clone(&self.files), Rc::clone(&self.sheets), Rc::clone(&self.ledger), Rc::clone(&self.stash)))));
+        ctx.set_platform(Box::new(DevicePlatform::new(InertPlatform { profile: Rc::clone(&self.profile) }, DiskAssets::new(Rc::clone(&self.files), Rc::clone(&self.sheets), Rc::clone(&self.ledger), Rc::clone(&self.stash), Rc::clone(&self.missing)))));
         ctx.set_audio(Box::new(Pool::new(Rc::clone(&self.files), Rc::clone(&self.ledger), Rc::clone(&self.stash), Rc::clone(&self.speaker))));
         ctx.set_meta(Box::new(InertMeta));
         ctx.set_scene_host(Box::new(InertScene { returning: Rc::clone(&self.returning) }));
@@ -255,7 +290,7 @@ impl Driver {
         self.spread = 0;
         self.gap = None;
         self.keys.reset();
-        self.booted = false;
+        self.progress = 0;
         self.host();
         self.apply_size(width, height);
         self.set_options(options);
@@ -789,22 +824,178 @@ impl Driver {
         self.ctx.u8_at(AppContext::CURTAIN_ACTIVE).is_ok_and(|active| active != 0)
     }
 
-    pub(super) fn boot(&mut self) -> bool {
-        if self.booted {
-            return true;
+    pub(super) fn boot(&mut self) -> Result<(), String> {
+        self.run(BOOTED)
+    }
+
+    pub(super) fn enter_battle(&mut self) -> Result<(), String> {
+        let mark = Instant::now();
+        let ran = self.run(LOAD.len());
+
+        self.settle_stash();
+        ran?;
+
+        let entered = self.in_battle();
+
+        trace!(ms = mark.elapsed().as_millis(), entered, scene = ?emulator::engine::get_scene_id(&self.ctx), "emu: stage set up");
+
+        if entered {
+            Ok(())
+        } else {
+            Err("the stage was set up, but the game never reached the battle".to_owned())
+        }
+    }
+
+    pub(super) fn overlook(&mut self, reason: String) {
+        self.lenient = true;
+        self.progress = (self.progress + 1).min(LOAD.len());
+        self.note(reason);
+    }
+
+    pub(super) fn strict(&mut self) {
+        self.lenient = false;
+        self.passed.clear();
+    }
+
+    pub(super) fn spent(&self) -> bool {
+        self.progress >= LOAD.len()
+    }
+
+    pub(super) fn tally(&mut self, last: String) -> String {
+        self.note(last);
+        self.passed.join("\n")
+    }
+
+    fn note(&mut self, reason: String) {
+        if !self.passed.contains(&reason) {
+            self.passed.push(reason);
+        }
+    }
+
+    pub(super) fn lenient(&self) -> bool {
+        self.lenient
+    }
+
+    pub(super) fn misses(&self) -> Vec<Box<str>> {
+        self.missing.borrow().clone()
+    }
+
+    pub(super) fn staged(&self) -> (i32, i32) {
+        (self.setup.stage.map_id, self.setup.stage.stage)
+    }
+
+    fn run(&mut self, until: usize) -> Result<(), String> {
+        while let Some(step) = LOAD.get(self.progress).copied().filter(|_| self.progress < until) {
+            let mark = Instant::now();
+            let done = self.perform(step);
+
+            trace!(?step, ms = mark.elapsed().as_millis(), "emu: load step finished");
+
+            if let Err(reason) = done {
+                if self.progress < BOOTED {
+                    self.stash.borrow_mut().close();
+                }
+
+                if !self.lenient {
+                    warn!("emu: {reason}");
+
+                    return Err(reason);
+                }
+
+                warn!("emu: {reason} (continued past)");
+                self.note(reason);
+            }
+
+            self.progress += 1;
         }
 
-        self.stash.borrow_mut().keep();
+        Ok(())
+    }
 
-        if !self.load_game_data() {
-            self.stash.borrow_mut().close();
+    fn perform(&mut self, step: Step) -> Result<(), String> {
+        match step {
+            Step::Tables => {
+                self.stash.borrow_mut().keep();
+                plant_seeds(&mut self.ctx, self.seeds);
 
-            return false;
+                emulator::engine::load_misc_data_tables(&mut self.ctx).map_err(|fault| self.unbooted(format!("text tables failed to load: {fault}")))
+            }
+            Step::Data => {
+                let initialized = emulator::engine::initialize_game_data(&mut self.ctx);
+
+                match initialized {
+                    Ok(true) => Ok(()),
+                    Ok(false) => Err(self.unbooted("game data refused to load".to_owned())),
+                    Err(fault) => Err(self.unbooted(format!("game data failed to load: {fault}"))),
+                }
+            }
+            Step::Outfit => {
+                if let Err(fault) = preload_sounds(&mut self.ctx) {
+                    warn!("emu: sound effects failed to load: {fault}");
+                }
+
+                unlock_dummy_combos(&mut self.ctx);
+
+                if let Err(fault) = fill_dummy_talents(&mut self.ctx, &self.setup) {
+                    warn!("emu: talents failed to apply: {fault}");
+                }
+
+                fill_dummy_cannon_parts(&mut self.ctx, &self.setup);
+
+                if let Err(fault) = emulator::engine::img_dialog_context_init(&mut self.ctx) {
+                    warn!("emu: scene sheets failed to load: {fault}");
+                }
+
+                self.stash.borrow_mut().turn();
+                info!("emu: game data loaded");
+
+                Ok(())
+            }
+            Step::Supplies => {
+                trace!(map = self.setup.stage.map_id, stage = self.setup.stage.stage, units = self.setup.lineup.len(), "emu: entering the battle");
+
+                if let Err(fault) = stock_battle_items(&mut self.ctx, &self.setup) {
+                    warn!("emu: battle items could not be stocked: {fault}");
+                }
+
+                if let Err(fault) = seed_cat_god(&mut self.ctx, &self.setup) {
+                    warn!("emu: Cat God could not be seeded: {fault}");
+                }
+
+                if let Err(fault) = seed_altar_records(&mut self.ctx, &self.setup) {
+                    warn!("emu: altar records could not be seeded: {fault}");
+                }
+
+                seed_point_cap(&mut self.ctx);
+
+                Ok(())
+            }
+            Step::Stage => emulator::runtime::select_stage(&mut self.ctx, self.setup.stage).map_err(|fault| format!("stage could not be selected: {fault}")),
+            Step::Variant => {
+                emulator::runtime::seed_stage_variant(&mut self.ctx, self.setup.stage).map_err(|fault| format!("stage variant could not be seeded: {fault}"))
+            }
+            Step::Run => emulator::runtime::seed_roguelike_run(&mut self.ctx, &self.setup).map_err(|fault| format!("challenge run could not be seeded: {fault}")),
+            Step::Entry => {
+                let prepared = match emulator::runtime::is_extra_entry(&self.ctx) {
+                    Ok(true) => emulator::runtime::prepare_extra_entry(&mut self.ctx),
+                    _ => emulator::engine::prepare_battle_entry(&mut self.ctx),
+                };
+
+                match prepared {
+                    Ok(true) => Ok(()),
+                    Ok(false) => Err("battle entry was refused by the stage data".to_owned()),
+                    Err(fault) => Err(format!("battle entry faulted: {fault}")),
+                }
+            }
+            Step::Dungeon => {
+                emulator::runtime::select_dungeon_stage(&mut self.ctx, self.setup.stage).map_err(|fault| format!("dungeon stage could not be selected: {fault}"))
+            }
+            Step::Fade => self.fade_into_battle().map_err(|fault| format!("stage setup faulted: {fault}")),
         }
+    }
 
-        self.stash.borrow_mut().turn();
-
-        true
+    fn unbooted(&self, reason: String) -> String {
+        format!("{reason}\n{} files visible to the emulator", self.resolved())
     }
 
     fn settle_stash(&mut self) {
@@ -822,137 +1013,6 @@ impl Driver {
             Ok(saver) => self.saver = Some(saver),
             Err(err) => error!("The sandbox cache thread could not be started: {err}"),
         }
-    }
-
-    fn load_game_data(&mut self) -> bool {
-        plant_seeds(&mut self.ctx, self.seeds);
-
-        let mark = Instant::now();
-
-        if let Err(fault) = emulator::engine::load_misc_data_tables(&mut self.ctx) {
-            warn!("emu: text tables failed to load: {fault}");
-
-            return false;
-        }
-
-        trace!(ms = mark.elapsed().as_millis(), "emu: text tables loaded");
-
-        let mark = Instant::now();
-        let initialized = emulator::engine::initialize_game_data(&mut self.ctx);
-
-        trace!(ms = mark.elapsed().as_millis(), files = self.files.borrow().len(), "emu: game data initialized");
-
-        match initialized {
-            Ok(true) => {
-                if let Err(fault) = preload_sounds(&mut self.ctx) {
-                    warn!("emu: sound effects failed to load: {fault}");
-                }
-
-                unlock_dummy_combos(&mut self.ctx);
-
-                if let Err(fault) = fill_dummy_talents(&mut self.ctx, &self.setup) {
-                    warn!("emu: talents failed to apply: {fault}");
-                }
-
-                fill_dummy_cannon_parts(&mut self.ctx, &self.setup);
-
-                if let Err(fault) = emulator::engine::img_dialog_context_init(&mut self.ctx) {
-                    warn!("emu: scene sheets failed to load: {fault}");
-                }
-
-                self.booted = true;
-                info!("emu: game data loaded");
-            }
-            Ok(false) => warn!("emu: game data refused to load"),
-            Err(fault) => warn!("emu: game data failed to load: {fault}"),
-        }
-
-        self.booted
-    }
-
-    pub(super) fn enter_battle(&mut self) -> bool {
-        let entered = self.enter();
-
-        self.settle_stash();
-
-        entered
-    }
-
-    fn enter(&mut self) -> bool {
-        let mark = Instant::now();
-
-        trace!(map = self.setup.stage.map_id, stage = self.setup.stage.stage, units = self.setup.lineup.len(), "emu: entering the battle");
-
-        if let Err(fault) = stock_battle_items(&mut self.ctx, &self.setup) {
-            warn!("emu: battle items could not be stocked: {fault}");
-        }
-
-        if let Err(fault) = seed_cat_god(&mut self.ctx, &self.setup) {
-            warn!("emu: Cat God could not be seeded: {fault}");
-        }
-
-        if let Err(fault) = seed_altar_records(&mut self.ctx, &self.setup) {
-            warn!("emu: altar records could not be seeded: {fault}");
-        }
-
-        seed_point_cap(&mut self.ctx);
-
-        if let Err(fault) = emulator::runtime::select_stage(&mut self.ctx, self.setup.stage) {
-            warn!("emu: stage could not be selected: {fault}");
-
-            return false;
-        }
-
-        if let Err(fault) = emulator::runtime::seed_stage_variant(&mut self.ctx, self.setup.stage) {
-            warn!("emu: stage variant could not be seeded: {fault}");
-
-            return false;
-        }
-
-        if let Err(fault) = emulator::runtime::seed_roguelike_run(&mut self.ctx, &self.setup) {
-            warn!("emu: challenge run could not be seeded: {fault}");
-
-            return false;
-        }
-
-        let prepared = match emulator::runtime::is_extra_entry(&self.ctx) {
-            Ok(true) => emulator::runtime::prepare_extra_entry(&mut self.ctx),
-            _ => emulator::engine::prepare_battle_entry(&mut self.ctx),
-        };
-
-        trace!(ms = mark.elapsed().as_millis(), outcome = ?prepared, "emu: battle entry prepared");
-
-        match prepared {
-            Ok(true) => {}
-            Ok(false) => {
-                warn!("emu: battle entry was refused by the stage data");
-
-                return false;
-            }
-            Err(fault) => {
-                warn!("emu: battle entry faulted: {fault}");
-
-                return false;
-            }
-        }
-
-        if let Err(fault) = emulator::runtime::select_dungeon_stage(&mut self.ctx, self.setup.stage) {
-            warn!("emu: dungeon stage could not be selected: {fault}");
-
-            return false;
-        }
-
-        if let Err(fault) = self.fade_into_battle() {
-            warn!("emu: stage setup faulted: {fault}");
-
-            return false;
-        }
-
-        let entered = self.in_battle();
-
-        trace!(entered, scene = ?emulator::engine::get_scene_id(&self.ctx), "emu: stage set up");
-
-        entered
     }
 
     fn fade_into_battle(&mut self) -> Result<(), emulator::Fault> {

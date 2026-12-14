@@ -788,11 +788,22 @@ fn schedule(engine: &Rc<Engine>) {
 }
 
 fn announce(arena: &mut Arena) -> Phase {
-    let standing = Standing { phase: arena.session.phase(), covered: arena.session.covered(), surfaced: arena.session.surfaced(), watching: arena.session.watching(), purpose: arena.session.purpose() };
+    let standing = Standing {
+        phase: arena.session.phase(),
+        covered: arena.session.covered(),
+        surfaced: arena.session.surfaced(),
+        watching: arena.session.watching(),
+        purpose: arena.session.purpose(),
+        snagged: arena.session.snag().is_some(),
+    };
     let phase = standing.phase;
 
     if arena.standing.as_ref() == Some(&standing) {
         return phase;
+    }
+
+    if let Some(snag) = arena.session.snag().filter(|_| !arena.standing.as_ref().is_some_and(|held| held.snagged)) {
+        post(BattleEvent::Snag(Box::new(snag.clone())));
     }
 
     if let Some(failure) = arena.session.failure().filter(|_| phase != Phase::Running) {

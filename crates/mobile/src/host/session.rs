@@ -15,6 +15,7 @@ use foundry::Vfs;
 use foundry::common::job::JobOutcome;
 use foundry::domains::sandbox::purpose::Reason;
 use foundry::domains::sandbox::replay as tape;
+use foundry::domains::sandbox::snag::{Kind, Snag};
 use foundry::domains::settings::{ReplaySource, SavedBcvName};
 
 use super::assets::{DiskAssets, FileIndex, SheetCache};
@@ -153,6 +154,10 @@ pub(super) struct Session {
     cut: bool,
     guard: Option<Guard>,
     purpose: Option<Reason>,
+    snag: Option<Snag>,
+    vetting: bool,
+    live: bool,
+    resuming: bool,
 }
 
 impl Session {
@@ -185,6 +190,10 @@ impl Session {
             cut: false,
             guard: None,
             purpose: None,
+            snag: None,
+            vetting: false,
+            live: false,
+            resuming: false,
         }
     }
 
@@ -301,13 +310,36 @@ impl Session {
         self.purpose
     }
 
+    pub(super) fn snag(&self) -> Option<&Snag> {
+        self.snag.as_ref()
+    }
+
     pub(super) fn proceed(&mut self) {
         if self.phase != Phase::Waiting {
             return;
         }
 
+        if self.snag.as_ref().is_some_and(Snag::fatal) {
+            return;
+        }
+
+        if let Some(snag) = self.snag.take() {
+            self.driver.overlook(snag.error);
+            self.resuming = true;
+        }
+
         self.purpose = None;
         self.phase = Phase::Loading;
+    }
+
+    fn dismiss(&mut self) {
+        if self.snag.take().is_some() {
+            self.wrap_up();
+            self.driver.end_playback();
+        }
+
+        self.purpose = None;
+        self.discard = true;
     }
 
     pub(super) fn abandon(&mut self) {
@@ -315,8 +347,7 @@ impl Session {
             return;
         }
 
-        self.purpose = None;
-        self.discard = true;
+        self.dismiss();
         self.phase = Phase::Leaving;
         self.sweep = CLOSED_FRAME;
         self.opens_at = Some(Instant::now() + TURN_PATIENCE);
@@ -328,8 +359,7 @@ impl Session {
             return;
         }
 
-        self.purpose = None;
-        self.discard = true;
+        self.dismiss();
         self.rest();
     }
 
@@ -344,6 +374,11 @@ impl Session {
         self.started = Instant::now();
         self.entered = false;
         self.failure = None;
+        self.snag = None;
+        self.vetting = false;
+        self.live = false;
+        self.resuming = false;
+        self.driver.strict();
     }
 
     pub(super) fn forget_assets(&mut self) {
@@ -560,49 +595,34 @@ impl Session {
 
                 trace!(waited_ms = waited.as_millis(), "emu: loading the battle behind the closed curtain");
 
-                if std::mem::take(&mut self.again) {
-                    self.driver.renew();
+                if !std::mem::take(&mut self.resuming)
+                    && let Err(reason) = self.prepare(vfs, settled)
+                {
+                    self.snag = Some(Snag::unopened(reason));
+                    self.phase = Phase::Waiting;
+
+                    return true;
                 }
 
-                self.driver.count_sheets();
+                let loaded = if self.vetting { self.vet() } else { self.load().map(|()| None) };
 
-                match self.reel.take() {
-                    Some((reel, source)) => match self.cue(&reel, source, vfs, settled) {
-                        Ok(()) => {
-                            self.driver.draw_curtain(self.sweep);
-                            self.load();
-                        }
-                        Err(reason) => {
-                            warn!("emu: the replay could not be loaded: {reason}");
-                            self.failure = Some(reason);
-                        }
-                    },
-                    None => {
-                        let mount = match self.guard.take() {
-                            Some(Guard::Mod(mount)) => Some(mount),
-                            Some(Guard::Unmodded) | None => None,
+                match loaded {
+                    Ok(purpose) => self.purpose = purpose,
+                    Err(reason) => {
+                        let kind = if self.driver.lenient() || self.driver.spent() { Kind::Failed } else { Kind::Stalled };
+                        let error = match kind {
+                            Kind::Stalled => reason,
+                            Kind::Failed | Kind::Unopened => self.driver.tally(reason),
                         };
 
-                        self.driver.watch_mod(mount.as_deref().and_then(|mount| vfs.root(mount)));
-                        self.driver.reindex(vfs);
-                        self.driver.stock(vfs, settled);
+                        self.snag = Some(Snag { kind, error, missing: self.driver.misses(), staged: Some(self.driver.staged()), replay: self.driver.watching() });
+                        self.phase = Phase::Waiting;
 
-                        if self.recording {
-                            self.driver.arm_recording();
-                        }
-
-                        match mount {
-                            Some(_) => self.purpose = self.vet(),
-                            None => self.load(),
-                        }
-
-                        self.driver.watch_mod(None);
-                        self.driver.stamp_deck();
-                        self.driver.keep_assets();
+                        return true;
                     }
                 }
 
-                self.driver.prune_sheets();
+                self.wrap_up();
 
                 trace!(entered = self.entered, failure = ?self.failure, "emu: battle load finished");
 
@@ -785,39 +805,86 @@ impl Session {
         Ok(())
     }
 
-    fn load(&mut self) {
-        if self.boot() {
-            self.enter();
-        }
-    }
-
-    fn vet(&mut self) -> Option<Reason> {
-        if !self.boot() {
-            return None;
+    fn prepare(&mut self, vfs: &Vfs, settled: bool) -> Result<(), String> {
+        if std::mem::take(&mut self.again) {
+            self.driver.renew();
+            self.driver.strict();
         }
 
-        if !self.driver.touched_mod() {
-            if !self.trial() {
-                return Some(Reason::Unused);
-            }
+        self.driver.count_sheets();
+        self.vetting = false;
+        self.live = false;
+
+        let Some((reel, source)) = self.reel.take() else {
+            let mount = match self.guard.take() {
+                Some(Guard::Mod(mount)) => Some(mount),
+                Some(Guard::Unmodded) | None => None,
+            };
+
+            self.driver.watch_mod(mount.as_deref().and_then(|mount| vfs.root(mount)));
+            self.driver.reindex(vfs);
+            self.driver.stock(vfs, settled);
 
             if self.recording {
                 self.driver.arm_recording();
             }
 
-            if !self.boot() {
-                return None;
-            }
+            self.vetting = mount.is_some();
+            self.live = true;
+
+            return Ok(());
+        };
+
+        self.cue(&reel, source, vfs, settled).inspect_err(|reason| warn!("emu: the replay could not be loaded: {reason}"))?;
+        self.driver.draw_curtain(self.sweep);
+
+        Ok(())
+    }
+
+    fn wrap_up(&mut self) {
+        if std::mem::take(&mut self.live) {
+            self.driver.watch_mod(None);
+            self.driver.stamp_deck();
+            self.driver.keep_assets();
         }
 
-        self.enter();
+        self.driver.prune_sheets();
+    }
 
-        None
+    fn load(&mut self) -> Result<(), String> {
+        self.driver.boot()?;
+        self.driver.enter_battle()?;
+        self.entered = true;
+
+        Ok(())
+    }
+
+    fn vet(&mut self) -> Result<Option<Reason>, String> {
+        if self.vetting {
+            self.driver.boot()?;
+
+            if !self.driver.touched_mod() {
+                if !self.trial() {
+                    return Ok(Some(Reason::Unused));
+                }
+
+                if self.recording {
+                    self.driver.arm_recording();
+                }
+            }
+
+            self.vetting = false;
+        }
+
+        self.load().map(|()| None)
     }
 
     fn trial(&mut self) -> bool {
         self.driver.mute(true);
-        self.driver.enter_battle();
+
+        if let Err(reason) = self.driver.enter_battle() {
+            trace!("emu: the trial load stopped early: {reason}");
+        }
 
         let touched = self.driver.touched_mod();
 
@@ -826,26 +893,6 @@ impl Session {
         self.driver.draw_curtain(self.sweep);
 
         touched
-    }
-
-    fn boot(&mut self) -> bool {
-        let booted = self.driver.boot();
-
-        if !booted {
-            self.failure = Some(format!("game data did not load\n{} files visible to the emulator", self.driver.resolved()));
-        }
-
-        booted
-    }
-
-    fn enter(&mut self) {
-        if !self.driver.enter_battle() {
-            self.failure = Some("battle entry refused - see the log".to_owned());
-
-            return;
-        }
-
-        self.entered = true;
     }
 }
 

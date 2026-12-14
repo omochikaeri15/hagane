@@ -541,7 +541,6 @@ img { user-select: none; -webkit-user-select: none; }
 .sandbox-body > * { flex: 1; min-height: 0; }
 .sandbox-play { position: absolute; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 14px; pointer-events: none; z-index: 20; }
 .sandbox-play > * { pointer-events: auto; }
-.sandbox-status { font-size: 14px; min-height: 18px; text-align: center; }
 .sandbox-play-btn { width: 160px; }
 .dialog-body { display: flex; flex-direction: column; padding: 20px; min-height: 0; }
 .unit-popup { height: min(540px, 90cqh); }

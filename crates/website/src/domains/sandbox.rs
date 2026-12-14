@@ -9,6 +9,7 @@ mod state;
 mod warm;
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use dioxus::prelude::*;
 
@@ -21,6 +22,7 @@ use foundry::domains::sandbox::base::Parts;
 use foundry::domains::sandbox::config::{self as sandbox_config, CatGod, Gimmicks};
 use foundry::domains::sandbox::purpose::{self, Reason};
 use foundry::domains::sandbox::rules::Rules;
+use foundry::domains::sandbox::snag;
 use foundry::domains::sandbox::{TECHS, TERMS, scored};
 use foundry::domains::stage::lottery::Lottery;
 use foundry::domains::stage::scanner::StageBundle;
@@ -45,6 +47,9 @@ use self::state::{Device, Tab, Volume};
 const ACKNOWLEDGE_WIDTH: f32 = 560.0;
 const FAULT_WIDTH: f32 = 460.0;
 const PURPOSE_WIDTH: f32 = 520.0;
+const SNAG_WIDTH: f32 = 520.0;
+const SNAG_SAVED_WIDTH: f32 = 380.0;
+const WEB: &str = "web";
 const SECOND_MS: u32 = 1000;
 const VERSION_WIDTH: f32 = 460.0;
 const OUTBREAK_TAG: &str = "Outbreak";
@@ -427,7 +432,6 @@ pub(crate) fn Sandbox() -> Element {
 
     let altar_cap = staging.altar;
     let rules = Rc::clone(&staging.rules);
-    let status = (battle.status)().unwrap_or_default();
     let play_platform = platform.clone();
     let modding = crate::domains::mods::state();
     let play_globals = globals.clone();
@@ -461,7 +465,7 @@ pub(crate) fn Sandbox() -> Element {
         let held_settings = settings.read();
 
         battle.failure.set(None);
-        battle.status.set(None);
+        battle.refused.set(None);
         play_platform.host().battle(BattleCommand::Start(Box::new(Launch {
             setup: (&setup).into(),
             options,
@@ -523,7 +527,6 @@ pub(crate) fn Sandbox() -> Element {
                 }
             }
             div { class: "sandbox-play",
-                div { class: "sandbox-status", "{status}" }
                 if tab == Tab::Replay {
                     button {
                         class: "btn btn-primary sandbox-play-btn",
@@ -563,6 +566,7 @@ pub(crate) fn Sandbox() -> Element {
         VersionDialog { battle, size: watch_size }
         FaultDialog { battle }
         PurposeDialog { battle }
+        SnagDialog { battle }
         DiagnosticsDialog { battle }
         QualityToast { battle }
         CutToast { battle }
@@ -736,6 +740,79 @@ fn PurposeNotice(reason: Reason) -> Element {
                         proceeder.host().battle(BattleCommand::Proceed);
                     },
                     if remaining > 0 { "{remaining}s" } else { "{purpose::IGNORE}" }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn SnagDialog(battle: Battle) -> Element {
+    let platform = use_context::<Platform>();
+    let mut saved = use_signal(|| false);
+    let snagged = (battle.standing)().snagged;
+
+    use_effect(move || {
+        if !(battle.standing)().snagged && (battle.refused)().is_none() {
+            saved.set(false);
+        }
+    });
+
+    let refused = (battle.refused)();
+    let paged = refused.is_some();
+    let Some(held) = refused.or_else(|| (battle.snag)().filter(|_| snagged)) else {
+        return rsx! {};
+    };
+    let leave = {
+        let platform = platform.clone();
+
+        move || {
+            if battle.refused.peek().is_some() {
+                battle.refused.set(None);
+            } else {
+                platform.host().battle(BattleCommand::Abandon);
+            }
+        }
+    };
+    let mut close = leave.clone();
+    let mut exit = leave;
+    let proceeder = platform.clone();
+    let reporter = platform.clone();
+    let reported = held.clone();
+    let fatal = held.fatal();
+
+    rsx! {
+        Dialog { title: held.title(), width: SNAG_WIDTH, over_battle: !paged, upright: !paged, onclose: move |()| close(),
+            div { class: "sandbox-fault",
+                div { "{held.lead()}" }
+                div { class: "sandbox-fault-reason scroll", "{held.error}" }
+                if let Some(closing) = held.closing() {
+                    div { "{closing}" }
+                }
+            }
+            div { class: "sandbox-choices",
+                button { class: "btn btn-success btn-popup-action", onclick: move |_| exit(), "{snag::EXIT}" }
+                if !fatal {
+                    button { class: "btn btn-danger btn-popup-action", onclick: move |_| proceeder.host().battle(BattleCommand::Proceed), "{snag::CONTINUE}" }
+                }
+                button {
+                    class: "btn btn-neutral btn-popup-action",
+                    onclick: move |_| {
+                        let modded = crate::domains::mods::state().enabled();
+                        let report = snag::Report { platform: WEB, replicated: emulator::runtime::VERSION, files: None, modded: modded.as_deref(), snag: &reported }.text();
+
+                        reporter.host().download(snag::FILE, snag::MIME, Arc::from(report.into_bytes()));
+                        saved.set(true);
+                    },
+                    "{snag::REPORT}"
+                }
+            }
+        }
+        if saved() {
+            Dialog { title: snag::REPORT, width: SNAG_SAVED_WIDTH, over_battle: !paged, upright: !paged, onclose: move |()| saved.set(false),
+                div { class: "sandbox-notice center", "{snag::SAVED}" }
+                div { class: "sandbox-choices",
+                    button { class: "btn btn-success btn-popup-action", onclick: move |_| saved.set(false), "{snag::OKAY}" }
                 }
             }
         }

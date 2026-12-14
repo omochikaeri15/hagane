@@ -29,6 +29,10 @@ fn compared(left: &str, right: &str) -> Option<Ordering> {
     Some((0..left.len().max(right.len())).map(|place| at(&left, place).cmp(&at(&right, place))).find(|order| order.is_ne()).unwrap_or(Ordering::Equal))
 }
 
+pub fn older(files: &str, replicated: &str) -> bool {
+    compared(files, replicated) == Some(Ordering::Less)
+}
+
 impl Vintage {
     pub fn raised<'a>(mut self, names: impl IntoIterator<Item = &'a str>) -> Self {
         for name in names {
@@ -47,7 +51,7 @@ impl Vintage {
         let highest = self.highest.as_deref()?;
         let cleared = self.cleared.as_ref().is_some_and(|(files, game)| files == highest && game == replicated);
 
-        (compared(highest, replicated) == Some(Ordering::Less) && !cleared).then_some(highest)
+        (older(highest, replicated) && !cleared).then_some(highest)
     }
 
     pub fn cleared(mut self, replicated: &str) -> Self {
@@ -84,6 +88,10 @@ pub(crate) fn forget() {
     {
         warn!("The highest imported game version could not be forgotten: {}", err);
     }
+}
+
+pub fn highest() -> Option<String> {
+    load().highest
 }
 
 pub fn stale(replicated: &str) -> Option<String> {
@@ -125,5 +133,12 @@ mod tests {
         assert_eq!(ignored.stale("16.1.0"), Some("15.7.1"), "a newer game asks again");
         assert_eq!(ignored.clone().raised(["15.8.0"]).stale("16.0.0"), Some("15.8.0"), "and so does a newer import that is still behind");
         assert_eq!(ignored.raised(["16.0.3"]).stale("16.0.0"), None);
+    }
+
+    // The error popup asks this directly, so Ignore on the version notice never hides that the files are old.
+    #[test]
+    fn files_are_older_only_when_strictly_behind() {
+        assert!(older("15.7.1", "16.0.0") && older("15.9.2", "15.10"));
+        assert!(!older("16.0.0", "16.0.0") && !older("16.0.3", "16.0.0") && !older("unknown", "16.0.0"));
     }
 }

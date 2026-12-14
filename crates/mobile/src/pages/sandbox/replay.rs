@@ -24,7 +24,7 @@ use crate::pages::{Context, cats, detail};
 use crate::{AppWindow, Cats, DeckCell, DialogKind, Field, OrbSlot, ReplayRow, Sandbox, Shell, Tone, bridge, delivery, paths};
 
 use super::state::{Device, Tab, Volume};
-use super::{Shared, battle, play, refresh, report};
+use super::{Shared, battle, play, refresh};
 
 const NP_ICON: &str = "gatyaitemD_07_f.png";
 const LATEST_LABEL: &str = "Latest Battle";
@@ -41,6 +41,7 @@ const DELETE_FOLDER_LABEL: &str = "Delete Folder";
 const SAVE_LABELS: [&str; 3] = ["Save to Library", "Saving...", "Saved!"];
 const EXPORT_LABELS: [&str; 3] = ["Export to BCV", "Exporting...", "Exported!"];
 const FAILURE_LABEL: &str = "Failed!";
+const LIBRARY_UNMADE: &str = "The replay library could not be created";
 const READY_LABEL: &str = "Ready";
 const DONE_LABEL: &str = "Done";
 const BUNDLE_STEM: &str = "Replay";
@@ -321,7 +322,6 @@ pub fn watch(ui: &AppWindow, state: &Shared, context: &Rc<Context>, checked: boo
         }
     }
 
-    state.borrow_mut().status.clear();
     refresh(ui, state, context);
 }
 
@@ -346,7 +346,8 @@ fn begin(ui: &AppWindow, state: &Shared, context: &Rc<Context>, work: Work) {
             let library = tape::library();
 
             if let Err(err) = fs::create_dir_all(&library) {
-                report(ui, state, context, format!("The replay library could not be created: {err}"));
+                error!("The replay library {} could not be created: {err}", library.display());
+                context.toast_detail(ui, LIBRARY_UNMADE, &err.to_string(), true);
 
                 return;
             }
@@ -848,18 +849,16 @@ pub fn wire(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
         let landing = Rc::clone(&held);
         let ctx_inner = Rc::clone(&ctx);
 
-        report(&ui, &held, &ctx, "Updating the replay's version...".to_owned());
         bridge::offload(
             &ui,
             "replay_restamp",
             move || tape::restamp(&target, VERSION),
             move |ui, outcome| match outcome {
                 Ok(()) => {
-                    landing.borrow_mut().status.clear();
                     relist(ui, &landing, &ctx_inner);
                     watch(ui, &landing, &ctx_inner, true);
                 }
-                Err(reason) => report(ui, &landing, &ctx_inner, format!("The replay's version could not be updated: {reason}")),
+                Err(reason) => battle::refuse(ui, &landing, format!("The replay's version could not be updated: {reason}")),
             },
         );
     });

@@ -213,22 +213,24 @@ pub type SharedLedger = Rc<RefCell<Ledger>>;
 
 pub type SharedStash = Rc<RefCell<Stash>>;
 
+pub type SharedMisses = Rc<RefCell<Vec<Box<str>>>>;
+
 pub struct DiskAssets {
     files: Rc<RefCell<FileIndex>>,
     sheets: Rc<RefCell<SheetCache>>,
     ledger: SharedLedger,
     stash: SharedStash,
-    missing: Vec<Box<str>>,
+    missing: SharedMisses,
 }
 
 impl DiskAssets {
-    pub fn new(files: Rc<RefCell<FileIndex>>, sheets: Rc<RefCell<SheetCache>>, ledger: SharedLedger, stash: SharedStash) -> Self {
+    pub fn new(files: Rc<RefCell<FileIndex>>, sheets: Rc<RefCell<SheetCache>>, ledger: SharedLedger, stash: SharedStash, missing: SharedMisses) -> Self {
         Self {
             files,
             sheets,
             ledger,
             stash,
-            missing: Vec::new(),
+            missing,
         }
     }
 
@@ -627,9 +629,9 @@ impl AssetSource for DiskAssets {
 
         let found = self.table(name);
 
-        if found.is_none() && !self.missing.iter().any(|seen| seen.as_ref() == name) {
+        if found.is_none() && !self.missing.borrow().iter().any(|seen| seen.as_ref() == name) {
             debug!("emu: no file named {name}");
-            self.missing.push(Box::from(name));
+            self.missing.borrow_mut().push(Box::from(name));
         }
 
         found

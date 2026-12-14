@@ -24,7 +24,6 @@ export global Sandbox {
     in-out property <int> tab;
     in property <bool> agreed;
     in property <string> terms;
-    in property <string> status;
     in property <bool> playable;
     in property <bool> watchable;
     in property <bool> ready;
@@ -178,6 +177,19 @@ export global Sandbox {
     in property <string> purpose-okay;
     in property <string> purpose-ignore;
     in-out property <int> purpose-left;
+    in-out property <bool> snag-open;
+    in property <string> snag-title;
+    in property <string> snag-lead;
+    in property <string> snag-closing;
+    in property <bool> snag-fatal;
+    in property <string> snag-error;
+    in property <string> snag-outdated;
+    in property <string> snag-exit-label;
+    in property <string> snag-continue-label;
+    in property <string> snag-report-label;
+    in property <string> snag-okay-label;
+    in-out property <bool> snag-saved-open;
+    in property <string> snag-saved-text;
     in-out property <bool> diagnostics-open;
     in property <string> seed;
     in property <[VitalRow]> vital-cats;
@@ -266,6 +278,9 @@ export global Sandbox {
     callback purpose-redirect();
     callback purpose-dismiss();
     callback purpose-close();
+    callback snag-exit();
+    callback snag-continue();
+    callback snag-report();
     callback close-diagnostics();
     callback tapped();
     callback version-close();
@@ -1342,12 +1357,6 @@ export component SandboxPage inherits Rectangle {
         width: min(240px, root.width - 32px);
         height: self.preferred-height;
         spacing: 6px;
-        if Sandbox.status != "": Rectangle {
-            height: status.preferred-height + 8px;
-            border-radius: Theme.radius-sm;
-            background: Theme.scrim;
-            status := Label { x: 6px; y: 4px; width: parent.width - 12px; text: Sandbox.status; font-size: 12px; horizontal-alignment: center; wrap: word-wrap; }
-        }
         HorizontalLayout {
             alignment: center;
             if Sandbox.tab != 3: Btn { label: "Play"; width: 160px; height: 40px; text-size: 16px; enabled: Sandbox.playable; drop-shadow-blur: 12px; drop-shadow-offset-y: 4px; drop-shadow-color: #00000080; clicked => { Sandbox.play(); } }
@@ -1456,6 +1465,53 @@ export component SandboxDialogs {
             interval: 1s;
             running: Sandbox.purpose-open && Sandbox.purpose-left > 0;
             triggered => { Sandbox.purpose-left -= 1; }
+        }
+    }
+    Dialog {
+        open <=> Sandbox.snag-open;
+        title: Sandbox.snag-title;
+        panel-width: 420px;
+        body-height: 340px;
+        closed => { Sandbox.snag-exit(); }
+        VerticalLayout {
+            padding: 20px;
+            spacing: 14px;
+            if Sandbox.snag-outdated == "": Label { text: Sandbox.snag-lead; font-size: 14px; wrap: word-wrap; }
+            Flickable { interactive: !Shell.swiping && !Shell.sliding;
+                mouse-drag-pan-enabled: true;
+                vertical-stretch: 1;
+                max-height: 100000px;
+                content-height: snag.preferred-height;
+                snag := Label {
+                    text: Sandbox.snag-outdated == "" ? Sandbox.snag-error : Sandbox.snag-outdated;
+                    bold: Sandbox.snag-outdated != "";
+                    font-size: Sandbox.snag-outdated == "" ? 13px : 14px;
+                    wrap: word-wrap;
+                    width: parent.width;
+                }
+            }
+            if Sandbox.snag-closing != "": Label { text: Sandbox.snag-closing; font-size: 14px; wrap: word-wrap; }
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: center;
+                Btn { tone: Tone.success; label: Sandbox.snag-exit-label; width: 110px; height: 30px; text-size: 13px; clicked => { Sandbox.snag-exit(); } }
+                if !Sandbox.snag-fatal: Btn { tone: Tone.danger; label: Sandbox.snag-continue-label; width: 110px; height: 30px; text-size: 13px; clicked => { Sandbox.snag-continue(); } }
+                Btn { tone: Tone.neutral; label: Sandbox.snag-report-label; width: 110px; height: 30px; text-size: 13px; clicked => { Sandbox.snag-report(); } }
+            }
+        }
+    }
+    Dialog {
+        open <=> Sandbox.snag-saved-open;
+        title: Sandbox.snag-report-label;
+        panel-width: 340px;
+        VerticalLayout {
+            padding: 20px;
+            spacing: 14px;
+            Label { text: Sandbox.snag-saved-text; font-size: 14px; horizontal-alignment: center; wrap: word-wrap; }
+            HorizontalLayout {
+                alignment: center;
+                Btn { tone: Tone.success; label: Sandbox.snag-okay-label; width: 110px; height: 30px; text-size: 13px; clicked => { Sandbox.snag-saved-open = false; } }
+            }
         }
     }
     Dialog {

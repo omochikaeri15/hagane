@@ -42,13 +42,8 @@ impl Film {
 
         driver.arm_playback(&footage.save, frames, footage.faults());
 
-        if !driver.boot() {
-            return Err("the replay's game data could not be loaded".to_owned());
-        }
-
-        if !driver.enter_battle() {
-            return Err("the replay's battle could not be entered".to_owned());
-        }
+        driver.boot().map_err(|reason| format!("the replay's game data could not be loaded: {reason}"))?;
+        driver.enter_battle().map_err(|reason| format!("the replay's battle could not be entered: {reason}"))?;
 
         driver.draw_curtain_aside(CLOSED_FRAME);
 
