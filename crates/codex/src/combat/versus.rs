@@ -218,7 +218,9 @@ impl Entity {
     }
 
     pub fn weakens(&self, foe: Foe) -> bool {
-        self.targets(foe) && self.holds(Identity::Weaken)
+        let aimed = if foe.is_empty() { TARGETED.iter().any(|label| self.aims_at(*label)) } else { self.targets(foe) };
+
+        aimed && self.holds(Identity::Weaken)
     }
 
     pub fn answered(&self) -> Foe {
@@ -587,7 +589,8 @@ mod tests {
     }
 
     // A weakened foe hits for its Weaken percent, but only a foe the cat targets can be weakened,
-    // and like Strengthen it is counted by default only in the maximum.
+    // and like Strengthen it is counted by default only in the maximum. With no foe picked it still
+    // counts: the percent is the same against every target, only the duration differs.
     #[test]
     fn weaken_cuts_damage_taken_only_from_a_targeted_foe() {
         use super::super::output::{Mode, Switch};
@@ -599,6 +602,10 @@ mod tests {
         assert_eq!(Entity { weaken_chance: 0, ..unit.clone() }.taken(foe(&[Identity::TraitRed]), TERMS, true), 0.2);
         assert_eq!(Entity { weaken_to: 0, ..unit.clone() }.taken(foe(&[Identity::TraitRed]), TERMS, true), 0.0, "a mod can weaken a foe to nothing");
         assert!(unit.weakens(foe(&[Identity::TraitRed])) && !unit.weakens(foe(&[Identity::TraitAngel])));
+        assert!(unit.weakens(Foe::default()));
+        assert_eq!(unit.taken(Foe::default(), TERMS, true), 0.5);
+        assert_eq!(unit.taken(Foe::default(), TERMS, false), 1.0);
+        assert!(!Entity { trait_red: 0, ..unit.clone() }.weakens(Foe::default()), "a cat with no target never weakens anything");
         assert_eq!([Mode::Base, Mode::Average, Mode::Maximum].map(|mode| Switch::Weaken.by_default(mode)), [false, false, true]);
     }
 }

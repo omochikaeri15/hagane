@@ -78,10 +78,6 @@ pub fn listed(ctx: GlobalContext<'_>, cats: &[CatEntry], lines: &[usize]) -> Vec
     resolve(ctx, cats, |line, row| row.is_active() && lines.contains(&line))
 }
 
-pub(crate) fn shown(row: &NyancomboData) -> bool {
-    row.is_active() && row.members().next().is_some()
-}
-
 fn resolve(ctx: GlobalContext<'_>, cats: &[CatEntry], wanted: impl Fn(usize, &NyancomboData) -> bool) -> Vec<CatCombo> {
     let vfs = &ctx.vault.vfs;
     let vds = &ctx.vault.vds;

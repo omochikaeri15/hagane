@@ -148,6 +148,10 @@ impl NyancomboData {
         self.series > 0
     }
 
+    pub fn is_offered(&self) -> bool {
+        self.is_active() && self.members().next().is_some()
+    }
+
     pub fn needs_talent(&self) -> bool {
         self.series == Self::TALENT_SERIES
     }

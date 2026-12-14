@@ -34,7 +34,9 @@ fn weakened(ctx: &RenderContext<'_>, foe: Foe, lens: Lens) -> bool {
     let unit = ctx.final_stats;
     let lasts = |against: Against| held_frames(unit, ctx.global.param, against, Identity::Weaken, unit.weaken_duration) > 0;
 
-    lens.switches.lit(Switch::Weaken, lens.mode) && against(ctx, foe).is_some_and(lasts)
+    let held = if foe.is_empty() { unit.weaken_duration > 0 } else { against(ctx, foe).is_some_and(lasts) };
+
+    lens.versus && lens.switches.lit(Switch::Weaken, lens.mode) && held
 }
 
 fn endured(hitpoints: i32, share: f64) -> String {
@@ -57,7 +59,7 @@ pub fn felt(ctx: &RenderContext<'_>, stats: &StatContext<'_>, foe: Foe, lens: Le
         }
     };
     let share = unit.taken(foe, terms, weakened(ctx, foe, lens));
-    let tougher = !foe.is_empty() && (share - 1.0).abs() > UNCHANGED;
+    let tougher = (share - 1.0).abs() > UNCHANGED;
 
     Felt {
         attack: Some((lens::rate(measured.attack), mark)),

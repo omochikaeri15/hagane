@@ -2,8 +2,9 @@ use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const ANIMATION: [&str; 27] = [
+const ANIMATION: [&str; 28] = [
     "src/render.rs",
+    "src/encode.rs",
     "../codex/src/graphics.rs",
     "../codex/src/graphics/animate.rs",
     "../codex/src/graphics/engine.rs",

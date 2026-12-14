@@ -1,13 +1,11 @@
 use codex::cat::unit::NyancomboData;
 
-use crate::domains::cat::combo;
-
 use super::FileDelta;
 
 fn shown(line: Option<&String>) -> bool {
     line.and_then(|line| NyancomboData::parse(line, None).ok())
         .and_then(|rows| rows.into_iter().next())
-        .is_some_and(|row| combo::shown(&row))
+        .is_some_and(|row| row.is_offered())
 }
 
 pub fn read(delta: &FileDelta) -> Vec<usize> {

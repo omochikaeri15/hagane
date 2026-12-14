@@ -1,23 +1,23 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, mpsc};
-use std::thread;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use codex::graphics::animate::resolve_frame;
 use codex::graphics::rig::{Animation, Rig};
 use serde::{Deserialize, Serialize};
-use tracing::{error, info, warn};
+use tracing::{info, warn};
 
 use foundry::Source;
 use foundry::common::job::ProgressCounter;
 use foundry::domains::settings::{AnimSettings, CombatLook};
 use foundry::systems::animation::export::process::{self, calculate_export_time};
-use foundry::systems::animation::export::{BACKGROUND, BoundsOutcome, EncoderMessage, EncoderStatus, ExportConfig, ExportFormat, ExportMode, FrameTiming, ShowcaseLengths, find_bounds, leader};
+use foundry::systems::animation::export::{BACKGROUND, BoundsOutcome, ExportConfig, ExportFormat, ExportMode, FrameTiming, ShowcaseLengths, find_bounds};
 use foundry::systems::animation::collision::{self, Combatant, Mark};
 use foundry::systems::animation::{Loop, Motion, MotionSet, Placement, Role, name_prefix, overlay, paint};
 
 use super::cache::{Cache, Key};
+use super::encode::{self, Ended, Feed};
 use super::grammar::{Looping, Overlays};
 use super::library::Library;
 use super::prose::Trouble;
@@ -27,13 +27,9 @@ const QUALITY: u32 = 80;
 const COMPRESSION: u32 = 0;
 pub(crate) const LOOP_LIMIT: Duration = Duration::from_secs(5);
 const FPS: u32 = 30;
-const IN_FLIGHT: usize = 2;
 const CLEAR: [u8; 4] = [0, 0, 0, 0];
 const SHORT_LOOP: i32 = 2;
 const SHOWCASE_ROLES: [Role; 4] = [Role::Walk, Role::Idle, Role::Attack, Role::Knockback];
-const JOB_LIMIT: Duration = Duration::from_secs(180);
-const FILE_NAME: &str = "name";
-const TOO_BIG: &str = "big";
 const OVERLAY_MARGIN: f32 = 2.0;
 pub(crate) const MAX_FRAMES: i32 = 8400;
 const NO_CULL: i32 = 0;
@@ -141,6 +137,7 @@ pub(crate) struct Progress {
     pub(crate) drawn: AtomicU32,
     pub(crate) done: AtomicU32,
     pub(crate) total: AtomicU32,
+    pub(crate) halt: AtomicBool,
 }
 
 struct Track {
@@ -275,12 +272,12 @@ pub(crate) fn plan(library: &Library, cache: &Cache, set: &MotionSet, options: &
 
     let key = recipe.finish();
 
-    if cache.get(&key, TOO_BIG).is_some() {
+    if cache.get(&key, encode::TOO_BIG).is_some() {
         return Err(Trouble::TooBig);
     }
 
     if let Some(bytes) = cache.get(&key, options.format.extension())
-        && let Some(name) = cache.get(&key, FILE_NAME).and_then(|name| String::from_utf8(name).ok())
+        && let Some(name) = cache.get(&key, encode::FILE_NAME).and_then(|name| String::from_utf8(name).ok())
     {
         return Ok(Some(Planned::Ready(bytes, name)));
     }
@@ -362,9 +359,12 @@ impl Job {
                 let searched = i64::try_from(frame).unwrap_or(i64::MAX) - i64::from(start) + 1;
 
                 progress.searched.store(u32::try_from(searched.max(0)).unwrap_or(u32::MAX), Ordering::Relaxed);
-                Instant::now() < deadline
+                Instant::now() < deadline && !progress.halt.load(Ordering::Relaxed)
             };
-            let cycle = self.rig.calculate_cycle_between(anim, looping.difference as f32, Some(looping.minimum), from, to, searching).ok_or(Trouble::NoLoop)?;
+            let cycle = self
+                .rig
+                .calculate_cycle_between(anim, looping.difference as f32, Some(looping.minimum), from, to, searching)
+                .ok_or_else(|| if progress.halt.load(Ordering::Relaxed) { Trouble::Stopped } else { Trouble::NoLoop })?;
 
             return Ok(Span::Loop(cycle.start, cycle.end - 1));
         }
@@ -411,7 +411,6 @@ impl Job {
 
         progress.total.store(u32::try_from(frames).unwrap_or(0), Ordering::Relaxed);
 
-        let abort = AtomicBool::new(false);
         let swept: Vec<(&Animation, Loop, i32, i32)> = self
             .tracks
             .iter()
@@ -427,10 +426,10 @@ impl Job {
                 Some((anim, track.looping, from, to))
             })
             .collect();
-        let sprite = match find_bounds::search(&self.rig, &swept, self.tolerance, offset, &ProgressCounter::default(), &abort) {
+        let sprite = match find_bounds::search(&self.rig, &swept, self.tolerance, offset, &ProgressCounter::default(), &progress.halt) {
             BoundsOutcome::Found(bounds) => bounds,
             BoundsOutcome::Empty => return Err(Trouble::NoBounds),
-            BoundsOutcome::Aborted => return Err(Trouble::Other("the bounds search stopped".to_owned())),
+            BoundsOutcome::Aborted => return Err(Trouble::Stopped),
         };
         let lengths = self.lengths();
         let (mode, frame_start, frame_end) = match span {
@@ -499,107 +498,57 @@ impl Job {
         let view = overlay::View { size: (width as f32, height as f32), pan: (-left - width as f32 / 2.0, -sprite.min_y - height as f32 / 2.0), zoom: 1.0 };
         let period = (!matches!(span, Span::Showcase(_))).then_some(frames);
         let backdrop = if self.background { BACKGROUND } else { CLEAR };
-        let (sender, receiver) = mpsc::sync_channel(IN_FLIGHT);
-        let (finished, watch) = mpsc::channel::<()>();
-        let encoder_abort = AtomicBool::new(false);
-        let oversized = AtomicBool::new(false);
-        let deadline = JOB_LIMIT.saturating_sub(started.elapsed());
+        let feed = Feed { config, frames, delay: 1000 / FPS, limit, time: encode::JOB_LIMIT.saturating_sub(started.elapsed()), progress };
+        let ended = encode::run(feed, |at| {
+            let (track, time) = seat(at);
+            let anim = track.and_then(|track| track.anim.as_ref());
+            let frame = time.floor() as i32;
+            let mut parts = resolve_frame(&self.rig, anim, frame, offset);
 
-        thread::scope(|scope| {
-            let stop = &encoder_abort;
+            paint::flatten_glow(&mut parts);
 
-            scope.spawn(move || {
-                if watch.recv_timeout(deadline).is_err_and(|reason| reason == mpsc::RecvTimeoutError::Timeout) {
-                    stop.store(true, Ordering::Relaxed);
-                }
-            });
+            if self.overlays.any() {
+                let mut shapes = Vec::new();
 
-            let encoder = scope.spawn(|| {
-                leader::run(
-                    config,
-                    receiver,
-                    |status| match status {
-                        EncoderStatus::Progress(done) => {
-                            progress.done.fetch_max(done, Ordering::Relaxed);
-                        }
-                        EncoderStatus::Size(bytes) if bytes > limit => {
-                            oversized.store(true, Ordering::Relaxed);
-                            encoder_abort.store(true, Ordering::Relaxed);
-                        }
-                        EncoderStatus::Size(_) | EncoderStatus::Finished => {}
-                    },
-                    &encoder_abort,
-                )
-            });
+                if let Some(combatant) = self.fighter(track) {
+                    let stance = collision::Pose { rig: &self.rig, anim, frame, offset, zoom: 1.0, crest: Some(sprite.min_y) };
+                    let glow = |_: usize, landed: i32| if combatant.attacking { collision::glow(self.look.fade, period, time, landed) } else { 0.0 };
 
-            for at in 0..frames {
-                if encoder_abort.load(Ordering::Relaxed) {
-                    break;
+                    shapes.extend(overlay::combat(collision::posed(&combatant.profile, self.look, &stance, |x, y| view.to_screen(x, y), glow)));
                 }
 
-                let (track, time) = seat(at);
-                let anim = track.and_then(|track| track.anim.as_ref());
-                let frame = time.floor() as i32;
-                let mut parts = resolve_frame(&self.rig, anim, frame, offset);
+                let pose = overlay::Pose { rig: &self.rig, anim, frame, offset, frames: &parts };
 
-                paint::flatten_glow(&mut parts);
+                shapes.extend(overlay::shapes(&pose, Some(sprite), &view, &self.show));
 
-                let pixels = if self.overlays.any() {
-                    let mut shapes = Vec::new();
+                let mut canvas = backdrop.repeat(width as usize * height as usize);
 
-                    if let Some(combatant) = self.fighter(track) {
-                        let stance = collision::Pose { rig: &self.rig, anim, frame, offset, zoom: 1.0, crest: Some(sprite.min_y) };
-                        let glow = |_: usize, landed: i32| if combatant.attacking { collision::glow(self.look.fade, period, time, landed) } else { 0.0 };
-
-                        shapes.extend(overlay::combat(collision::posed(&combatant.profile, self.look, &stance, |x, y| view.to_screen(x, y), glow)));
-                    }
-
-                    let pose = overlay::Pose { rig: &self.rig, anim, frame, offset, frames: &parts };
-
-                    shapes.extend(overlay::shapes(&pose, Some(sprite), &view, &self.show));
-
-                    let mut canvas = backdrop.repeat(width as usize * height as usize);
-
-                    overlay::paint(&mut canvas, width, height, self.rig.sheet.image_data.as_deref(), &parts, &view, &shapes);
-                    canvas.chunks_exact(width as usize * 4).rev().flatten().copied().collect()
-                } else {
-                    paint::render_parts(self.rig.sheet.image_data.as_deref(), &parts, &view_proj, backdrop, width, height)
-                };
-
-                if sender.send(EncoderMessage::Frame(pixels, width, height, 1000 / FPS)).is_err() {
-                    warn!("The encoder closed before every frame was drawn");
-                    break;
-                }
-
-                progress.drawn.fetch_add(1, Ordering::Relaxed);
+                overlay::paint(&mut canvas, width, height, self.rig.sheet.image_data.as_deref(), &parts, &view, &shapes);
+                canvas.chunks_exact(width as usize * 4).rev().flatten().copied().collect()
+            } else {
+                paint::render_parts(self.rig.sheet.image_data.as_deref(), &parts, &view_proj, backdrop, width, height)
             }
-
-            if sender.send(EncoderMessage::Finish).is_err() {
-                warn!("The encoder closed before the export could finish");
-            }
-
-            drop(sender);
-
-            if encoder.join().is_err() {
-                error!("The encoder thread panicked");
-            }
-
-            drop(finished);
         });
 
-        if oversized.load(Ordering::Relaxed) {
-            info!(set = self.name, clip = self.clip.slug(), format = self.format.extension(), frames, seconds = started.elapsed().as_secs(), "An animation passed the size limit and was stopped");
+        match ended {
+            Ended::Oversized => {
+                info!(set = self.name, clip = self.clip.slug(), format = self.format.extension(), frames, seconds = started.elapsed().as_secs(), "An animation passed the size limit and was stopped");
 
-            if let Err(err) = cache.keep(&self.key, TOO_BIG, TOO_BIG.as_bytes()) {
-                warn!(set = self.name, "The size refusal could not be cached: {}", err);
+                if let Err(err) = cache.keep(&self.key, encode::TOO_BIG, encode::TOO_BIG.as_bytes()) {
+                    warn!(set = self.name, "The size refusal could not be cached: {}", err);
+                }
+
+                return Err(Trouble::TooBig);
             }
-
-            return Err(Trouble::TooBig);
-        }
-
-        if encoder_abort.load(Ordering::Relaxed) {
-            warn!(set = self.name, clip = self.clip.slug(), frames, seconds = started.elapsed().as_secs(), "An animation hit the time limit");
-            return Err(Trouble::TooLong);
+            Ended::Late => {
+                warn!(set = self.name, clip = self.clip.slug(), frames, seconds = started.elapsed().as_secs(), "An animation hit the time limit");
+                return Err(Trouble::TooLong);
+            }
+            Ended::Stopped => {
+                info!(set = self.name, clip = self.clip.slug(), frames, seconds = started.elapsed().as_secs(), "An animation was terminated");
+                return Err(Trouble::Stopped);
+            }
+            Ended::Finished => {}
         }
 
         if !scratch.exists() {
@@ -610,7 +559,7 @@ impl Job {
 
         let name = self.file_name(span);
 
-        if let Err(err) = cache.keep(&self.key, FILE_NAME, name.as_bytes()) {
+        if let Err(err) = cache.keep(&self.key, encode::FILE_NAME, name.as_bytes()) {
             warn!(set = self.name, "The export's file name could not be cached: {}", err);
         }
 

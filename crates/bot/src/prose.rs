@@ -86,6 +86,7 @@ pub(crate) enum Trouble {
     BadSize { side: u32, megapixels: u32 },
     TooLong,
     TooBig,
+    Stopped,
     TooMany { frames: i32, limit: i32 },
     NoStats(String),
     NoTalents(String),
@@ -122,6 +123,7 @@ impl Trouble {
             Trouble::BadSize { side, megapixels } => BAD_SIZE.filled(prose, &[("side", &side.to_string()), ("megapixels", &megapixels.to_string())]),
             Trouble::TooLong => TOO_LONG.said(prose).to_owned(),
             Trouble::TooBig => OVER_LIMIT.said(prose).to_owned(),
+            Trouble::Stopped => STOPPED.said(prose).to_owned(),
             Trouble::TooMany { frames, limit } => TOO_MANY.filled(prose, &[("frames", &frames.to_string()), ("limit", &limit.to_string())]),
             Trouble::NoStats(unit) => NO_STATS.filled(prose, &[("unit", unit)]),
             Trouble::NoTalents(unit) => NO_TALENTS.filled(prose, &[("unit", unit)]),
@@ -174,6 +176,9 @@ pub(crate) const NOT_YOURS: Line = Line::new("Only the person who asked can chan
 pub(crate) const FAILED: Line = Line::new("Something went wrong on my side", "S-Something went wrong on my side... it's not my fault, okay?!");
 pub(crate) const NO_LOOP: Line = Line::new("Couldn't find loop!", "I looked everywhere and there's no loop! D-Don't look at me like that!");
 pub(crate) const NO_BOUNDS: Line = Line::new("Nothing in that animation is visible!", "There's nothing to see in that animation! What did you expect me to draw, air?!");
+pub(crate) const STOPPED: Line = Line::new("Encoding was terminated early!", "Hmph, that encode got terminated early! D-Don't look at me, I was doing fine!");
+pub(crate) const STOPPED_BY: Line = Line::new("Encoding was terminated early by {user}!", "Hmph, {user} terminated that encode early! D-Don't look at me, I was doing fine!");
+pub(crate) const NOT_YOURS_TO_STOP: Line = Line::new("Only the person who asked can terminate this one", "Hands off! Only the person who asked gets to terminate that one!");
 pub(crate) const TOO_LONG: Line = Line::new("That one took too long to encode!", "That one took way too long to encode! I do have limits, you know!");
 pub(crate) const OVERSIZED: Line = Line::new("That one comes out at {size} MB, over Discord's 20 MB upload limit. Try `--format avif`, which is far smaller", "That one comes out at {size} MB, and Discord only takes 20 MB! Try `--format avif`, it's far smaller... n-not that I'm helping you or anything!");
 pub(crate) const OVER_LIMIT: Line = Line::new("That one went past Discord's 20 MB upload limit, so I stopped encoding it. Try `--format avif`, which is far smaller", "That one blew past Discord's 20 MB limit, so I stopped! Try `--format avif`, it's far smaller... n-not that I'm helping you or anything!");
@@ -252,7 +257,7 @@ pub(crate) const ALIAS_CLEARED: Line = Line::new("Every alias is removed", "They
 pub(crate) const ALIAS_RESET: Line = Line::new("Your aliases are back to the built-in ones", "Your aliases are back to the built-in ones. D-Don't mess them up again!");
 
 #[cfg(test)]
-pub(crate) const LINES: [&Line; 106] = [
+pub(crate) const LINES: [&Line; 109] = [
     &NOT_A_TRAIT,
     &ALIAS_TITLE,
     &ALIAS_NONE,
@@ -321,6 +326,9 @@ pub(crate) const LINES: [&Line; 106] = [
     &NO_LOOP,
     &NO_BOUNDS,
     &TOO_LONG,
+    &STOPPED,
+    &STOPPED_BY,
+    &NOT_YOURS_TO_STOP,
     &OVERSIZED,
     &OVER_LIMIT,
     &SEARCH_PICK,

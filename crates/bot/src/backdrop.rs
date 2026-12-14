@@ -211,6 +211,10 @@ impl Job {
                 warn!(id = self.id, frames, seconds = started.elapsed().as_secs(), "A background hit the time limit");
                 return Err(Trouble::TooLong);
             }
+            Ended::Stopped => {
+                info!(id = self.id, frames, seconds = started.elapsed().as_secs(), "A background was terminated");
+                return Err(Trouble::Stopped);
+            }
             Ended::Finished => {}
         }
 

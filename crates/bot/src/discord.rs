@@ -83,6 +83,8 @@ const OPEN_SETTINGS: &str = "set|open";
 const SET_PREFIX: &str = "set|prefix";
 const FIND: &str = "find|";
 const CROWN: &str = "crown|";
+const HALT: &str = "halt|";
+const HALT_LABEL: &str = "Terminate";
 const THEME: &str = "t";
 const BACKDROP: &str = "g";
 const THEME_PRESS: &str = "theme|";
@@ -133,11 +135,27 @@ struct Wait {
     prose: Prose,
 }
 
+struct Running {
+    token: u64,
+    owner: u64,
+    progress: Arc<Progress>,
+    stopper: Option<u64>,
+}
+
+struct Shift<'a>(&'a Data);
+
+impl Drop for Shift<'_> {
+    fn drop(&mut self) {
+        running(self.0).take();
+    }
+}
+
 pub(crate) struct Data {
     shelf: Shelf,
     cache: Arc<Cache>,
     sheets: Arc<Semaphore>,
     encoder: Arc<Semaphore>,
+    running: Mutex<Option<Running>>,
     book: Arc<Book>,
     lists: Mutex<Lists>,
     panels: Mutex<Panels>,
@@ -339,6 +357,7 @@ pub(crate) async fn run(config: Config, cache: Cache) -> Result<(), Error> {
         cache: Arc::new(cache),
         sheets: Arc::new(Semaphore::new(1)),
         encoder: Arc::new(Semaphore::new(1)),
+        running: Mutex::new(None),
         book: Arc::new(Book::open()),
         lists: Mutex::new(Lists::new(born)),
         panels: Mutex::new(Panels::default()),
@@ -402,6 +421,18 @@ fn refusal(guild: Option<serenity::GuildId>, personal: bool) -> Option<&'static 
 
 fn encodes_for(personal: bool, user: serenity::UserId) -> bool {
     !personal || whitelist::trusts(user.get())
+}
+
+fn running(data: &Data) -> MutexGuard<'_, Option<Running>> {
+    data.running.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn may_stop(owner: u64, presser: u64) -> bool {
+    owner == presser || whitelist::trusts(presser)
+}
+
+fn halt_row(token: u64) -> Vec<serenity::CreateActionRow> {
+    vec![serenity::CreateActionRow::Buttons(vec![serenity::CreateButton::new(format!("{HALT}{token:x}")).label(HALT_LABEL).style(serenity::ButtonStyle::Danger)])]
 }
 
 fn personal(guild: Option<serenity::GuildId>, owners: &serenity::AuthorizingIntegrationOwners) -> bool {
@@ -2188,7 +2219,12 @@ async fn encoded(voice: Voice<'_>, label: String, searching: bool, work: impl Fn
     };
     let started = Instant::now();
     let progress = Arc::new(Progress::default());
-    let posted = voice.post(Post::text(progress_bar(&label, searching, &progress, Duration::ZERO))).await?;
+    let token = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_nanos() as u64);
+
+    running(voice.data()).replace(Running { token, owner: voice.user().get(), progress: Arc::clone(&progress), stopper: None });
+
+    let _shift = Shift(voice.data());
+    let posted = voice.post(Post::text(progress_bar(&label, searching, &progress, Duration::ZERO)).rows(halt_row(token))).await?;
     let mut work = {
         let (cache, progress) = (Arc::clone(&voice.data().cache), Arc::clone(&progress));
 
@@ -2198,7 +2234,7 @@ async fn encoded(voice: Voice<'_>, label: String, searching: bool, work: impl Fn
         tokio::select! {
             done = &mut work => break done,
             () = tokio::time::sleep(TICK) => {
-                if let Err(err) = voice.amend(&posted, Post::text(progress_bar(&label, searching, &progress, started.elapsed()))).await {
+                if let Err(err) = voice.amend(&posted, Post::text(progress_bar(&label, searching, &progress, started.elapsed())).rows(halt_row(token))).await {
                     warn!("The progress bar could not be updated: {}", err);
                 }
             }
@@ -2207,9 +2243,16 @@ async fn encoded(voice: Voice<'_>, label: String, searching: bool, work: impl Fn
 
     tally(voice, started).await;
 
+    let stopper = running(voice.data()).as_ref().and_then(|held| held.stopper);
+
     match finished? {
         Ok((bytes, _)) if bytes.len() > UPLOAD_LIMIT => voice.amend(&posted, Post::text(oversized(bytes.len(), prose))).await?,
         Ok((bytes, name)) => voice.amend(&posted, Post::file(bytes, name)).await?,
+        Err(Trouble::Stopped) => {
+            let told = stopper.map_or_else(|| Trouble::Stopped.told(prose), |user| prose::STOPPED_BY.filled(prose, &[("user", &format!("<@{user}>"))]));
+
+            voice.amend(&posted, Post::text(told)).await?;
+        }
         Err(trouble) => {
             if let Some(reason) = trouble.unexpected() {
                 error!(label, "An export could not be finished: {}", reason);
@@ -3265,8 +3308,44 @@ async fn refuse(ctx: &serenity::Context, press: &serenity::ComponentInteraction,
     Ok(())
 }
 
+async fn on_halt(ctx: &serenity::Context, press: &serenity::ComponentInteraction, data: &Data, rest: &str) -> Result<(), Error> {
+    let token = u64::from_str_radix(rest, 16).ok();
+    let presser = press.user.id.get();
+    let verdict = running(data).as_mut().filter(|held| Some(held.token) == token).map(|held| {
+        let allowed = may_stop(held.owner, presser);
+
+        if allowed {
+            held.stopper.get_or_insert(presser);
+            held.progress.halt.store(true, Ordering::Relaxed);
+        }
+
+        (allowed, held.owner)
+    });
+
+    match verdict {
+        Some((false, owner)) => {
+            info!(presser, owner, "A Terminate press was refused");
+
+            let notice = serenity::CreateInteractionResponseMessage::new().content(prose::NOT_YOURS_TO_STOP.said(data.book.prose(presser))).ephemeral(true);
+
+            press.create_response(ctx, serenity::CreateInteractionResponse::Message(notice)).await?;
+        }
+        Some((true, owner)) => {
+            info!(presser, owner, "An encode was terminated by a button press");
+            press.create_response(ctx, serenity::CreateInteractionResponse::Acknowledge).await?;
+        }
+        None => press.create_response(ctx, serenity::CreateInteractionResponse::Acknowledge).await?,
+    }
+
+    Ok(())
+}
+
 async fn on_press(ctx: &serenity::Context, press: &serenity::ComponentInteraction, data: &Data) -> Result<(), Error> {
     let custom = press.data.custom_id.as_str();
+
+    if let Some(rest) = custom.strip_prefix(HALT) {
+        return on_halt(ctx, press, data, rest).await;
+    }
 
     if custom == OPEN_SETTINGS {
         let owner = press.user.id.get();
@@ -3733,6 +3812,9 @@ mod tests {
         assert!(encodes_for(false, ME));
         assert!(encodes_for(true, owner));
         assert!(!encodes_for(true, ME));
+        assert!(may_stop(7, 7), "whoever asked can terminate their own encode");
+        assert!(may_stop(7, owner.get()), "and so can a listed user, whoever asked");
+        assert!(!may_stop(7, 8));
     }
     const SOMEONE: serenity::UserId = serenity::UserId::new(7);
 

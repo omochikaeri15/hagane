@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tracing::{error, warn};
 
@@ -13,11 +13,13 @@ pub(crate) const JOB_LIMIT: Duration = Duration::from_secs(180);
 pub(crate) const FILE_NAME: &str = "name";
 pub(crate) const TOO_BIG: &str = "big";
 const IN_FLIGHT: usize = 2;
+const WATCH: Duration = Duration::from_millis(100);
 
 pub(crate) enum Ended {
     Finished,
     Oversized,
     Late,
+    Stopped,
 }
 
 pub(crate) struct Feed<'a> {
@@ -51,8 +53,13 @@ pub(crate) fn run(feed: Feed<'_>, mut draw: impl FnMut(i32) -> Vec<u8>) -> Ended
         let stop = &abort;
 
         scope.spawn(move || {
-            if watch.recv_timeout(time).is_err_and(|reason| reason == mpsc::RecvTimeoutError::Timeout) {
-                stop.store(true, Ordering::Relaxed);
+            let due = Instant::now() + time;
+
+            while watch.recv_timeout(WATCH).is_err_and(|reason| reason == mpsc::RecvTimeoutError::Timeout) {
+                if progress.halt.load(Ordering::Relaxed) || Instant::now() >= due {
+                    stop.store(true, Ordering::Relaxed);
+                    break;
+                }
             }
         });
 
@@ -105,7 +112,7 @@ pub(crate) fn run(feed: Feed<'_>, mut draw: impl FnMut(i32) -> Vec<u8>) -> Ended
     }
 
     if abort.load(Ordering::Relaxed) {
-        return Ended::Late;
+        return if progress.halt.load(Ordering::Relaxed) { Ended::Stopped } else { Ended::Late };
     }
 
     Ended::Finished
