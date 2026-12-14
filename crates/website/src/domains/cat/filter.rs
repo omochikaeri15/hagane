@@ -3,11 +3,11 @@ use std::rc::Rc;
 
 use dioxus::prelude::*;
 
-use codex::combat::{AttrUnit, Identity, REGISTRY};
+use codex::combat::{AttrUnit, Faction, Identity, REGISTRY, get_ability};
 use foundry::domains::cat::combo::{self, ComboEffects};
-use foundry::domains::cat::filter::{ATTACK_TYPE_ICONS, CatFilterState, Rule, TalentFilterMode, icons as filter_icons};
+use foundry::domains::cat::filter::{ATTACK_TYPES, CatFilterState, Rule, TalentFilterMode};
 use foundry::systems::combat::registry::{AbilityIcon, DisplayGroup, get_display_def};
-use foundry::systems::combat::{CustomIcon, TalentIdentities, present_identities, talent_identities};
+use foundry::systems::combat::{NameBook, TalentIdentities, present_identities, talent_identities};
 
 use crate::systems::context::Shared;
 use crate::systems::images;
@@ -42,12 +42,12 @@ fn talent_mode(label: &str) -> TalentFilterMode {
     TALENT_MODES.into_iter().find(|mode| mode.label() == label).unwrap_or_default()
 }
 
-fn ability_schema(icon: AbilityIcon) -> &'static [(&'static str, AttrUnit)] {
-    REGISTRY.iter().find(|def| get_display_def(def.identity).icon == icon).map_or(&[], |def| def.schema)
+fn ability_schema(identity: Identity) -> &'static [(&'static str, AttrUnit)] {
+    get_ability(identity).map_or(&[], |def| def.schema)
 }
 
-fn cycle_icon(mut state: super::CatState, icon: AbilityIcon) {
-    state.filter.write().cycle_icon(icon);
+fn cycle_icon(mut state: super::CatState, identity: Identity) {
+    state.filter.write().cycle(identity);
 }
 
 fn rule_class(rule: Rule) -> &'static str {
@@ -61,8 +61,9 @@ fn gainable(filter: &CatFilterState, available: &Available, identity: Identity) 
     normal || ultra
 }
 
-fn group_icons(available: &Available, target: DisplayGroup, rendered: &mut HashSet<AbilityIcon>) -> Vec<AbilityIcon> {
+fn group_icons(available: &Available, target: DisplayGroup, rendered: &mut HashSet<AbilityIcon>, names: &NameBook) -> Vec<Identity> {
     let mut found = Vec::new();
+    let mut listed = Vec::new();
 
     for def in REGISTRY.iter() {
         if !available.inherent.contains(&def.identity) {
@@ -70,20 +71,22 @@ fn group_icons(available: &Available, target: DisplayGroup, rendered: &mut HashS
         }
 
         let display = get_display_def(def.identity);
+        let icon = names.icon(def.identity);
 
-        if display.group != target || display.group == DisplayGroup::Trait || ATTACK_TYPE_ICONS.contains(&display.icon) || found.contains(&display.icon) {
+        if display.group != target || display.group == DisplayGroup::Trait || ATTACK_TYPES.contains(&def.identity) || listed.contains(&icon) {
             continue;
         }
 
-        found.push(display.icon);
-        rendered.insert(display.icon);
+        listed.push(icon);
+        found.push(def.identity);
+        rendered.insert(icon);
     }
 
     if target == DisplayGroup::Headline2 {
-        let kamikaze = AbilityIcon::Custom(CustomIcon::Kamikaze);
+        let kamikaze = names.icon(Identity::Kamikaze);
 
-        if !found.contains(&kamikaze) {
-            found.push(kamikaze);
+        if !listed.contains(&kamikaze) {
+            found.push(Identity::Kamikaze);
             rendered.insert(kamikaze);
         }
     }
@@ -120,21 +123,22 @@ fn Content(available: Found, globals: Shared) -> Element {
     let pictures = images::pictures();
     let filter = state.filter.read().clone();
     let available = available.0;
-    let traits: Vec<AbilityIcon> = REGISTRY
+    let names = &globals.0.names;
+    let traits: Vec<Identity> = REGISTRY
         .iter()
         .filter(|def| available.inherent.contains(&def.identity))
-        .map(|def| get_display_def(def.identity))
-        .filter(|display| display.group == DisplayGroup::Trait)
-        .map(|display| display.icon)
+        .filter(|def| get_display_def(def.identity).group == DisplayGroup::Trait)
+        .map(|def| def.identity)
         .collect();
     let mut rendered: HashSet<AbilityIcon> = HashSet::new();
-    let headline_1 = group_icons(&available, DisplayGroup::Headline1, &mut rendered);
-    let headline_2 = group_icons(&available, DisplayGroup::Headline2, &mut rendered);
-    let body_1 = group_icons(&available, DisplayGroup::Body1, &mut rendered);
-    let body_2 = group_icons(&available, DisplayGroup::Body2, &mut rendered);
-    let footer = group_icons(&available, DisplayGroup::Footer, &mut rendered);
+    let headline_1 = group_icons(&available, DisplayGroup::Headline1, &mut rendered, names);
+    let headline_2 = group_icons(&available, DisplayGroup::Headline2, &mut rendered, names);
+    let body_1 = group_icons(&available, DisplayGroup::Body1, &mut rendered, names);
+    let body_2 = group_icons(&available, DisplayGroup::Body2, &mut rendered, names);
+    let footer = group_icons(&available, DisplayGroup::Footer, &mut rendered, names);
     let check_talents = filter.talent_mode != TalentFilterMode::Ignore || filter.ultra_talent_mode != TalentFilterMode::Ignore;
-    let mut talents: Vec<AbilityIcon> = Vec::new();
+    let mut talents: Vec<Identity> = Vec::new();
+    let mut gained: Vec<AbilityIcon> = Vec::new();
 
     if check_talents {
         for def in REGISTRY.iter() {
@@ -143,30 +147,32 @@ fn Content(available: Found, globals: Shared) -> Element {
             }
 
             let display = get_display_def(def.identity);
+            let icon = names.icon(def.identity);
 
-            if display.group == DisplayGroup::Trait || rendered.contains(&display.icon) || ATTACK_TYPE_ICONS.contains(&display.icon) || talents.contains(&display.icon) {
+            if display.group == DisplayGroup::Trait || rendered.contains(&icon) || ATTACK_TYPES.contains(&def.identity) || gained.contains(&icon) {
                 continue;
             }
 
-            talents.push(display.icon);
+            gained.push(icon);
+            talents.push(def.identity);
         }
     }
 
-    let icon_wrap = |items: &[AbilityIcon]| {
+    let icon_wrap = |items: &[Identity]| {
         rsx! {
             div { class: "icon-row filter-icons",
-                for icon in items.iter().copied() {
+                for identity in items.iter().copied() {
                     {
-                        let rule = filter.rule(icon);
-                        let name = filter_icons::get_icon_name(&icon, &globals.0.names);
+                        let rule = filter.rule(identity);
+                        let name = names.ability(identity, Faction::Cat).to_owned();
 
                         rsx! {
                             Tip { text: name,
                                 button {
                                     class: if rule.is_set() { "icon-toggle active" } else { "icon-toggle" },
                                     style: rule_style(rule),
-                                    onclick: move |_| cycle_icon(state, icon),
-                                    {icons::ability_icon(&pictures, icon, ICON_SIZE, "?")}
+                                    onclick: move |_| cycle_icon(state, identity),
+                                    {icons::ability_icon(&pictures, names.icon(identity), ICON_SIZE, "?")}
                                 }
                             }
                         }
@@ -175,30 +181,30 @@ fn Content(available: Found, globals: Shared) -> Element {
             }
         }
     };
-    let labeled = |items: &[AbilityIcon]| {
+    let labeled = |items: &[Identity]| {
         rsx! {
             div { class: "filter-labeled",
-                for icon in items.iter().copied() {
+                for identity in items.iter().copied() {
                     {
-                        let rule = filter.rule(icon);
+                        let rule = filter.rule(identity);
                         let active = rule.is_set();
-                        let name = filter_icons::get_icon_name(&icon, &globals.0.names);
-                        let schema = ability_schema(icon);
+                        let name = names.ability(identity, Faction::Cat).to_owned();
+                        let schema = ability_schema(identity);
                         let expanded = active && !schema.is_empty();
 
                         rsx! {
                             div { class: if expanded { "card filter-ability expanded" } else { "filter-ability" },
                                 div { class: "filter-ability-header",
-                                    button { class: if active { "icon-toggle active" } else { "icon-toggle" }, style: rule_style(rule), onclick: move |_| cycle_icon(state, icon),
-                                        {icons::ability_icon(&pictures, icon, ICON_SIZE, "?")}
+                                    button { class: if active { "icon-toggle active" } else { "icon-toggle" }, style: rule_style(rule), onclick: move |_| cycle_icon(state, identity),
+                                        {icons::ability_icon(&pictures, names.icon(identity), ICON_SIZE, "?")}
                                     }
-                                    button { class: "btn btn-text", onclick: move |_| cycle_icon(state, icon), "{name}" }
+                                    button { class: "btn btn-text", onclick: move |_| cycle_icon(state, identity), "{name}" }
                                 }
                                 if expanded {
                                     div { class: "filter-ranges",
                                         for (attr, _) in schema.iter().copied() {
                                             {
-                                                let range = filter.adv_ranges.get(&icon).and_then(|ranges| ranges.get(attr));
+                                                let range = filter.adv_ranges.get(&identity).and_then(|ranges| ranges.get(attr));
                                                 let min = range.map_or(String::new(), |range| range.min.clone());
                                                 let max = range.map_or(String::new(), |range| range.max.clone());
 
@@ -208,9 +214,9 @@ fn Content(available: Found, globals: Shared) -> Element {
                                                         rule: range.map_or(Rule::Off, |range| range.rule),
                                                         min,
                                                         max,
-                                                        on_cycle: move |_| state.filter.write().adv_ranges.entry(icon).or_default().entry(attr).or_default().cycle(),
-                                                        on_min: move |value| state.filter.write().adv_ranges.entry(icon).or_default().entry(attr).or_default().set_min(value),
-                                                        on_max: move |value| state.filter.write().adv_ranges.entry(icon).or_default().entry(attr).or_default().set_max(value),
+                                                        on_cycle: move |_| state.filter.write().adv_ranges.entry(identity).or_default().entry(attr).or_default().cycle(),
+                                                        on_min: move |value| state.filter.write().adv_ranges.entry(identity).or_default().entry(attr).or_default().set_min(value),
+                                                        on_max: move |value| state.filter.write().adv_ranges.entry(identity).or_default().entry(attr).or_default().set_max(value),
                                                     }
                                                 }
                                             }
@@ -331,7 +337,7 @@ fn Content(available: Found, globals: Shared) -> Element {
             }
             div { class: "filter-section",
                 div { class: "filter-heading", "Attack Type" }
-                {icon_wrap(ATTACK_TYPE_ICONS)}
+                {icon_wrap(&ATTACK_TYPES)}
             }
             div { class: "filter-section",
                 div { class: "filter-heading", "Abilities" }

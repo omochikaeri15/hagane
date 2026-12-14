@@ -20,7 +20,7 @@ impl Globals {
     pub fn build(vault: &Vault, settings: &Settings) -> Self {
         let param = game::param(&vault.vfs).unwrap_or_default();
         let localizable = game::localizable(&vault.vfs);
-        let names = if vault.vds.names.english(&vault.vfs) { Arc::default() } else { Arc::new(vault.vds.names.book(&vault.vfs, &localizable)) };
+        let names = Arc::new(if vault.vds.names.english(&vault.vfs) { vault.vds.names.plain(&vault.vfs) } else { vault.vds.names.book(&vault.vfs, &localizable) });
         let catalog = vault.vds.treasures.catalog(&vault.vfs);
         let treasure = Bonus::resolve(&catalog, &settings.general.treasures);
 

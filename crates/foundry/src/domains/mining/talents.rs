@@ -2,6 +2,7 @@ use codex::cat::unit::{Talent, TalentGroup};
 use codex::combat::get_talent;
 
 use crate::systems::combat::registry::{get_display_def, AbilityIcon};
+use crate::systems::combat::NameBook;
 
 use super::{FileDelta, RowDelta, Status};
 
@@ -58,7 +59,7 @@ impl Report {
     }
 }
 
-pub fn read(delta: &FileDelta) -> Report {
+pub fn read(delta: &FileDelta, names: &NameBook) -> Report {
     let mut report = Report {
         status: delta.status,
         region: delta.region.clone(),
@@ -70,7 +71,7 @@ pub fn read(delta: &FileDelta) -> Report {
     };
 
     for row in &delta.rows {
-        match interpret(row) {
+        match interpret(row, names) {
             Row::Find(find) => report.finds.push(find),
             Row::Dropped(id) => report.dropped.push(id),
             Row::Quiet => {}
@@ -91,7 +92,7 @@ enum Row {
     Unreadable,
 }
 
-fn interpret(row: &RowDelta) -> Row {
+fn interpret(row: &RowDelta, names: &NameBook) -> Row {
     let Some(after) = row.after.as_deref() else {
         return row.key.trim().parse::<u32>().map_or(Row::Unreadable, Row::Dropped);
     };
@@ -102,14 +103,14 @@ fn interpret(row: &RowDelta) -> Row {
 
     let previous = row.before.as_deref().and_then(parse);
 
-    compare(previous.as_ref(), &current).map_or(Row::Quiet, Row::Find)
+    compare(previous.as_ref(), &current, names).map_or(Row::Quiet, Row::Find)
 }
 
 fn parse(line: &str) -> Option<Talent> {
     Talent::parse(line, None).ok()?.into_values().next()
 }
 
-fn compare(previous: Option<&Talent>, current: &Talent) -> Option<Find> {
+fn compare(previous: Option<&Talent>, current: &Talent, names: &NameBook) -> Option<Find> {
     let carried = previous.map_or(&[][..], |talent| talent.groups.as_slice());
 
     let mut gained = Vec::new();
@@ -119,12 +120,12 @@ fn compare(previous: Option<&Talent>, current: &Talent) -> Option<Find> {
         let slot = index as u8;
 
         let Some(before) = carried.iter().find(|held| held.ability_id == group.ability_id) else {
-            gained.push(gain(slot, group));
+            gained.push(gain(slot, group, names));
             continue;
         };
 
         if before != group {
-            retuned.push(Retune { gain: gain(slot, group), before: before.clone() });
+            retuned.push(Retune { gain: gain(slot, group, names), before: before.clone() });
         }
     }
 
@@ -135,13 +136,13 @@ fn compare(previous: Option<&Talent>, current: &Talent) -> Option<Find> {
     Some(Find { cat_id: current.id, fresh: carried.is_empty(), gained, retuned })
 }
 
-fn gain(index: u8, group: &TalentGroup) -> Gain {
+fn gain(index: u8, group: &TalentGroup, names: &NameBook) -> Gain {
     let ability = get_talent(group.ability_id);
 
     let (name, fallback, icon) = ability.map_or(("Unknown Talent", "?", AbilityIcon::None), |def| {
         let display = get_display_def(def.identity);
 
-        (display.name, display.fallback, display.icon)
+        (display.name, display.fallback, names.icon(def.identity))
     });
 
     Gain { index, group: group.clone(), name, fallback, icon, ultra: group.limit == 1 }
@@ -158,7 +159,7 @@ mod tests {
     const ULTRA: &str = "42,0,1,5,10,20,30,60,70,70,0,0,1,1,1,0,8,5,50,80,0,0,0,0,0,0,2,2,2,1";
 
     fn changed(before: Option<&str>, after: &str) -> Report {
-        read(&FileDelta {
+        let delta = FileDelta {
             file: "SkillAcquisition.csv".to_string(),
             from: "en".to_string(),
             region: "en".to_string(),
@@ -170,7 +171,9 @@ mod tests {
                 before: before.map(str::to_string),
                 after: Some(after.to_string()),
             }],
-        })
+        };
+
+        read(&delta, &NameBook::default())
     }
 
     #[test]

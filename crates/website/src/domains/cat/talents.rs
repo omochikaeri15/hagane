@@ -8,6 +8,7 @@ use codex::files::img022;
 use foundry::domains::cat::game::stats::get_final_stats;
 use foundry::domains::cat::game::talents as talent_logic;
 use foundry::systems::combat::registry::{AbilityIcon, get_display_def};
+use foundry::systems::combat::NameBook;
 
 use crate::systems::context::{self, Shared};
 use crate::systems::images::{self, Pictures};
@@ -138,7 +139,7 @@ fn Group(selected: Picked, globals: Shared, index: u8, traits: Option<Traits>) -
     let expanded = state.expanded_groups.read().get(&(cat_id, index)).copied().unwrap_or(false);
     let class = if group.limit == 1 { "talent-group ultra" } else { "talent-group normal" };
     let arrow = if expanded { "\u{25b2}" } else { "\u{25bc}" };
-    let icon = talent_icon(&pictures, group);
+    let icon = talent_icon(&pictures, &globals.0.names, group);
     let name = skill_name(&pictures, &globals, group);
     let fallback_name = globals.0.names.talent(group.ability_id).map(str::to_owned).unwrap_or_else(|| {
         get_talent(group.ability_id)
@@ -242,12 +243,12 @@ fn body(
     }
 }
 
-fn talent_icon(pictures: &Pictures, group: &TalentGroup) -> Element {
+fn talent_icon(pictures: &Pictures, names: &NameBook, group: &TalentGroup) -> Element {
     let Some(def) = get_talent(group.ability_id) else {
         return rsx! { span { class: "white", "?" } };
     };
     let display = get_display_def(def.identity);
-    let icon = match display.icon {
+    let icon = match names.icon(def.identity) {
         AbilityIcon::Custom(custom) => icons::custom_url(pictures, custom),
         AbilityIcon::Standard(icon_id) => icons::sheet_url(pictures, IMG015, icon_id),
         AbilityIcon::None => None,

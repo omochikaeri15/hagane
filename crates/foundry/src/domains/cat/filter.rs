@@ -4,22 +4,14 @@ pub mod stats;
 
 use std::collections::{HashMap, HashSet};
 
-use codex::files::img015;
+use codex::combat::Identity;
 
 use crate::domains::cat::combo::ComboEffects;
 use crate::systems::combat::criteria;
-use crate::systems::combat::registry::AbilityIcon;
-use crate::systems::combat::CustomIcon;
 
 pub use crate::systems::combat::criteria::{RangeInput, Rule, RULES};
 
-pub const ATTACK_TYPE_ICONS: &[AbilityIcon] = &[
-    AbilityIcon::Standard(img015::ICON_SINGLE_ATTACK),
-    AbilityIcon::Standard(img015::ICON_AREA_ATTACK),
-    AbilityIcon::Standard(img015::ICON_OMNI_STRIKE),
-    AbilityIcon::Standard(img015::ICON_LONG_DISTANCE),
-    AbilityIcon::Custom(CustomIcon::Multihit),
-];
+pub const ATTACK_TYPES: [Identity; 5] = [Identity::SingleAttack, Identity::AreaAttack, Identity::OmniStrike, Identity::LongDistance, Identity::MultiHit];
 
 #[derive(Clone, Copy, PartialEq, Default, Debug)]
 pub enum TalentFilterMode {
@@ -42,12 +34,12 @@ impl TalentFilterMode {
 #[derive(Clone, PartialEq, Default)]
 pub struct CatFilterState {
     pub is_open: bool,
-    pub icons: HashMap<AbilityIcon, Rule>,
+    pub identities: HashMap<Identity, Rule>,
     pub rarities: [Rule; 6],
     pub forms: [Rule; 4],
     pub talent_mode: TalentFilterMode,
     pub ultra_talent_mode: TalentFilterMode,
-    pub adv_ranges: HashMap<AbilityIcon, HashMap<&'static str, RangeInput>>,
+    pub adv_ranges: HashMap<Identity, HashMap<&'static str, RangeInput>>,
     pub level_input: String,
     pub stat_ranges: HashMap<&'static str, RangeInput>,
     pub combos: HashMap<i32, Rule>,
@@ -55,12 +47,12 @@ pub struct CatFilterState {
 }
 
 impl CatFilterState {
-    pub fn rule(&self, icon: AbilityIcon) -> Rule {
-        self.icons.get(&icon).copied().unwrap_or_default()
+    pub fn rule(&self, identity: Identity) -> Rule {
+        self.identities.get(&identity).copied().unwrap_or_default()
     }
 
-    pub fn cycle_icon(&mut self, icon: AbilityIcon) {
-        criteria::cycle(&mut self.icons, icon);
+    pub fn cycle(&mut self, identity: Identity) {
+        criteria::cycle(&mut self.identities, identity);
     }
 
     pub fn combo_rule(&self, effect: i32) -> Rule {
@@ -82,7 +74,7 @@ impl CatFilterState {
     }
 
     pub fn is_active(&self) -> bool {
-        let has_icons = self.icons.values().any(|rule| rule.is_set());
+        let has_icons = self.identities.values().any(|rule| rule.is_set());
         let has_rarities = self.rarities.iter().any(|rule| rule.is_set());
         let has_forms = self.forms.iter().any(|rule| rule.is_set());
         let normal_talent_required = self.talent_mode == TalentFilterMode::Only;

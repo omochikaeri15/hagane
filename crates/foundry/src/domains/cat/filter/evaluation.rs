@@ -26,7 +26,7 @@ impl Wanted {
             normal_talents: filter.talent_mode == TalentFilterMode::Only,
             ultra_talents: filter.ultra_talent_mode == TalentFilterMode::Only,
             stats: filter.stat_ranges.values().any(RangeInput::is_active),
-            icons: filter.icons.values().any(|rule| rule.is_set()),
+            icons: filter.identities.values().any(|rule| rule.is_set()),
         }
     }
 
@@ -206,7 +206,6 @@ mod tests {
     use codex::combat::{Entity, Faction, Identity};
 
     use crate::domains::cat::combo::ComboEffects;
-    use crate::systems::combat::registry::{get_display_def, AbilityIcon};
 
     use super::*;
 
@@ -239,12 +238,8 @@ mod tests {
         }
     }
 
-    fn icon(identity: Identity) -> AbilityIcon {
-        get_display_def(identity).icon
-    }
-
     fn ruled(rules: &[(Identity, Rule)]) -> CatFilterState {
-        CatFilterState { icons: rules.iter().map(|(identity, rule)| (icon(*identity), *rule)).collect(), ..CatFilterState::default() }
+        CatFilterState { identities: rules.iter().copied().collect(), ..CatFilterState::default() }
     }
 
     fn plain() -> Entity {

@@ -2,7 +2,7 @@ use codex::combat::{Bearing, Entity, Foe, Identity, Switch, Terms};
 
 use crate::systems::combat::abilities::collect_ability_data_against;
 use crate::systems::combat::lens::{self, Lens, Pace};
-use crate::systems::combat::registry::{get_display_def, held_frames, AbilityIcon, Against, StatContext};
+use crate::systems::combat::registry::{held_frames, AbilityIcon, Against, StatContext};
 use crate::systems::combat::{AbilityGroups, AbilityItem, CustomIcon, Mark, RenderContext};
 
 use super::game::stats::get_final_stats;
@@ -113,7 +113,7 @@ fn label_mark(stats: &Entity, label: Identity, spirit: bool) -> Mark {
 }
 
 fn labeled(ctx: &RenderContext<'_>, label: Identity, mark: Mark) -> AbilityItem {
-    let (icon_id, custom_icon) = match get_display_def(label).icon {
+    let (icon_id, custom_icon) = match ctx.global.names.icon(label) {
         AbilityIcon::Standard(id) => (Some(id), CustomIcon::None),
         AbilityIcon::Custom(custom) => (None, custom),
         AbilityIcon::None => (None, CustomIcon::None),

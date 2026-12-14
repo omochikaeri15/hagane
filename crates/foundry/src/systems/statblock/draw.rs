@@ -5,14 +5,13 @@ use image::{Rgba, RgbaImage};
 use imageproc::drawing::{draw_filled_rect_mut, draw_text_mut, text_size, Canvas};
 use imageproc::rect::Rect;
 
-use crate::common::assets;
+use crate::common::{assets, gfx};
 use crate::common::formats::SpriteSheet;
 use crate::common::superscript::{self, Segment};
 use crate::systems::combat::{AbilityItem, CustomIcon, Mark};
 
 use super::board::{px, RADIUS_SM};
 
-const DIMMED_ALPHA: f32 = 0.4;
 const COLOR_CLEAR: Rgba<u8> = Rgba([0, 0, 0, 0]);
 pub(super) const MARK_WIDTH: f32 = 2.0;
 
@@ -201,14 +200,12 @@ pub(super) fn get_icon_image(
         image::imageops::overlay(&mut icon, &border, 0, 0);
     }
 
-    if let Some(colors) = mark_colors(item.mark) {
-        image::imageops::overlay(&mut icon, &ring(export_size, export_size, px(RADIUS_SM), px(MARK_WIDTH), colors), 0, 0);
+    if item.dimmed {
+        gfx::darken(&mut icon);
     }
 
-    if item.dimmed {
-        for pixel in icon.pixels_mut() {
-            pixel[3] = (f32::from(pixel[3]) * DIMMED_ALPHA) as u8;
-        }
+    if let Some(colors) = mark_colors(item.mark) {
+        image::imageops::overlay(&mut icon, &ring(export_size, export_size, px(RADIUS_SM), px(MARK_WIDTH), colors), 0, 0);
     }
 
     icon

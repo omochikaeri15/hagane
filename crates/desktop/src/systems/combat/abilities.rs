@@ -6,7 +6,7 @@ use iced::widget::{button, column, container, image as iced_image, responsive, r
 use iced::{Alignment, Element, Length, Size};
 
 use codex::combat::{Faction, Identity};
-use foundry::systems::combat::registry::{get_fallback_by_icon, AbilityIcon};
+use foundry::systems::combat::registry::{get_display_def, AbilityIcon};
 use foundry::systems::combat::{AbilityGroups, AbilityItem, CustomIcon, Mark, ABILITY_X, ABILITY_Y, TRAITS_PER_ROW, TRAIT_Y};
 use foundry::systems::statblock::mark_ring;
 
@@ -18,7 +18,6 @@ use crate::widget::{ability_spacer, fallback_icon, icons_per_row, smooth_scroll,
 
 pub(crate) const DESCRIPTION_TEXT_SIZE: f32 = 13.0;
 
-const MISSING_ICON_ID: usize = 9999;
 const RING_SIDE: u32 = (ICON_SIZE * 2.0) as u32;
 
 #[derive(Clone, Copy)]
@@ -216,20 +215,16 @@ impl State {
             };
         }
 
-        let icon = if item.custom_icon != CustomIcon::None {
-            AbilityIcon::Custom(item.custom_icon)
-        } else {
-            AbilityIcon::Standard(item.icon_id.unwrap_or(MISSING_ICON_ID))
-        };
-
-        fallback_icon(get_fallback_by_icon(icon))
+        fallback_icon(get_display_def(item.identity).fallback)
     }
 
-    pub(crate) fn raw_icon<'a, Message: 'a>(&self, icon_id: usize, sheets: &[SpriteSheet]) -> Element<'a, Message> {
-        self.icons.handle(icon_id, sheets).map_or_else(
-            || fallback_icon(get_fallback_by_icon(AbilityIcon::Standard(icon_id))),
-            sized_image,
-        )
+    pub(crate) fn raw_icon<'a, Message: 'a>(&self, icon: AbilityIcon, fallback: &'static str, sheets: &[SpriteSheet]) -> Element<'a, Message> {
+        let handle = match icon {
+            AbilityIcon::Standard(icon_id) => self.icons.handle(icon_id, sheets),
+            AbilityIcon::Custom(_) | AbilityIcon::None => None,
+        };
+
+        handle.map_or_else(|| fallback_icon(fallback), sized_image)
     }
 }
 

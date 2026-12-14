@@ -247,7 +247,7 @@ pub(super) fn strict_config(settings: &Settings) -> ScannerConfig {
     config
 }
 
-pub(super) fn trait_row<'a>(stats: &Entity, icons: &Icons<'_>) -> Element<'a, Message> {
+pub(super) fn trait_row<'a>(stats: &Entity, icons: &Icons<'_>, names: &NameBook) -> Element<'a, Message> {
     let mut carried = Row::new().spacing(ABILITY_ICON_GAP).align_y(Vertical::Center);
     let mut found = false;
 
@@ -258,7 +258,7 @@ pub(super) fn trait_row<'a>(stats: &Entity, icons: &Icons<'_>) -> Element<'a, Me
             continue;
         }
 
-        carried = carried.push(icons.render(display.icon, display.fallback));
+        carried = carried.push(icons.render(names.icon(pure.identity), display.fallback));
         found = true;
     }
 

@@ -1,2 +1,2 @@
 Changes:
-- Updated to 16.1.0.
+- Removed a lot of hardcoded values

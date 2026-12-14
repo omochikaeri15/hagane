@@ -87,7 +87,7 @@ fn matches(enemy: &EnemyEntry, query: &str) -> bool {
     (by_id && enemy.id_str().to_lowercase().contains(query)) || enemy.name.to_lowercase().contains(query)
 }
 
-fn identity_code(identity: Identity) -> i32 {
+pub fn identity_code(identity: Identity) -> i32 {
     REGISTRY.iter().position(|def| def.identity == identity).map_or(-1, |index| index as i32)
 }
 
@@ -680,15 +680,12 @@ pub struct FilterView {
 pub fn filter_view(filter: &EnemyFilterState, available: &HashSet<Identity>, globals: &Globals, vault: &Arc<Vault>, images: &Images) -> FilterView {
     let icon_item = |identity: Identity| {
         let name = get_identity_name(identity, &globals.names);
-        let display = get_display_def(identity);
-
         let rule = filter.rule(identity);
 
-        FilterIcon { icon: icon_of(images, vault, display.icon, "?", &name), active: rule.is_set(), name: name.into(), id: identity_code(identity), tone: rule_tone(rule) }
+        FilterIcon { icon: icon_of(images, vault, globals.names.icon(identity), "?", &name), active: rule.is_set(), name: name.into(), id: identity_code(identity), tone: rule_tone(rule) }
     };
     let labeled_item = |identity: Identity| {
         let name = get_identity_name(identity, &globals.names);
-        let display = get_display_def(identity);
         let schema = ability_schema(identity);
         let rule = filter.rule(identity);
         let active = rule.is_set();
@@ -708,7 +705,7 @@ pub fn filter_view(filter: &EnemyFilterState, available: &HashSet<Identity>, glo
             })
             .collect();
 
-        FilterLabeled { icon: icon_of(images, vault, display.icon, "?", &name), active, name: name.into(), id: identity_code(identity), expanded: active && !schema.is_empty(), ranges: ModelRc::new(VecModel::from(ranges)), tone: rule_tone(rule) }
+        FilterLabeled { icon: icon_of(images, vault, globals.names.icon(identity), "?", &name), active, name: name.into(), id: identity_code(identity), expanded: active && !schema.is_empty(), ranges: ModelRc::new(VecModel::from(ranges)), tone: rule_tone(rule) }
     };
     let types: Vec<Identity> = REGISTRY.iter().map(|def| def.identity).filter(|identity| available.contains(identity)).filter(|identity| get_display_def(*identity).group == DisplayGroup::Trait).collect();
     let icons = |items: &[Identity]| ModelRc::new(VecModel::from(items.iter().copied().map(icon_item).collect::<Vec<_>>()));

@@ -13,6 +13,7 @@ const BORDER_INK: u8 = 25;
 const BORDER_ALPHA: u8 = 200;
 const TRANSPARENT_PROBE: (u32, u32) = (311, 2);
 const TRANSPARENT_OFFSET: (i64, i64) = (-3, 9);
+const DARKENED: f32 = 0.4;
 
 pub fn open_image(source: &Source) -> Option<DynamicImage> {
     image::load_from_memory(&source.read().ok()?).ok()
@@ -23,6 +24,14 @@ pub fn trimmed(image: RgbaImage) -> Option<RgbaImage> {
     let (width, height) = cropped.dimensions();
 
     (width > 1 || height > 1).then_some(cropped)
+}
+
+pub fn darken(image: &mut RgbaImage) {
+    for pixel in image.pixels_mut() {
+        for channel in &mut pixel.0[..3] {
+            *channel = (f32::from(*channel) * DARKENED) as u8;
+        }
+    }
 }
 
 pub fn boxed(image: RgbaImage, canvas: u32) -> Option<RgbaImage> {

@@ -1377,11 +1377,11 @@ impl HaganeApp {
     fn refresh_treasure(&mut self) {
         let dynamic = self.names_dynamic();
 
-        self.names = if dynamic {
-            Arc::new(self.vault.vds.names.book(&self.vault.vfs, &self.localizable))
+        self.names = Arc::new(if dynamic {
+            self.vault.vds.names.book(&self.vault.vfs, &self.localizable)
         } else {
-            Arc::default()
-        };
+            self.vault.vds.names.plain(&self.vault.vfs)
+        });
         self.sandbox_state.set_names_dynamic(dynamic);
         self.treasure_catalog = self.vault.vds.treasures.catalog(&self.vault.vfs);
         self.treasure = Bonus::resolve(&self.treasure_catalog, &self.settings.general.treasures);

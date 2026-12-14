@@ -47,6 +47,11 @@ pub fn to_slint(image: &RgbaImage) -> Image {
     Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(image.as_raw(), image.width(), image.height()))
 }
 
+fn shaded(mut image: RgbaImage) -> RgbaImage {
+    gfx::darken(&mut image);
+    image
+}
+
 pub fn decode(vault: &Vault, path: &Path) -> Option<RgbaImage> {
     let bytes = vault.vfs.read(path).inspect_err(|err| debug!(path = %path.display(), "An image could not be read: {err}")).ok()?;
 
@@ -224,6 +229,17 @@ impl Images {
         let layers = self.sheets(vault, sheet);
 
         self.local(&key, || layers.iter().find_map(|layer| layer.crop(icon)))
+    }
+
+    pub fn shaded_cut(&self, vault: &Vault, sheet: &str, icon: usize) -> Option<Image> {
+        let key = format!("shade:cut:{sheet}:{icon}");
+        let layers = self.sheets(vault, sheet);
+
+        self.local(&key, || layers.iter().find_map(|layer| layer.crop(icon)).map(shaded))
+    }
+
+    pub fn shaded_asset(&self, name: &str, bytes: &[u8]) -> Option<Image> {
+        self.local(&format!("shade:asset:{name}"), || image::load_from_memory(bytes).ok().map(|image| shaded(image.to_rgba8())))
     }
 
     pub fn asset(&self, name: &str, bytes: &[u8]) -> Option<Image> {

@@ -316,9 +316,7 @@ impl<'a> Face<'a> {
 
     fn icon_image(self, identity: Identity) -> Element<'a, Message> {
         let opacity: f32 = if self.filter.rule(identity).is_set() { 1.0 } else { 0.4 };
-        let display_def = get_display_def(identity);
-
-        match display_def.icon {
+        match self.names.icon(identity) {
             AbilityIcon::Custom(custom_icon) => {
                 if let Some(handle) = self.art.assets.get_icon_texture(custom_icon) {
                     return iced_image(handle).width(Length::Fixed(ICON_SIZE)).height(Length::Fixed(ICON_SIZE)).opacity(opacity).into();

@@ -449,7 +449,7 @@ impl State {
             .diff
             .as_ref()
             .and_then(|held| held.file(cat_files::SKILL_ACQUISITION))
-            .map(talents::read);
+            .map(|delta| talents::read(delta, global.names));
 
         self.units = self
             .diff

@@ -10,13 +10,13 @@ use slint::{Color, ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPix
 
 use codex::cat::unit::{Talent, TalentGroup};
 use codex::combat::orb::FIRST_FORM;
-use codex::combat::{AttrUnit, Entity, Faction, Foe, Identity, Switch, Switches, Worn, REGISTRY, get_talent};
-use codex::files::{img015, img022};
+use codex::combat::{Entity, Faction, Foe, Identity, Switch, Switches, Worn, REGISTRY, get_talent};
+use codex::files::img022;
 use foundry::common::context::GlobalContext;
 use foundry::common::{glyphs, io};
 use foundry::domains::cat::combo::{self, ComboEffects};
 use foundry::domains::cat::filter::evaluation::entity_passes_filter;
-use foundry::domains::cat::filter::{ATTACK_TYPE_ICONS, CatFilterState, RULES, Rule, TalentFilterMode, icons as filter_icons};
+use foundry::domains::cat::filter::{ATTACK_TYPES, CatFilterState, RULES, Rule, TalentFilterMode};
 use foundry::domains::cat::game::stats::{get_final_stats, seeded_level};
 use foundry::domains::sandbox::jailbreak::Grants;
 use foundry::domains::cat::level;
@@ -29,9 +29,9 @@ use foundry::systems::combat::lens::{self, Lens, Pace, MODES, ONE_HIT};
 use foundry::domains::cat::waiter::unitid;
 use foundry::systems::combat::registry::{
     AbilityIcon as RegistryIcon, DisplayGroup, Magnification, STAT_ATK_CYCLE, STAT_ATTACK, STAT_COOLDOWN, STAT_COST, STAT_DPS, STAT_HITPOINTS, STAT_KNOCKBACKS,
-    STAT_RANGE, STAT_RARITY, STAT_SPEED, StatContext, StatsDef, format_stat, get_display_def, get_fallback_by_icon,
+    STAT_RANGE, STAT_RARITY, STAT_SPEED, StatContext, StatsDef, format_stat, get_display_def,
 };
-use foundry::systems::combat::{AbilityItem, CustomIcon, Mark, RenderContext, TalentIdentities, present_identities, talent_identities};
+use foundry::systems::combat::{AbilityItem, CustomIcon, Mark, NameBook, RenderContext, TalentIdentities, present_identities, talent_identities};
 use foundry::systems::statblock::mark_ring;
 use foundry::systems::treasure::Bonus;
 use foundry::Vault;
@@ -40,6 +40,7 @@ use crate::catalog::Load;
 use crate::context::Globals;
 use crate::images::{self, Images};
 use crate::pages::detail::{self, IMG015, IMG022};
+use crate::pages::enemies::{ability_schema, identity_code, identity_from_code};
 use crate::pages::{Context, sandbox};
 use crate::roster::{Entry, Roster};
 use crate::{AbilityIcon, AbilityLine, AppWindow, Cats, ComboCard, ComboEffect, ComboSlot, DialogKind, FilterIcon, FilterLabeled, HeaderBtn, Material, Page, RangeField, RuleChip, Rules, Sandbox, Shell, StatCell, TalentRow, Tone};
@@ -57,7 +58,6 @@ const DESCRIPTION_LINES: usize = 3;
 const EVOLVE_TEXT_LINES: usize = 3;
 const STAT_KEYS: [&str; 9] = ["Attack", "Dps", "Range", "Atk Cycle (f)", "Hitpoints", "Knockbacks", "Speed", "Cooldown (f)", "Cost"];
 const TALENT_MODES: [TalentFilterMode; 3] = [TalentFilterMode::Ignore, TalentFilterMode::Consider, TalentFilterMode::Only];
-const MISSING_ICON_ID: usize = 9999;
 const RING_SIDE: u32 = 80;
 
 thread_local! {
@@ -211,20 +211,23 @@ fn tone_of(mark: Mark) -> Color {
 pub fn item_icon(images: &Images, vault: &Vault, item: &AbilityItem) -> AbilityIcon {
     let ring = ring_of(item.mark);
 
-    AbilityIcon { has_ring: ring.is_some(), ring: ring.unwrap_or_default(), dimmed: item.dimmed, ..plain_icon(images, vault, item) }
+    AbilityIcon { has_ring: ring.is_some(), ring: ring.unwrap_or_default(), ..plain_icon(images, vault, item) }
 }
 
 fn plain_icon(images: &Images, vault: &Vault, item: &AbilityItem) -> AbilityIcon {
+    let cut = |icon: usize| if item.dimmed { images.shaded_cut(vault, IMG015, icon) } else { images.cut(vault, IMG015, icon) };
+    let custom = if item.dimmed { custom_bytes(item.custom_icon).and_then(|(name, bytes)| images.shaded_asset(name, bytes)) } else { custom_image(images, item.custom_icon) };
+
     if item.custom_icon != CustomIcon::None
-        && let Some(image) = custom_image(images, item.custom_icon)
+        && let Some(image) = custom
     {
         return AbilityIcon { icon: image, has_icon: true, border: Image::default(), has_border: false, fallback: SharedString::default(), tip: item.text.as_str().into(), ..AbilityIcon::default() };
     }
 
     if let Some(icon_id) = item.icon_id
-        && let Some(image) = images.cut(vault, IMG015, icon_id)
+        && let Some(image) = cut(icon_id)
     {
-        let border = item.border_id.and_then(|border| images.cut(vault, IMG015, border));
+        let border = item.border_id.and_then(cut);
 
         return AbilityIcon {
             icon: image,
@@ -237,9 +240,7 @@ fn plain_icon(images: &Images, vault: &Vault, item: &AbilityItem) -> AbilityIcon
         };
     }
 
-    let icon = if item.custom_icon != CustomIcon::None { RegistryIcon::Custom(item.custom_icon) } else { RegistryIcon::Standard(item.icon_id.unwrap_or(MISSING_ICON_ID)) };
-
-    AbilityIcon { icon: Image::default(), has_icon: false, border: Image::default(), has_border: false, fallback: get_fallback_by_icon(icon).into(), tip: item.text.as_str().into(), ..AbilityIcon::default() }
+    AbilityIcon { icon: Image::default(), has_icon: false, border: Image::default(), has_border: false, fallback: get_display_def(item.identity).fallback.into(), tip: item.text.as_str().into(), ..AbilityIcon::default() }
 }
 
 pub fn icon_row(images: &Images, vault: &Vault, items: &[AbilityItem]) -> ModelRc<AbilityIcon> {
@@ -252,7 +253,7 @@ pub fn ability_rows(images: &Images, vault: &Vault, items: &[AbilityItem]) -> Mo
         .map(|item| AbilityLine {
             icon: item_icon(images, vault, item),
             lines: detail::lines(&item.text),
-            conjure: item.icon_id == Some(img015::ICON_CONJURE) && item.custom_icon == CustomIcon::None,
+            conjure: item.identity == Identity::Conjure,
             switch: lens::switch_key(item.identity).filter(|_| item.switchable).map_or(-1, |key| key as i32),
         })
         .collect();
@@ -397,47 +398,9 @@ pub fn frames_cell(def: &StatsDef, ctx: &StatContext<'_>) -> StatCell {
     StatCell { header: def.display_name.into(), value: detail::lines(&raw), tip: format!("{}: {raw}", def.display_name).into() }
 }
 
-fn ability_schema(icon: RegistryIcon) -> &'static [(&'static str, AttrUnit)] {
-    REGISTRY.iter().find(|def| get_display_def(def.identity).icon == icon).map_or(&[], |def| def.schema)
-}
-
-fn icon_code(icon: RegistryIcon) -> i32 {
-    match icon {
-        RegistryIcon::Standard(id) => id as i32,
-        RegistryIcon::Custom(custom) => 10_000 + custom as i32,
-        RegistryIcon::None => -1,
-    }
-}
-
-fn icon_from_code(code: i32) -> RegistryIcon {
-    if code < 0 {
-        return RegistryIcon::None;
-    }
-
-    if code >= 10_000 {
-        let custom = [
-            CustomIcon::None,
-            CustomIcon::Multihit,
-            CustomIcon::Kamikaze,
-            CustomIcon::BossWave,
-            CustomIcon::Dojo,
-            CustomIcon::StarredAlien,
-            CustomIcon::Burrow,
-            CustomIcon::Revive,
-            CustomIcon::Stop,
-            CustomIcon::DeathTimer,
-            CustomIcon::God,
-            CustomIcon::Unknown,
-        ];
-
-        return custom.get((code - 10_000) as usize).map_or(RegistryIcon::None, |custom| RegistryIcon::Custom(*custom));
-    }
-
-    RegistryIcon::Standard(code as usize)
-}
-
-fn group_icons(available: &Available, target: DisplayGroup, rendered: &mut HashSet<RegistryIcon>) -> Vec<RegistryIcon> {
+fn group_icons(available: &Available, target: DisplayGroup, rendered: &mut HashSet<RegistryIcon>, names: &NameBook) -> Vec<Identity> {
     let mut found = Vec::new();
+    let mut listed = Vec::new();
 
     for def in REGISTRY.iter() {
         if !available.inherent.contains(&def.identity) {
@@ -445,20 +408,22 @@ fn group_icons(available: &Available, target: DisplayGroup, rendered: &mut HashS
         }
 
         let display = get_display_def(def.identity);
+        let icon = names.icon(def.identity);
 
-        if display.group != target || display.group == DisplayGroup::Trait || ATTACK_TYPE_ICONS.contains(&display.icon) || found.contains(&display.icon) {
+        if display.group != target || display.group == DisplayGroup::Trait || ATTACK_TYPES.contains(&def.identity) || listed.contains(&icon) {
             continue;
         }
 
-        found.push(display.icon);
-        rendered.insert(display.icon);
+        listed.push(icon);
+        found.push(def.identity);
+        rendered.insert(icon);
     }
 
     if target == DisplayGroup::Headline2 {
-        let kamikaze = RegistryIcon::Custom(CustomIcon::Kamikaze);
+        let kamikaze = names.icon(Identity::Kamikaze);
 
-        if !found.contains(&kamikaze) {
-            found.push(kamikaze);
+        if !listed.contains(&kamikaze) {
+            found.push(Identity::Kamikaze);
             rendered.insert(kamikaze);
         }
     }
@@ -1242,19 +1207,23 @@ fn wire_filter(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
     let (held, ctx, weak) = on(state, context, window);
     cats.on_filter_icon(move |code| {
         if let Some(ui) = weak.upgrade() {
-            let icon = icon_from_code(code);
+            let Some(identity) = identity_from_code(code) else {
+                return;
+            };
 
-            edited(&ui, &held, &ctx, |filter| filter.cycle_icon(icon));
+            edited(&ui, &held, &ctx, |filter| filter.cycle(identity));
         }
     });
 
     let (held, ctx, weak) = on(state, context, window);
     cats.on_filter_range_min(move |code, index, value| {
         if let Some(ui) = weak.upgrade() {
-            let icon = icon_from_code(code);
+            let Some(identity) = identity_from_code(code) else {
+                return;
+            };
 
-            if let Some((attr, _)) = ability_schema(icon).get(index.max(0) as usize).copied() {
-                edited(&ui, &held, &ctx, |filter| filter.adv_ranges.entry(icon).or_default().entry(attr).or_default().set_min(value.to_string()));
+            if let Some((attr, _)) = ability_schema(identity).get(index.max(0) as usize).copied() {
+                edited(&ui, &held, &ctx, |filter| filter.adv_ranges.entry(identity).or_default().entry(attr).or_default().set_min(value.to_string()));
             }
         }
     });
@@ -1262,10 +1231,12 @@ fn wire_filter(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
     let (held, ctx, weak) = on(state, context, window);
     cats.on_filter_range_max(move |code, index, value| {
         if let Some(ui) = weak.upgrade() {
-            let icon = icon_from_code(code);
+            let Some(identity) = identity_from_code(code) else {
+                return;
+            };
 
-            if let Some((attr, _)) = ability_schema(icon).get(index.max(0) as usize).copied() {
-                edited(&ui, &held, &ctx, |filter| filter.adv_ranges.entry(icon).or_default().entry(attr).or_default().set_max(value.to_string()));
+            if let Some((attr, _)) = ability_schema(identity).get(index.max(0) as usize).copied() {
+                edited(&ui, &held, &ctx, |filter| filter.adv_ranges.entry(identity).or_default().entry(attr).or_default().set_max(value.to_string()));
             }
         }
     });
@@ -1273,10 +1244,12 @@ fn wire_filter(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
     let (held, ctx, weak) = on(state, context, window);
     cats.on_filter_range_cycle(move |code, index| {
         if let Some(ui) = weak.upgrade() {
-            let icon = icon_from_code(code);
+            let Some(identity) = identity_from_code(code) else {
+                return;
+            };
 
-            if let Some((attr, _)) = ability_schema(icon).get(index.max(0) as usize).copied() {
-                edited(&ui, &held, &ctx, |filter| filter.adv_ranges.entry(icon).or_default().entry(attr).or_default().cycle());
+            if let Some((attr, _)) = ability_schema(identity).get(index.max(0) as usize).copied() {
+                edited(&ui, &held, &ctx, |filter| filter.adv_ranges.entry(identity).or_default().entry(attr).or_default().cycle());
             }
         }
     });
@@ -1599,7 +1572,7 @@ fn refresh_abilities(ui: &AppWindow, state: &Shared, context: &Rc<Context>, glob
     cats.set_footer(icon_row(images, vault, &footer));
 
     let conjure_open = state.borrow().conjure_expanded.get(&cat.id).copied().unwrap_or(context.state.settings().cat_data.expand_spirit_details);
-    let conjures = body_1.iter().chain(body_2.iter()).any(|item| item.icon_id == Some(img015::ICON_CONJURE) && item.custom_icon == CustomIcon::None);
+    let conjures = body_1.iter().chain(body_2.iter()).any(|item| item.identity == Identity::Conjure);
 
     cats.set_conjure_open(conjure_open && conjures);
     cats.set_has_spirit(false);
@@ -1622,7 +1595,7 @@ fn refresh_abilities(ui: &AppWindow, state: &Shared, context: &Rc<Context>, glob
             };
             let (traits, headline_1, headline_2, body_1, body_2, footer) = versus::spirit_abilities(&ctx, picked);
             cats.set_has_spirit(true);
-            cats.set_spirit_icon(icon_of(images, vault, RegistryIcon::Standard(img015::ICON_AREA_ATTACK), "AoE", "Area Attack"));
+            cats.set_spirit_icon(icon_of(images, vault, globals.names.icon(Identity::AreaAttack), "AoE", "Area Attack"));
             cats.set_spirit_damage(detail::lines(&format!("Damage {}\nRange {}", final_spirit.attack_1_damage, final_spirit.standing_range)));
             cats.set_spirit_traits(icon_row(images, vault, &traits));
             cats.set_spirit_headline_1(icon_row(images, vault, &headline_1));
@@ -1646,13 +1619,13 @@ fn skill_name(images: &Images, vault: &Arc<Vault>, group: &TalentGroup) -> Optio
     images.trimmed(vault, &path)
 }
 
-fn talent_icon(images: &Images, vault: &Vault, group: &TalentGroup) -> AbilityIcon {
+fn talent_icon(images: &Images, vault: &Vault, names: &NameBook, group: &TalentGroup) -> AbilityIcon {
     let Some(def) = get_talent(group.ability_id) else {
         return AbilityIcon { icon: Image::default(), has_icon: false, border: Image::default(), has_border: false, fallback: "?".into(), tip: SharedString::default(), ..AbilityIcon::default() };
     };
     let display = get_display_def(def.identity);
 
-    icon_of(images, vault, display.icon, display.fallback, "")
+    icon_of(images, vault, names.icon(def.identity), display.fallback, "")
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1705,7 +1678,7 @@ fn refresh_talents(ui: &AppWindow, state: &Shared, globals: &Rc<Globals>, vault:
             TalentRow {
                 index: index as i32,
                 ultra: group.limit == 1,
-                icon: talent_icon(images, vault, group),
+                icon: talent_icon(images, vault, &globals.names, group),
                 has_name_image: name_image.is_some(),
                 name_image: name_image.unwrap_or_default(),
                 name: fallback_name.into(),
@@ -1853,50 +1826,50 @@ fn refresh_filter(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
     state.borrow_mut().available = Some(Rc::clone(&available));
 
     let filter = with_filter(state, context, |filter| filter.clone());
-    let icon_item = |icon: RegistryIcon| {
-        let name = filter_icons::get_icon_name(&icon, &globals.names);
-        let rule = filter.rule(icon);
+    let icon_item = |identity: Identity| {
+        let name = globals.names.ability(identity, Faction::Cat).to_owned();
+        let rule = filter.rule(identity);
 
-        FilterIcon { icon: icon_of(images, &vault, icon, "?", &name), active: rule.is_set(), name: name.into(), id: icon_code(icon), tone: rule_tone(rule) }
+        FilterIcon { icon: icon_of(images, &vault, globals.names.icon(identity), "?", &name), active: rule.is_set(), name: name.into(), id: identity_code(identity), tone: rule_tone(rule) }
     };
-    let labeled_item = |icon: RegistryIcon| {
-        let name = filter_icons::get_icon_name(&icon, &globals.names);
-        let schema = ability_schema(icon);
-        let rule = filter.rule(icon);
+    let labeled_item = |identity: Identity| {
+        let name = globals.names.ability(identity, Faction::Cat).to_owned();
+        let schema = ability_schema(identity);
+        let rule = filter.rule(identity);
         let active = rule.is_set();
         let ranges: Vec<RangeField> = schema
             .iter()
             .map(|(attr, _)| {
-                let range = filter.adv_ranges.get(&icon).and_then(|ranges| ranges.get(attr));
+                let range = filter.adv_ranges.get(&identity).and_then(|ranges| ranges.get(attr));
 
                 RangeField {
                     label: (*attr).into(),
                     min: range.map_or(SharedString::default(), |range| range.min.as_str().into()),
                     max: range.map_or(SharedString::default(), |range| range.max.as_str().into()),
-                    owner: icon_code(icon),
+                    owner: identity_code(identity),
                     decimal: false,
                     tone: rule_tone(range.map_or(Rule::Off, |range| range.rule)),
                 }
             })
             .collect();
 
-        FilterLabeled { icon: icon_of(images, &vault, icon, "?", &name), active, name: name.into(), id: icon_code(icon), expanded: active && !schema.is_empty(), ranges: ModelRc::new(VecModel::from(ranges)), tone: rule_tone(rule) }
+        FilterLabeled { icon: icon_of(images, &vault, globals.names.icon(identity), "?", &name), active, name: name.into(), id: identity_code(identity), expanded: active && !schema.is_empty(), ranges: ModelRc::new(VecModel::from(ranges)), tone: rule_tone(rule) }
     };
     let traits: Vec<FilterIcon> = REGISTRY
         .iter()
         .filter(|def| available.inherent.contains(&def.identity))
-        .map(|def| get_display_def(def.identity))
-        .filter(|display| display.group == DisplayGroup::Trait)
-        .map(|display| icon_item(display.icon))
+        .filter(|def| get_display_def(def.identity).group == DisplayGroup::Trait)
+        .map(|def| icon_item(def.identity))
         .collect();
     let mut rendered: HashSet<RegistryIcon> = HashSet::new();
-    let headline_1 = group_icons(&available, DisplayGroup::Headline1, &mut rendered);
-    let headline_2 = group_icons(&available, DisplayGroup::Headline2, &mut rendered);
-    let body_1 = group_icons(&available, DisplayGroup::Body1, &mut rendered);
-    let body_2 = group_icons(&available, DisplayGroup::Body2, &mut rendered);
-    let footer = group_icons(&available, DisplayGroup::Footer, &mut rendered);
+    let headline_1 = group_icons(&available, DisplayGroup::Headline1, &mut rendered, &globals.names);
+    let headline_2 = group_icons(&available, DisplayGroup::Headline2, &mut rendered, &globals.names);
+    let body_1 = group_icons(&available, DisplayGroup::Body1, &mut rendered, &globals.names);
+    let body_2 = group_icons(&available, DisplayGroup::Body2, &mut rendered, &globals.names);
+    let footer = group_icons(&available, DisplayGroup::Footer, &mut rendered, &globals.names);
     let check_talents = filter.talent_mode != TalentFilterMode::Ignore || filter.ultra_talent_mode != TalentFilterMode::Ignore;
-    let mut talents: Vec<RegistryIcon> = Vec::new();
+    let mut talents: Vec<Identity> = Vec::new();
+    let mut gained: Vec<RegistryIcon> = Vec::new();
 
     if check_talents {
         for def in REGISTRY.iter() {
@@ -1905,17 +1878,19 @@ fn refresh_filter(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
             }
 
             let display = get_display_def(def.identity);
+            let icon = globals.names.icon(def.identity);
 
-            if display.group == DisplayGroup::Trait || rendered.contains(&display.icon) || ATTACK_TYPE_ICONS.contains(&display.icon) || talents.contains(&display.icon) {
+            if display.group == DisplayGroup::Trait || rendered.contains(&icon) || ATTACK_TYPES.contains(&def.identity) || gained.contains(&icon) {
                 continue;
             }
 
-            talents.push(display.icon);
+            gained.push(icon);
+            talents.push(def.identity);
         }
     }
 
-    let icons = |items: &[RegistryIcon]| ModelRc::new(VecModel::from(items.iter().copied().map(icon_item).collect::<Vec<_>>()));
-    let labeled = |items: &[RegistryIcon]| ModelRc::new(VecModel::from(items.iter().copied().map(labeled_item).collect::<Vec<_>>()));
+    let icons = |items: &[Identity]| ModelRc::new(VecModel::from(items.iter().copied().map(icon_item).collect::<Vec<_>>()));
+    let labeled = |items: &[Identity]| ModelRc::new(VecModel::from(items.iter().copied().map(labeled_item).collect::<Vec<_>>()));
 
     cats.set_filter_rarities(ModelRc::new(VecModel::from(filter.rarities.map(rule_tone).to_vec())));
     cats.set_filter_forms(ModelRc::new(VecModel::from(filter.forms.map(rule_tone).to_vec())));
@@ -1940,7 +1915,7 @@ fn refresh_filter(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
             .collect::<Vec<_>>(),
     )));
     cats.set_filter_traits(ModelRc::new(VecModel::from(traits)));
-    cats.set_filter_attack_types(icons(ATTACK_TYPE_ICONS));
+    cats.set_filter_attack_types(icons(&ATTACK_TYPES));
     cats.set_filter_headline_1(icons(&headline_1));
     cats.set_filter_headline_2(icons(&headline_2));
     cats.set_filter_body_1(labeled(&body_1));

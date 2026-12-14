@@ -7,7 +7,7 @@ use crate::common::context::GlobalContext;
 use crate::domains::cat::game::stats;
 use crate::domains::cat::waiter::unitid;
 use crate::systems::combat::registry::{self, AbilityIcon, DisplayGroup, Magnification, StatContext, CAT_STATS_REGISTRY, ENEMY_STATS_REGISTRY};
-use crate::systems::combat::{abilities, comparable, RenderContext};
+use crate::systems::combat::{abilities, comparable, NameBook, RenderContext};
 use crate::systems::treasure::Bonus;
 
 use super::FileDelta;
@@ -256,13 +256,13 @@ fn sort_abilities(subject: &Subject<'_>, before: &Entity, after: &Entity, diff: 
 
         if held.is_empty() {
             better.extend(worse);
-            diff.learned.extend(spoken(&new_text, pure.identity, &display, better));
+            diff.learned.extend(spoken(&new_text, subject.global.names, pure.identity, &display, better));
             continue;
         }
 
         if carried.is_empty() {
             worse.extend(better);
-            diff.forgotten.extend(spoken(&old_text, pure.identity, &display, worse));
+            diff.forgotten.extend(spoken(&old_text, subject.global.names, pure.identity, &display, worse));
             continue;
         }
 
@@ -271,11 +271,11 @@ fn sort_abilities(subject: &Subject<'_>, before: &Entity, after: &Entity, diff: 
         }
 
         if !better.is_empty() {
-            diff.learned.extend(spoken(&new_text, pure.identity, &display, better));
+            diff.learned.extend(spoken(&new_text, subject.global.names, pure.identity, &display, better));
         }
 
         if !worse.is_empty() {
-            diff.forgotten.extend(spoken(&new_text, pure.identity, &display, worse));
+            diff.forgotten.extend(spoken(&new_text, subject.global.names, pure.identity, &display, worse));
         }
     }
 }
@@ -382,6 +382,7 @@ fn collapse(mut changes: Vec<Change>) -> Vec<Change> {
 
 fn spoken(
     texts: &HashMap<Identity, String>,
+    names: &NameBook,
     identity: Identity,
     display: &registry::AbilityDisplayDef,
     detail: Vec<Change>,
@@ -391,7 +392,7 @@ fn spoken(
     Some(Ability {
         name: display.name,
         fallback: display.fallback,
-        icon: display.icon,
+        icon: names.icon(identity),
         group: display.group,
         text,
         detail,

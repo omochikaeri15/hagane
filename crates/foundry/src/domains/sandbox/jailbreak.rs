@@ -7,8 +7,7 @@ use codex::chapter::map::{
 };
 use codex::chapter::stage::CertificationPreset;
 use codex::chapter::treasure::TreasureLevels;
-use codex::combat::{get_talent, AttrUnit};
-use codex::files::img015;
+use codex::combat::{get_talent, AttrUnit, Identity};
 use serde::{Deserialize, Serialize};
 
 use crate::common::context::GlobalContext;
@@ -350,7 +349,7 @@ impl Texts<'_> {
     fn icon(&self, buff: &RoguelikeBonusBuff) -> (&'static str, AbilityIcon, &'static str) {
         match buff.effect() {
             RoguelikeBonusEffect::PowerUp { .. } => (BASE_SHEET, AbilityIcon::Standard(LEVEL_CUT), LEVEL_FALLBACK),
-            RoguelikeBonusEffect::Combo { .. } => (ABILITY_SHEET, AbilityIcon::Standard(img015::ICON_CAT_COMBO), COMBO_FALLBACK),
+            RoguelikeBonusEffect::Combo { .. } => (ABILITY_SHEET, self.ctx.names.icon(Identity::CatCombo), COMBO_FALLBACK),
             RoguelikeBonusEffect::CatCannon { .. } => (BASE_SHEET, AbilityIcon::Standard(CANNON_CUT), CANNON_FALLBACK),
             RoguelikeBonusEffect::Unknown(_) => (ABILITY_SHEET, AbilityIcon::None, SKILL_FALLBACK),
             RoguelikeBonusEffect::Instinct { skill } => {
@@ -363,9 +362,9 @@ impl Texts<'_> {
                     .and_then(|row| usize::try_from(row.img2.or(row.img1)?).ok())
                     .map(|cut| (ABILITY_SHEET, AbilityIcon::Standard(cut), SKILL_FALLBACK));
                 let known = || {
-                    let shown = get_display_def(get_talent(u8::try_from(ability?).ok()?)?.identity);
+                    let identity = get_talent(u8::try_from(ability?).ok()?)?.identity;
 
-                    Some((ABILITY_SHEET, shown.icon, shown.fallback))
+                    Some((ABILITY_SHEET, self.ctx.names.icon(identity), get_display_def(identity).fallback))
                 };
 
                 drawn.or_else(known).unwrap_or((ABILITY_SHEET, AbilityIcon::None, SKILL_FALLBACK))

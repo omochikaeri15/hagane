@@ -403,7 +403,7 @@ impl State {
 
     fn adopt(&mut self, staged: Arc<Staged>, localizable: &Localizable) -> Task<Message> {
         self.details = Some(describe(self.title(), &staged.summary));
-        self.glossary = if self.names_dynamic { staged.vault.vds.names.book(&staged.vault.vfs, localizable) } else { NameBook::default() };
+        self.glossary = if self.names_dynamic { staged.vault.vds.names.book(&staged.vault.vfs, localizable) } else { staged.vault.vds.names.plain(&staged.vault.vfs) };
 
         let catalog = staged.vault.vds.treasures.catalog(&staged.vault.vfs);
 

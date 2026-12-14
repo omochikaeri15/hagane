@@ -5,7 +5,7 @@ use imageproc::drawing::{draw_filled_rect_mut, draw_text_mut, text_size};
 use imageproc::rect::Rect;
 
 use crate::Source;
-use crate::common::gfx::{autocrop, open_image};
+use crate::common::gfx::{autocrop, darken, open_image};
 use crate::systems::combat::Mark;
 use crate::systems::statblock::OrbFace;
 
@@ -60,7 +60,6 @@ const GROWTH: u32 = 2;
 
 const ORB_SIZE: f32 = 34.0;
 const ORB_GAP: f32 = 4.0;
-const DARKENED: f32 = 0.4;
 
 const FRAME_THICKNESS: f32 = 7.0;
 const FRAME_PADDING: f32 = 4.0;
@@ -389,11 +388,7 @@ impl Board {
             let mut picture = safe_resize(face.image.clone(), size.max(1) as u32, size.max(1) as u32);
 
             if face.dimmed {
-                for pixel in picture.pixels_mut() {
-                    for channel in &mut pixel.0[..3] {
-                        *channel = (f32::from(*channel) * DARKENED) as u8;
-                    }
-                }
+                darken(&mut picture);
             }
 
             imageops::overlay(&mut self.image, &picture, i64::from(left + step * at as i32), i64::from(top));

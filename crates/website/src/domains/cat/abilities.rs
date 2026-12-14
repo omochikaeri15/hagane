@@ -1,7 +1,6 @@
 use dioxus::prelude::*;
 
-use codex::combat::{Foe, Mode, Switches};
-use codex::files::img015;
+use codex::combat::{Foe, Identity, Mode, Switches};
 use foundry::common::context::GlobalContext;
 use foundry::domains::cat::game::stats::get_final_stats;
 use foundry::domains::cat::orbs as orb;
@@ -9,10 +8,10 @@ use foundry::domains::cat::versus::{self, Felt};
 use foundry::domains::cat::waiter::unitid;
 use foundry::systems::combat::lens::{self, Pace};
 use foundry::systems::combat::registry::{
-    Magnification, STAT_ATK_CYCLE, STAT_ATTACK, STAT_COOLDOWN, STAT_COST, STAT_DPS, STAT_HITPOINTS, STAT_KNOCKBACKS, STAT_RANGE, STAT_RARITY, STAT_SPEED,
+    AbilityIcon, Magnification, STAT_ATK_CYCLE, STAT_ATTACK, STAT_COOLDOWN, STAT_COST, STAT_DPS, STAT_HITPOINTS, STAT_KNOCKBACKS, STAT_RANGE, STAT_RARITY, STAT_SPEED,
     StatContext, format_stat,
 };
-use foundry::systems::combat::{AbilityItem, CustomIcon, Mark, RenderContext, TRAITS_PER_ROW};
+use foundry::systems::combat::{AbilityItem, Mark, RenderContext, TRAITS_PER_ROW};
 use foundry::systems::treasure::Bonus;
 
 use crate::systems::context::{self, Shared};
@@ -90,7 +89,7 @@ pub(crate) fn Abilities(selected: Picked, globals: Shared) -> Element {
                     if !items.is_empty() {
                         div { class: "ability-list",
                             for item in items.iter() {
-                                if item.icon_id == Some(img015::ICON_CONJURE) && item.custom_icon == CustomIcon::None {
+                                if item.identity == Identity::Conjure {
                                     div { class: "ability-row",
                                         {shown_icon(&pictures, item)}
                                         Superscript { text: item.text.clone(), size: DESCRIPTION_TEXT_SIZE }
@@ -288,7 +287,10 @@ fn spirit_card(pictures: &Pictures, globals: &Shared, spirited: Spirited<'_>) ->
         is_conjure_unit: true,
     };
     let (traits, headline_1, headline_2, body_1, body_2, footer) = versus::spirit_abilities(&ctx, foe);
-    let area = icons::sheet_url(pictures, IMG015, img015::ICON_AREA_ATTACK);
+    let area = match globals.0.names.icon(Identity::AreaAttack) {
+        AbilityIcon::Standard(cut) => icons::sheet_url(pictures, IMG015, cut),
+        AbilityIcon::Custom(_) | AbilityIcon::None => None,
+    };
     let damage = format!("Damage {}\nRange {}", final_stats.attack_1_damage, final_stats.standing_range);
 
     rsx! {

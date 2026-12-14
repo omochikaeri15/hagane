@@ -6,6 +6,7 @@ use slint::Image;
 use codex::cat::unit::Equipment;
 use codex::combat::Identity;
 use foundry::Vault;
+use foundry::common::gfx;
 use foundry::domains::cat::orbs::{self as orb, Allowance, GRADES, Kind};
 use foundry::domains::cat::scanner::CatEntry;
 use foundry::systems::combat::Mark;
@@ -18,7 +19,6 @@ use crate::OrbSlot;
 const EXPLANATION: &str = "equipment_explonation.tsv";
 const PLACEHOLDER: &str = "%@";
 const UNIVERSAL: i32 = 12;
-const DARKENED: f32 = 0.4;
 pub const BEST_GRADE: usize = 4;
 const ATTRIBUTE_SHEET: &str = "equipment_attribute";
 const EFFECT_SHEET: &str = "equipment_effect";
@@ -144,11 +144,7 @@ fn compose(images: &Images, vault: &Vault, attribute: usize, content: Option<usi
         }
 
         if dim {
-            for pixel in face.pixels_mut() {
-                for channel in &mut pixel.0[..3] {
-                    *channel = (f32::from(*channel) * DARKENED) as u8;
-                }
-            }
+            gfx::darken(&mut face);
         }
 
         if lit && let Some(ring) = mark_ring(Mark::Hit, face.width(), face.height()) {

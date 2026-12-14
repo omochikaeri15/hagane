@@ -1,24 +1,11 @@
-use codex::combat::{Ability, Entity, Faction, REGISTRY};
+use codex::combat::{get_ability, Entity};
 use tracing::trace;
 
-use crate::domains::cat::filter::{CatFilterState, TalentFilterMode, ATTACK_TYPE_ICONS};
+use crate::domains::cat::filter::{CatFilterState, TalentFilterMode, ATTACK_TYPES};
 use crate::domains::cat::scanner::CatEntry;
 use crate::systems::combat::abilities::talent_grants;
 use crate::systems::combat::criteria::{attributes_hold, Sections};
-use crate::systems::combat::registry::{get_display_def, AbilityIcon};
-use crate::systems::combat::NameBook;
 use crate::systems::treasure::Bonus;
-
-fn definition_for_icon(icon: &AbilityIcon) -> Option<&'static Ability> {
-    REGISTRY.iter().find(|pure_definition| &get_display_def(pure_definition.identity).icon == icon)
-}
-
-pub fn get_icon_name(icon: &AbilityIcon, names: &NameBook) -> String {
-    definition_for_icon(icon).map_or_else(
-        || "Unknown".to_string(),
-        |pure_definition| names.ability(pure_definition.identity, Faction::Cat).to_string(),
-    )
-}
 
 pub(crate) struct TalentBuilds<'a> {
     pub(crate) base: &'a Entity,
@@ -36,8 +23,8 @@ pub(crate) fn weigh_icons(
     let mut sections = Sections::default();
     trace!("evaluating icon filters");
 
-    for (target_icon, rule) in filter.icons.iter().filter(|(_, rule)| rule.is_set()) {
-        let pure_ability_definition = definition_for_icon(target_icon);
+    for (identity, rule) in filter.identities.iter().filter(|(_, rule)| rule.is_set()) {
+        let pure_ability_definition = get_ability(*identity);
         let has_inherent_ability = pure_ability_definition.is_some_and(|pure_def| !(pure_def.attributes)(builds.base).is_empty());
 
         let mut has_normal_talent = false;
@@ -64,12 +51,12 @@ pub(crate) fn weigh_icons(
         let is_normal_valid = filter.talent_mode != TalentFilterMode::Ignore && has_normal_talent;
         let is_ultra_valid = filter.ultra_talent_mode != TalentFilterMode::Ignore && has_ultra_talent;
 
-        let ranges = filter.adv_ranges.get(target_icon);
+        let ranges = filter.adv_ranges.get(identity);
         let held = [(is_inherent_valid, builds.base), (is_normal_valid, builds.normal), (is_ultra_valid, builds.ultra)]
             .into_iter()
             .any(|(valid, build)| valid && attributes_hold(pure_ability_definition, build, ranges, treasure));
 
-        sections.note(pure_ability_definition.map(|pure_def| pure_def.identity), ATTACK_TYPE_ICONS.contains(target_icon), *rule, held);
+        sections.note(pure_ability_definition.map(|pure_def| pure_def.identity), ATTACK_TYPES.contains(identity), *rule, held);
     }
 
     sections

@@ -5,7 +5,7 @@ import { Shell, Tap } from "../shell.slint";
 export struct Seg { text: string, raised: bool, symbol: bool }
 export struct Word { segs: [Seg] }
 export struct Line { segs: [Seg], words: [Word] }
-export struct AbilityIcon { icon: image, has-icon: bool, border: image, has-border: bool, fallback: string, tip: string, ring: image, has-ring: bool, dimmed: bool }
+export struct AbilityIcon { icon: image, has-icon: bool, border: image, has-border: bool, fallback: string, tip: string, ring: image, has-ring: bool }
 export struct AbilityLine { icon: AbilityIcon, lines: [Line], conjure: bool, switch: int }
 export struct StatCell { header: string, value: [Line], tip: string }
 export struct HeaderBtn { label: string, available: bool }
@@ -71,7 +71,6 @@ export component IconBox inherits Rectangle {
     in property <length> size: 40px;
     width: root.size;
     height: root.size;
-    opacity: root.icon.dimmed ? 0.4 : 1.0;
     if root.icon.has-icon: Image {
         source: root.icon.icon;
         width: parent.width;

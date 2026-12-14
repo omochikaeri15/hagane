@@ -53,7 +53,7 @@ pub fn collect_ability_data_against(ctx: &RenderContext<'_>, against: Option<Aga
         if pure_def.identity.effect_base().is_some() { continue; }
 
         let boost = pure_def.identity.effect_up().map(|(_, up)| up).filter(|_| ctx.final_stats.effect_up(pure_def.identity) > 0);
-        let icon = boost.map_or(display_def.icon, |up| registry::get_display_def(up).icon);
+        let icon = ctx.global.names.icon(boost.unwrap_or(pure_def.identity));
 
         let switched = lens::switch_against(ctx.final_stats, pure_def.identity, foe);
         let idle = pure_def.identity == Identity::Weaken && !ctx.final_stats.weakens(foe);
@@ -100,8 +100,9 @@ pub fn collect_ability_data_against(ctx: &RenderContext<'_>, against: Option<Aga
             let identity = pure_def.identity;
             let display_def = registry::get_display_def(identity);
             let border_id = pure_def.talent_id.and_then(|talent_id| talent_border(ctx, talent_id));
-            let icon_id = standard_icon(display_def.icon);
-            let custom = custom_icon(display_def.icon);
+            let icon = ctx.global.names.icon(identity);
+            let icon_id = standard_icon(icon);
+            let custom = custom_icon(icon);
 
             match group.ability_id {
                 25 | 26 | 27 | 31 | 32 | 61 | 70 | 71 | 82 => {
@@ -139,7 +140,7 @@ pub fn collect_ability_data_against(ctx: &RenderContext<'_>, against: Option<Aga
         let Some(border_id) = run_border(ctx, identity) else {
             continue;
         };
-        let icon = registry::get_display_def(identity).icon;
+        let icon = ctx.global.names.icon(identity);
         let value = (stat.get_value)(&StatContext::cat(ctx.final_stats, None, None, ctx.global.treasure));
         let text = format!("{}: {} (-{cut}%)", stat.display_name, stat.under_talent(value));
 

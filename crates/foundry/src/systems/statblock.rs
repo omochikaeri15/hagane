@@ -36,6 +36,7 @@ pub use render::{save_page_to_disk, save_to_disk};
 #[derive(Clone, Debug)]
 pub struct SpiritData {
     pub dmg_text: String,
+    pub area_icon: Option<usize>,
     pub traits: Vec<AbilityItem>,
     pub h1: Vec<AbilityItem>,
     pub h2: Vec<AbilityItem>,

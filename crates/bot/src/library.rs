@@ -456,7 +456,7 @@ fn load(language: &str, wiki: Arc<Wiki>) -> Library {
     let concealed = stages.registry.maps.iter().filter(|(id, map)| map.stages.iter().all(|stage| hidden.contains(&GlobalStageId { category: id.category.clone(), map: id.map, stage: *stage }))).map(|(id, _)| id.clone()).collect();
     let param = game::param(&vault.vfs).unwrap_or_default();
     let localizable = game::localizable(&vault.vfs);
-    let names = if vault.vds.names.english(&vault.vfs) { NameBook::default() } else { vault.vds.names.book(&vault.vfs, &localizable) };
+    let names = if vault.vds.names.english(&vault.vfs) { vault.vds.names.plain(&vault.vfs) } else { vault.vds.names.book(&vault.vfs, &localizable) };
     let catalog = vault.vds.treasures.catalog(&vault.vfs);
     let treasure = Bonus::resolve(&catalog, &settings.general.treasures);
     let sheets = formats::sheets(&vault.vfs, ICONS);

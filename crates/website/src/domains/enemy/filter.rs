@@ -121,7 +121,6 @@ pub(crate) fn Content(available: Found, globals: Shared, filter: Edited, magnifi
                     {
                         let rule = filter.rule(identity);
                         let name = get_identity_name(identity, &globals.0.names);
-                        let display = get_display_def(identity);
                         let base = Rc::clone(&filter);
 
                         rsx! {
@@ -130,7 +129,7 @@ pub(crate) fn Content(available: Found, globals: Shared, filter: Edited, magnifi
                                     class: if rule.is_set() { "icon-toggle active" } else { "icon-toggle" },
                                     style: rule_style(rule),
                                     onclick: move |_| edited(&base, on_change, |next| next.cycle(identity)),
-                                    {icons::ability_icon(&pictures, display.icon, ICON_SIZE, "?")}
+                                    {icons::ability_icon(&pictures, globals.0.names.icon(identity), ICON_SIZE, "?")}
                                 }
                             }
                         }
@@ -147,7 +146,6 @@ pub(crate) fn Content(available: Found, globals: Shared, filter: Edited, magnifi
                         let rule = filter.rule(identity);
                         let active = rule.is_set();
                         let name = get_identity_name(identity, &globals.0.names);
-                        let display = get_display_def(identity);
                         let schema = ability_schema(identity);
                         let expanded = active && !schema.is_empty();
                         let base = Rc::clone(&filter);
@@ -157,7 +155,7 @@ pub(crate) fn Content(available: Found, globals: Shared, filter: Edited, magnifi
                             div { class: if expanded { "card filter-ability expanded" } else { "filter-ability" },
                                 div { class: "filter-ability-header",
                                     button { class: if active { "icon-toggle active" } else { "icon-toggle" }, style: rule_style(rule), onclick: move |_| edited(&base, on_change, |next| next.cycle(identity)),
-                                        {icons::ability_icon(&pictures, display.icon, ICON_SIZE, "?")}
+                                        {icons::ability_icon(&pictures, globals.0.names.icon(identity), ICON_SIZE, "?")}
                                     }
                                     button { class: "btn btn-text", onclick: move |_| edited(&base_label, on_change, |next| next.cycle(identity)), "{name}" }
                                 }

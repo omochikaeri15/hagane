@@ -46,6 +46,15 @@ impl NameStore {
         NameBook::new((*cat).clone(), (*enemy).clone(), (*traits).clone(), (*index).clone(), (*attributes).clone(), (*cannons).clone(), localizable)
     }
 
+    pub fn plain(&self, vfs: &Vfs) -> NameBook {
+        let cat = super::cached(&self.cat, || glossary(vfs, CAT_GLOSSARY));
+        let enemy = super::cached(&self.enemy, || glossary(vfs, ENEMY_GLOSSARY));
+        let index = super::cached(&self.index, || super::parsed(vfs, DICTIONARY_INDEX, DictionaryIndex::parse));
+        let attributes = super::cached(&self.attributes, || super::parsed(vfs, ATTRIBUTE_INDEX, AttributeIndex::parse));
+
+        NameBook::plain((*cat).clone(), (*enemy).clone(), (*index).clone(), (*attributes).clone())
+    }
+
     pub fn english(&self, vfs: &Vfs) -> bool {
         vfs.list(CAT_GLOSSARY).first().is_none_or(|path| language(path).is_none_or(|code| code == ENGLISH))
     }

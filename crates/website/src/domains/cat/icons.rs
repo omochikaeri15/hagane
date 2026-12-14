@@ -4,7 +4,7 @@ use dioxus::prelude::*;
 
 use foundry::common::assets;
 use foundry::common::formats::SpriteSheet;
-use foundry::systems::combat::registry::{AbilityIcon, get_fallback_by_icon};
+use foundry::systems::combat::registry::{AbilityIcon, get_display_def};
 use foundry::systems::combat::{AbilityItem, CustomIcon};
 
 use crate::systems::context::Shared;
@@ -14,7 +14,6 @@ use crate::systems::picture::Pic;
 pub(crate) const ICON_SIZE: f32 = 40.0;
 pub(crate) const IMG015: &str = "img015";
 pub(crate) const IMG022: &str = "img022";
-const MISSING_ICON_ID: usize = 9999;
 
 pub(crate) fn custom_bytes(icon: CustomIcon) -> Option<(&'static str, &'static [u8])> {
     match icon {
@@ -79,9 +78,7 @@ pub(crate) fn item_icon(pictures: &Pictures, item: &AbilityItem, size: f32) -> E
         };
     }
 
-    let icon = if item.custom_icon != CustomIcon::None { AbilityIcon::Custom(item.custom_icon) } else { AbilityIcon::Standard(item.icon_id.unwrap_or(MISSING_ICON_ID)) };
-
-    fallback(get_fallback_by_icon(icon), size)
+    fallback(get_display_def(item.identity).fallback, size)
 }
 
 pub(crate) fn ability_icon(pictures: &Pictures, icon: AbilityIcon, size: f32, fallback_text: &str) -> Element {

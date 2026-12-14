@@ -1,14 +1,13 @@
 use iced::border::Radius;
 use iced::widget::{button, column, container, row, text, Space};
 use iced::{Alignment, Border, Element, Length, Theme};
-use codex::files::img015;
 
 use foundry::domains::cat::game::stats::get_final_stats;
-use codex::combat::Faction;
+use codex::combat::{Faction, Identity};
 use foundry::domains::cat::versus;
 use foundry::domains::cat::waiter::unitid;
 use foundry::domains::settings::Settings;
-use foundry::systems::combat::registry::Magnification;
+use foundry::systems::combat::registry::{get_display_def, Magnification};
 use foundry::systems::combat::{AbilityItem, RenderContext, ABILITY_Y, TRAIT_Y};
 
 use crate::app::theme;
@@ -81,7 +80,7 @@ impl State {
         };
 
         let dmg_row = row![
-            self.shared.raw_icon(img015::ICON_AREA_ATTACK, sheets),
+            self.shared.raw_icon(spirit.global.names.icon(Identity::AreaAttack), get_display_def(Identity::AreaAttack).fallback, sheets),
             text(format!("Damage {}\nRange {}", conjure_final.attack_1_damage, conjure_final.standing_range)).size(DESCRIPTION_TEXT_SIZE)
         ].spacing(ICON_TEXT_GAP).align_y(Alignment::Center);
 

@@ -130,6 +130,20 @@ impl AttributeIndex {
     pub fn trait_lines(&self) -> u8 {
         u8::try_from(self.rows.len()).unwrap_or(u8::MAX)
     }
+
+    fn row(&self, attribute: u8) -> Option<&AttributeRow> {
+        self.rows.iter().find(|row| row.row == i32::from(attribute))
+    }
+
+    pub fn glossary_line(&self, attribute: u8) -> Option<u8> {
+        self.row(attribute)?;
+
+        attribute.checked_add(1)
+    }
+
+    pub fn icon(&self, attribute: u8) -> Option<usize> {
+        usize::try_from(self.row(attribute)?.icon).ok()
+    }
 }
 
 fn parse_attributes(bytes: &[u8]) -> Result<AttributeIndex, AttributeIndexError> {
@@ -176,8 +190,8 @@ pub struct DictionaryRow {
     pub order: i32,
     pub kind: i32,
     pub talent: i32,
-    pub icon: i32,
-    pub inactive_icon: i32,
+    pub plain_icon: i32,
+    pub framed_icon: i32,
     pub category: i32,
 }
 
@@ -191,10 +205,20 @@ impl DictionaryIndex {
         parse_index(bytes.as_ref())
     }
 
+    fn row(&self, ability: u8) -> Option<&DictionaryRow> {
+        self.rows.iter().find(|row| row.row == i32::from(ability))
+    }
+
     pub fn glossary_line(&self, ability: u8, traits: &AttributeIndex) -> Option<u8> {
-        self.rows.iter().find(|row| row.row == i32::from(ability))?;
+        self.row(ability)?;
 
         ability.checked_add(1)?.checked_add(traits.trait_lines())
+    }
+
+    pub fn icon(&self, ability: u8) -> Option<usize> {
+        let row = self.row(ability)?;
+
+        [row.framed_icon, row.plain_icon].into_iter().find_map(|cut| usize::try_from(cut).ok())
     }
 }
 
@@ -215,8 +239,8 @@ fn parse_index(bytes: &[u8]) -> Result<DictionaryIndex, DictionaryIndexError> {
             order: value(1),
             kind: value(2),
             talent: value(3),
-            icon: value(4),
-            inactive_icon: value(5),
+            plain_icon: value(4),
+            framed_icon: value(5),
             category: value(6),
         });
     }
@@ -329,6 +353,21 @@ mod tests {
         assert_eq!(index.glossary_line(99, &sixteen), None, "rows after the end marker are never read");
         assert_eq!(DictionaryIndex::parse("-1\n"), Err(DictionaryIndexError::EmptyFile));
         assert_eq!(AttributeIndex::parse("-1\n"), Err(AttributeIndexError::EmptyFile));
+    }
+
+    #[test]
+    fn an_icon_comes_from_the_framed_cut_first() {
+        let index = DictionaryIndex::parse("0,0,0,1,163,195,0\n47,60,2,33,219,-1,5\n48,61,2,34,-1,-1,5\n").unwrap();
+        let traits = AttributeIndex::parse("0,6,77,129,2\n1,7,-1,130,3\n").unwrap();
+
+        assert_eq!(index.icon(0), Some(195));
+        assert_eq!(index.icon(47), Some(219), "a row with no framed cut falls to its plain one");
+        assert_eq!(index.icon(48), None);
+        assert_eq!(index.icon(2), None);
+        assert_eq!(traits.icon(0), Some(77));
+        assert_eq!(traits.icon(1), None);
+        assert_eq!(traits.glossary_line(1), Some(2));
+        assert_eq!(traits.glossary_line(2), None);
     }
 
     #[test]

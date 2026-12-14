@@ -7,7 +7,7 @@ use crate::common::context::GlobalContext;
 use crate::common::io;
 use crate::domains::cat::combo;
 use crate::domains::cat::game::talents as talent_logic;
-use crate::systems::combat::registry::{get_display_def, AbilityIcon, format_stat, Magnification, StatContext, STAT_ATK_CYCLE, STAT_ATTACK, STAT_COOLDOWN, STAT_COST, STAT_DPS, STAT_HITPOINTS, STAT_KNOCKBACKS, STAT_RANGE, STAT_RARITY, STAT_SPEED};
+use crate::systems::combat::registry::{AbilityIcon, format_stat, Magnification, StatContext, STAT_ATK_CYCLE, STAT_ATTACK, STAT_COOLDOWN, STAT_COST, STAT_DPS, STAT_HITPOINTS, STAT_KNOCKBACKS, STAT_RANGE, STAT_RARITY, STAT_SPEED};
 use crate::systems::combat::{AbilityItem, CustomIcon, Mark, RenderContext};
 use crate::systems::statblock::{ComboCard, ComboSeat, DetailsData, EvolveCost, EvolveData, EvolveItem, OrbFace, SheetHead, SpiritData, StatCell, StatblockData, TalentCard, TalentsData};
 
@@ -114,13 +114,12 @@ pub fn talents(subject: Subject<'_>) -> Option<TalentsData> {
         .map(|(index, group)| {
             let level = levels.get(&(index as u8)).copied().unwrap_or(0);
             let known = get_talent(group.ability_id);
-            let shown = known.map(|def| get_display_def(def.identity));
             let name = global.names.talent(group.ability_id).map(str::to_owned).unwrap_or_else(|| {
                 known.map_or_else(|| format!("Unknown Skill (ID: {})", group.ability_id), |def| global.names.ability(def.identity, Faction::Cat).to_owned())
             });
-            let (icon_id, custom_icon) = match shown.as_ref().map(|shown| &shown.icon) {
-                Some(AbilityIcon::Standard(id)) => (Some(*id), CustomIcon::None),
-                Some(AbilityIcon::Custom(custom)) => (None, *custom),
+            let (icon_id, custom_icon) = match known.map(|def| global.names.icon(def.identity)) {
+                Some(AbilityIcon::Standard(id)) => (Some(id), CustomIcon::None),
+                Some(AbilityIcon::Custom(custom)) => (None, custom),
                 Some(AbilityIcon::None) | None => (None, CustomIcon::None),
             };
             let reading = talent_logic::calculate_linked_display(talent_data, levels, index, base_stats, scaling, &traits).unwrap_or_default();
@@ -305,8 +304,13 @@ fn build_spirit_data(ctx: &RenderContext<'_>, foe: Option<Foe>) -> Option<(Spiri
         ..*ctx
     };
     let (traits, h1, h2, b1, b2, footer) = versus::spirit_abilities(&spirit_ctx, foe);
+    let area_icon = match ctx.global.names.icon(Identity::AreaAttack) {
+        AbilityIcon::Standard(cut) => Some(cut),
+        AbilityIcon::Custom(_) | AbilityIcon::None => None,
+    };
     let data = SpiritData {
         dmg_text: format!("Damage {}\nRange {}", stats.attack_1_damage, stats.standing_range),
+        area_icon,
         traits,
         h1,
         h2,

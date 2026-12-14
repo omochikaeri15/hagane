@@ -7,7 +7,6 @@ use ab_glyph::FontRef;
 use image::{Rgba, RgbaImage};
 use imageproc::rect::Rect;
 use codex::combat::Identity;
-use codex::files::img015;
 
 #[cfg(feature = "disk")]
 use crate::common::assets;
@@ -148,7 +147,7 @@ pub fn build_statblock_image(
         let mut container_width =
             CONTENT_PADDING + ABILITY_ICON_SIZE + ABILITY_TEXT_GAP + max_line_width + CONTENT_PADDING;
 
-        if item.icon_id == Some(img015::ICON_CONJURE)
+        if item.identity == Identity::Conjure
             && let Some(spirit) = &data.spirit_data {
             container_width = container_width.max(CONTENT_PADDING + calc_spirit_width(spirit) + SPIRIT_PADDING_X);
         }
@@ -316,7 +315,7 @@ pub fn build_statblock_image(
         draw_bottom_rounded_rect_mut(canvas_image, spirit_rect, px(RADIUS_LG), COLOR_CARD);
 
         let mut current_y_offset = card_inner_y + card_padding;
-        let area_item = AbilityItem { identity: Identity::AreaAttack, icon_id: Some(img015::ICON_AREA_ATTACK), border_id: None, custom_icon: CustomIcon::None, text: String::new(), mark: Mark::None, dimmed: false, switchable: false };
+        let area_item = AbilityItem { identity: Identity::AreaAttack, icon_id: spirit.area_icon, border_id: None, custom_icon: CustomIcon::None, text: String::new(), mark: Mark::None, dimmed: false, switchable: false };
         let area_icon = get_icon_image(&area_item, layers, &custom_assets, icon_size as u32);
         let area_icon_y = current_y_offset + overflow_padding(&spirit.dmg_text);
         image::imageops::overlay(canvas_image, &area_icon, start_x_absolute as i64, area_icon_y as i64);
@@ -354,7 +353,7 @@ pub fn build_statblock_image(
             draw_text_block(canvas_image, &item.text, padding, icon_y);
             current_y += row_height(&item.text);
 
-            if item.icon_id == Some(img015::ICON_CONJURE)
+            if item.identity == Identity::Conjure
                 && let Some(spirit) = &data.spirit_data {
                 current_y = draw_spirit_card(canvas_image, spirit, current_y);
             }

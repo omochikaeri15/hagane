@@ -2,13 +2,13 @@ use super::*;
 use iced::widget::{button, column, container, row, rule, Column, Space};
 
 impl State {
-    pub(super) fn view_enemies<'a>(&'a self, roster: &'a [EnemyEntry], width: f32) -> Element<'a, Message> {
+    pub(super) fn view_enemies<'a>(&'a self, roster: &'a [EnemyEntry], names: &'a NameBook, width: f32) -> Element<'a, Message> {
         let mut body = Column::new().spacing(SECTION_SPACING).width(Length::Fill);
 
         if !self.ready.foes_new.is_empty() {
             body = body.push(self.view_fold(Tab::Enemies, "New", self.ready.foes_new.len(), Horizontal::Left, || {
                 let cards: Vec<Element<'a, Message>> =
-                    self.ready.foes_new.iter().map(|id| self.view_foe(*id, None, roster)).collect();
+                    self.ready.foes_new.iter().map(|id| self.view_foe(*id, None, roster, names)).collect();
 
                 uniform_grid(cards, CARD_SPACING).columns(cards_per_row(width, FOE_MIN_WIDTH)).into()
             }));
@@ -35,7 +35,7 @@ impl State {
                     .foes_changed
                     .iter()
                     .filter_map(|(slot, diff)| self.foes.get(*slot).map(|foe| (foe, diff)))
-                    .map(|(foe, diff)| self.view_foe(foe.enemy_id, Some((foe, diff)), roster))
+                    .map(|(foe, diff)| self.view_foe(foe.enemy_id, Some((foe, diff)), roster, names))
                     .collect();
 
                 uniform_grid(cards, CARD_SPACING).columns(cards_per_row(width, UNIT_MIN_WIDTH)).into()
@@ -90,6 +90,7 @@ impl State {
         enemy_id: u32,
         changed: Option<(&'a enemies::Changed, &'a forms::Diff)>,
         roster: &'a [EnemyEntry],
+        names: &NameBook,
     ) -> Element<'a, Message> {
         let entry = self.foe(roster, enemy_id);
         let stats = changed.map(|(foe, _)| &foe.current).or(entry.map(|held| &held.stats));
@@ -109,7 +110,7 @@ impl State {
         .align_y(Vertical::Center);
 
         if let Some(stats) = stats {
-            header = header.push(light_box(trait_row(stats, &icons), Length::Fixed(UNIT_BOX_HEIGHT)));
+            header = header.push(light_box(trait_row(stats, &icons, names), Length::Fixed(UNIT_BOX_HEIGHT)));
         }
 
         let Some((_, diff)) = changed else {

@@ -3,14 +3,13 @@ use std::collections::HashMap;
 use iced::widget::{button, column};
 use iced::Element;
 use codex::cat::unit::LevelCurve;
-use codex::files::img015;
 
 use foundry::common::context::GlobalContext;
 use codex::combat::{Entity, Faction, Foe, Identity, Switch, Switches};
 use foundry::domains::cat::versus;
 use foundry::systems::combat::lens::{self, Lens, Pace};
 use foundry::domains::settings::Settings;
-use foundry::systems::combat::{AbilityItem, CustomIcon, RenderContext, ABILITY_Y};
+use foundry::systems::combat::{AbilityItem, RenderContext, ABILITY_Y};
 
 use crate::common::{CustomAssets, SpriteSheet};
 use crate::systems::combat::abilities::{self as shared, ListLayout};
@@ -139,7 +138,7 @@ impl State {
         let mut col = column![].spacing(0).width(layout.width());
 
         for (index, item) in items.iter().enumerate() {
-            let is_conjure = item.icon_id == Some(img015::ICON_CONJURE) && item.custom_icon == CustomIcon::None;
+            let is_conjure = item.identity == Identity::Conjure;
 
             let item_row = if is_conjure {
                 self.conjure_row(item, spirit, sheets, assets, settings)

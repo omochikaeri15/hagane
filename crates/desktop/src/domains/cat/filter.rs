@@ -3,15 +3,15 @@ use std::collections::HashSet;
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{button, column, container, image as iced_image, operation, pick_list, row, scrollable, stack, text, text_input, tooltip, Id, Space};
 use iced::{Element, Length, Size, Task, Theme};
-use codex::combat::{AttrUnit, Identity, REGISTRY};
+use codex::combat::{get_ability, Faction, Identity, REGISTRY};
 
 use foundry::domains::cat::combo::{self, ComboEffects};
 use foundry::systems::combat::NameBook;
-use foundry::domains::cat::filter::{icons, ATTACK_TYPE_ICONS, CatFilterState, Rule, TalentFilterMode};
+use foundry::domains::cat::filter::{CatFilterState, Rule, TalentFilterMode, ATTACK_TYPES};
 use foundry::domains::cat::scanner::CatEntry;
 use foundry::Vault;
 use foundry::systems::combat::registry::{get_display_def, AbilityIcon, DisplayGroup};
-use foundry::systems::combat::{present_identities, talent_identities, CustomIcon, TalentIdentities};
+use foundry::systems::combat::{present_identities, talent_identities, TalentIdentities};
 
 use crate::app::theme;
 use crate::common::ability_icon;
@@ -38,10 +38,10 @@ pub enum Message {
     UltraTalentModeChanged(TalentFilterMode),
     RarityCycled(usize),
     FormCycled(usize),
-    IconCycled(AbilityIcon),
-    AdvCycled(AbilityIcon, &'static str),
-    AdvMinChanged(AbilityIcon, &'static str, String),
-    AdvMaxChanged(AbilityIcon, &'static str, String),
+    IdentityCycled(Identity),
+    AdvCycled(Identity, &'static str),
+    AdvMinChanged(Identity, &'static str, String),
+    AdvMaxChanged(Identity, &'static str, String),
     LevelInputChanged(String),
     StatCycled(&'static str),
     StatMinChanged(&'static str, String),
@@ -174,13 +174,13 @@ impl State {
                     *rule = rule.next();
                 }
             }
-            Message::IconCycled(icon) => self.filter_state.cycle_icon(icon),
-            Message::AdvCycled(icon, attr) => self.filter_state.adv_ranges.entry(icon).or_default().entry(attr).or_default().cycle(),
-            Message::AdvMinChanged(icon, attr, value) => {
-                self.filter_state.adv_ranges.entry(icon).or_default().entry(attr).or_default().set_min(value);
+            Message::IdentityCycled(identity) => self.filter_state.cycle(identity),
+            Message::AdvCycled(identity, attr) => self.filter_state.adv_ranges.entry(identity).or_default().entry(attr).or_default().cycle(),
+            Message::AdvMinChanged(identity, attr, value) => {
+                self.filter_state.adv_ranges.entry(identity).or_default().entry(attr).or_default().set_min(value);
             }
-            Message::AdvMaxChanged(icon, attr, value) => {
-                self.filter_state.adv_ranges.entry(icon).or_default().entry(attr).or_default().set_max(value);
+            Message::AdvMaxChanged(identity, attr, value) => {
+                self.filter_state.adv_ranges.entry(identity).or_default().entry(attr).or_default().set_max(value);
             }
             Message::LevelInputChanged(input) => self.filter_state.level_input = input,
             Message::StatCycled(stat) => self.filter_state.stat_ranges.entry(stat).or_default().cycle(),
@@ -244,21 +244,20 @@ impl State {
             stats_col = stats_col.push(stat_row);
         }
 
-        let trait_icons: Vec<AbilityIcon> = REGISTRY.iter()
+        let trait_icons: Vec<Identity> = REGISTRY.iter()
             .filter(|def| self.inherent.contains(&def.identity))
-            .map(|def| get_display_def(def.identity))
-            .filter(|display_def| display_def.group == DisplayGroup::Trait)
-            .map(|display_def| display_def.icon)
+            .filter(|def| get_display_def(def.identity).group == DisplayGroup::Trait)
+            .map(|def| def.identity)
             .collect();
         let traits_row = self.icon_wrap(trait_icons.into_iter(), sheets, assets, per_row, names);
 
-        let attack_row = self.icon_wrap(ATTACK_TYPE_ICONS.iter().copied(), sheets, assets, per_row, names);
+        let attack_row = self.icon_wrap(ATTACK_TYPES.into_iter(), sheets, assets, per_row, names);
 
         let mut rendered_icons: HashSet<AbilityIcon> = HashSet::new();
         let mut abilities_col = column![].spacing(0);
 
         for group in [DisplayGroup::Headline1, DisplayGroup::Headline2] {
-            let group_icons = self.collect_group_icons(group, &mut rendered_icons);
+            let group_icons = self.collect_group_icons(group, &mut rendered_icons, names);
             if !group_icons.is_empty() {
                 abilities_col = abilities_col.push(self.icon_wrap(group_icons.into_iter(), sheets, assets, per_row, names));
                 abilities_col = abilities_col.push(Space::new().height(Length::Fixed(8.0)));
@@ -266,7 +265,7 @@ impl State {
         }
 
         for group in [DisplayGroup::Body1, DisplayGroup::Body2] {
-            let group_icons = self.collect_group_icons(group, &mut rendered_icons);
+            let group_icons = self.collect_group_icons(group, &mut rendered_icons, names);
             if !group_icons.is_empty() {
                 let mut col = column![].spacing(4);
                 for icon in group_icons {
@@ -277,7 +276,7 @@ impl State {
             }
         }
 
-        let footer_icons = self.collect_group_icons(DisplayGroup::Footer, &mut rendered_icons);
+        let footer_icons = self.collect_group_icons(DisplayGroup::Footer, &mut rendered_icons, names);
         if !footer_icons.is_empty() {
             abilities_col = abilities_col.push(self.icon_wrap(footer_icons.into_iter(), sheets, assets, per_row, names));
             abilities_col = abilities_col.push(Space::new().height(Length::Fixed(8.0)));
@@ -287,16 +286,18 @@ impl State {
             || self.filter_state.ultra_talent_mode != TalentFilterMode::Ignore;
 
         if check_talents {
-            let mut talent_icons: Vec<AbilityIcon> = Vec::new();
+            let mut talent_icons: Vec<Identity> = Vec::new();
+            let mut listed: Vec<AbilityIcon> = Vec::new();
             for def in REGISTRY.iter() {
                 if !self.is_gainable(def.identity) { continue; }
 
-                let display_def = get_display_def(def.identity);
-                if display_def.group == DisplayGroup::Trait { continue; }
-                if rendered_icons.contains(&display_def.icon) { continue; }
-                if ATTACK_TYPE_ICONS.contains(&display_def.icon) { continue; }
-                if talent_icons.contains(&display_def.icon) { continue; }
-                talent_icons.push(display_def.icon);
+                let icon = names.icon(def.identity);
+                if get_display_def(def.identity).group == DisplayGroup::Trait { continue; }
+                if rendered_icons.contains(&icon) { continue; }
+                if ATTACK_TYPES.contains(&def.identity) { continue; }
+                if listed.contains(&icon) { continue; }
+                listed.push(icon);
+                talent_icons.push(def.identity);
             }
 
             if !talent_icons.is_empty() {
@@ -364,13 +365,13 @@ impl State {
 
     fn icon_wrap<'a>(
         &'a self,
-        icons: impl Iterator<Item = AbilityIcon>,
+        icons: impl Iterator<Item = Identity>,
         sheets: &'a [SpriteSheet],
         assets: &'a CustomAssets,
         per_row: usize,
         names: &'a NameBook,
     ) -> Element<'a, Message> {
-        let items: Vec<AbilityIcon> = icons.collect();
+        let items: Vec<Identity> = icons.collect();
         let mut col = column![].spacing(ICON_SPACING);
         for chunk in items.chunks(per_row) {
             let mut wrapped_row = row![].spacing(ICON_SPACING).align_y(Vertical::Center);
@@ -382,28 +383,28 @@ impl State {
         col.into()
     }
 
-    fn icon_with_tooltip<'a>(&'a self, icon: AbilityIcon, sheets: &'a [SpriteSheet], assets: &'a CustomAssets, names: &NameBook) -> Element<'a, Message> {
-        let name = icons::get_icon_name(&icon, names);
+    fn icon_with_tooltip<'a>(&'a self, identity: Identity, sheets: &'a [SpriteSheet], assets: &'a CustomAssets, names: &NameBook) -> Element<'a, Message> {
+        let name = names.ability(identity, Faction::Cat).to_owned();
 
         tooltip(
-            self.icon_button(icon, sheets, assets),
+            self.icon_button(identity, sheets, assets, names),
             container(text(name)).padding(6).style(container::bordered_box),
             tooltip::Position::Top,
         ).into()
     }
 
-    fn icon_row_with_label<'a>(&'a self, icon: AbilityIcon, sheets: &'a [SpriteSheet], assets: &'a CustomAssets, names: &NameBook) -> Element<'a, Message> {
-        let name = icons::get_icon_name(&icon, names);
-        let schema = ability_schema(icon);
-        let expanded = self.filter_state.rule(icon).is_set() && !schema.is_empty();
+    fn icon_row_with_label<'a>(&'a self, identity: Identity, sheets: &'a [SpriteSheet], assets: &'a CustomAssets, names: &NameBook) -> Element<'a, Message> {
+        let name = names.ability(identity, Faction::Cat).to_owned();
+        let schema = get_ability(identity).map_or(&[][..], |def| def.schema);
+        let expanded = self.filter_state.rule(identity).is_set() && !schema.is_empty();
 
         let label_btn = button(text(name))
             .padding(0)
             .style(button::text)
-            .on_press(Message::IconCycled(icon));
+            .on_press(Message::IdentityCycled(identity));
 
         let header = row![
-            self.icon_button(icon, sheets, assets),
+            self.icon_button(identity, sheets, assets, names),
             label_btn,
         ].spacing(10).align_y(Vertical::Center);
 
@@ -413,7 +414,7 @@ impl State {
 
         let mut grid_col = column![].spacing(6);
         for &(attr, _) in schema {
-            grid_col = grid_col.push(self.adv_range_row(icon, attr));
+            grid_col = grid_col.push(self.adv_range_row(identity, attr));
         }
 
         container(column![header, grid_col].spacing(6))
@@ -422,8 +423,8 @@ impl State {
             .into()
     }
 
-    fn adv_range_row<'a>(&'a self, icon: AbilityIcon, attr: &'static str) -> Element<'a, Message> {
-        let range = self.filter_state.adv_ranges.get(&icon).and_then(|ranges| ranges.get(attr));
+    fn adv_range_row<'a>(&'a self, identity: Identity, attr: &'static str) -> Element<'a, Message> {
+        let range = self.filter_state.adv_ranges.get(&identity).and_then(|ranges| ranges.get(attr));
         let min = range.map_or("", |r| r.min.as_str());
         let max = range.map_or("", |r| r.max.as_str());
 
@@ -432,20 +433,20 @@ impl State {
             range.and_then(|r| r.rule.tone()),
             min,
             max,
-            Message::AdvCycled(icon, attr),
-            move |v| Message::AdvMinChanged(icon, attr, v),
-            move |v| Message::AdvMaxChanged(icon, attr, v),
+            Message::AdvCycled(identity, attr),
+            move |v| Message::AdvMinChanged(identity, attr, v),
+            move |v| Message::AdvMaxChanged(identity, attr, v),
         )
     }
 
-    fn icon_button<'a>(&'a self, icon: AbilityIcon, sheets: &'a [SpriteSheet], assets: &'a CustomAssets) -> Element<'a, Message> {
-        let rule = self.filter_state.rule(icon);
-        let icon_el = self.icon_image(icon, sheets, assets, rule.is_set());
+    fn icon_button<'a>(&'a self, identity: Identity, sheets: &'a [SpriteSheet], assets: &'a CustomAssets, names: &NameBook) -> Element<'a, Message> {
+        let rule = self.filter_state.rule(identity);
+        let icon_el = self.icon_image(names.icon(identity), sheets, assets, rule.is_set());
 
         button(ringed(icon_el, rule.tone()))
             .padding(0)
             .style(button::text)
-            .on_press(Message::IconCycled(icon))
+            .on_press(Message::IdentityCycled(identity))
             .into()
     }
 
@@ -472,8 +473,9 @@ impl State {
 }
 
 impl State {
-    fn collect_group_icons(&self, target_group: DisplayGroup, rendered_icons: &mut HashSet<AbilityIcon>) -> Vec<AbilityIcon> {
-        let mut icons_in_group = Vec::new();
+    fn collect_group_icons(&self, target_group: DisplayGroup, rendered_icons: &mut HashSet<AbilityIcon>, names: &NameBook) -> Vec<Identity> {
+        let mut in_group = Vec::new();
+        let mut listed = Vec::new();
 
         for def in REGISTRY.iter() {
             if !self.inherent.contains(&def.identity) { continue; }
@@ -481,30 +483,26 @@ impl State {
             let display_def = get_display_def(def.identity);
             if display_def.group != target_group { continue; }
             if display_def.group == DisplayGroup::Trait { continue; }
-            if ATTACK_TYPE_ICONS.contains(&display_def.icon) { continue; }
-            if icons_in_group.contains(&display_def.icon) { continue; }
+            if ATTACK_TYPES.contains(&def.identity) { continue; }
 
-            icons_in_group.push(display_def.icon);
-            rendered_icons.insert(display_def.icon);
+            let icon = names.icon(def.identity);
+            if listed.contains(&icon) { continue; }
+
+            listed.push(icon);
+            in_group.push(def.identity);
+            rendered_icons.insert(icon);
         }
 
         if target_group == DisplayGroup::Headline2 {
-            let kamikaze = AbilityIcon::Custom(CustomIcon::Kamikaze);
-            if !icons_in_group.contains(&kamikaze) {
-                icons_in_group.push(kamikaze);
+            let kamikaze = names.icon(Identity::Kamikaze);
+            if !listed.contains(&kamikaze) {
+                in_group.push(Identity::Kamikaze);
                 rendered_icons.insert(kamikaze);
             }
         }
 
-        icons_in_group
+        in_group
     }
-}
-
-fn ability_schema(icon: AbilityIcon) -> &'static [(&'static str, AttrUnit)] {
-    REGISTRY.iter()
-        .find(|def| get_display_def(def.identity).icon == icon)
-        .map(|def| def.schema)
-        .unwrap_or(&[])
 }
 
 fn rule_button<'a>(label: &'a str, rule: Rule, on_press: Message) -> Element<'a, Message> {

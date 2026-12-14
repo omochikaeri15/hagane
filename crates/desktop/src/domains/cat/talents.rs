@@ -284,7 +284,7 @@ impl State {
     }
 
     fn group_header<'a>(&'a self, ctx: &ViewCtx<'a, '_>, index: u8, group: &'a TalentGroup, expanded: bool) -> Element<'a, Message> {
-        let icon = self.talent_icon(group, ctx.sheets, ctx.assets);
+        let icon = self.talent_icon(group, ctx.sheets, ctx.assets, ctx.names);
 
         let name_el: Element<Message> = match self.skill_name_handle(group, ctx.vfs) {
             Some(handle) => iced_image(handle).height(Length::Fixed(HEADER_NAME_HEIGHT)).into(),
@@ -366,13 +366,13 @@ impl State {
             .into()
     }
 
-    fn talent_icon<'a>(&'a self, group: &TalentGroup, sheets: &'a [SpriteSheet], assets: &'a CustomAssets) -> Element<'a, Message> {
+    fn talent_icon<'a>(&'a self, group: &TalentGroup, sheets: &'a [SpriteSheet], assets: &'a CustomAssets, names: &NameBook) -> Element<'a, Message> {
         let Some(def) = get_talent(group.ability_id) else {
             return text("?").size(HEADER_FALLBACK_SIZE).into();
         };
         let display_def = get_display_def(def.identity);
 
-        match display_def.icon {
+        match names.icon(def.identity) {
             AbilityIcon::Custom(custom) => {
                 if let Some(handle) = assets.get_icon_texture(custom) {
                     return iced_image(handle).width(Length::Fixed(HEADER_ICON_SIZE)).height(Length::Fixed(HEADER_ICON_SIZE)).into();
