@@ -62,6 +62,7 @@ pub fn switch_of(identity: Identity) -> Option<Switch> {
         Identity::Strengthen => Some(Switch::Strengthen),
         Identity::KillAttackUp => Some(Switch::Kills),
         Identity::Weaken => Some(Switch::Weaken),
+        Identity::Intensity => Some(Switch::Intensity),
         _ => None,
     }
 }

@@ -1,6 +1,7 @@
 use crate::Fault;
 
 use super::{
+    apply_preset_treasures,
     AppContext, CannonShot, ENTITY_BASE, ENTITY_STRIDE, Entity, FACTION_STRIDE, FormatArg,
     analytics_stamina_get, app_on_draw, apply_event_schedule, bgm_player_switch, button_bank_remove,
     calculate_treasure_percentages, clear_cannon_shot, clear_crit_vfx_slot, clear_debris,
@@ -526,6 +527,7 @@ pub fn fade_update(ctx: &mut AppContext, style: i32) -> Result<bool, Fault> {
                         deploy_limit_reset(ctx)?;
                         fever_clear_state(&mut ctx.special_rules);
                         vibration_clear(ctx);
+                        apply_preset_treasures(ctx)?;
                         step = Step::Tail;
 
                         continue;

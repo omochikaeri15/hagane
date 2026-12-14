@@ -8,7 +8,7 @@ mod scaling;
 mod versus;
 
 pub use abilities::{
-    Ability, AttrUnit, AttrValue, Attribute, Identity, REGISTRY, Stored, TalentValue, get_ability,
+    Ability, AttrUnit, AttrValue, Attribute, Identity, REGISTRY, Reach, Stored, TalentValue, get_ability,
     get_talent, targets_traits,
 };
 pub use arena::{knockback_push, knockback_reach, range_of, Span, KNOCKBACK_FRAMES};

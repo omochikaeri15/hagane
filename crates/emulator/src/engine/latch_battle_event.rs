@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 
-use super::BATTLE_EVENT_PRIORITIES;
+use crate::Fault;
+
+use super::{AppContext, BATTLE_EVENT_PRIORITIES};
 
 #[derive(Default)]
 pub struct BattleEventLatch {
@@ -14,17 +16,22 @@ pub struct BattleEventLatch {
     pub tail: f64,
 }
 
-pub fn latch_battle_event(latch: &mut BattleEventLatch, faction: i32, kind: i32) {
+pub fn latch_battle_event(ctx: &mut AppContext, faction: i32, kind: i32) -> Result<(), Fault> {
+    if ctx.u8_at(AppContext::VIBRATION_ENABLED)? == 0 {
+        return Ok(());
+    }
+
+    let latch = &mut ctx.battle_event_latch;
     let mut current = 0i32;
     let mut incoming = 0i32;
 
-    if (kind.wrapping_sub(1) as u32) <= 2 {
+    if (kind.wrapping_sub(1) as u32) <= 4 {
         incoming = BATTLE_EVENT_PRIORITIES[kind.wrapping_sub(1) as u32 as usize];
     }
 
     let latched = latch.kind.wrapping_sub(1);
 
-    if (latched as u32) <= 2 {
+    if (latched as u32) <= 4 {
         current = BATTLE_EVENT_PRIORITIES[latched as u32 as usize];
     }
 
@@ -41,4 +48,6 @@ pub fn latch_battle_event(latch: &mut BattleEventLatch, faction: i32, kind: i32)
             latch.kind = kind;
         }
     }
+
+    Ok(())
 }

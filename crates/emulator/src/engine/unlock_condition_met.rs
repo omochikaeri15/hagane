@@ -2,7 +2,7 @@ use crate::{Fault, ops};
 
 use super::{
     AppContext, get_stage_count, get_stage_record, get_user_rank, is_map_cleared,
-    map_index_of_map_id, map_type_of_map_id, unlock_group_met,
+    map_index_of_map_id, map_type_of_map_id, onegai_condition, unlock_group_met,
 };
 
 pub fn unlock_condition_met(ctx: &mut AppContext, id: i32) -> Result<bool, Fault> {
@@ -71,6 +71,16 @@ pub fn unlock_condition_met(ctx: &mut AppContext, id: i32) -> Result<bool, Fault
 
             if listed as u32 <= 0x1869f {
                 return Ok(ctx.condition_list_300k.contains(&listed));
+            }
+
+            let listed = id.wrapping_sub(0x61a80);
+
+            if listed as u32 <= 0x1869f {
+                if onegai_condition(ctx)? == -1 {
+                    return Ok(false);
+                }
+
+                return Ok(listed == onegai_condition(ctx)?);
             }
 
             return unlock_group_met(ctx, id);

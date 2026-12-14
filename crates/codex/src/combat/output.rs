@@ -38,13 +38,15 @@ pub enum Switch {
     Orb1,
     Orb2,
     Weaken,
+    Intensity,
 }
 
 impl Switch {
-    pub const ALL: [Switch; 10] = [Switch::Critical, Switch::Savage, Switch::Wave, Switch::Surge, Switch::Explosion, Switch::Strengthen, Switch::Kills, Switch::Orb1, Switch::Orb2, Switch::Weaken];
+    pub const ALL: [Switch; 11] = [Switch::Critical, Switch::Savage, Switch::Wave, Switch::Surge, Switch::Explosion, Switch::Strengthen, Switch::Kills, Switch::Orb1, Switch::Orb2, Switch::Weaken, Switch::Intensity];
 
     pub fn by_default(self, mode: Mode) -> bool {
         match self {
+            Switch::Intensity => false,
             Switch::Strengthen | Switch::Kills | Switch::Weaken => mode == Mode::Maximum,
             _ => mode != Mode::Base,
         }

@@ -2533,8 +2533,11 @@ pub fn main_battle_loop(ctx: &mut AppContext) -> Result<bool, Fault> {
                             }
 
                             if get_shockwave_counter(ctx, 1, slot)? == 0 {
-                                if get_boss_type(ctx, 1, slot)? == 2 {
+                                if get_boss_type(ctx, 1, slot)? == 1 {
+                                    latch_battle_event(ctx, 1, 4)?;
+                                } else if get_boss_type(ctx, 1, slot)? == 2 {
                                     base_shake_start(ctx, 1);
+                                    latch_battle_event(ctx, 1, 5)?;
                                 }
 
                                 play_sound(ctx, 0x2d, None)?;
@@ -2999,11 +3002,7 @@ pub fn main_battle_loop(ctx: &mut AppContext) -> Result<bool, Fault> {
                                             get_entity_base_idx(ctx)? as u32 as i32 == slot
                                         };
 
-                                        latch_battle_event(
-                                            &mut ctx.battle_event_latch,
-                                            faction,
-                                            is_base as i32 | 2,
-                                        );
+                                        latch_battle_event(ctx, faction, is_base as i32 | 2)?;
                                     }
                                 }
 

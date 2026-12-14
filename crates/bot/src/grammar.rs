@@ -369,6 +369,7 @@ pub(crate) fn switch_of(word: &str) -> Option<Switch> {
         "strengthen" | "strengthened" => Some(Switch::Strengthen),
         "kill" => Some(Switch::Kills),
         "weaken" | "weakened" => Some(Switch::Weaken),
+        "intensity" | "intensify" | "intensified" => Some(Switch::Intensity),
         "orb" | "o" | "orb1" | "o1" => Some(Switch::Orb1),
         "orb2" | "o2" => Some(Switch::Orb2),
         _ => None,
@@ -476,7 +477,7 @@ pub(crate) fn hits_of(word: &str) -> Option<Hits> {
     }
 }
 
-pub(crate) const SWITCH_WORDS: [(Switch, &str); 10] = [
+pub(crate) const SWITCH_WORDS: [(Switch, &str); 11] = [
     (Switch::Critical, "crit"),
     (Switch::Savage, "savage"),
     (Switch::Wave, "wave"),
@@ -485,6 +486,7 @@ pub(crate) const SWITCH_WORDS: [(Switch, &str); 10] = [
     (Switch::Strengthen, "strengthen"),
     (Switch::Kills, "kills"),
     (Switch::Weaken, "weaken"),
+    (Switch::Intensity, "intensity"),
     (Switch::Orb1, "orb1"),
     (Switch::Orb2, "orb2"),
 ];
@@ -1355,7 +1357,7 @@ mod tests {
         assert_eq!(lens_tagged(&lens_tag(lens)), Some(lens));
         assert_eq!((lens_tag(Lens::default()).as_str(), lens_tagged("ias")), ("ias", Some(Lens::default())));
         assert_eq!(lens_tagged("as"), None, "an id without its block is refused");
-        assert_eq!(SWITCH_WORDS.iter().map(|(switch, word)| switch_of(word) == Some(*switch)).collect::<Vec<_>>(), [true; 10], "every word reads back as its switch");
+        assert_eq!(SWITCH_WORDS.iter().map(|(switch, word)| switch_of(word) == Some(*switch)).collect::<Vec<_>>(), [true; 11], "every word reads back as its switch");
         assert_eq!(["b", "A", "m"].map(gauge_of), [Some(Gauge::Base), Some(Gauge::Average), Some(Gauge::Maximum)], "each mode has a one-letter form");
     }
 

@@ -4,6 +4,7 @@ use super::{AppContext, is_cap_extension_map};
 
 pub fn event_reward_set(
     ctx: &mut AppContext,
+    map_id: i32,
     event: i32,
     stage: i32,
     crown: i32,
@@ -11,20 +12,6 @@ pub fn event_reward_set(
     value: u8,
     use_cache: i32,
 ) -> Result<(), Fault> {
-    let mut map_id = -1i32;
-
-    for (listed, reward) in &ctx.event_reward_maps {
-        if *reward == event {
-            map_id = *listed;
-
-            break;
-        }
-    }
-
-    if map_id == -1 {
-        return Ok(());
-    }
-
     let slot = if kind == 2 { crown } else { 0 };
 
     if use_cache != 0 {

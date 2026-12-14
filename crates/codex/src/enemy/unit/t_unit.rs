@@ -126,6 +126,10 @@ pub const COLUMNS: &[Column] = columns::columns! {
     trait_kaijin: 110;
     drain_chance: 111;
     drain_percent: 112;
+    intensity_threshold: 113;
+    intensity_effect: 114;
+    intensity_chance: 115;
+    intensity_duration: 116;
 };
 
 fn from_row(cols: &[&str]) -> Entity {

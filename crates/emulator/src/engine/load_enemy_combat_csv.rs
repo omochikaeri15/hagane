@@ -5,7 +5,7 @@ use super::{
     read_csv_cell, read_csv_row,
 };
 
-const COLUMNS: i32 = 0x71;
+const COLUMNS: i32 = 0x75;
 
 pub fn load_enemy_combat_csv(ctx: &mut AppContext, stm: &mut AssetStream<'_>) -> Result<(), Fault> {
     let mut stats = ENEMY_STATS;

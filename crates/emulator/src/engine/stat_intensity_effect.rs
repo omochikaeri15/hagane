@@ -1,0 +1,23 @@
+use crate::Fault;
+
+use super::{AppContext, CatStats, EnemyStats, read_flag};
+
+pub fn stat_intensity_effect(
+    ctx: &AppContext,
+    faction: i32,
+    unit_id: i32,
+    form: i32,
+) -> Result<i32, Fault> {
+    if read_flag(ctx, AppContext::faction_flags(faction))? & 1 == 0 {
+        return ctx.i32_at(AppContext::enemy_stat(
+            unit_id,
+            EnemyStats::INTENSITY_EFFECT,
+        ));
+    }
+
+    ctx.i32_at(AppContext::cat_stat(
+        unit_id,
+        form,
+        CatStats::INTENSITY_EFFECT,
+    ))
+}

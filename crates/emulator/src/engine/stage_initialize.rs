@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use crate::{Fault, ops};
 
 use super::{
+    apply_preset_treasures, roguelike_refresh_roster,
     AppContext, AssetStream, CannonShot, CatGodButton, ENTITY_BASE, FACTION_STRIDE, FormatArg,
     MapStageRow, Rect, STAGE_DISPLAY_ORDER, aku_realm_final_redirect, altar_recompute,
     analytics_stamina_use, apply_event_schedule, background_particles_init, base_shake_reset,
@@ -390,6 +391,10 @@ pub fn stage_initialize(ctx: &mut AppContext) -> Result<(), Fault> {
     if let Some(preset) = find_fixed_lineup(ctx, -1, -1, -1)? {
         load_lineup_preset(ctx, false, preset.as_bytes())?;
 
+        if ctx.i32_at(AppContext::BATTLE_RESUMED)? != 0 {
+            apply_preset_treasures(ctx)?;
+        }
+
         let key = ctx.i32_at(AppContext::BATTLE_DECK_KEY)?;
 
         for slot in 0..10usize {
@@ -412,18 +417,26 @@ pub fn stage_initialize(ctx: &mut AppContext) -> Result<(), Fault> {
             )?;
         }
     } else {
-        if is_roguelike_map(ctx, -1, -1)?
-            && let Some((event_id, entry)) = find_roguelike_map_entry(ctx, -1, -1)?
-        {
-            let name = ctx
-                .roguelike
-                .settings
-                .get(&event_id)
-                .and_then(|event| event.entries.get(entry))
-                .map(|entry| entry.preset_file_name.to_vec())
-                .ok_or(Fault::null_pointer())?;
+        if is_roguelike_map(ctx, -1, -1)? {
+            if let Some((event_id, entry)) = find_roguelike_map_entry(ctx, -1, -1)? {
+                let name = ctx
+                    .roguelike
+                    .settings
+                    .get(&event_id)
+                    .and_then(|event| event.entries.get(entry))
+                    .map(|entry| entry.preset_file_name.to_vec())
+                    .ok_or(Fault::null_pointer())?;
 
-            load_lineup_preset(ctx, true, &name)?;
+                load_lineup_preset(ctx, true, &name)?;
+
+                if ctx.i32_at(AppContext::BATTLE_RESUMED)? != 0 {
+                    apply_preset_treasures(ctx)?;
+                }
+            }
+
+            if let Some(progress) = roguelike_progress(ctx, -1, -1)? {
+                roguelike_refresh_roster(ctx, &progress)?;
+            }
         }
 
         let stage_key = get_built_deck_stage_key(ctx)?;
@@ -849,45 +862,7 @@ pub fn stage_initialize(ctx: &mut AppContext) -> Result<(), Fault> {
         ctx.set_block_at::<0x10>(AppContext::BLINK_COUNTER, [0; 0x10])?;
         calculate_treasure_percentages(ctx)?;
 
-        let fixed = has_fixed_lineup(ctx, -1, -1, -1)?;
-        let roguelike = is_roguelike_map(ctx, -1, -1)?;
-
-        if fixed || roguelike {
-            let source = if fixed {
-                &ctx.fixed_lineup_store.treasure_values
-            } else {
-                &ctx.roguelike.lineup.treasure_values
-            };
-            let values: Vec<(i32, i32)> =
-                source.iter().map(|(chapter, value)| (*chapter, *value)).collect();
-
-            for (chapter, value) in values {
-                for group in 0..0xbusize {
-                    if chapter == 3 {
-                        continue;
-                    }
-
-                    let groups = ctx.treasure_store.get(chapter as i64 as usize).ok_or(
-                        Fault::index_out_of_range(chapter as i64, 10),
-                    )?;
-                    let effect = groups
-                        .get(group)
-                        .ok_or(Fault::index_out_of_range(group as i64, groups.len() as i64))?
-                        .effect;
-
-                    if (effect.wrapping_sub(7) as u32) < 2 {
-                        continue;
-                    }
-
-                    ctx.set_i32_at(
-                        AppContext::TREASURE_PROGRESS
-                            .wrapping_add((chapter as i64 as usize).wrapping_mul(0x2c))
-                            .wrapping_add(group * 4),
-                        value,
-                    )?;
-                }
-            }
-        }
+        apply_preset_treasures(ctx)?;
 
         ctx.set_i32_at(AppContext::REVIVE_REQUESTED, 0)?;
         ctx.set_i32_at(AppContext::REWARD_POP_COUNTER, 0)?;

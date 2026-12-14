@@ -116,3 +116,5 @@ pub const ICON_SLOW_UP: usize = 412;
 pub const ICON_WEAKEN_UP: usize = 414;
 pub const ICON_CAT_COMBO: usize = 415;
 pub const ICON_CAT_COMBO_PLAIN: usize = 416;
+pub const ICON_INTENSITY_PLAIN: usize = 417;
+pub const ICON_INTENSITY: usize = 418;

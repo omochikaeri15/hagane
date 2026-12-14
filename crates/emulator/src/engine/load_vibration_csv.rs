@@ -1,8 +1,8 @@
-use crate::{Fault, ops};
+use crate::Fault;
 
 use super::{
-    AppContext, AssetStream, cell_is_int, get_setting_double, open_asset_stream, read_csv_cell,
-    read_csv_cell_double, read_csv_row,
+    AppContext, AssetStream, VIBRATION_GROUPS, VIBRATION_SLOTS, cell_is_int, get_setting_double,
+    open_asset_stream, read_csv_cell, read_csv_cell_double, read_csv_row,
 };
 
 pub fn load_vibration_csv(ctx: &mut AppContext) -> Result<(), Fault> {
@@ -17,6 +17,14 @@ pub fn load_vibration_csv(ctx: &mut AppContext) -> Result<(), Fault> {
             }
 
             let id = read_csv_cell(stm, 0) as i32;
+            let mut slot = 0i32;
+            let mut group = 0i32;
+
+            if id as u32 <= 7 {
+                slot = VIBRATION_SLOTS[id as u32 as usize];
+                group = VIBRATION_GROUPS[id as u32 as usize];
+            }
+
             let kind = read_csv_cell(stm, 1) as i32;
 
             if kind != -1 && kind != 1 {
@@ -24,8 +32,6 @@ pub fn load_vibration_csv(ctx: &mut AppContext) -> Result<(), Fault> {
             }
 
             let value = read_csv_cell_double(stm, 2);
-            let group = ops::div_2(id).wrapping_add(1);
-            let slot = id.wrapping_sub(ops::div_2(id).wrapping_mul(2));
 
             ctx.battle_event_latch
                 .gates

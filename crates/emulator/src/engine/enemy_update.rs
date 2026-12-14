@@ -544,7 +544,7 @@ pub fn enemy_update(ctx: &mut AppContext, faction: i32) -> Result<(), Fault> {
 
                 if get_entity_state(ctx, faction, slot as i32)? == 4 {
                     if get_entity_frame(ctx, faction, slot as i32)? == 0 {
-                        latch_battle_event(&mut ctx.battle_event_latch, faction, 1);
+                        latch_battle_event(ctx, faction, 1)?;
                     }
 
                     limit = 1;

@@ -103,6 +103,10 @@ pub fn load_battle_assets(ctx: &mut AppContext) -> Result<(), Fault> {
     ctx.skill_curse_e_model = Mamodel::default();
     ctx.skill_curse_anim = Maanim::default();
     ctx.skill_curse_e_anim = Maanim::default();
+    ctx.skill_interference_up_model = Mamodel::default();
+    ctx.skill_interference_up_e_model = Mamodel::default();
+    ctx.skill_interference_up_anim = Maanim::default();
+    ctx.skill_interference_up_e_anim = Maanim::default();
     ctx.wave_attack_model = Mamodel::default();
     ctx.wave_attack_e_model = Mamodel::default();
     ctx.smallwave_attack_model = Mamodel::default();
@@ -756,6 +760,30 @@ pub fn load_battle_assets(ctx: &mut AppContext) -> Result<(), Fault> {
         maanim_load(ctx, &mut anim, &name)?;
         ctx.explosion_anims[index as usize] = anim;
     }
+
+    let mut interference_up = std::mem::take(&mut ctx.skill_interference_up_model);
+
+    mamodel_load(ctx, &mut interference_up, b"skill_interference_up.mamodel")?;
+
+    let mut interference_up_e = std::mem::take(&mut ctx.skill_interference_up_e_model);
+
+    mamodel_load(ctx, &mut interference_up_e, b"skill_interference_up_e.mamodel")?;
+
+    let mut anim = std::mem::take(&mut ctx.skill_interference_up_anim);
+
+    maanim_load(ctx, &mut anim, b"skill_interference_up.maanim")?;
+    ctx.skill_interference_up_anim = anim;
+
+    let mut anim = std::mem::take(&mut ctx.skill_interference_up_e_anim);
+
+    maanim_load(ctx, &mut anim, b"skill_interference_up_e.maanim")?;
+    ctx.skill_interference_up_e_anim = anim;
+    mamodel_set_sheet_table(&mut interference_up, &Rc::clone(&ctx.skill_sheets));
+    maanim_initialize(&mut interference_up, 0)?;
+    mamodel_set_sheet_table(&mut interference_up_e, &Rc::clone(&ctx.skill_sheets));
+    maanim_initialize(&mut interference_up_e, 0)?;
+    ctx.skill_interference_up_model = interference_up;
+    ctx.skill_interference_up_e_model = interference_up_e;
 
     let barrier_suffixes: [&[u8]; 3] = [b"", b"_destruction", b"_breaker"];
     let mut model = std::mem::take(&mut ctx.barrier_model);

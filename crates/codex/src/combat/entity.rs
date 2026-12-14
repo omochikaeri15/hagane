@@ -178,6 +178,10 @@ pub struct Entity {
     pub drain_percent: i32,
     pub drain_immune: i32,
     pub recharge_cut: i32,
+    pub intensity_threshold: i32,
+    pub intensity_effect: i32,
+    pub intensity_chance: i32,
+    pub intensity_duration: i32,
     pub has_unknown_abilities: i32,
     #[serde(skip)]
     pub extra_spawn: i32,

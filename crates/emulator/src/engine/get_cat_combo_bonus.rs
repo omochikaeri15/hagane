@@ -30,9 +30,9 @@ pub struct ComboStore {
     pub page: i32,
     pub params: Vec<Vec<i32>>,
     pub tab_kinds: Vec<Vec<i32>>,
-    pub revealed: BTreeMap<i32, u8>,
+    pub revealed: BTreeMap<i32, i32>,
     pub states: Vec<i32>,
-    pub unlock_notices: BTreeMap<i32, u8>,
+    pub unlock_notices: BTreeMap<i32, i32>,
 }
 
 pub fn get_cat_combo_bonus(

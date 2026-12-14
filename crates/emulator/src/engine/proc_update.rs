@@ -1,10 +1,10 @@
 use crate::Fault;
 
 use super::{
-    AppContext, Entity, add_behemoth_dodge_timer, add_curse_timer, add_dodge_timer,
+    AppContext, Entity, add_behemoth_dodge_timer, add_curse_timer, add_dodge_timer, add_intensity_frame,
     add_dodge_vfx_frame, add_freeze_timer, add_orb_dodge_timer, add_slow_timer, add_weaken_timer,
     get_anim_len, get_behemoth_dodge_timer, get_curse_timer, get_dodge_timer, get_dodge_vfx_frame,
-    get_freeze_timer, get_orb_dodge_timer, get_slow_timer, get_status_bits, get_weaken_timer,
+    get_freeze_timer, get_orb_dodge_timer, get_slow_timer, get_status_bits, get_weaken_timer, is_intensified,
     maanim_get_max_keyframe, set_curse_length, set_dodge_vfx_frame, set_freeze_length,
     set_kb_proc_hit, set_slow_length, set_weaken_active, turn_off_proc_badge, turn_on_proc_badge,
 };
@@ -105,6 +105,13 @@ pub fn proc_update(ctx: &mut AppContext) -> Result<(), Fault> {
                 if frame >= limit {
                     turn_off_proc_badge(ctx, faction, slot, 3)?;
                 }
+            }
+
+            if is_intensified(ctx, faction, slot, -1)? {
+                add_intensity_frame(ctx, faction, slot, 1)?;
+                turn_on_proc_badge(ctx, faction, slot, 6)?;
+            } else {
+                turn_off_proc_badge(ctx, faction, slot, 6)?;
             }
 
             if ctx.i32_at(AppContext::entity_field(

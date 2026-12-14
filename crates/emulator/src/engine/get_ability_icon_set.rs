@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use crate::Fault;
 
 use super::{
+    stat_intensity_threshold,
     AppContext, TALENT_ABILITY_ICONS, get_talent_icon_state, has_orb, stat_area_attack,
     stat_attack_has_ld, stat_attack_only, stat_barrier_breaker_chance, stat_barrier_hitpoints,
     stat_base_destroyer, stat_behemoth_slayer, stat_colossus_slayer, stat_conjure_unit_id,
@@ -144,7 +145,7 @@ pub fn get_ability_icon_set(
         stat_shield_pierce_chance(ctx, faction, unit_id, form)? != 0,
     );
     let slayer = stat_colossus_slayer(ctx, faction, unit_id, form)?;
-    let orb = form >= 2 && has_orb(ctx, &ctx.orb_store, unit_id, 0xa)?;
+    let orb = form >= 2 && has_orb(ctx, unit_id, 0xa)?;
 
     icons.insert(0x43, slayer || orb);
 
@@ -191,6 +192,10 @@ pub fn get_ability_icon_set(
     icons.insert(0x52, stat_explosion_immune(ctx, faction, unit_id, form)?);
     icons.insert(0x53, stat_drain_chance(ctx, faction, unit_id)? != 0);
     icons.insert(0x54, stat_drain_immune(ctx, faction, unit_id, form)?);
+    icons.insert(
+        0x59,
+        stat_intensity_threshold(ctx, faction, unit_id, form)? > 0,
+    );
     if faction == 0 {
         icons.insert(0xe, stat_is_metal(ctx, 0, unit_id, form)?);
     }
@@ -198,7 +203,7 @@ pub fn get_ability_icon_set(
     if faction == 0 {
         let talent = get_talent_icon_state(ctx, 0, unit_id, form, 0x12)?;
         let shown = if form >= 2 && talent == 0 {
-            has_orb(ctx, &ctx.orb_store, unit_id, 0x15)?
+            has_orb(ctx, unit_id, 0x15)?
         } else {
             talent != 0
         };
@@ -207,7 +212,7 @@ pub fn get_ability_icon_set(
 
         let talent = get_talent_icon_state(ctx, 0, unit_id, form, 0x13)?;
         let shown = if form >= 2 && talent == 0 {
-            has_orb(ctx, &ctx.orb_store, unit_id, 0x14)?
+            has_orb(ctx, unit_id, 0x14)?
         } else {
             talent != 0
         };
@@ -216,7 +221,7 @@ pub fn get_ability_icon_set(
 
         let talent = get_talent_icon_state(ctx, 0, unit_id, form, 0x14)?;
         let shown = if form >= 2 && talent == 0 {
-            has_orb(ctx, &ctx.orb_store, unit_id, 0xe)?
+            has_orb(ctx, unit_id, 0xe)?
         } else {
             talent != 0
         };
@@ -225,7 +230,7 @@ pub fn get_ability_icon_set(
 
         let talent = get_talent_icon_state(ctx, 0, unit_id, form, 0x15)?;
         let shown = if form >= 2 && talent == 0 {
-            has_orb(ctx, &ctx.orb_store, unit_id, 0x8)?
+            has_orb(ctx, unit_id, 0x8)?
         } else {
             talent != 0
         };
@@ -234,7 +239,7 @@ pub fn get_ability_icon_set(
 
         let talent = get_talent_icon_state(ctx, 0, unit_id, form, 0x16)?;
         let shown = if form >= 2 && talent == 0 {
-            has_orb(ctx, &ctx.orb_store, unit_id, 0x6)?
+            has_orb(ctx, unit_id, 0x6)?
         } else {
             talent != 0
         };
@@ -263,7 +268,7 @@ pub fn get_ability_icon_set(
         );
         let talent = get_talent_icon_state(ctx, 0, unit_id, form, 0x1e)?;
         let shown = if form >= 2 && talent == 0 {
-            has_orb(ctx, &ctx.orb_store, unit_id, 0xf)?
+            has_orb(ctx, unit_id, 0xf)?
         } else {
             talent != 0
         };
@@ -280,7 +285,7 @@ pub fn get_ability_icon_set(
         );
         let talent = get_talent_icon_state(ctx, 0, unit_id, form, 0x34)?;
         let shown = if form >= 2 && talent == 0 {
-            has_orb(ctx, &ctx.orb_store, unit_id, 0xc)?
+            has_orb(ctx, unit_id, 0xc)?
         } else {
             talent != 0
         };
@@ -289,7 +294,7 @@ pub fn get_ability_icon_set(
 
         let talent = get_talent_icon_state(ctx, 0, unit_id, form, 0x36)?;
         let shown = if form >= 2 && talent == 0 {
-            has_orb(ctx, &ctx.orb_store, unit_id, 0x17)?
+            has_orb(ctx, unit_id, 0x17)?
         } else {
             talent != 0
         };
@@ -322,7 +327,7 @@ pub fn get_ability_icon_set(
     }
 
     if !icons.values().any(|shown| *shown) {
-        icons.insert(0x59, true);
+        icons.insert(0x5a, true);
     }
 
     Ok(icons)

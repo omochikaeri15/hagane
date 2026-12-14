@@ -5,6 +5,7 @@ use super::{
     get_button_unit_form, get_cannon_effect, get_cat_combo_bonus, get_curse_duration,
     get_curse_immune, get_curse_resist_pct, get_drain_immune, get_drain_percent,
     get_entity_button, get_freeze_duration, get_freeze_immune, get_freeze_resist_pct,
+    intensified_duration,
     get_knockback_immune, get_resist_part_rec, get_score_bonus, get_setting, get_slot_unit_id,
     get_slow_duration, get_slow_immune, get_slow_resist_pct, get_style_part_id,
     get_style_part_level, get_talent_value, get_treasure_capped, get_warp_anchor,
@@ -104,7 +105,8 @@ pub fn attack_proc_dispatch(
                 add_score_hit_mask(ctx, other, target, bonus)?;
             }
         } else {
-            let mut duration = get_freeze_duration(ctx, faction, attacker)?;
+            let duration = get_freeze_duration(ctx, faction, attacker)?;
+            let mut duration = intensified_duration(ctx, faction, attacker, 2, duration)?;
 
             if read_flag(ctx, AppContext::faction_flags(faction))? & 1 == 0 {
                 if get_freeze_resist_pct(ctx, other, target)? != 0 {
@@ -176,7 +178,8 @@ pub fn attack_proc_dispatch(
                 add_score_hit_mask(ctx, other, target, bonus)?;
             }
         } else {
-            let mut duration = get_slow_duration(ctx, faction, attacker)?;
+            let duration = get_slow_duration(ctx, faction, attacker)?;
+            let mut duration = intensified_duration(ctx, faction, attacker, 3, duration)?;
 
             if read_flag(ctx, AppContext::faction_flags(faction))? & 1 == 0 {
                 if get_slow_resist_pct(ctx, other, target)? != 0 {
@@ -248,7 +251,8 @@ pub fn attack_proc_dispatch(
                 add_score_hit_mask(ctx, other, target, bonus)?;
             }
         } else {
-            let mut duration = get_weaken_duration(ctx, faction, attacker)?;
+            let duration = get_weaken_duration(ctx, faction, attacker)?;
+            let mut duration = intensified_duration(ctx, faction, attacker, 0, duration)?;
 
             if read_flag(ctx, AppContext::faction_flags(faction))? & 1 == 0 {
                 if get_weaken_resist_pct(ctx, other, target)? != 0 {
@@ -316,7 +320,8 @@ pub fn attack_proc_dispatch(
         if get_warp_immune(ctx, other, target)? {
             start_immune_vfx(ctx, other, target)?;
         } else {
-            let mut duration = get_warp_duration(ctx, faction, attacker)?;
+            let duration = get_warp_duration(ctx, faction, attacker)?;
+            let mut duration = intensified_duration(ctx, faction, attacker, 0x1f, duration)?;
 
             if read_flag(ctx, AppContext::faction_flags(faction))? & 1 == 0 {
                 if get_warp_resist_pct(ctx, other, target)? != 0 {
@@ -363,7 +368,8 @@ pub fn attack_proc_dispatch(
                 add_score_hit_mask(ctx, other, target, bonus)?;
             }
         } else {
-            let mut duration = get_curse_duration(ctx, faction, attacker)?;
+            let duration = get_curse_duration(ctx, faction, attacker)?;
+            let mut duration = intensified_duration(ctx, faction, attacker, 0x3c, duration)?;
 
             if read_flag(ctx, AppContext::faction_flags(faction))? & 1 == 0 {
                 if get_curse_resist_pct(ctx, other, target)? != 0 {

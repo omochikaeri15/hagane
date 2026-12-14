@@ -137,6 +137,7 @@ pub enum Identity {
     SavageBlow,
     CriticalHit,
     Strengthen,
+    Intensity,
     Survive,
     Dodge,
     RechargeCut,
@@ -206,6 +207,78 @@ const EFFECT_UPS: [(Identity, Identity); 7] = [
     (Identity::Freeze, Identity::FreezeUp),
     (Identity::Weaken, Identity::WeakenUp),
 ];
+
+const INTENSIFIED: [(Identity, i32, bool); 7] = [
+    (Identity::Weaken, 0, true),
+    (Identity::Freeze, 2, true),
+    (Identity::Slow, 3, true),
+    (Identity::Knockback, 12, false),
+    (Identity::Warp, 31, true),
+    (Identity::Curse, 60, true),
+    (Identity::Drain, 83, false),
+];
+
+const INTENSITY_EVERY: i32 = -1;
+
+#[derive(PartialEq, Eq, Clone, Copy, Debug)]
+pub struct Reach {
+    pub only: Option<Identity>,
+    pub timed: bool,
+}
+
+impl Entity {
+    pub fn intensity_reach(&self) -> Option<Reach> {
+        let reached = |code: i32| self.intensity_effect == INTENSITY_EVERY || self.intensity_effect == code;
+        let carried = |effect: Identity| get_ability(effect).is_some_and(|ability| !(ability.attributes)(self).is_empty());
+        let mut hit = INTENSIFIED.iter().filter(|(_, code, _)| reached(*code)).peekable();
+        let first = hit.peek().map(|(effect, _, _)| *effect)?;
+        let missed = INTENSIFIED.iter().any(|(effect, code, _)| !reached(*code) && carried(*effect));
+
+        Some(Reach { only: missed.then_some(first), timed: hit.any(|(_, _, timed)| *timed) })
+    }
+
+    pub fn intensified(&self) -> Self {
+        let mut raised = self.clone();
+
+        if self.intensity_threshold <= 0 {
+            return raised;
+        }
+
+        let (chance, duration) = (self.intensity_chance, self.intensity_duration);
+        let lifted = |value: &mut i32, added: i32| {
+            if *value != 0 {
+                *value = value.wrapping_add(added);
+            }
+        };
+
+        for (effect, _, _) in INTENSIFIED.iter().filter(|(_, code, _)| self.intensity_effect == INTENSITY_EVERY || self.intensity_effect == *code) {
+            let Some((odds, frames)) = raised.control(*effect) else {
+                continue;
+            };
+
+            lifted(odds, chance);
+
+            if let Some(frames) = frames {
+                lifted(frames, duration);
+            }
+        }
+
+        raised
+    }
+
+    fn control(&mut self, effect: Identity) -> Option<(&mut i32, Option<&mut i32>)> {
+        match effect {
+            Identity::Weaken => Some((&mut self.weaken_chance, Some(&mut self.weaken_duration))),
+            Identity::Freeze => Some((&mut self.freeze_chance, Some(&mut self.freeze_duration))),
+            Identity::Slow => Some((&mut self.slow_chance, Some(&mut self.slow_duration))),
+            Identity::Knockback => Some((&mut self.knockback_chance, None)),
+            Identity::Warp => Some((&mut self.warp_chance, Some(&mut self.warp_duration))),
+            Identity::Curse => Some((&mut self.curse_chance, Some(&mut self.curse_duration))),
+            Identity::Drain => Some((&mut self.drain_chance, None)),
+            _ => None,
+        }
+    }
+}
 
 impl Identity {
     pub fn effect_up(self) -> Option<(usize, Self)> {
@@ -1185,6 +1258,27 @@ pub static REGISTRY: &[Ability] = &[
             stats.strengthen_threshold = (carried - threshold).max(0);
             stats.strengthen_boost += boost;
         }),
+    },
+    Ability {
+        identity: Identity::Intensity,
+        talent_id: None,
+        icon_id: Some(img015::ICON_INTENSITY),
+        cat_glossary: Some(106),
+        enemy_glossary: Some(106),
+        orb_trait: None,
+        dictionary_id: Some(89),
+        schema: &[("HP", AttrUnit::Percent), ("Chance", AttrUnit::Percent), ("Duration", AttrUnit::Frames)],
+        talent_values: &[],
+        attributes: |stats| {
+            if stats.intensity_threshold > 0 {
+                vec![
+                    ("HP", AttrValue::Finite(stats.intensity_threshold), AttrUnit::Percent),
+                    ("Chance", AttrValue::Finite(stats.intensity_chance), AttrUnit::Percent),
+                    ("Duration", AttrValue::Finite(stats.intensity_duration), AttrUnit::Frames),
+                ]
+            } else { Vec::new() }
+        },
+        apply_talent: None,
     },
     Ability {
         identity: Identity::Survive,
@@ -2232,6 +2326,33 @@ mod tests {
 
         assert_eq!(stats.weaken_to, 40);
         assert_eq!((stats.strengthen_threshold, stats.strengthen_boost), (45, 150));
+    }
+
+    // The column names one effect by the game's own number for it, and -1 means all of them.
+    // Naming one only matters on a unit that carries another the ability passes over.
+    #[test]
+    fn intensity_reaches_the_effect_its_column_names() {
+        let slower = Entity { slow_chance: 25, ..Entity::default() };
+        let reach = |unit: &Entity, effect| Entity { intensity_effect: effect, ..unit.clone() }.intensity_reach();
+
+        assert_eq!(reach(&slower, -1), Some(Reach { only: None, timed: true }));
+        assert_eq!(reach(&slower, 3), Some(Reach { only: None, timed: true }), "its one effect is the one named");
+        assert_eq!(reach(&Entity { freeze_chance: 10, ..slower.clone() }, 3), Some(Reach { only: Some(Identity::Slow), timed: true }));
+        assert_eq!(reach(&slower, 12), Some(Reach { only: Some(Identity::Knockback), timed: false }));
+        assert_eq!(reach(&slower, 1), None);
+    }
+
+    // Below the threshold the game adds to a chance or a duration only when the unit already has one.
+    #[test]
+    fn an_intensified_unit_raises_only_what_it_already_carries() {
+        let unit = Entity { intensity_threshold: 50, intensity_effect: -1, intensity_chance: 25, intensity_duration: 30, slow_chance: 25, slow_duration: 50, knockback_chance: 10, freeze_duration: 40, ..Entity::default() };
+        let raised = unit.intensified();
+        let only_slow = Entity { intensity_effect: 3, ..unit.clone() }.intensified();
+
+        assert_eq!((raised.slow_chance, raised.slow_duration, raised.knockback_chance), (50, 80, 35));
+        assert_eq!((raised.freeze_chance, raised.freeze_duration), (0, 70), "a chance of zero stays zero");
+        assert_eq!((only_slow.slow_chance, only_slow.knockback_chance, only_slow.freeze_duration), (50, 10, 40));
+        assert_eq!(Entity { intensity_threshold: 0, ..unit.clone() }.intensified().slow_chance, 25, "no threshold, no ability");
     }
 
     #[test]

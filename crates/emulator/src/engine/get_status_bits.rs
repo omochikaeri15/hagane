@@ -39,7 +39,7 @@ pub fn get_status_bits(ctx: &mut AppContext, faction: i32, slot: i32) -> Result<
 
     let unit_id = occupant.wrapping_add(-2);
 
-    if form >= 2 && has_orb(ctx, &ctx.orb_store, unit_id, 0x12)? {
+    if form >= 2 && has_orb(ctx, unit_id, 0x12)? {
         bits |= 2;
     } else if has_talent(ctx, 0, unit_id, form, 0x3f0)? {
         bits |= 2;

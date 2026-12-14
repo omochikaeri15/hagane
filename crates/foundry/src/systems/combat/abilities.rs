@@ -1,6 +1,6 @@
 use codex::cat::unit::TalentGroup;
 use codex::combat::orb::RESISTS;
-use codex::combat::{get_talent, targets_traits, AttrUnit, AttrValue, Entity, Faction, Foe, Identity, REGISTRY};
+use codex::combat::{get_talent, targets_traits, AttrUnit, AttrValue, Entity, Faction, Foe, Identity, Switch, REGISTRY};
 use codex::files::img015;
 use tracing::trace;
 
@@ -26,6 +26,8 @@ pub fn collect_ability_data_against(ctx: &RenderContext<'_>, against: Option<Aga
 
     let faction = ctx.final_stats.faction;
     let foe = against.map_or(Foe::default(), |against| against.foe);
+    let raised = (lens.versus && lens.switches.lit(Switch::Intensity, lens.mode) && ctx.final_stats.intensity_threshold > 0).then(|| ctx.final_stats.intensified());
+    let shown = raised.as_ref().unwrap_or(ctx.final_stats);
     let mut groups: [Vec<AbilityItem>; 6] = Default::default();
 
     let target_label = match (faction, ctx.is_conjure_unit) {
@@ -45,7 +47,7 @@ pub fn collect_ability_data_against(ctx: &RenderContext<'_>, against: Option<Aga
             }
         }
 
-        let attrs = (pure_def.attributes)(ctx.final_stats);
+        let attrs = (pure_def.attributes)(shown);
 
         if attrs.is_empty() || !leveled(pure_def.identity, ctx.final_stats) { continue; }
         if pure_def.identity.effect_base().is_some() { continue; }
@@ -57,7 +59,7 @@ pub fn collect_ability_data_against(ctx: &RenderContext<'_>, against: Option<Aga
         let idle = pure_def.identity == Identity::Weaken && !ctx.final_stats.weakens(foe);
         let format_ctx = FormatContext {
             value: attrs.first().map_or(AttrValue::Finite(0), |(_, value, _)| *value),
-            stats: ctx.final_stats,
+            stats: shown,
             target: target_label,
             duration: attrs.iter().find(|(_, _, unit)| *unit == AttrUnit::Frames).map_or(0, |(_, value, _)| frames(*value)),
             magnification: ctx.magnification,

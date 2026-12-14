@@ -20,6 +20,7 @@ const SHARES: i64 = 10_000;
 const TENTHS: f64 = 1000.0;
 const SPLITS: [char; 3] = ['/', '|', '\\'];
 const CROWNS: [char; 4] = ['x', 'X', '*', '\u{d7}'];
+const CONTROL: &str = "Crowd Control";
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Magnification {
@@ -491,6 +492,20 @@ fn fmt_resistance_groups(base_description: &str, groups: HashMap<i32, Vec<&str>>
     }
 
     format!("{}\n{}", base_description, formatted_lines.join("\n"))
+}
+
+fn fmt_intensity(ctx: &FormatContext<'_>) -> String {
+    let stats = ctx.stats;
+    let gate = format!("When reduced to or below {}% HP", finite(ctx.value));
+    let Some(reach) = stats.intensity_reach() else {
+        return format!("{gate}\nImproves an effect the game does not have");
+    };
+    let name = reach.only.map_or(CONTROL, |effect| named(ctx, effect));
+    let chance = (stats.intensity_chance != 0).then(|| format!("{:+}% chance", stats.intensity_chance));
+    let lasting = (reach.timed && stats.intensity_duration != 0).then(|| format!("+{} duration", fmt_time(stats.intensity_duration)));
+    let gains: Vec<String> = [chance, lasting].into_iter().flatten().collect();
+
+    if gains.is_empty() { format!("{gate}\nImproves nothing") } else { format!("{gate}\nImproves {name} by {}", gains.join(" and ")) }
 }
 
 fn fmt_sage_slayer(ctx: &FormatContext<'_>) -> String {
@@ -1107,6 +1122,13 @@ pub fn get_display_def(identity: Identity) -> AbilityDisplayDef {
             icon: AbilityIcon::Standard(img015::ICON_STRENGTHEN),
             group: DisplayGroup::Body1,
             formatter: |ctx| format!("When reduced to or below {}% HP\nDamage dealt increases by +{}%", ctx.stats.strengthen_threshold, ctx.stats.strengthen_boost),
+        },
+        Identity::Intensity => AbilityDisplayDef {
+            name: "Intensity",
+            fallback: "Intens",
+            icon: AbilityIcon::Standard(img015::ICON_INTENSITY),
+            group: DisplayGroup::Body1,
+            formatter: fmt_intensity,
         },
         Identity::Survive => AbilityDisplayDef {
             name: "Survive",
@@ -1839,6 +1861,21 @@ mod control_tests {
         assert!(told(Identity::Freeze, &cat, None, rhythm, &treasure, versus(Mode::Base)).ends_with("for 3.00s^90f with 29.7% uptime"));
         assert!(told(Identity::Freeze, &cat, None, rhythm, &treasure, versus(Mode::Maximum)).ends_with("for 3.20s^96f with 31.7% uptime"));
         assert!(told(Identity::Knockback, &cat, None, None, &treasure, versus(Mode::Base)).ends_with("165 Range for 0.40s^12f"));
+    }
+
+    // Intensity speaks of crowd control as a whole, and names an effect only on a unit that carries another it passes over.
+    #[test]
+    fn intensity_says_what_it_improves() {
+        let slow = Entity { intensity_threshold: 50, intensity_effect: 3, intensity_chance: 25, slow_chance: 25, slow_duration: 50, ..Entity::default() };
+        let every = Entity { intensity_effect: -1, intensity_duration: 30, ..slow.clone() };
+        let mixed = Entity { freeze_chance: 10, ..slow.clone() };
+        let push = Entity { intensity_effect: 12, intensity_chance: 0, intensity_duration: 30, ..slow.clone() };
+        let second = |stats: &Entity| said(Identity::Intensity, stats, None).lines().nth(1).map(str::to_owned);
+
+        assert_eq!(second(&slow).as_deref(), Some("Improves Crowd Control by +25% chance"));
+        assert_eq!(second(&every).as_deref(), Some("Improves Crowd Control by +25% chance and +1.00s^30f duration"));
+        assert_eq!(second(&mixed).as_deref(), Some("Improves Slow by +25% chance"));
+        assert_eq!(second(&push).as_deref(), Some("Improves nothing"), "a knockback has no duration to add to");
     }
 
     // Knockback says how far and how long; a Sage cuts how far unless the cat has Sage Slayer.

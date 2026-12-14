@@ -35,7 +35,8 @@ use super::{
     set_shield_pierce_chance, set_shield_regen, set_shield_vfx, set_shockwave_counter,
     set_slow_chance, set_slow_duration, set_slow_immune, set_slow_length, set_slow_resist_pct,
     set_slow_timer, set_soul_anim_type, set_soulstrike, set_spawn_anim_flag, set_spawn_anim_type,
-    set_spawn_serial, set_speed, set_standing_range, set_strengthen_boost,
+    set_spawn_serial, set_speed, set_standing_range, set_strengthen_boost, set_intensity, set_intensity_frame,
+    stat_intensity_chance, stat_intensity_duration, stat_intensity_effect, stat_intensity_threshold,
     set_strengthen_threshold, set_strong_against, set_surge_anchor, set_surge_chance,
     set_surge_immune, set_surge_level, set_surge_resist_pct, set_surge_span, set_survive_chance,
     set_total_damage_taken, set_toxic_chance, set_toxic_damage, set_toxic_immune,
@@ -411,6 +412,20 @@ pub fn spawn_entity(
     set_strengthen_threshold(ctx, faction, slot, strengthen_threshold)?;
     let strengthen_boost = stat_strengthen_boost(ctx, faction, unit_id, form)?;
     set_strengthen_boost(ctx, faction, slot, strengthen_boost)?;
+    let intensity_threshold = stat_intensity_threshold(ctx, faction, unit_id, form)?;
+    let intensity_effect = stat_intensity_effect(ctx, faction, unit_id, form)?;
+    let intensity_chance = stat_intensity_chance(ctx, faction, unit_id, form)?;
+    let intensity_duration = stat_intensity_duration(ctx, faction, unit_id, form)?;
+    set_intensity(
+        ctx,
+        faction,
+        slot,
+        intensity_threshold,
+        intensity_effect,
+        intensity_chance,
+        intensity_duration,
+    )?;
+    set_intensity_frame(ctx, faction, slot, 0)?;
     let strong_against = stat_strong_against(ctx, faction, unit_id, form)?;
     set_strong_against(ctx, faction, slot, strong_against as u8)?;
     let resist = stat_resist(ctx, faction, unit_id, form)?;
@@ -497,7 +512,7 @@ pub fn spawn_entity(
 
     if !low
         && orb_deploy_condition_slot(ctx, AppContext::faction_flags(faction), 0, slot)?
-        && has_orb(ctx, &ctx.orb_store, unit_id, 0xd)?
+        && has_orb(ctx, unit_id, 0xd)?
     {
         let orb_dodge_chance = get_orb_value_max(ctx, unit_id, 0xd, 0, 0)?;
         set_orb_dodge_chance(ctx, 0, slot, orb_dodge_chance)?;

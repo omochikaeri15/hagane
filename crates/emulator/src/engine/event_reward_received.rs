@@ -4,26 +4,13 @@ use super::{AppContext, is_cap_extension_map};
 
 pub fn event_reward_received(
     ctx: &mut AppContext,
+    map_id: i32,
     event: i32,
     stage: i32,
     crown: i32,
     kind: i32,
     use_cache: i32,
 ) -> Result<bool, Fault> {
-    let mut map_id = -1i32;
-
-    for (listed, reward) in &ctx.event_reward_maps {
-        if *reward == event {
-            map_id = *listed;
-
-            break;
-        }
-    }
-
-    if map_id == -1 {
-        return Ok(false);
-    }
-
     let slot = if kind == 2 { crown } else { 0 };
 
     if use_cache != 0 {

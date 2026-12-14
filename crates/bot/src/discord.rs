@@ -2776,7 +2776,7 @@ fn help_page(page_name: &str, section: &str, prefix: &str, prose: Prose) -> sere
             .field("`--versus` (`-v`)", "Versus Mode. Alone it asks what against with a menu, with words it goes straight there. `-v` alone flips your Mode setting", false)
             .field("Against", "Traits (`red`, `black metal`), an enemy's name (`teacher bear`), `targets` (every trait the cat has something for), `traits`, `subtraits`, `all` or `none`\nAnything else is looked up as an enemy", false)
             .field("Hits and stats", "`hits` (`h`): `1`, `2`, `3`, `avg` or `all`\n`stats` (`s`): `base`, `avg` or `max` (`b`, `a`, `m`)\nAvg Stats averages procs in, Max Stats lands them all plus Strengthen, the kill boost and Weaken on a targeted foe", false)
-            .field("Abilities", "An ability with a toggle turns it on: crit, savage, wave, surge, explosion, strengthen, kills, weaken, orb 1, orb 2", false)
+            .field("Abilities", "An ability with a toggle turns it on: crit, savage, wave, surge, explosion, strengthen, kills, weaken, intensity, orb 1, orb 2", false)
             .field("`ask`", "The menu, with the rest filled in", false)
             .field("What changes", "Hitpoints become what it takes to kill the cat. Non-crit hits deal 1 to Metal. A Sage cuts crowd control unless the cat has Sage Slayer\nOutlines: green works, red doesn't or holds the cat back, orange means it has nothing for that trait; half and half works partly", false)
             .field("`--versus-off`", VERSUS_OFF_HELP, false)

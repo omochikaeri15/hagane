@@ -126,6 +126,10 @@ pub const COLUMNS: &[Column] = columns::columns! {
     explosion_immune: 116;
     drain_immune: 117;
     recharge_cut: 118;
+    intensity_threshold: 119;
+    intensity_effect: 120;
+    intensity_chance: 121;
+    intensity_duration: 122;
 };
 
 fn from_row(cols: &[&str]) -> Entity {

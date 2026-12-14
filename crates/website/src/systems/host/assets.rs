@@ -523,13 +523,22 @@ impl Assets {
             let bytes = self.files.read(&fuller)?;
             let donor = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).ok()?.to_rgba8();
 
-            (donor.width() == width && donor.height() == height).then_some((donor, extra))
+            Some((donor, extra))
         });
 
         if let Some((donor, extra)) = patch {
+            let (across, down) = (width.max(donor.width()), height.max(donor.height()));
+
+            if (across, down) != (width, height) {
+                let mut grown = image::RgbaImage::new(across, down);
+
+                image::imageops::replace(&mut grown, &decoded, 0, 0);
+                decoded = grown;
+            }
+
             for [left, top, wide, tall] in extra {
-                for y in top..top.saturating_add(tall).min(height) {
-                    for x in left..left.saturating_add(wide).min(width) {
+                for y in top..top.saturating_add(tall).min(donor.height()) {
+                    for x in left..left.saturating_add(wide).min(donor.width()) {
                         let mut pixel = *donor.get_pixel(x, y);
 
                         Self::premultiply(&mut pixel.0);
@@ -539,7 +548,7 @@ impl Assets {
             }
         }
 
-        let sheet = Sheet::new(width, height, decoded.into_raw().as_slice());
+        let sheet = Sheet::new(decoded.width(), decoded.height(), decoded.into_raw().as_slice());
 
         self.sheets.borrow_mut().insert(Box::from(name), sheet.clone());
 

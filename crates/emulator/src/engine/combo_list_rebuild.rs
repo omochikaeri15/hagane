@@ -116,8 +116,8 @@ pub fn combo_list_rebuild(
                 .last_mut()
                 .ok_or(Fault::null_pointer())?;
 
-            record.reveal_badge = revealed;
-            record.revealed = revealed;
+            record.reveal_badge = (revealed == 1) as u8;
+            record.revealed = (revealed == 1) as u8;
 
             let record = ctx
                 .combo_store
@@ -178,8 +178,15 @@ pub fn combo_list_rebuild(
                     break;
                 }
 
-                ctx.combo_store.unlock_notices.insert(definition as i32, 1);
-                ctx.combo_store.revealed.insert(definition as i32, 1);
+                if *ctx
+                    .combo_store
+                    .unlock_notices
+                    .entry(definition as i32)
+                    .or_insert(0)
+                    != 0
+                {
+                    break;
+                }
 
                 let record = ctx
                     .combo_store
@@ -189,6 +196,14 @@ pub fn combo_list_rebuild(
 
                 record.revealed = 1;
                 record.reveal_badge = 1;
+                *ctx.combo_store
+                    .unlock_notices
+                    .entry(definition as i32)
+                    .or_insert(0) = 1;
+                *ctx.combo_store
+                    .revealed
+                    .entry(definition as i32)
+                    .or_insert(0) = 1;
                 ctx.set_block_at::<1>(AppContext::COMBO_UNLOCK_NOTICE, [1])?;
                 break;
             }
@@ -199,7 +214,7 @@ pub fn combo_list_rebuild(
                     .revealed
                     .entry(definition as i32)
                     .or_insert(0)
-                    == 0
+                    != 1
             {
                 ctx.combo_store.records.pop();
                 break;

@@ -649,7 +649,7 @@ pub fn main_draw(ctx: &mut AppContext, flag: u8) -> Result<(), Fault> {
                             let step = if cat { 0x3c } else { -0x3c };
                             let mut offset = 0i32;
 
-                            for badge in 0..4 {
+                            for badge in 0..5 {
                                 let origin = ctx.i32_at(AppContext::DRAW_TEMP_1)? as f64;
                                 let x = ops::cvttsd2si(get_drawable_width(ctx)?.wrapping_add(-0x3c0) as f64 * 0.5 + origin + offset as f64);
 
@@ -696,11 +696,18 @@ pub fn main_draw(ctx: &mut AppContext, flag: u8) -> Result<(), Fault> {
 
                                         skill_shield_draw(ctx, x, y, frame, faction)?;
                                     }
-                                } else if get_proc_badge(ctx, faction, slot, badge)? == 4 && get_curse_timer(ctx, faction, slot)? > 0 && get_curse_length(ctx, faction, slot)? > 0 {
-                                    let y = ctx.i32_at(AppContext::DRAW_TEMP_2)?;
-                                    let left = get_curse_length(ctx, faction, slot)?.wrapping_sub(get_curse_timer(ctx, faction, slot)?);
+                                } else if get_proc_badge(ctx, faction, slot, badge)? == 4 {
+                                    if get_curse_timer(ctx, faction, slot)? > 0 && get_curse_length(ctx, faction, slot)? > 0 {
+                                        let y = ctx.i32_at(AppContext::DRAW_TEMP_2)?;
+                                        let left = get_curse_length(ctx, faction, slot)?.wrapping_sub(get_curse_timer(ctx, faction, slot)?);
 
-                                    skill_curse_draw(ctx, x, y, left, faction)?;
+                                        skill_curse_draw(ctx, x, y, left, faction)?;
+                                    }
+                                } else if get_proc_badge(ctx, faction, slot, badge)? == 6 {
+                                    let y = ctx.i32_at(AppContext::DRAW_TEMP_2)?;
+                                    let frame = get_intensity_frame(ctx, faction, slot)?;
+
+                                    skill_interference_up_draw(ctx, x, y, frame, faction)?;
                                 }
 
                                 offset = offset.wrapping_add(step);

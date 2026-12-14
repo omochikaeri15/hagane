@@ -55,7 +55,7 @@ pub fn rule(field: &str) -> Option<Rule> {
         | "long_distance_2_anchor" | "long_distance_2_span" | "long_distance_3_anchor"
         | "long_distance_3_span" | "explosion_spawn_anchor" | "explosion_spawn_span" => Some(Rule::Plain),
 
-        _ => None,
+        _ => super::shared_rule(field),
     }
 }
 
