@@ -984,7 +984,12 @@ pub(crate) fn code_of(named: &[&str], kind: Kind) -> Option<String> {
     let glued = lead.get(prefix.len()..).filter(|rest| !rest.is_empty());
     let numbers: Vec<&str> = glued.into_iter().chain(parts).collect();
     let digits = |text: &str| !text.is_empty() && text.chars().all(|glyph| glyph.is_ascii_digit());
-    let category = Category::from_prefix(&prefix);
+    let category = match lower(&prefix).as_str() {
+        "sol" => Category::StoriesOfLegend,
+        "ul" => Category::UncannyLegends,
+        "zl" => Category::ZeroLegends,
+        _ => Category::from_prefix(&prefix),
+    };
 
     if prefix.is_empty() || matches!(category, Category::Unknown(_)) {
         return None;
@@ -1495,6 +1500,8 @@ mod tests {
 
         assert_eq!((code("RN 0 7"), code("EX070_09"), code("space 9 47i"), code("ec 0 47"), code("RNA 35 5")), (Some("N000-07".to_owned()), Some("RE070-09".to_owned()), Some("Space009-47i".to_owned()), Some("EC000-47".to_owned()), Some("NA035-05".to_owned())));
         assert_eq!(read("R 1 2 -c 3").map(|read| (read.0, read.1)), Ok((Unit::Code("R001-02".to_owned()), Some(3))));
+        // The names players use for the three legend sagas work as prefixes too.
+        assert_eq!((code("ZL 24 2"), code("sol-0-7"), code("UL35 5"), code("zl024_02i")), (Some("ND024-02".to_owned()), Some("N000-07".to_owned()), Some("NA035-05".to_owned()), Some("ND024-02i".to_owned())));
         // A map's ID is the same without the stage, and a stage's ID is never mistaken for one.
         let map = |text: &str| match parse(text, Kind::Map).map(|request| (request.unit, request.crowns)) {
             Ok((Unit::Code(code), crowns)) => Some((code, crowns)),
@@ -1506,6 +1513,7 @@ mod tests {
         }
 
         assert_eq!((map("RN 0 -c 3"), map("space 9"), map("EX 26")), (Some(("N000".to_owned(), Some(3))), Some(("Space009".to_owned(), None)), Some(("RE026".to_owned(), None))));
+        assert_eq!((map("ZL 24"), map("SOL 0 -c 3"), map("ul35")), (Some(("ND024".to_owned(), None)), Some(("N000".to_owned(), Some(3))), Some(("NA035".to_owned(), None))));
         assert_eq!((map("space 9i"), map("Z009I"), map("space i")), (Some(("Space009i".to_owned(), None)), Some(("Z009i".to_owned(), None)), None), "a trailing i is the invaded map");
         assert!(map("R 1 2").is_none() && code("R 100").is_none() && map("Tor 1").is_none() && map("100").is_none());
         assert_eq!(parse("the legend begins -c 2", Kind::Map).map(|request| (request.unit, request.crowns, request.tail)), Ok((Unit::Name("the legend begins".to_owned()), Some(2), "-c 2".to_owned())));
