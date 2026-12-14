@@ -634,9 +634,9 @@ pub fn fade_update(ctx: &mut AppContext, style: i32) -> Result<bool, Fault> {
                     ctx.scene_host()
                         .ok_or(Fault::host_missing())?
                         .map_return_flags();
-                    ctx.set_block_at::<8>(AppContext::DECK_ROW_SWAP_TAIL, [0; 8])?;
+                    ctx.set_block_at::<8>(AppContext::TOUCH_FLAGS_TAIL, [0; 8])?;
                     ctx.set_block_at::<8>(AppContext::DECK_ROW_SWAPPING, [0; 8])?;
-                    ctx.set_block_at::<0x3c>(AppContext::SETUP_BLOCK, [0; 0x3c])?;
+                    ctx.set_block_at::<0x3c>(AppContext::SCENE_LOCALS, [0; 0x3c])?;
 
                     for text in ctx.menu_texts.iter_mut() {
                         *text = None;
@@ -644,7 +644,7 @@ pub fn fade_update(ctx: &mut AppContext, style: i32) -> Result<bool, Fault> {
 
                     ctx.set_block_at::<2>(AppContext::MENU_TEXTURE_PAGE, [0; 2])?;
                     ctx.set_block_at::<8>(
-                        AppContext::MENU_ANCHOR,
+                        AppContext::FUSUMA_OPEN_OFFSET,
                         0x1ca00000000u64.to_le_bytes(),
                     )?;
                     apply_event_schedule(ctx, 0)?;
@@ -766,9 +766,9 @@ pub fn fade_update(ctx: &mut AppContext, style: i32) -> Result<bool, Fault> {
 
                 set_scene(ctx, 0x64)?;
                 scene_transition_tick(ctx)?;
-                ctx.set_block_at::<8>(AppContext::DECK_ROW_SWAP_TAIL, [0; 8])?;
+                ctx.set_block_at::<8>(AppContext::TOUCH_FLAGS_TAIL, [0; 8])?;
                 ctx.set_block_at::<8>(AppContext::DECK_ROW_SWAPPING, [0; 8])?;
-                ctx.set_block_at::<0x3c>(AppContext::SETUP_BLOCK, [0; 0x3c])?;
+                ctx.set_block_at::<0x3c>(AppContext::SCENE_LOCALS, [0; 0x3c])?;
 
                 let direct = ctx.u8_at(AppContext::OUTRO_EXIT_DIRECT)? as i32;
 
@@ -797,7 +797,7 @@ pub fn fade_update(ctx: &mut AppContext, style: i32) -> Result<bool, Fault> {
                 ctx.set_block_at::<8>(AppContext::SWIPE_VELOCITY, [0; 8])?;
                 ctx.set_block_at::<2>(AppContext::MENU_TEXTURE_PAGE, [0; 2])?;
                 ctx.set_block_at::<8>(
-                    AppContext::MENU_ANCHOR,
+                    AppContext::FUSUMA_OPEN_OFFSET,
                     0x1ca00000000u64.to_le_bytes(),
                 )?;
                 ctx.set_block_at::<0x7c>(AppContext::OUTRO_OK_PRESS, [0; 0x7c])?;

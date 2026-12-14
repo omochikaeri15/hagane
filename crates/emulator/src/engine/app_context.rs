@@ -199,7 +199,7 @@ impl WaveRecord {
     pub const ATTACK: usize = 0x18;
     pub const PROC_FLAGS: usize = 0x1c;
     pub const METAL_KILLER_PCT: usize = 0x28;
-    pub const PROC_EXTRA: usize = 0x24;
+    pub const PROC_FLAGS_TAIL: usize = 0x24;
     pub const MINI: usize = 0x2c;
 }
 
@@ -1597,8 +1597,8 @@ impl AppContext {
     pub const ITEM_COUNTS_KIND_5: usize = 0x4786ac;
     pub const ITEM_COUNTS_KIND_6: usize = 0x4786dc;
     pub const ITEM_COUNTS_KIND_7: usize = 0x4786f4;
-    pub const UNITS_OWNED: usize = moved(0x46f90, TAIL_UNITS_OWNED);
-    pub const UNIT_LEVELS: usize = moved(0x47d74, TAIL_UNIT_LEVELS);
+    pub const UNITS_OWNED: usize = moved(0x4e228, TAIL_UNITS_OWNED);
+    pub const UNIT_LEVELS: usize = moved(0x4f01c, TAIL_UNIT_LEVELS);
     pub const TECH_LEVELS: usize = 0x519ec;
     pub const WALLET_MONEY: usize = 0x4;
     pub const WALLET_WORKER_LEVEL: usize = 0xc;
@@ -1643,7 +1643,7 @@ impl AppContext {
     pub const DECK_ROW_SWAP_FRAME: usize = 0x35cf1c;
     pub const DECK_ROW_SWAP_TARGET: usize = 0x35cf20;
     pub const DECK_ROW_SWAPPING: usize = 0x35cf24;
-    pub const DECK_ROW_SWAP_TAIL: usize = 0x35cf2a;
+    pub const TOUCH_FLAGS_TAIL: usize = 0x35cf2a;
     pub const DECK_SWIPE_LATCHED: usize = 0x35cf26;
     pub const PINCH_ZOOMED: usize = 0x35cf27;
     pub const CAMERA_DRAGGING: usize = 0x35cf28;
@@ -1775,9 +1775,9 @@ impl AppContext {
     pub const BATTLE_DECK: usize = 0xc9dc;
     pub const STAGES_CLEARED_CHAPTERS: usize = 0xcc7c;
     pub const STAGE_RECORD_CHAPTERS: usize = 0xcca8;
-    pub const SEEN_ENEMIES: usize = moved(0xdc10, TAIL_SEEN_ENEMIES);
+    pub const SEEN_ENEMIES: usize = moved(0xdc98, TAIL_SEEN_ENEMIES);
     pub const FACTION_1_UNIT_FORMS: usize = Self::UNIT_FORMS - 8;
-    pub const UNIT_FORMS: usize = moved(0x49934, TAIL_UNIT_FORMS);
+    pub const UNIT_FORMS: usize = moved(0x50bfc, TAIL_UNIT_FORMS);
     pub const BATTLE_FRAME_COUNTER: usize = 0x8bd40;
     pub const CAMERA_X: usize = 0x8bd50;
     pub const AUTO_CAMERA_MODE: usize = 0x8bd6c;
@@ -1837,8 +1837,8 @@ impl AppContext {
     pub const CROWN_LEVEL: usize = 0x3c6084;
     pub const EX_MAP_INDEX: usize = 0x439bf8;
     pub const EX_STAGE_INDEX: usize = 0x439c00;
-    pub const UNIT_LEVEL_CURVE: usize = moved(0x454bb4, TAIL_UNIT_LEVEL_CURVE);
-    pub const UNIT_EXP_CURVE: usize = moved(0x466134, TAIL_UNIT_EXP_CURVE);
+    pub const UNIT_LEVEL_CURVE: usize = moved(0x47fa04, TAIL_UNIT_LEVEL_CURVE);
+    pub const UNIT_EXP_CURVE: usize = moved(0x4910c4, TAIL_UNIT_EXP_CURVE);
     pub const STAGE_NO_CONTINUES: usize = 0x4a3814;
     pub const STAGE_EX_CHANCE: usize = 0x4a3818;
     pub const STAGE_EX_MAP: usize = 0x4a381c;
@@ -1902,7 +1902,7 @@ impl AppContext {
     pub const BASE_KILL_BLOCKED: usize = 0x3c8930;
     pub const AUTO_CAMERA_ARRIVED: usize = 0x35def0;
     pub const SETUP_FRAMES: usize = 0x35e498;
-    pub const SETUP_BLOCK: usize = 0x35e494;
+    pub const SCENE_LOCALS: usize = 0x35e494;
     pub const REWARD_POP_COUNTER: usize = 0x35de80;
     pub const SPEED: usize = 0x35dd28;
     pub const CAT_GOD_HEAL_PENDING: usize = 0x3616f0;
@@ -1924,9 +1924,9 @@ impl AppContext {
     pub const BG_IMAGE_ID: usize = 0x36182c;
     pub const BG_MODEL_ID: usize = 0x361824;
     pub const ABILITY_DATA: usize = 0x3c0a20;
-    pub const UNIT_BOOK_DATA: usize = moved(0x407e08, TAIL_UNIT_BOOK_DATA);
+    pub const UNIT_BOOK_DATA: usize = moved(0x432930, TAIL_UNIT_BOOK_DATA);
     pub const UNIT_BOOK_STRIDE: usize = 0x20;
-    pub const UNIT_FORM_COUNTS: usize = moved(0x407e10, TAIL_UNIT_BOOK_DATA + 8);
+    pub const UNIT_FORM_COUNTS: usize = moved(0x432938, TAIL_UNIT_BOOK_DATA + 8);
     pub const COMBO_PAGE_LIST: usize = 0x3622d0;
     pub const COMBO_UNLOCK_NOTICE: usize = 0x47902c;
     pub const COMBO_TAB: usize = 0x478f24;
@@ -2028,7 +2028,7 @@ impl AppContext {
     pub const MENU_CURSOR: usize = 0x479138;
     pub const MENU_PICKED: usize = 0x479148;
     pub const MENU_TEXTURE_PAGE: usize = 0x479120;
-    pub const MENU_ANCHOR: usize = 0x479150;
+    pub const FUSUMA_OPEN_OFFSET: usize = 0x479150;
     pub const EVENT_DISPLAY_ID: usize = 0x479158;
     pub const MAP_RETURN_FLAG: usize = 0x36e9b0;
     pub const HUD_STATE: usize = 0x35e428;
@@ -2090,8 +2090,8 @@ impl AppContext {
     pub const FESTIVAL_EOC: usize = 0x36285c;
     pub const MAP_OPEN_NEG6: usize = 0x3b3dd8;
     pub const MAP_OPEN_STORY: usize = 0x3b16b0;
-    pub const REWARD_FORMS_OWNED: usize = moved(0x3b6038, TAIL_REWARD_FORMS_OWNED);
-    pub const REWARD_UNITS_OWNED: usize = moved(0x3b5258, TAIL_REWARD_UNITS_OWNED);
+    pub const REWARD_FORMS_OWNED: usize = moved(0x3e06d0, TAIL_REWARD_FORMS_OWNED);
+    pub const REWARD_UNITS_OWNED: usize = moved(0x3df8e0, TAIL_REWARD_UNITS_OWNED);
     pub const UNITS_UNLOCKED_FLAG: usize = 0x51a48;
     pub const REWARD_1002_OWNED: usize = 0x362c24;
     pub const STAGE_UNLOCK_CHAPTERS: usize = 0xcc54;
