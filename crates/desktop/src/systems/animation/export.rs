@@ -365,7 +365,7 @@ impl State {
                 match &data.current_anim {
                     Some(anim) => {
                         self.exporter.min_frame = data.looping().first(anim);
-                        self.exporter.max_frame = data.looping().frames(anim) - 1;
+                        self.exporter.max_frame = data.looping().declared(anim) - 1;
                         self.exporter.frame_start = self.exporter.min_frame;
                         self.exporter.frame_end = self.exporter.max_frame;
                     }

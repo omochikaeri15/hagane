@@ -122,6 +122,13 @@ impl Loop {
         }
     }
 
+    pub fn declared(self, anim: &Animation) -> i32 {
+        match self {
+            Loop::Pose(pose) if anim.counter(pose) == Counter::Rising => anim.declared_frames(),
+            _ => self.frames(anim),
+        }
+    }
+
     pub fn period(self, anim: &Animation) -> i32 {
         match self {
             Loop::Pose(pose) => match turn(pose, anim) {
@@ -618,6 +625,20 @@ mod tests {
         let walk = animation(vec![curve(-1, 0, 16)]);
         assert_eq!(walk.declared_frames() - 1, 15);
         assert_eq!(playback_frames(&walk) - 1, 15);
+    }
+
+    #[test]
+    fn an_export_defaults_to_the_declared_range_not_the_realignment() {
+        // Spans 60 and 23 only line up again after 1380 frames. The viewer loops on that,
+        // but nobody wants it as the export range they get without asking.
+        let walk = animation(vec![curve(-1, 0, 60), curve(-1, 0, 23)]);
+
+        assert_eq!(Loop::Pose(Pose::Walk).frames(&walk), 1_380);
+        assert_eq!(Loop::Pose(Pose::Walk).declared(&walk), 60);
+        assert_eq!(Loop::Pose(Pose::Dig).declared(&walk), 60);
+
+        // A pose the engine ends on its own keeps the engine's length.
+        assert_eq!(Loop::Pose(Pose::Knockback).declared(&walk), 24);
     }
 
     #[test]

@@ -241,7 +241,7 @@ pub(crate) fn plan(library: &Library, cache: &Cache, set: &MotionSet, options: &
             (Clip::Showcase, Some(Role::Idle)) if motion.looping.frames(anim) - start <= SHORT_LOOP => 0,
             (Clip::Showcase, Some(Role::Idle)) => defaults.default_showcase_idle,
             (Clip::Showcase, Some(Role::Knockback)) => defaults.default_showcase_kb,
-            _ => motion.looping.frames(anim) - start,
+            _ => motion.looping.declared(anim) - start,
         });
 
         recipe.add(format!("{:?}", (motion.role, motion.looping, &motion.combat, motion.slug())).as_bytes());

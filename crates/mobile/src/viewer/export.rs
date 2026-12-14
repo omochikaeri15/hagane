@@ -750,7 +750,7 @@ pub fn synced(ui: &AppWindow, context: &Rc<Context>) {
             }
 
             if state.export.mode != ExportMode::Showcase {
-                let (min, max) = state.anim().map_or((0, 0), |anim| (state.looping().first(&anim), state.looping().frames(&anim) - 1));
+                let (min, max) = state.anim().map_or((0, 0), |anim| (state.looping().first(&anim), state.looping().declared(&anim) - 1));
 
                 state.export.min_frame = min;
                 state.export.max_frame = max;

@@ -14,13 +14,13 @@ use dioxus::prelude::*;
 use tracing::warn;
 
 use codex::graphics::animate::{FrameData, resolve_frame};
-use codex::graphics::rig::{Animation, BoundingBox, Model, Rig};
+use codex::graphics::rig::{self, Animation, BoundingBox, Model, Rig};
 use foundry::domains::cat::animation as cat_animation;
 use foundry::domains::enemy::animation as enemy_animation;
 use foundry::domains::settings::{CombatLayer, Settings};
 use foundry::{Source, Vfs};
 use foundry::systems::animation::collision::{self, Combatant};
-use foundry::systems::animation::{Loop, MotionSet, NO_OFFSET, Placement, Rigging};
+use foundry::systems::animation::{Loop, MotionSet, NO_OFFSET, Placement, Rigging, cycle};
 
 use crate::app::remember_settings;
 use crate::domains::cat::{self, SelectedCat};
@@ -224,6 +224,14 @@ impl Active {
 
     fn loop_bound(&self) -> Option<i32> {
         self.anim.as_deref().map_or(Some(0), |anim| self.looping.bound(anim))
+    }
+
+    fn export_bound(&self) -> Option<i32> {
+        match (self.looping, self.anim.as_deref()) {
+            (Loop::Pose(rig::Pose::Walk | rig::Pose::Idle), Some(anim)) => cycle(anim).map(|frames| frames - 1),
+            (Loop::Pose(rig::Pose::Dig), Some(anim)) => Some(anim.declared_frames() - 1),
+            _ => self.loop_bound(),
+        }
     }
 
     fn playback_frame(&self, frame: f32) -> f32 {
