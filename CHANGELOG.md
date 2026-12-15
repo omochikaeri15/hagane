@@ -1,3 +1,3 @@
 Changes:
-- Bot now accepts community category acronyms for stages.
-- Default upper animation bound was reverted to highest frame number.
+- Dodge ability priority noved for statblocks.
+- Added "Dodge Behemoth" icon in the case of beehmoth dodge but no slayer.
