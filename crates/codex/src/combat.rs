@@ -1,4 +1,5 @@
 mod abilities;
+mod activation;
 mod arena;
 pub(crate) mod entity;
 mod glossary;

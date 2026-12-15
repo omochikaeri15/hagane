@@ -74,7 +74,7 @@ pub(crate) fn switch_against(stats: &Entity, identity: Identity, foe: Foe) -> Op
 pub fn held_switches(stats: &Entity, foe: Foe) -> Vec<(Switch, Identity)> {
     REGISTRY
         .iter()
-        .filter_map(|ability| switch_against(stats, ability.identity, foe).filter(|_| !(ability.attributes)(stats).is_empty()).map(|switch| (switch, ability.identity)))
+        .filter_map(|ability| switch_against(stats, ability.identity, foe).filter(|_| stats.activated(ability.identity, None)).map(|switch| (switch, ability.identity)))
         .collect()
 }
 
@@ -165,7 +165,7 @@ pub fn rhythm(ctx: &RenderContext<'_>, pace: Pace) -> Option<Rhythm> {
 }
 
 pub fn plain(ctx: &RenderContext<'_>, pace: Pace, lens: Lens) -> AbilityGroups {
-    collect_ability_data_against(ctx, None, rhythm(ctx, pace), lens)
+    collect_ability_data_against(ctx, None, rhythm(ctx, pace), pace.length, lens)
 }
 
 pub fn measure(stats: &StatContext<'_>, rules: &Rules, foe: Foe, terms: Terms, lens: Lens) -> Measure {

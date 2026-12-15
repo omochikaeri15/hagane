@@ -1219,6 +1219,13 @@ pub fn get_display_def(identity: Identity) -> AbilityDisplayDef {
                 format!("{}% Chance to {} against {}\nfor {}", finite(ctx.value), named(ctx, Identity::Dodge), dodged, fruit_time(ctx, Identity::Dodge))
             },
         },
+        Identity::BehemothDodge => AbilityDisplayDef {
+            name: "Behemoth Dodge",
+            fallback: "BDodge",
+            stock: AbilityIcon::Custom(CustomIcon::BehemothDodge),
+            group: DisplayGroup::Body2,
+            formatter: |ctx| format!("{}% Chance to {} against {}\nfor {}", finite(ctx.value), named(ctx, Identity::Dodge), ctx.names.trait_plural(Identity::TraitBehemoth), fmt_time(ctx.duration)),
+        },
         Identity::RechargeCut => AbilityDisplayDef {
             name: "Shortened Cooldown",
             fallback: "ShortCD",

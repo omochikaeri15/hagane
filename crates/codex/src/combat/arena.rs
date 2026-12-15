@@ -73,7 +73,7 @@ impl Entity {
     }
 
     pub(crate) fn wave_front(&self) -> i32 {
-        let span = WAVE_STRIDE.saturating_mul(self.wave_level.saturating_add(1));
+        let span = WAVE_STRIDE.saturating_mul(self.wave_level.max(1).saturating_add(1));
 
         match self.faction {
             Faction::Cat => span.saturating_sub(WAVE_LEAD),
@@ -161,6 +161,7 @@ mod tests {
         let enemy = |wave_level| Entity { faction: Faction::Enemy, wave_level, ..Entity::default() };
 
         assert_eq!(cat(1).wave_front(), 1330);
+        assert_eq!(cat(0).wave_front(), 1330, "the first sprite is sent before the level is read");
         assert_eq!(cat(1).wave_reach(), 332.5);
         assert_eq!(cat(3).wave_reach(), 732.5);
         assert_eq!(enemy(1).wave_reach(), 467.5);

@@ -1,4 +1,4 @@
-use super::abilities::{get_ability, Identity};
+use super::abilities::Identity;
 use super::entity::{Entity, Faction};
 use super::orb::{ATTACK_UP, DEFENSE_UP, MASSIVE_UP, STRONG_UP, TOUGH_UP};
 
@@ -12,7 +12,7 @@ const METAL_FLOOR: i64 = 1;
 const WHOLE: i64 = 100;
 const MINI_SURGE_SHARE: i64 = 500;
 
-const TARGETED: [Identity; 12] = [
+pub(super) const TARGETED: [Identity; 12] = [
     Identity::TraitRed,
     Identity::TraitFloating,
     Identity::TraitDark,
@@ -55,13 +55,14 @@ const DEALT_AND_TAKEN: [Identity; 6] = [
     Identity::SageSlayer,
 ];
 
-const ON_LABEL: [(Identity, Identity); 7] = [
+const ON_LABEL: [(Identity, Identity); 8] = [
     (Identity::TraitMetal, Identity::CriticalHit),
     (Identity::TraitMetal, Identity::MetalKiller),
     (Identity::TraitWitch, Identity::WitchKiller),
     (Identity::TraitEva, Identity::EvaKiller),
     (Identity::TraitColossus, Identity::ColossusSlayer),
     (Identity::TraitBehemoth, Identity::BehemothSlayer),
+    (Identity::TraitBehemoth, Identity::BehemothDodge),
     (Identity::TraitSage, Identity::SageSlayer),
 ];
 
@@ -206,7 +207,7 @@ impl Entity {
     }
 
     fn holds(&self, ability: Identity) -> bool {
-        get_ability(ability).is_some_and(|held| !(held.attributes)(self).is_empty())
+        self.activated(ability, None)
     }
 
     pub fn answers(&self, label: Identity) -> bool {
@@ -534,7 +535,7 @@ mod tests {
     // one that also cuts damage taken still does half its job, and a crit brings both back.
     #[test]
     fn metal_without_a_crit_blunts_damage_boosts() {
-        let unit = Entity { attack_1_damage: 1000, time_until_attack_1: 10, attack_1_abilities: 1, trait_metal: 1, massive_damage: 1, strong_against: 1, resist: 1, freeze_chance: 30, freeze_duration: 30, ..Entity::default() };
+        let unit = Entity { attack_1_damage: 1000, time_until_attack_1: 10, attack_1_abilities: 1, attack_count_total: -1, trait_metal: 1, massive_damage: 1, strong_against: 1, resist: 1, freeze_chance: 30, freeze_duration: 30, ..Entity::default() };
         let metal = foe(&[Identity::TraitMetal]);
         let bearing = |unit: &Entity, ability: Identity| unit.touched(metal).into_iter().find(|(held, _)| *held == ability).map(|(_, bearing)| bearing);
 
@@ -556,7 +557,7 @@ mod tests {
     // and they are listed even when nothing else about the Sage is targeted.
     #[test]
     fn sage_weakens_crowd_control_without_a_slayer() {
-        let unit = Entity { trait_red: 1, freeze_chance: 30, freeze_duration: 60, knockback_chance: 20, ..Entity::default() };
+        let unit = Entity { trait_red: 1, freeze_chance: 30, freeze_duration: 60, knockback_chance: 20, time_until_attack_1: 10, attack_1_abilities: 1, attack_count_total: -1, ..Entity::default() };
         let sage = foe(&[Identity::TraitRed, Identity::TraitSage]);
         let bearing = |unit: &Entity, ability: Identity| unit.touched(sage).into_iter().find(|(held, _)| *held == ability).map(|(_, bearing)| bearing);
 
@@ -595,7 +596,7 @@ mod tests {
     fn weaken_cuts_damage_taken_only_from_a_targeted_foe() {
         use super::super::output::{Mode, Switch};
 
-        let unit = Entity { trait_red: 1, resist: 1, weaken_chance: 20, weaken_duration: 60, weaken_to: 50, ..Entity::default() };
+        let unit = Entity { trait_red: 1, resist: 1, weaken_chance: 20, weaken_duration: 60, weaken_to: 50, time_until_attack_1: 10, attack_1_abilities: 1, attack_count_total: -1, ..Entity::default() };
 
         assert_eq!(unit.taken(foe(&[Identity::TraitRed]), TERMS, true), 0.1);
         assert_eq!(unit.taken(foe(&[Identity::TraitAngel]), TERMS, true), 1.0);

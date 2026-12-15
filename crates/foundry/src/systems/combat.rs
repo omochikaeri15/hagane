@@ -29,6 +29,7 @@ pub enum CustomIcon {
     StarredAlien,
     Burrow,
     Revive,
+    BehemothDodge,
     Stop,
     DeathTimer,
     God,
@@ -112,7 +113,7 @@ pub fn present_identities<'a>(entities: impl Iterator<Item = &'a Entity>) -> Has
         for ability in REGISTRY {
             if present.contains(&ability.identity) { continue; }
 
-            if !(ability.attributes)(entity).is_empty() {
+            if entity.activated(ability.identity, None) {
                 present.insert(ability.identity);
             }
         }

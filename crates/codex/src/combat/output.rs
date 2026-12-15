@@ -232,10 +232,11 @@ pub struct Exposure {
 }
 
 fn wave_steps(level: i32, step: i32, start: i32, end: i32, frames: i32) -> Vec<(i32, i32)> {
-    if level <= 0 || step <= 0 || frames < 2 {
+    if step <= 0 || frames < 2 {
         return Vec::new();
     }
 
+    let level = level.max(1);
     let first = start.max(0);
     let lands = first <= end && first <= frames - 2;
     let mut spawned: Vec<i32> = Vec::new();
@@ -630,6 +631,7 @@ mod tests {
 
         assert_eq!(wave_steps(1, WAVE_STEP, WAVE_START, WAVE_END, 13), vec![(1, 6)]);
         assert_eq!(wave_steps(1, 2, 2, 5, 13), vec![(1, 3)]);
+        assert_eq!(wave_steps(0, 2, 2, 5, 13), vec![(1, 3)], "a level 0 wave still sends its first sprite");
         assert!(close(uptime(&wave(0), 100, 31, Mode::Base), 0.3));
         assert!(close(uptime(&wave(0), 100, 31, Mode::Average), 0.36));
         assert!(close(uptime(&wave(1), 100, 31, Mode::Average), 0.33));

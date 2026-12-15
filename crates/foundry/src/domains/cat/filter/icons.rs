@@ -25,7 +25,7 @@ pub(crate) fn weigh_icons(
 
     for (identity, rule) in filter.identities.iter().filter(|(_, rule)| rule.is_set()) {
         let pure_ability_definition = get_ability(*identity);
-        let has_inherent_ability = pure_ability_definition.is_some_and(|pure_def| !(pure_def.attributes)(builds.base).is_empty());
+        let has_inherent_ability = builds.base.activated(*identity, cat.atk_anim_frames.get(form_index).copied().flatten());
 
         let mut has_normal_talent = false;
         let mut has_ultra_talent = false;

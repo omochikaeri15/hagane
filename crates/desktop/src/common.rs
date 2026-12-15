@@ -23,8 +23,8 @@ use iced::Task;
 use tracing::{debug, error, info, trace, warn};
 
 use foundry::common::assets::{
-    BOSS_WAVE, BURROW, DEATH_TIMER, DOJO, GOD, KAMIKAZE, MULTIHIT, REVIVE, STARRED_ALIEN, STOP,
-    UNKNOWN,
+    BEHEMOTH_DODGE, BOSS_WAVE, BURROW, DEATH_TIMER, DOJO, GOD, KAMIKAZE, MULTIHIT, REVIVE,
+    STARRED_ALIEN, STOP, UNKNOWN,
 };
 use foundry::common::formats::{imgcut, SpriteSheet as CoreSpriteSheet};
 use foundry::Source;
@@ -40,6 +40,7 @@ pub struct CustomAssets {
     pub starred_alien: Handle,
     pub burrow: Handle,
     pub revive: Handle,
+    pub behemoth_dodge: Handle,
     pub stop: Handle,
     pub death_timer: Handle,
     pub god: Handle,
@@ -78,6 +79,7 @@ impl CustomAssets {
             starred_alien: load("starred_alien", STARRED_ALIEN),
             burrow: load("burrow", BURROW),
             revive: load("revive", REVIVE),
+            behemoth_dodge: load("behemoth_dodge", BEHEMOTH_DODGE),
             stop: load("stop", STOP),
             death_timer: load("death_timer", DEATH_TIMER),
             god: load("god", GOD),
@@ -94,6 +96,7 @@ impl CustomAssets {
             CustomIcon::StarredAlien => Some(self.starred_alien.clone()),
             CustomIcon::Burrow => Some(self.burrow.clone()),
             CustomIcon::Revive => Some(self.revive.clone()),
+            CustomIcon::BehemothDodge => Some(self.behemoth_dodge.clone()),
             CustomIcon::Stop => Some(self.stop.clone()),
             CustomIcon::DeathTimer => Some(self.death_timer.clone()),
             CustomIcon::God => Some(self.god.clone()),

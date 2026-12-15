@@ -7,6 +7,7 @@ pub const DOJO: &[u8] = include_bytes!("../../assets/dojo.png");
 pub const STARRED_ALIEN: &[u8] = include_bytes!("../../assets/starred_alien.png");
 pub const BURROW: &[u8] = include_bytes!("../../assets/burrow.png");
 pub const REVIVE: &[u8] = include_bytes!("../../assets/revive.png");
+pub const BEHEMOTH_DODGE: &[u8] = include_bytes!("../../assets/behemoth_dodge.png");
 pub const UDI_F: &[u8] = include_bytes!("../../assets/udi_f.png");
 pub const STOP: &[u8] = include_bytes!("../../assets/stop_attack.png");
 pub const DEATH_TIMER: &[u8] = include_bytes!("../../assets/death_timer.png");
@@ -33,6 +34,7 @@ pub const CUSTOM_ICON_DATA: &[(CustomIcon, &[u8])] = &[
     (CustomIcon::StarredAlien, STARRED_ALIEN),
     (CustomIcon::Burrow, BURROW),
     (CustomIcon::Revive, REVIVE),
+    (CustomIcon::BehemothDodge, BEHEMOTH_DODGE),
     (CustomIcon::Stop, STOP),
     (CustomIcon::DeathTimer, DEATH_TIMER),
     (CustomIcon::God, GOD),

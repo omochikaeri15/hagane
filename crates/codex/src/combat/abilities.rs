@@ -156,6 +156,7 @@ pub enum Identity {
     Knockback,
     Curse,
     Warp,
+    BehemothDodge,
     Unknown,
     Barrier,
     AkuShield,
@@ -207,7 +208,7 @@ const EFFECT_UPS: [(Identity, Identity); 7] = [
     (Identity::Weaken, Identity::WeakenUp),
 ];
 
-const INTENSIFIED: [(Identity, i32, bool); 7] = [
+pub(super) const INTENSIFIED: [(Identity, i32, bool); 7] = [
     (Identity::Weaken, 0, true),
     (Identity::Freeze, 2, true),
     (Identity::Slow, 3, true),
@@ -218,6 +219,10 @@ const INTENSIFIED: [(Identity, i32, bool); 7] = [
 ];
 
 const INTENSITY_EVERY: i32 = -1;
+
+pub(super) fn covers(unit: &Entity, effect: Identity) -> bool {
+    INTENSIFIED.iter().any(|(held, code, _)| *held == effect && (unit.intensity_effect == INTENSITY_EVERY || unit.intensity_effect == *code))
+}
 
 #[derive(PartialEq, Eq, Clone, Copy, Debug)]
 pub struct Reach {
@@ -322,7 +327,7 @@ fn raised(percent: i32) -> Vec<Attribute> {
 }
 
 fn flag(raw: i32) -> Vec<Attribute> {
-    if raw > 0 { active() } else { Vec::new() }
+    if raw != 0 { active() } else { Vec::new() }
 }
 
 
@@ -370,7 +375,7 @@ pub static REGISTRY: &[Ability] = &[
         attribute_id: None,
         schema: &[],
         talent_values: &[],
-        attributes: |stats| if stats.area_attack == 1 { active() } else { Vec::new() },
+        attributes: |stats| if stats.area_attack != 0 { active() } else { Vec::new() },
         apply_talent: None,
     },
     Ability {
@@ -729,7 +734,7 @@ pub static REGISTRY: &[Ability] = &[
         schema: &[],
         talent_values: &[],
         attributes: |stats| {
-            if stats.soulstrike == 2 || (stats.soulstrike > 0 && stats.zombie_killer > 0) { active() } else { Vec::new() }
+            if stats.soulstrike != 0 { active() } else { Vec::new() }
         },
         apply_talent: Some(|stats, _, _, _| stats.soulstrike = 2),
     },
@@ -767,7 +772,7 @@ pub static REGISTRY: &[Ability] = &[
         ],
         talent_values: &[TalentValue::new("Dodge Chance", AttrUnit::Percent), TalentValue::new("Dodge Duration", AttrUnit::Frames)],
         attributes: |stats| {
-            if stats.behemoth_slayer <= 0 { return Vec::new(); }
+            if stats.behemoth_slayer == 0 { return Vec::new(); }
             if stats.behemoth_dodge_chance > 0 {
                 vec![
                     ("Active", AttrValue::Finite(1), AttrUnit::None),
@@ -938,7 +943,7 @@ pub static REGISTRY: &[Ability] = &[
         ],
         talent_values: &[TalentValue::new("Chance", AttrUnit::Percent), TalentValue::new("Level", AttrUnit::None)],
         attributes: |stats| {
-            if stats.mini_wave_flag == 0 && stats.wave_chance > 0 {
+            if stats.mini_wave_flag != 1 && stats.wave_chance > 0 {
                 vec![
                     ("Chance", AttrValue::Finite(stats.wave_chance), AttrUnit::Percent),
                     ("Level", AttrValue::Finite(stats.wave_level), AttrUnit::None),
@@ -961,7 +966,7 @@ pub static REGISTRY: &[Ability] = &[
         ],
         talent_values: &[TalentValue::new("Chance", AttrUnit::Percent), TalentValue::new("Level", AttrUnit::None)],
         attributes: |stats| {
-            if stats.mini_wave_flag > 0 && stats.wave_chance > 0 {
+            if stats.mini_wave_flag == 1 && stats.wave_chance > 0 {
                 vec![
                     ("Chance", AttrValue::Finite(stats.wave_chance), AttrUnit::Percent),
                     ("Level", AttrValue::Finite(stats.wave_level), AttrUnit::None),
@@ -1033,7 +1038,7 @@ pub static REGISTRY: &[Ability] = &[
             TalentValue::new("Width", AttrUnit::Range).minimum().scaled(Scale::Quarter),
         ],
         attributes: |stats| {
-            if stats.mini_surge_flag > 0 && stats.surge_chance > 0 {
+            if stats.mini_surge_flag != 0 && stats.surge_chance > 0 {
                 vec![
                     ("Chance", AttrValue::Finite(stats.surge_chance), AttrUnit::Percent),
                     ("Level", AttrValue::Finite(stats.surge_level), AttrUnit::None),
@@ -1179,24 +1184,6 @@ pub static REGISTRY: &[Ability] = &[
         apply_talent: Some(|stats, chance, _, _| stats.survive += chance),
     },
     Ability {
-        identity: Identity::Dodge,
-        talent_id: Some(51),
-        orb_trait: None,
-        dictionary_id: Some(57),
-        attribute_id: None,
-        schema: &[("Chance", AttrUnit::Percent), ("Duration", AttrUnit::Frames)],
-        talent_values: &[TalentValue::new("Chance", AttrUnit::Percent), TalentValue::new("Duration", AttrUnit::Frames)],
-        attributes: |stats| {
-            if stats.dodge_chance > 0 {
-                vec![
-                    ("Chance", AttrValue::Finite(stats.dodge_chance), AttrUnit::Percent),
-                    ("Duration", AttrValue::Finite(stats.dodge_duration), AttrUnit::Frames),
-                ]
-            } else { Vec::new() }
-        },
-        apply_talent: Some(|stats, chance, duration, _| { stats.dodge_chance += chance; stats.dodge_duration += duration; }),
-    },
-    Ability {
         identity: Identity::RechargeCut,
         talent_id: Some(72),
         orb_trait: None,
@@ -1328,6 +1315,24 @@ pub static REGISTRY: &[Ability] = &[
         apply_talent: None,
     },
     Ability {
+        identity: Identity::Dodge,
+        talent_id: Some(51),
+        orb_trait: None,
+        dictionary_id: Some(57),
+        attribute_id: None,
+        schema: &[("Chance", AttrUnit::Percent), ("Duration", AttrUnit::Frames)],
+        talent_values: &[TalentValue::new("Chance", AttrUnit::Percent), TalentValue::new("Duration", AttrUnit::Frames)],
+        attributes: |stats| {
+            if stats.dodge_chance > 0 {
+                vec![
+                    ("Chance", AttrValue::Finite(stats.dodge_chance), AttrUnit::Percent),
+                    ("Duration", AttrValue::Finite(stats.dodge_duration), AttrUnit::Frames),
+                ]
+            } else { Vec::new() }
+        },
+        apply_talent: Some(|stats, chance, duration, _| { stats.dodge_chance += chance; stats.dodge_duration += duration; }),
+    },
+    Ability {
         identity: Identity::Weaken,
         talent_id: Some(1),
         orb_trait: None,
@@ -1340,7 +1345,7 @@ pub static REGISTRY: &[Ability] = &[
             TalentValue::new("Reduced To", AttrUnit::Percent).minimum().inverted(100),
         ],
         attributes: |stats| {
-            if stats.weaken_chance > 0 {
+            if stats.weaken_chance != 0 {
                 vec![
                     ("Chance", AttrValue::Finite(stats.weaken_chance), AttrUnit::Percent),
                     ("Reduced To", AttrValue::Finite(stats.weaken_to), AttrUnit::Percent),
@@ -1365,7 +1370,7 @@ pub static REGISTRY: &[Ability] = &[
         schema: &[("Chance", AttrUnit::Percent), ("Duration", AttrUnit::Frames)],
         talent_values: &[TalentValue::new("Chance", AttrUnit::Percent), TalentValue::new("Duration", AttrUnit::Frames)],
         attributes: |stats| {
-            if stats.freeze_chance > 0 {
+            if stats.freeze_chance != 0 {
                 vec![
                     ("Chance", AttrValue::Finite(stats.freeze_chance), AttrUnit::Percent),
                     ("Duration", AttrValue::Finite(stats.freeze_duration), AttrUnit::Frames),
@@ -1383,7 +1388,7 @@ pub static REGISTRY: &[Ability] = &[
         schema: &[("Chance", AttrUnit::Percent), ("Duration", AttrUnit::Frames)],
         talent_values: &[TalentValue::new("Chance", AttrUnit::Percent), TalentValue::new("Duration", AttrUnit::Frames)],
         attributes: |stats| {
-            if stats.slow_chance > 0 {
+            if stats.slow_chance != 0 {
                 vec![
                     ("Chance", AttrValue::Finite(stats.slow_chance), AttrUnit::Percent),
                     ("Duration", AttrValue::Finite(stats.slow_duration), AttrUnit::Frames),
@@ -1401,7 +1406,7 @@ pub static REGISTRY: &[Ability] = &[
         schema: &[("Chance", AttrUnit::Percent)],
         talent_values: &[TalentValue::new("Chance", AttrUnit::Percent)],
         attributes: |stats| {
-            if stats.knockback_chance > 0 {
+            if stats.knockback_chance != 0 {
                 vec![("Chance", AttrValue::Finite(stats.knockback_chance), AttrUnit::Percent)]
             } else { Vec::new() }
         },
@@ -1416,7 +1421,7 @@ pub static REGISTRY: &[Ability] = &[
         schema: &[("Chance", AttrUnit::Percent), ("Duration", AttrUnit::Frames)],
         talent_values: &[TalentValue::new("Chance", AttrUnit::Percent), TalentValue::new("Duration", AttrUnit::Frames)],
         attributes: |stats| {
-            if stats.curse_chance > 0 {
+            if stats.curse_chance != 0 {
                 vec![
                     ("Chance", AttrValue::Finite(stats.curse_chance), AttrUnit::Percent),
                     ("Duration", AttrValue::Finite(stats.curse_duration), AttrUnit::Frames),
@@ -1439,7 +1444,7 @@ pub static REGISTRY: &[Ability] = &[
             TalentValue::new("Max Distance", AttrUnit::Range).minimum().scaled(Scale::Quarter),
         ],
         attributes: |stats| {
-            if stats.warp_chance > 0 {
+            if stats.warp_chance != 0 {
                 vec![
                     ("Chance", AttrValue::Finite(stats.warp_chance), AttrUnit::Percent),
                     ("Duration", AttrValue::Finite(stats.warp_duration), AttrUnit::Frames),
@@ -1454,6 +1459,24 @@ pub static REGISTRY: &[Ability] = &[
             stats.warp_distance_anchor += group_data.min_3 as i32 / 4;
             stats.warp_distance_span += group_data.min_4 as i32 / 4;
         }),
+    },
+    Ability {
+        identity: Identity::BehemothDodge,
+        talent_id: None,
+        orb_trait: None,
+        dictionary_id: None,
+        attribute_id: None,
+        schema: &[("Chance", AttrUnit::Percent), ("Duration", AttrUnit::Frames)],
+        talent_values: &[],
+        attributes: |stats| {
+            if stats.behemoth_slayer == 0 && stats.behemoth_dodge_chance > 0 {
+                vec![
+                    ("Chance", AttrValue::Finite(stats.behemoth_dodge_chance), AttrUnit::Percent),
+                    ("Duration", AttrValue::Finite(stats.behemoth_dodge_duration), AttrUnit::Frames),
+                ]
+            } else { Vec::new() }
+        },
+        apply_talent: None,
     },
     Ability {
         identity: Identity::Unknown,
@@ -1563,7 +1586,7 @@ pub static REGISTRY: &[Ability] = &[
         schema: &[("Chance", AttrUnit::Percent), ("Amount", AttrUnit::Percent)],
         talent_values: &[],
         attributes: |stats| {
-            if stats.drain_chance > 0 {
+            if stats.drain_chance != 0 {
                 vec![
                     ("Chance", AttrValue::Finite(stats.drain_chance), AttrUnit::Percent),
                     ("Amount", AttrValue::Finite(stats.drain_percent), AttrUnit::Percent),
@@ -1950,7 +1973,7 @@ pub static REGISTRY: &[Ability] = &[
         schema: &[("Duration", AttrUnit::Frames)],
         talent_values: &[],
         attributes: |stats| {
-            if stats.time_before_death > -1 {
+            if stats.time_before_death > 0 {
                 vec![("Duration", AttrValue::Finite(stats.time_before_death), AttrUnit::Frames)]
             } else { Vec::new() }
         },

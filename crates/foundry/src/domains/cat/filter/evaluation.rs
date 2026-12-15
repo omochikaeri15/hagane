@@ -247,7 +247,7 @@ mod tests {
     }
 
     fn freezer() -> Entity {
-        Entity { faction: Faction::Cat, hitpoints: 1000, area_attack: 1, trait_floating: 1, freeze_chance: 100, freeze_duration: 90, ..Entity::default() }
+        Entity { faction: Faction::Cat, hitpoints: 1000, area_attack: 1, trait_floating: 1, freeze_chance: 100, freeze_duration: 90, time_until_attack_1: 10, attack_1_abilities: 1, attack_count_total: -1, ..Entity::default() }
     }
 
     // The report this fixes: a stat bar is read against the treasures handed in with the

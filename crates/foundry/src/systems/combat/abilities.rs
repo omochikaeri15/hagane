@@ -1,6 +1,6 @@
 use codex::cat::unit::TalentGroup;
 use codex::combat::orb::RESISTS;
-use codex::combat::{get_talent, targets_traits, AttrUnit, AttrValue, Entity, Faction, Foe, Identity, Switch, REGISTRY};
+use codex::combat::{get_talent, targets_traits, AttrUnit, AttrValue, Faction, Foe, Identity, Switch, REGISTRY};
 use codex::files::img015;
 use tracing::trace;
 
@@ -18,10 +18,10 @@ const BODY_2: usize = 4;
 const FOOTER: usize = 5;
 
 pub fn collect_ability_data(ctx: &RenderContext<'_>) -> AbilityGroups {
-    collect_ability_data_against(ctx, None, None, Lens::default())
+    collect_ability_data_against(ctx, None, None, None, Lens::default())
 }
 
-pub fn collect_ability_data_against(ctx: &RenderContext<'_>, against: Option<Against>, rhythm: Option<Rhythm>, lens: Lens) -> AbilityGroups {
+pub fn collect_ability_data_against(ctx: &RenderContext<'_>, against: Option<Against>, rhythm: Option<Rhythm>, length: Option<i32>, lens: Lens) -> AbilityGroups {
     trace!("collecting ability rendering data");
 
     let faction = ctx.final_stats.faction;
@@ -49,7 +49,7 @@ pub fn collect_ability_data_against(ctx: &RenderContext<'_>, against: Option<Aga
 
         let attrs = (pure_def.attributes)(shown);
 
-        if attrs.is_empty() || !leveled(pure_def.identity, ctx.final_stats) { continue; }
+        if attrs.is_empty() || !ctx.final_stats.activated(pure_def.identity, length) { continue; }
         if pure_def.identity.effect_base().is_some() { continue; }
 
         let boost = pure_def.identity.effect_up().map(|(_, up)| up).filter(|_| ctx.final_stats.effect_up(pure_def.identity) > 0);
@@ -167,15 +167,6 @@ fn frames(value: AttrValue) -> i32 {
     match value {
         AttrValue::Finite(amount) => amount,
         AttrValue::Infinite => 0,
-    }
-}
-
-fn leveled(identity: Identity, stats: &Entity) -> bool {
-    match identity {
-        Identity::WaveAttack | Identity::MiniWave => stats.wave_level != 0,
-        Identity::SurgeAttack | Identity::MiniSurge => stats.surge_level != 0,
-        Identity::DeathSurge => stats.death_surge_level != 0,
-        _ => true,
     }
 }
 

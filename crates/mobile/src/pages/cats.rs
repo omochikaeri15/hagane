@@ -161,6 +161,7 @@ pub fn custom_bytes(icon: CustomIcon) -> Option<(&'static str, &'static [u8])> {
         CustomIcon::StarredAlien => Some(("starred_alien", assets::STARRED_ALIEN)),
         CustomIcon::Burrow => Some(("burrow", assets::BURROW)),
         CustomIcon::Revive => Some(("revive", assets::REVIVE)),
+        CustomIcon::BehemothDodge => Some(("behemoth_dodge", assets::BEHEMOTH_DODGE)),
         CustomIcon::Stop => Some(("stop", assets::STOP)),
         CustomIcon::DeathTimer => Some(("death_timer", assets::DEATH_TIMER)),
         CustomIcon::God => Some(("god", assets::GOD)),

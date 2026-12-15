@@ -149,7 +149,7 @@ fn marked(ctx: &RenderContext<'_>, foe: Foe, spirit: bool, groups: &mut [&mut Ve
 }
 
 fn gathered(ctx: &RenderContext<'_>, foe: Foe, spirit: bool, pace: Pace, lens: Lens) -> (AbilityGroups, Vec<Identity>) {
-    let (mut traits, mut h1, mut h2, mut b1, mut b2, mut footer) = collect_ability_data_against(ctx, against(ctx, foe), lens::rhythm(ctx, pace), lens);
+    let (mut traits, mut h1, mut h2, mut b1, mut b2, mut footer) = collect_ability_data_against(ctx, against(ctx, foe), lens::rhythm(ctx, pace), pace.length, lens);
     let shown = if foe.is_empty() { Vec::new() } else { marked(ctx, foe, spirit, &mut [&mut traits, &mut h1, &mut h2, &mut b1, &mut b2, &mut footer]) };
 
     ((traits, h1, h2, b1, b2, footer), shown)
@@ -210,7 +210,7 @@ mod tests {
     // targets it is fully green, and without one Metal holds the cat back, only half so when something still works on it.
     #[test]
     fn picked_traits_are_colored_by_what_they_do() {
-        let critter = Entity { attack_1_damage: 100, time_until_attack_1: 10, attack_1_abilities: 1, critical_chance: 10, ..Entity::default() };
+        let critter = Entity { attack_1_damage: 100, time_until_attack_1: 10, attack_1_abilities: 1, attack_count_total: -1, critical_chance: 10, ..Entity::default() };
         let aimed = Entity { trait_metal: 1, trait_red: 1, ..critter.clone() };
         let blunt = Entity { critical_chance: 0, massive_damage: 1, ..aimed.clone() };
         let guarded = Entity { strong_against: 1, ..blunt.clone() };
@@ -244,7 +244,7 @@ mod tests {
     // A Sage only matters to a cat through its crowd control, which it shrugs off unless the cat is a Sage Slayer.
     #[test]
     fn sage_is_colored_by_crowd_control() {
-        let freezer = Entity { freeze_chance: 30, freeze_duration: 60, ..Entity::default() };
+        let freezer = Entity { freeze_chance: 30, freeze_duration: 60, trait_red: 1, time_until_attack_1: 10, attack_1_abilities: 1, attack_count_total: -1, ..Entity::default() };
         let slayer = Entity { sage_slayer: 1, ..Entity::default() };
 
         assert_eq!(label_mark(&freezer, Identity::TraitSage, false), Mark::Miss);

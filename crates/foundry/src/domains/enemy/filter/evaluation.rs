@@ -48,7 +48,7 @@ pub(crate) fn passes_at(enemy: &EnemyEntry, filter: &EnemyFilterState, magnifica
 
     for (identity, rule) in filter.identities.iter().filter(|(_, rule)| rule.is_set()) {
         let ability_def = get_ability(*identity);
-        let has_inherent = ability_def.is_some_and(|def| !(def.attributes)(stats).is_empty());
+        let has_inherent = stats.activated(*identity, enemy.atk_anim_frames);
         let held = has_inherent && attributes_hold(ability_def, stats, filter.adv_ranges.get(identity), treasure);
 
         sections.note(Some(*identity), ATTACK_TYPE_IDENTITIES.contains(identity), *rule, held);

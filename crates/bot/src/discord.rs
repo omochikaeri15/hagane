@@ -4213,7 +4213,7 @@ mod tests {
     fn the_versus_panel_offers_every_trait() {
         let every = Versus { foe: Foe::from_bits(u16::MAX), aimed: true };
         let sheet = Sheet { owner: 1, id: 25, form: 2, level: None, talents: None, page: Page::Stats, versus: every, lens: Lens::default(), orbs: Vec::new() };
-        let striker = Entity { time_until_attack_1: 10, critical_chance: 10, attack_1_damage: 100, attack_1_abilities: 1, ..Entity::default() };
+        let striker = Entity { time_until_attack_1: 10, critical_chance: 10, attack_1_damage: 100, attack_1_abilities: 1, attack_count_total: -1, ..Entity::default() };
         let rows = serde_json::to_value(versus_rows(7, &Dialed::Sheet(sheet.clone()), &striker, &|_| String::new(), Seat::Private, &[])).unwrap();
         let picks = rows[1]["components"][0]["options"].as_array().unwrap();
         let values: Vec<String> = picks.iter().map(|pick| pick["value"].as_str().unwrap().to_owned()).collect();
