@@ -119,8 +119,8 @@ impl Release {
 }
 
 pub fn newest_offering(owner: &str, repo: &str, current: &str) -> Result<Option<Offering>, Error> {
-    let tag = match latest_tag(owner, repo) {
-        Ok(tag) => tag,
+    let (client, tag) = match prober().and_then(|client| latest_tag(&client, owner, repo).map(|tag| (client, tag))) {
+        Ok(probed) => probed,
         Err(err) => {
             warn!("The latest release page could not be read, listing every release instead: {}", err);
             return listed_offering(owner, repo, current);
@@ -133,7 +133,7 @@ pub fn newest_offering(owner: &str, repo: &str, current: &str) -> Result<Option<
     }
 
     if latest.upgrades(current) {
-        match has_download(owner, repo, &latest.tag_name, TARGET.asset) {
+        match has_download(&client, owner, repo, &latest.tag_name, TARGET.asset) {
             Ok(true) => return Ok(Some(Offering { version: latest.version().to_owned(), tag: latest.tag_name })),
             Ok(false) => debug!("{} ships nothing for {}, listing every release", latest.tag_name, TARGET.asset),
             Err(err) => warn!("{} could not be probed for {}, listing every release instead: {}", latest.tag_name, TARGET.asset, err),
@@ -157,9 +157,9 @@ fn best_offering(releases: &[Release], current: &str, asset: &str) -> Option<Off
         .map(|release| Offering { version: release.version().to_owned(), tag: release.tag_name.clone() })
 }
 
-fn latest_tag(owner: &str, repo: &str) -> Result<String, Error> {
+fn latest_tag(client: &Client, owner: &str, repo: &str) -> Result<String, Error> {
     let url = format!("{}/{}/{}/releases/latest", WEB_ROOT, owner, repo);
-    let response = probe(&url)?;
+    let response = probe(client, &url)?;
     let status = response.status();
 
     if status == StatusCode::NOT_FOUND {
@@ -178,9 +178,9 @@ fn latest_tag(owner: &str, repo: &str) -> Result<String, Error> {
         .ok_or_else(|| Error::new(ErrorKind::Malformed, format!("{} redirected somewhere that names no release", url)))
 }
 
-fn has_download(owner: &str, repo: &str, tag: &str, asset: &str) -> Result<bool, Error> {
+fn has_download(client: &Client, owner: &str, repo: &str, tag: &str, asset: &str) -> Result<bool, Error> {
     let url = format!("{}/{}/{}/releases/download/{}/{}", WEB_ROOT, owner, repo, tag, asset);
-    let response = probe(&url)?;
+    let response = probe(client, &url)?;
 
     match response.status() {
         StatusCode::NOT_FOUND => Ok(false),
@@ -196,14 +196,16 @@ fn tag_of(location: &str) -> Option<String> {
     (!tag.is_empty()).then(|| tag.to_owned())
 }
 
-fn probe(url: &str) -> Result<Response, Error> {
-    let client = http::builder()
+fn prober() -> Result<Client, Error> {
+    http::builder()
         .user_agent(AGENT)
         .timeout(TIMEOUT)
         .redirect(Policy::none())
         .build()
-        .map_err(|err| Error::new(ErrorKind::Network, format!("could not build the http client: {}", err)))?;
+        .map_err(|err| Error::new(ErrorKind::Network, format!("could not build the http client: {}", err)))
+}
 
+fn probe(client: &Client, url: &str) -> Result<Response, Error> {
     let response = client.head(url).send().map_err(|err| {
         let kind = if err.is_builder() { ErrorKind::InvalidUrl } else { ErrorKind::Network };
         Error::new(kind, format!("request to GitHub failed: {}", err))
