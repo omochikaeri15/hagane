@@ -18,6 +18,7 @@ use iced::{Alignment, Element, Length, Size, Task, Theme};
 use tracing::{info, warn};
 
 use foundry::common::job::{JobEvent, JobOutcome};
+use foundry::domains::mods::bcu::{Seat, Wish};
 use foundry::domains::mods::{self, ModDataState};
 use foundry::domains::settings::Settings;
 use foundry::domains::stage::StageRegistry;
@@ -606,6 +607,18 @@ impl State {
 
     pub fn rig_popup_open(&self) -> bool {
         self.manage.placing()
+    }
+
+    pub(crate) fn take_wishes(&mut self) -> Option<(String, Vec<(Wish, usize)>)> {
+        self.manage.take_wishes()
+    }
+
+    pub(crate) fn granted(&mut self, made: Vec<Result<Seat, String>>, vault: &Arc<Vault>) -> Task<Message> {
+        self.manage.granted(made, vault).map(Message::Manage)
+    }
+
+    pub(crate) fn take_refresh(&mut self) -> bool {
+        self.manage.take_refresh()
     }
 
     pub(crate) fn aim_at(&mut self, muster: &Muster<'_>, stages: &StageRegistry) {

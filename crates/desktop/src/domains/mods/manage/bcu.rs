@@ -5,7 +5,7 @@ use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{column, container, mouse_area, responsive, row, rule, scrollable, space, text, text_input, Column};
 use iced::{widget, Background, Color, Element, Length, Padding, Size, Task, Theme};
 
-use foundry::domains::mods::bcu::{self, Desk, Kind, Landed, Ledger, Note, Pack, Probe, Seat};
+use foundry::domains::mods::bcu::{self, Desk, Kind, Landed, Ledger, Note, Pack, Probe, Seat, Wish};
 use foundry::domains::stage::StageRegistry;
 use foundry::Vault;
 
@@ -48,6 +48,7 @@ const BOARD_TITLE: &str = "Import Pack";
 const SEARCH_HINT: &str = "Search Pack...";
 const UNPLACED: &str = "Nothing in the game by that";
 const IDLE_NOTE: &str = "Type what each one replaces, then Import\nFill Down counts up from the row you last typed in\nAnything left blank is skipped";
+const FRESH_NOTE: &str = "Made when you import, then filled from the pack";
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -109,6 +110,11 @@ pub struct State {
     stale: bool,
     ledger: Ledger,
     landing: bool,
+    plan: Vec<(usize, Seat)>,
+    wishing: Vec<usize>,
+    asked: Vec<usize>,
+    authored: bool,
+    refresh: bool,
     offset: f32,
     list: widget::Id,
 }
@@ -135,6 +141,11 @@ impl Default for State {
             stale: false,
             ledger: Ledger::default(),
             landing: false,
+            plan: Vec::new(),
+            wishing: Vec::new(),
+            asked: Vec::new(),
+            authored: false,
+            refresh: false,
             offset: 0.0,
             list: widget::Id::unique(),
         }
@@ -180,6 +191,97 @@ impl State {
         self.stale = false;
         self.ledger = Ledger::default();
         self.landing = false;
+        self.plan.clear();
+        self.wishing.clear();
+        self.asked.clear();
+        self.authored = false;
+    }
+
+    pub(super) fn take_wishes(&mut self) -> Option<(String, Vec<(Wish, usize)>)> {
+        if self.wishing.is_empty() {
+            return None;
+        }
+
+        let (pack, target) = self.pack.as_ref().zip(self.target.clone())?;
+
+        self.asked = std::mem::take(&mut self.wishing);
+
+        let wishes = self
+            .asked
+            .iter()
+            .filter_map(|at| {
+                let wish = self.lines.get(*at)?.seat.wish()?.clone();
+
+                Some((wish, pack.group(*at).unwrap_or(*at)))
+            })
+            .collect();
+
+        Some((target, wishes))
+    }
+
+    pub(super) fn granted(&mut self, made: Vec<Result<Seat, String>>, vault: &Arc<Vault>) -> Task<Message> {
+        let asked = std::mem::take(&mut self.asked);
+        let mut plan = std::mem::take(&mut self.plan);
+
+        for (at, result) in asked.into_iter().zip(made) {
+            let Some(line) = self.lines.get_mut(at) else {
+                continue;
+            };
+
+            match result {
+                Ok(seat) => {
+                    line.caption = seat.caption().unwrap_or_default();
+                    line.seat = seat.clone();
+                    self.authored = true;
+
+                    if let Some(held) = plan.iter_mut().find(|(row, _)| *row == at) {
+                        held.1 = seat;
+                    }
+                }
+                Err(reason) => {
+                    line.status = Status::Failed(reason);
+                    plan.retain(|(row, _)| *row != at);
+                }
+            }
+        }
+
+        self.stale = true;
+
+        if plan.is_empty() {
+            self.landing = false;
+            self.refresh = std::mem::take(&mut self.authored);
+
+            return Task::none();
+        }
+
+        self.launch(plan, vault)
+    }
+
+    pub(super) fn take_refresh(&mut self) -> bool {
+        std::mem::take(&mut self.refresh)
+    }
+
+    fn launch(&mut self, plan: Vec<(usize, Seat)>, vault: &Arc<Vault>) -> Task<Message> {
+        let (Some(pack), Some(name)) = (self.pack.clone(), self.target.clone()) else {
+            self.landing = false;
+
+            return Task::none();
+        };
+
+        let epoch = self.epoch;
+        let mut ledger = self.ledger.clone();
+        let vault = Arc::clone(vault);
+
+        self.landing = true;
+
+        Task::perform(
+            smol::unblock(move || {
+                let landed = pack.install_many(&vault.vfs, &name, &plan, &mut ledger);
+
+                (landed, ledger)
+            }),
+            move |(landed, ledger)| Message::Landed(epoch, landed, ledger),
+        )
     }
 
     fn close(&mut self, headline: &str) -> Verdict {
@@ -262,6 +364,10 @@ impl State {
         let seated = self.current.and_then(|at| self.lines.get(at).map(|line| (at, &line.seat))).filter(|(_, seat)| seat.ready());
 
         self.notes = seated.map_or_else(Vec::new, |(at, seat)| {
+            if seat.wish().is_some() {
+                return vec![Note { text: FRESH_NOTE.to_owned(), grave: false }];
+            }
+
             let planned = pack.planned(&self.ledger, self.lines.iter().enumerate().filter(|(_, line)| line.seat.ready()).map(|(at, line)| (at, &line.seat)));
 
             pack.convert(&Desk::light(muster.vfs, name), at, seat, &planned)
@@ -459,30 +565,21 @@ impl State {
             Message::Import => {
                 let plan = self.ready();
 
-                if self.landing || plan.is_empty() {
+                if self.landing || plan.is_empty() || !self.placing() {
                     return (Task::none(), None);
                 }
 
-                let (Some(pack), Some(name)) = (self.pack.clone(), self.target.clone()) else {
-                    return (Task::none(), None);
-                };
+                let wishing: Vec<usize> = plan.iter().filter(|(_, seat)| seat.wish().is_some()).map(|(at, _)| *at).collect();
 
-                let epoch = self.epoch;
-                let mut ledger = self.ledger.clone();
-                let vault = Arc::clone(vault);
+                if wishing.is_empty() {
+                    return (self.launch(plan, vault), None);
+                }
 
                 self.landing = true;
+                self.plan = plan;
+                self.wishing = wishing;
 
-                let task = Task::perform(
-                    smol::unblock(move || {
-                        let landed = pack.install_many(&vault.vfs, &name, &plan, &mut ledger);
-
-                        (landed, ledger)
-                    }),
-                    move |(landed, ledger)| Message::Landed(epoch, landed, ledger),
-                );
-
-                (task, None)
+                (Task::none(), None)
             }
             Message::Landed(epoch, landed, ledger) => {
                 if epoch != self.epoch {
@@ -492,6 +589,7 @@ impl State {
                 self.landing = false;
                 self.ledger = ledger;
                 self.stale = true;
+                self.refresh = std::mem::take(&mut self.authored);
 
                 for (at, result) in landed {
                     let Some(line) = self.lines.get_mut(at) else {

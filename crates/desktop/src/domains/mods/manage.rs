@@ -11,6 +11,7 @@ use iced::widget::text::Shaping;
 
 use foundry::common::architecture;
 use foundry::domains::mods::backup;
+use foundry::domains::mods::bcu::{Seat, Wish};
 use foundry::domains::mods::update::{self, Audit, Entry, Mark, Picks, Shown, Summary, Survey, Tally};
 use foundry::domains::stage::StageRegistry;
 use foundry::Vault;
@@ -311,6 +312,18 @@ impl State {
 
     pub(super) fn aim_at(&mut self, muster: &Muster<'_>, stages: &StageRegistry) {
         self.bcu.aim_at(muster, stages);
+    }
+
+    pub(super) fn take_wishes(&mut self) -> Option<(String, Vec<(Wish, usize)>)> {
+        self.bcu.take_wishes()
+    }
+
+    pub(super) fn granted(&mut self, made: Vec<Result<Seat, String>>, vault: &Arc<Vault>) -> Task<Message> {
+        self.bcu.granted(made, vault).map(Message::Bcu)
+    }
+
+    pub(super) fn take_refresh(&mut self) -> bool {
+        self.bcu.take_refresh()
     }
 
     fn engaged(&self) -> bool {

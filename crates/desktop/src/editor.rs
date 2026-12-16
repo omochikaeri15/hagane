@@ -26,6 +26,7 @@ mod figures;
 mod target;
 mod watch;
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Read};
 use std::ops::Deref;
@@ -45,13 +46,14 @@ use foundry::domains::sandbox::base;
 use foundry::domains::stage::files as stage_files;
 use foundry::domains::stage::authoring as stage_authoring;
 
-use foundry::domains::stage::{names, GlobalMapId};
+use foundry::domains::stage::{names, GlobalMapId, MapAddress};
 use foundry::domains::settings::{ContextScope, EditorMode};
 use foundry::systems::editor::tables::*;
 use foundry::systems::editor::plans::*;
 use foundry::systems::editor::{self as core};
 use foundry::Vfs;
 use codex::chapter::treasure::{data_file, STAGES as TREASURE_STAGES};
+use codex::chapter::Category;
 use codex::common;
 use codex::graphics::tools::crash::Side;
 
@@ -2313,16 +2315,11 @@ fn make_target(app: &HaganeApp, focus: &Focus, reached: bool) -> Option<MakeTarg
     let drawn = survey.as_ref().and_then(|seen| seen.layout).is_some_and(stage_authoring::drawn_by_layout);
 
     let next_stage = stage_authoring::next_after(&taken);
-    let lined = usize::try_from(next_stage).is_ok_and(|count| count == taken.len());
 
-    let add_stage = match survey {
+    let add_stage = match survey.as_ref().map(|seen| stage_bar(seen, next_stage, taken.len(), drawn)) {
         None => Offer::Hidden,
-        Some(Survey { room, .. }) if next_stage >= room => Offer::Barred(Bar::Full),
-        Some(Survey { counted, rows, .. }) if !lined || counted.is_none_or(|counted| counted > taken.len()) || rows != taken.len() => {
-            Offer::Barred(Bar::Tangled)
-        }
-        Some(_) if drawn => Offer::Barred(Bar::Drawn),
-        Some(_) => seed(next_stage, false, map.map),
+        Some(Some(bar)) => Offer::Barred(bar),
+        Some(None) => seed(next_stage, false, map.map),
     };
 
     let chosen = focus.stage.as_ref().filter(|chosen| chosen.map == map.map && chosen.category == map.category);
@@ -2353,6 +2350,20 @@ struct Survey {
     counted: Option<usize>,
     rows: usize,
     room: u32,
+}
+
+fn stage_bar(seen: &Survey, next_stage: u32, held: usize, drawn: bool) -> Option<Bar> {
+    let lined = usize::try_from(next_stage).is_ok_and(|count| count == held);
+
+    if next_stage >= seen.room {
+        return Some(Bar::Full);
+    }
+
+    if !lined || seen.counted.is_none_or(|counted| counted > held) || seen.rows != held {
+        return Some(Bar::Tangled);
+    }
+
+    drawn.then_some(Bar::Drawn)
 }
 
 fn survey(vfs: &Vfs, prefix: &str, table: &str) -> Survey {
@@ -3017,6 +3028,178 @@ fn make(making: &Making, vfs: &Vfs) -> bool {
     }
 
     seat_layout(making, vfs, mod_name).is_some_and(|seat| written(making, vfs, mod_name, Some(seat)))
+}
+
+const AUTHOR_INACTIVE: &str = "Enable this mod to add stages to it";
+const AUTHOR_CHAPTER: &str = "Story chapters keep a fixed set of stages";
+const AUTHOR_FULL: &str = "No room left for another one there";
+const AUTHOR_SCHEDULED: &str = "The game lists this chapter's maps itself";
+const AUTHOR_TANGLED: &str = "The map's files disagree, or the stage list is still loading";
+const AUTHOR_DRAWN: &str = "The game draws this map's layout itself";
+const AUTHOR_MISSING: &str = "The game has no such map";
+const AUTHOR_FAILED: &str = "The new stage couldn't be written, check the log";
+
+pub(crate) struct Fresh {
+    pub(crate) category: Category,
+    pub(crate) map: u32,
+    pub(crate) stage: u32,
+    pub(crate) global: u32,
+    pub(crate) ground: String,
+    pub(crate) table: String,
+    pub(crate) titles: String,
+}
+
+pub(crate) enum Wanted {
+    Stage(GlobalMapId),
+    Map { category: Category, group: usize },
+}
+
+#[derive(Default)]
+struct Authoring {
+    counts: HashMap<GlobalMapId, u32>,
+    made: HashMap<GlobalMapId, MapAddress>,
+    upcoming: HashMap<Category, u32>,
+    groups: HashMap<(Category, usize), GlobalMapId>,
+}
+
+fn barred(bar: Bar) -> String {
+    match bar {
+        Bar::Chapter => AUTHOR_CHAPTER,
+        Bar::Full => AUTHOR_FULL,
+        Bar::Scheduled => AUTHOR_SCHEDULED,
+        Bar::Drawn => AUTHOR_DRAWN,
+        Bar::Tangled | Bar::Inner | Bar::Alone => AUTHOR_TANGLED,
+    }
+    .to_owned()
+}
+
+fn fresh(category: &Category, making: &Making) -> Fresh {
+    Fresh {
+        category: category.clone(),
+        map: making.map,
+        stage: making.stage,
+        global: making.global,
+        ground: making.ground.clone(),
+        table: making.data_file.clone(),
+        titles: making.name_file.clone(),
+    }
+}
+
+impl Authoring {
+    fn stage(&mut self, app: &HaganeApp, focus: &Focus, map: &GlobalMapId) -> Result<Fresh, String> {
+        let registry = &app.stage_state.data.registry;
+        let vfs = &app.vault.vfs;
+        let prefix = map.category.map_prefix();
+
+        if names::named_by_stage(&prefix) {
+            return Err(AUTHOR_CHAPTER.to_owned());
+        }
+
+        let held = self.made.get(map).or_else(|| registry.addresses.get(map)).ok_or_else(|| AUTHOR_MISSING.to_owned())?;
+
+        let (next, count) = self.counts.get(map).map_or_else(
+            || {
+                let taken: Vec<u32> = registry.stages.keys().filter(|key| key.category == map.category && key.map == map.map).map(|key| key.stage).collect();
+
+                (stage_authoring::next_after(&taken), taken.len())
+            },
+            |next| (*next, *next as usize),
+        );
+
+        let seen = held
+            .data_file
+            .as_deref()
+            .and_then(|name| read_named(vfs, name))
+            .map(|table| survey(vfs, &prefix, &table))
+            .ok_or_else(|| AUTHOR_MISSING.to_owned())?;
+
+        let drawn = seen.layout.is_some_and(stage_authoring::drawn_by_layout);
+
+        if let Some(bar) = stage_bar(&seen, next, count, drawn) {
+            return Err(barred(bar));
+        }
+
+        let making = making(app, focus, map, held, next, false, map.map).ok_or_else(|| AUTHOR_MISSING.to_owned())?;
+
+        if !make(&making, vfs) {
+            return Err(AUTHOR_FAILED.to_owned());
+        }
+
+        self.counts.insert(map.clone(), next + 1);
+
+        Ok(fresh(&map.category, &making))
+    }
+
+    fn map(&mut self, app: &HaganeApp, focus: &Focus, category: &Category, group: usize) -> Result<Fresh, String> {
+        let registry = &app.stage_state.data.registry;
+        let vfs = &app.vault.vfs;
+        let prefix = category.map_prefix();
+        let room = stage_authoring::map_room(&prefix).ok_or_else(|| AUTHOR_SCHEDULED.to_owned())?;
+        let listed: Vec<u32> = registry.maps.keys().filter(|key| key.category == *category).map(|key| key.map).collect();
+        let source = listed.iter().min().map(|map| GlobalMapId { category: category.clone(), map: *map }).ok_or_else(|| AUTHOR_MISSING.to_owned())?;
+        let held = registry.addresses.get(&source).ok_or_else(|| AUTHOR_MISSING.to_owned())?;
+        let next = self.upcoming.get(category).copied().unwrap_or_else(|| stage_authoring::next_after(&listed));
+
+        if next >= room {
+            return Err(AUTHOR_FULL.to_owned());
+        }
+
+        let drawn = held
+            .data_file
+            .as_deref()
+            .and_then(|name| read_named(vfs, name))
+            .and_then(|table| survey(vfs, &prefix, &table).layout)
+            .is_some_and(stage_authoring::drawn_by_layout);
+
+        if drawn {
+            return Err(AUTHOR_DRAWN.to_owned());
+        }
+
+        let making = making(app, focus, &source, held, 0, true, next).ok_or_else(|| AUTHOR_MISSING.to_owned())?;
+
+        if vfs.find(making.data_file.as_str()).is_some() {
+            return Err(AUTHOR_TANGLED.to_owned());
+        }
+
+        if !make(&making, vfs) {
+            return Err(AUTHOR_FAILED.to_owned());
+        }
+
+        let made = GlobalMapId { category: category.clone(), map: next };
+        let address = MapAddress {
+            global: Some(making.global),
+            name_file: Some(Box::from(making.name_file.as_str())),
+            data_file: Some(Box::from(making.data_file.as_str())),
+        };
+
+        self.made.insert(made.clone(), address);
+        self.counts.insert(made.clone(), 1);
+        self.upcoming.insert(category.clone(), next + 1);
+        self.groups.insert((category.clone(), group), made);
+
+        Ok(fresh(category, &making))
+    }
+}
+
+pub(crate) fn author(app: &HaganeApp, target_mod: &str, wanted: &[Wanted]) -> Vec<Result<Fresh, String>> {
+    let focus = Focus::held(app);
+
+    if focus.active_mod.as_deref() != Some(target_mod) {
+        return wanted.iter().map(|_| Err(AUTHOR_INACTIVE.to_owned())).collect();
+    }
+
+    let mut desk = Authoring::default();
+
+    wanted
+        .iter()
+        .map(|want| match want {
+            Wanted::Stage(map) => desk.stage(app, &focus, map),
+            Wanted::Map { category, group } => match desk.groups.get(&(category.clone(), *group)).cloned() {
+                Some(map) => desk.stage(app, &focus, &map),
+                None => desk.map(app, &focus, category, *group),
+            },
+        })
+        .collect()
 }
 
 fn written(making: &Making, vfs: &Vfs, mod_name: &str, seat: Option<(u32, usize)>) -> bool {

@@ -24,6 +24,7 @@ use foundry::domains::cat::files as cat_files;
 use foundry::domains::cat::scanner as cat_scanner;
 use foundry::domains::enemy::scanner as enemy_scanner;
 use foundry::domains::mods as foundry_mods;
+use foundry::domains::mods::bcu;
 use foundry::domains::sandbox::purpose;
 use foundry::common::architecture;
 use foundry::domains::seedtrack::{has_game_data, region_of};
@@ -1946,6 +1947,8 @@ impl HaganeApp {
                 self.sync_popup(ActivePopup::ModsPassword, self.mods_state.password_popup_open());
                 self.sync_popup(ActivePopup::ModsRig, self.mods_state.rig_popup_open());
 
+                let task = Task::batch([task, self.author_stages()]);
+
                 if !mount_settled {
                     return task;
                 }
@@ -2648,6 +2651,39 @@ impl HaganeApp {
         let mined = self.mining_state.reload(scope, self.window_size).map(Message::Mining);
 
         Task::batch([packs, mined, self.rebuild_content()])
+    }
+
+    fn author_stages(&mut self) -> Task<Message> {
+        let mut tasks = Vec::new();
+
+        if let Some((target, wishes)) = self.mods_state.take_wishes() {
+            let wanted: Vec<editor::Wanted> = wishes
+                .into_iter()
+                .map(|(wish, group)| match wish.map {
+                    Some(map) => editor::Wanted::Stage(GlobalMapId { category: wish.category, map }),
+                    None => editor::Wanted::Map { category: wish.category, group },
+                })
+                .collect();
+
+            let made: Vec<Result<bcu::Seat, String>> = editor::author(self, &target, &wanted)
+                .into_iter()
+                .map(|made| {
+                    made.map(|fresh| {
+                        let id = GlobalStageId { category: fresh.category, map: fresh.map, stage: fresh.stage };
+
+                        bcu::Seat::Stage(bcu::Ground::fresh(&id, fresh.ground, fresh.table, fresh.titles, fresh.global))
+                    })
+                })
+                .collect();
+
+            tasks.push(self.mods_state.granted(made, &self.vault).map(Message::Mod));
+        }
+
+        if self.mods_state.take_refresh() {
+            tasks.push(self.stage_state.rescan(&self.settings, &self.vault, self.mods_state.active_mod()).map(Message::Stage));
+        }
+
+        Task::batch(tasks)
     }
 
     fn sync_popup(&mut self, popup: ActivePopup, open: bool) {

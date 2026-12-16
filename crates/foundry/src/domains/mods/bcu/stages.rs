@@ -3,6 +3,8 @@ use codex::chapter::stage::{Battleground, BattlegroundEntry, MapStageDataEntry, 
 use codex::common::Column;
 use serde_json::Value;
 
+use crate::domains::stage::names;
+
 use super::cells::Cells;
 use super::{counted, plain, Ledger, Note};
 
@@ -161,10 +163,12 @@ pub(super) fn limit_notes(stage: &Stage, shared: &[Value], slot: usize, filed: b
     notes
 }
 
-pub(super) fn titled(table: &[u8], map: u32, seat: u32, name: &str) -> Option<Vec<u8>> {
+pub(super) fn titled(table: &[u8], code: &str, map: u32, seat: u32, name: &str) -> Option<Vec<u8>> {
     let text = std::str::from_utf8(table).ok()?;
     let mut lines: Vec<&str> = text.split_inclusive('\n').collect();
-    let line = map as usize;
+    let prefix = code.trim_end_matches(|held: char| held.is_ascii_digit() || held == '-');
+    let (key, _) = names::stage_name_address(prefix, map, seat);
+    let line = names::stage_name_rows(text, TITLE_DELIMITER).get(&key).copied().unwrap_or(key as usize);
     let mut row = Cells::read(lines.get(line).copied()?, TITLE_DELIMITER);
     let cell = row.cells.get_mut(seat as usize).filter(|cell| cell.trim() != TITLE_END)?;
 
@@ -456,11 +460,33 @@ mod tests {
     #[test]
     fn a_stage_name_lands_in_its_cell_of_the_maps_line() {
         let table = "A|B|\u{ff20}||\nC|D|E|\u{ff20}||\n";
-        let written = titled(table.as_bytes(), 1, 2, "New|Name").expect("written");
+        let written = titled(table.as_bytes(), "N001-02", 1, 2, "New|Name").expect("written");
 
         assert_eq!(String::from_utf8_lossy(&written), "A|B|\u{ff20}||\nC|D|New Name|\u{ff20}||\n");
-        assert!(titled(table.as_bytes(), 0, 2, "x").is_none(), "the closing marker is never renamed");
-        assert!(titled(table.as_bytes(), 5, 0, "x").is_none());
+        assert!(titled(table.as_bytes(), "N000-02", 0, 2, "x").is_none(), "the closing marker is never renamed");
+        assert!(titled(table.as_bytes(), "N005-00", 5, 0, "x").is_none());
+    }
+
+    // A stage the app has just made is a two-cell header, a settings row and one placeholder enemy,
+    // and it takes a pack's stage like any other.
+    #[test]
+    fn a_freshly_made_stage_takes_a_pack_stage() {
+        let blank = crate::domains::stage::authoring::blank_battleground();
+        let (written, _) = ground(&blank, &stage(), &ledger()).expect("written");
+        let back = Battleground::parse(&written, None).expect("reads back");
+
+        assert_eq!((back.width, back.base_hp, back.max_enemies, back.is_no_continues, back.is_base_indestructible), (4200, 90000, 12, true, true));
+        assert_eq!(back.entries.iter().map(|entry| entry.enemy_id).collect::<Vec<u32>>(), [297, 297, 5]);
+        assert_eq!(back.anim_base_id, 299);
+
+        let table = crate::domains::stage::authoring::blank_map_data(3, 0);
+        let (tracked, _) = tracks(&table, 0, &stage(), &ledger()).expect("written");
+
+        assert!(String::from_utf8_lossy(&tracked).ends_with("30,500,33,50,-1,0,0,1,-1\n"));
+
+        let named = titled(b"Map 060|Stage 01|Stage 02\n", "N000-01", 0, 1, "Day 2").expect("written");
+
+        assert_eq!(String::from_utf8_lossy(&named), "Map 060|Day 2|Stage 02\n");
     }
 
     // The music lives in the map's own table, one row per stage under two header rows.

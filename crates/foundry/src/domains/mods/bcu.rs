@@ -43,6 +43,7 @@ const MUSIC_PREFIXES: [&str; 1] = ["snd"];
 const IMAGE_EXT: &str = "png";
 const DIGITS: usize = 4;
 const LEDGER: &str = "bcu.json";
+const FRESH: char = '+';
 const CASTLE_PACKS: [&str; 4] = ["000000", "000001", "000002", "000003"];
 const STORY: [Category; 4] = [Category::EmpireOfCats, Category::IntoTheFuture, Category::CatsOfTheCosmos, Category::ZombieOutbreaks];
 
@@ -107,7 +108,7 @@ impl Kind {
             Self::Background => "Type the number of a background the game has",
             Self::Castle => "Type a castle the game has, like rc005 or ec012",
             Self::Music => "Type the number of a track the game has",
-            Self::Stage => "Type the code of a stage the game has, like N000-00",
+            Self::Stage => "Type a stage like N000-00, N000+ for a new stage in that map, or N+ for a new map",
         }
     }
 }
@@ -168,12 +169,36 @@ pub struct Ground {
     stage: u32,
 }
 
+impl Ground {
+    pub fn fresh(id: &GlobalStageId, file: String, table: String, titles: String, global: u32) -> Self {
+        let story = STORY.contains(&id.category);
+
+        Self {
+            code: id.code(),
+            name: String::new(),
+            file,
+            table: Some(table),
+            titles: (!story).then_some(titles),
+            global: Some(global),
+            map: id.map,
+            stage: id.stage,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Wish {
+    pub category: Category,
+    pub map: Option<u32>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Seat {
     None,
     Unit(Aim),
     Slot(Slot),
     Stage(Ground),
+    Fresh(Wish),
 }
 
 type Key = (String, i32);
@@ -279,6 +304,13 @@ impl Seat {
         !matches!(self, Self::None)
     }
 
+    pub fn wish(&self) -> Option<&Wish> {
+        match self {
+            Self::Fresh(wish) => Some(wish),
+            _ => None,
+        }
+    }
+
     pub fn caption(&self) -> Option<String> {
         match self {
             Self::None => None,
@@ -287,6 +319,10 @@ impl Seat {
             Self::Stage(ground) => Some(match ground.name.trim() {
                 "" => format!("Replaces {}", ground.code),
                 name => format!("{name} ({})", ground.code),
+            }),
+            Self::Fresh(wish) => Some(match wish.map {
+                Some(map) => format!("New stage in {}{map:03}", wish.category.map_prefix()),
+                None => format!("New map in {}", wish.category.map_prefix()),
             }),
         }
     }
@@ -383,6 +419,22 @@ fn coded(typed: &str) -> Option<GlobalStageId> {
     Some(GlobalStageId { category: Category::from_prefix(prefix.trim()), map: map.parse().ok()?, stage: stage.parse().ok()? })
 }
 
+fn wished(typed: &str) -> Option<Wish> {
+    let body = typed.trim().strip_suffix(FRESH)?.trim_end();
+    let split = body.find(|held: char| held.is_ascii_digit()).unwrap_or(body.len());
+    let (prefix, map) = body.split_at(split);
+    let category = Category::from_prefix(prefix.trim());
+
+    if prefix.trim().is_empty() || matches!(category, Category::Unknown(_)) {
+        return None;
+    }
+
+    match map.is_empty() {
+        true => Some(Wish { category, map: None }),
+        false => (map.len() <= DIGITS && map.bytes().all(|byte| byte.is_ascii_digit())).then(|| map.parse().ok()).flatten().map(|map| Wish { category, map: Some(map) }),
+    }
+}
+
 fn held(vfs: &Vfs, stem: String, file: String, id: u32) -> Seat {
     match vfs.locate(&file) {
         Some(_) => Seat::Slot(Slot { stem, file, id }),
@@ -475,6 +527,10 @@ fn bumped(typed: &str, leading: bool) -> Option<String> {
 
 pub fn advance(kind: Kind, typed: &str) -> Option<String> {
     let typed = typed.trim();
+
+    if kind == Kind::Stage && wished(typed).is_some() {
+        return Some(typed.to_owned());
+    }
 
     bumped(typed, matches!(kind, Kind::Enemy | Kind::Form | Kind::Rig))
 }
@@ -651,6 +707,7 @@ impl Pack {
                     .find(Seat::ready)
                     .unwrap_or(Seat::None)
             }),
+            Kind::Stage if wished(typed).is_some() => wished(typed).map_or(Seat::None, Seat::Fresh),
             Kind::Stage => coded(typed).map_or(Seat::None, |id| match stages.grounds.get(&id) {
                 Some(file) => {
                     let map = GlobalMapId { category: id.category.clone(), map: id.map };
@@ -670,6 +727,13 @@ impl Pack {
                 }
                 None => Seat::None,
             }),
+        }
+    }
+
+    pub fn group(&self, index: usize) -> Option<usize> {
+        match self.items.get(index).map(|item| item.source) {
+            Some(Source::Stage(map, _)) => Some(map),
+            _ => None,
         }
     }
 
@@ -819,7 +883,7 @@ impl Pack {
 
                     let file = names::relocalized(base, code);
 
-                    if let Some(body) = desk.table(&file).and_then(|held| stages::titled(&held, ground.map, ground.stage, text)) {
+                    if let Some(body) = desk.table(&file).and_then(|held| stages::titled(&held, &ground.code, ground.map, ground.stage, text)) {
                         files.push((file, body));
                     }
                 }
@@ -934,6 +998,8 @@ mod tests {
         assert_eq!(advance(Kind::Music, " 7 ").as_deref(), Some("8"));
         assert_eq!(advance(Kind::Background, "bg099").as_deref(), Some("bg100"));
         assert_eq!(advance(Kind::Enemy, "Snache"), None);
+        assert_eq!(advance(Kind::Stage, "N000+").as_deref(), Some("N000+"), "every row asks for its own new stage");
+        assert_eq!(advance(Kind::Stage, "NA+").as_deref(), Some("NA+"));
     }
 
     #[test]
@@ -945,6 +1011,19 @@ mod tests {
 
         assert_eq!(flat(&ledger.enemies), [("a".to_owned(), 9, 7), ("b".to_owned(), 1, 5)]);
         assert_eq!(keyed(flat(&ledger.enemies)), ledger.enemies);
+    }
+
+    // A plus asks for something new: after a map it is a stage at that map's end, after a chapter a whole map.
+    #[test]
+    fn a_plus_asks_for_a_new_stage_or_a_new_map() {
+        assert_eq!(wished("N000+"), Some(Wish { category: Category::StoriesOfLegend, map: Some(0) }));
+        assert_eq!(wished(" na12 + "), Some(Wish { category: Category::UncannyLegends, map: Some(12) }));
+        assert_eq!(wished("N+"), Some(Wish { category: Category::StoriesOfLegend, map: None }));
+        assert_eq!(wished("N000-00"), None);
+        assert_eq!(wished("+"), None);
+        assert_eq!(wished("Nope+"), None);
+        assert_eq!(Seat::Fresh(Wish { category: Category::StoriesOfLegend, map: Some(7) }).caption().as_deref(), Some("New stage in N007"));
+        assert_eq!(Seat::Fresh(Wish { category: Category::ZeroLegends, map: None }).caption().as_deref(), Some("New map in ND"));
     }
 
     // What an enemy was placed on is remembered by the pack it came from, so a later pack's stages find it.
