@@ -1,4 +1,6 @@
 #[cfg(feature = "mods")]
+pub mod backup;
+#[cfg(feature = "mods")]
 mod disk;
 #[cfg(feature = "mods")]
 pub mod export;
@@ -6,6 +8,8 @@ pub mod export;
 pub mod import;
 #[cfg(feature = "bcm")]
 mod package;
+#[cfg(feature = "mods")]
+pub mod update;
 
 use std::path::{Component, Path};
 

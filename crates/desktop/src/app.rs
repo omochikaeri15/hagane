@@ -282,6 +282,8 @@ enum ActivePopup {
     StageAttributes,
     ModsImport,
     ModsExport,
+    ModsManage,
+    ModsAudit,
     SettingsKeys,
     SettingsExceptions,
     SettingsPem,
@@ -327,7 +329,7 @@ enum ActivePopup {
 
 impl ActivePopup {
     #[cfg(test)]
-    const ALL: [Self; 55] = [
+    const ALL: [Self; 57] = [
         Self::InitErrors,
         Self::Updater,
         Self::VersionNotice,
@@ -342,6 +344,8 @@ impl ActivePopup {
         Self::StageAttributes,
         Self::ModsImport,
         Self::ModsExport,
+        Self::ModsManage,
+        Self::ModsAudit,
         Self::SettingsKeys,
         Self::SettingsExceptions,
         Self::SettingsPem,
@@ -404,6 +408,8 @@ impl ActivePopup {
             Self::StageAttributes => popup::Kind::StageAttributes,
             Self::ModsImport => popup::Kind::ModImport,
             Self::ModsExport => popup::Kind::ModExport,
+            Self::ModsManage => popup::Kind::ModManage,
+            Self::ModsAudit => popup::Kind::ModAudit,
             Self::SettingsKeys => popup::Kind::Keys,
             Self::SettingsExceptions => popup::Kind::Exceptions,
             Self::SettingsPem => popup::Kind::Pem,
@@ -1905,7 +1911,7 @@ impl HaganeApp {
                 }
 
                 let mounted = self.mods_state.active_mod();
-                let task = self.mods_state.update(msg, &self.settings, &self.vault).map(Message::Mod);
+                let task = self.mods_state.update(msg, &self.settings, &self.vault, &self.stage_state.data.registry).map(Message::Mod);
                 self.mods_state.sync_state(&mut self.app_state.mods);
                 self.editor.follow_mod(self.mods_state.editable_mod().as_deref(), &self.vault.vfs);
 
@@ -1917,6 +1923,8 @@ impl HaganeApp {
 
                 self.sync_popup(ActivePopup::ModsImport, self.mods_state.import_popup_open());
                 self.sync_popup(ActivePopup::ModsExport, self.mods_state.export_popup_open());
+                self.sync_popup(ActivePopup::ModsManage, self.mods_state.manage_popup_open());
+                self.sync_popup(ActivePopup::ModsAudit, self.mods_state.audit_popup_open());
 
                 if !mount_settled {
                     return task;
@@ -2769,6 +2777,20 @@ impl HaganeApp {
                         }
 
                         self.mods_state.export_popup_view(self.window_size).map(|view| view.map(Message::Mod))
+                    }
+                    ActivePopup::ModsManage => {
+                        if !matches!(self.current_page, Page::Mods) {
+                            return None;
+                        }
+
+                        self.mods_state.manage_popup_view(self.window_size).map(|view| view.map(Message::Mod))
+                    }
+                    ActivePopup::ModsAudit => {
+                        if !matches!(self.current_page, Page::Mods) {
+                            return None;
+                        }
+
+                        self.mods_state.audit_popup_view(self.window_size).map(|view| view.map(Message::Mod))
                     }
                     ActivePopup::SettingsKeys => {
                         if !matches!(self.current_page, Page::Settings) {

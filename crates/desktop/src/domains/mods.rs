@@ -1,6 +1,7 @@
 mod export;
 mod import;
 mod list;
+mod manage;
 
 use std::collections::HashSet;
 use std::fs;
@@ -19,11 +20,12 @@ use tracing::{info, warn};
 use foundry::common::job::{JobEvent, JobOutcome};
 use foundry::domains::mods::{self, ModDataState};
 use foundry::domains::settings::Settings;
+use foundry::domains::stage::StageRegistry;
 use foundry::Vault;
 
 use crate::app::state::ModsListState;
 use crate::app::theme;
-use crate::common::feedback::Slot;
+use crate::common::feedback::{Slot, CONFIRM_SHORT_LABEL};
 use crate::widget::{hover_hint, section};
 
 const RULE_THICKNESS: f32 = 1.0;
@@ -43,11 +45,11 @@ const DETAILS_PADDING: f32 = 16.0;
 const FIELD_LABEL_WIDTH: f32 = 90.0;
 const FIELD_GAP: f32 = 8.0;
 const FIELD_ROW_SPACING: f32 = 8.0;
-const ACTION_WIDTH: f32 = 100.0;
+const CONTENT_WIDTH: f32 = 532.0;
 const ACTION_GAP: f32 = 8.0;
 const ACTION_PADDING: [f32; 2] = [8.0, 6.0];
-const ACTION_COUNT: f32 = 5.0;
-const CONTENT_WIDTH: f32 = ACTION_WIDTH * ACTION_COUNT + ACTION_GAP * (ACTION_COUNT - 1.0);
+const ACTION_COUNT: f32 = 6.0;
+const ACTION_WIDTH: f32 = (CONTENT_WIDTH - ACTION_GAP * (ACTION_COUNT - 1.0)) / ACTION_COUNT;
 
 const CARD_PADDING: f32 = 12.0;
 
@@ -66,6 +68,7 @@ pub enum Message {
     List(list::Message),
     Import(import::Message),
     Export(export::Message),
+    Manage(manage::Message),
 
     SearchChanged(String),
     RenameBufferChanged(String),
@@ -85,13 +88,14 @@ pub enum Message {
 
 impl Message {
     pub(crate) fn leaves(&self) -> bool {
-        matches!(
-            self,
+        match self {
             Message::CommitRename
-                | Message::DeleteRequested
-                | Message::ToggleModStatus(_)
-                | Message::List(list::Message::SelectMod(_))
-        )
+            | Message::DeleteRequested
+            | Message::ToggleModStatus(_)
+            | Message::List(list::Message::SelectMod(_)) => true,
+            Message::Manage(msg) => msg.writes(),
+            _ => false,
+        }
     }
 }
 
@@ -100,6 +104,7 @@ pub struct State {
     list: list::State,
     import: import::State,
     export: export::State,
+    manage: manage::State,
     description: text_editor::Content,
     confirm_delete: Slot<()>,
     mounting: bool,
@@ -121,6 +126,7 @@ impl State {
             list,
             import: import::State::default(),
             export: export::State::default(),
+            manage: manage::State::default(),
             description: text_editor::Content::new(),
             confirm_delete: Slot::default(),
             mounting: false,
@@ -201,22 +207,22 @@ impl State {
         self.active_mod()
     }
 
-    pub fn update(&mut self, message: Message, settings: &Settings, vault: &Arc<Vault>) -> Task<Message> {
-        let task = self.update_inner(message, settings, vault);
+    pub fn update(&mut self, message: Message, settings: &Settings, vault: &Arc<Vault>, stages: &StageRegistry) -> Task<Message> {
+        let task = self.update_inner(message, settings, vault, stages);
 
         self.list.refresh(&self.data.loaded_mods, &self.data.search_query);
 
         task
     }
 
-    fn update_inner(&mut self, message: Message, settings: &Settings, vault: &Arc<Vault>) -> Task<Message> {
+    fn update_inner(&mut self, message: Message, settings: &Settings, vault: &Arc<Vault>, stages: &StageRegistry) -> Task<Message> {
         match message {
             Message::List(msg) => {
                 if let list::Message::SelectMod(folder) = &msg {
                     self.select_mod(folder.clone());
                 }
                 self.list.update(msg);
-                Task::none()
+                self.remount_managed(vault)
             }
             Message::Import(msg) => self.import.update(msg, &mut self.data, settings).map(Message::Import),
             Message::Export(msg) => {
@@ -225,6 +231,7 @@ impl State {
                 }
                 self.export.update(msg, &mut self.data, settings).map(Message::Export)
             }
+            Message::Manage(msg) => self.manage_update(msg, vault, stages),
 
             Message::SearchChanged(query) => {
                 self.data.search_query = query;
@@ -299,10 +306,53 @@ impl State {
         }
     }
 
+    fn manage_update(&mut self, msg: manage::Message, vault: &Arc<Vault>, stages: &StageRegistry) -> Task<Message> {
+        if msg.writes() {
+            if self.mounting {
+                return Task::none();
+            }
+
+            self.flush_metadata();
+        }
+
+        let task = self.manage.update(msg, vault, stages).map(Message::Manage);
+
+        if self.manage.take_restored() {
+            self.reload_metadata();
+        }
+
+        Task::batch([task, self.remount_managed(vault)])
+    }
+
+    fn remount_managed(&mut self, vault: &Arc<Vault>) -> Task<Message> {
+        let Some(folder) = self.manage.take_remount() else {
+            return Task::none();
+        };
+
+        if self.mounting || !self.data.loaded_mods.iter().any(|entry| entry.folder_name == folder && entry.enabled) {
+            return Task::none();
+        }
+
+        self.spawn_mount(vault, Some(folder.clone()), Some(folder.clone()), folder)
+    }
+
+    fn reload_metadata(&mut self) {
+        let Some(idx) = self.get_selected_mod_idx() else { return; };
+        let folder = self.data.loaded_mods[idx].folder_name.clone();
+        let metadata = mods::ModMetadata::load(Path::new("mods").join(&folder));
+
+        self.metadata_dirty = false;
+        self.description = text_editor::Content::with_text(&metadata.description);
+        self.data.loaded_mods[idx].metadata = metadata;
+        self.populate_export_metadata();
+        self.list.invalidate(&HashSet::from([folder]), &self.data.loaded_mods);
+    }
+
     fn select_mod(&mut self, folder: String) {
         self.flush_metadata();
         self.metadata_path = None;
         self.confirm_delete.clear();
+        self.manage.follow(Some(&folder));
         self.data.selected_mod = Some(folder.clone());
         self.data.rename_buffer = folder;
 
@@ -400,6 +450,7 @@ impl State {
 
         self.data.loaded_mods[idx].folder_name = new_name.clone();
         self.data.selected_mod = Some(new_name.clone());
+        self.manage.follow(Some(&new_name));
         self.data.loaded_mods[idx].metadata.title = new_name.clone();
 
         if let Err(e) = self.data.loaded_mods[idx].metadata.save(&new_path) {
@@ -493,6 +544,7 @@ impl State {
         let path = Path::new("mods").join(&mod_folder);
 
         self.data.selected_mod = None;
+        self.manage.follow(None);
 
         Task::perform(
             async move { fs::remove_dir_all(&path).map_err(|e| e.to_string()) },
@@ -533,6 +585,24 @@ impl State {
 
     pub fn export_popup_open(&self) -> bool {
         self.export.is_open
+    }
+
+    pub fn manage_popup_open(&self) -> bool {
+        self.manage.is_open
+    }
+
+    pub fn audit_popup_open(&self) -> bool {
+        self.manage.auditing()
+    }
+
+    pub fn manage_popup_view(&self, window: Size) -> Option<Element<'_, Message>> {
+        self.manage
+            .is_open
+            .then(|| self.manage.view(window, self.mounting).map(Message::Manage))
+    }
+
+    pub fn audit_popup_view(&self, window: Size) -> Option<Element<'_, Message>> {
+        self.manage.audit_view(window).map(|view| view.map(Message::Manage))
     }
 
     pub fn import_popup_view(&self, window: Size) -> Option<Element<'_, Message>> {
@@ -608,7 +678,7 @@ impl State {
             .style(theme::rounded_input);
 
         let toggle_style: theme::ButtonStyleFn = if is_enabled { theme::danger_button } else { theme::success_button };
-        let delete_label = self.confirm_delete.confirm_label("Delete");
+        let delete_label = if self.confirm_delete.is_set() { CONFIRM_SHORT_LABEL } else { "Delete" };
 
         let edit_button = theme::sized_button("Edit", ACTION_WIDTH, theme::primary_button)
             .padding(ACTION_PADDING)
@@ -627,6 +697,9 @@ impl State {
                 .padding(ACTION_PADDING)
                 .on_press(Message::OpenFolder(mod_folder)),
             edit_button,
+            theme::sized_button("Manage", ACTION_WIDTH, theme::primary_button)
+                .padding(ACTION_PADDING)
+                .on_press(Message::Manage(manage::Message::Open)),
             theme::sized_button("Export", ACTION_WIDTH, theme::primary_button)
                 .padding(ACTION_PADDING)
                 .on_press(Message::Export(export::Message::Open)),
