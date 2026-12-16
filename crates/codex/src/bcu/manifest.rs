@@ -1,0 +1,397 @@
+use serde::de::DeserializeOwned;
+use serde::Deserialize;
+use serde_json::{Map, Value};
+
+use super::cryptology::Error;
+
+const DATA: &str = "data";
+const VALUE: &str = "val";
+const DESCRIPTION: &str = "desc";
+const PACK_ID: &str = "id";
+
+pub const GAME_PACK: &str = "000000";
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Identifier {
+    pub cls: String,
+    pub pack: String,
+    pub id: i32,
+}
+
+impl Identifier {
+    pub fn vanilla(&self) -> bool {
+        self.pack == GAME_PACK
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Location {
+    pub pack: String,
+    pub id: String,
+    pub base: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Named {
+    pub val: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Names {
+    pub dat: Vec<Named>,
+}
+
+impl Names {
+    pub fn first(&self) -> Option<&str> {
+        self.dat.iter().filter_map(|named| named.val.as_deref()).find(|name| !name.trim().is_empty())
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(transparent)]
+pub struct Proc(pub Map<String, Value>);
+
+impl Proc {
+    pub fn value(&self, item: &str, field: &str) -> i64 {
+        self.0.get(item).and_then(|held| held.get(field)).and_then(Value::as_i64).unwrap_or(0)
+    }
+
+    pub fn holds(&self, item: &str) -> bool {
+        self.0.contains_key(item)
+    }
+
+    pub fn items(&self) -> impl Iterator<Item = &str> {
+        self.0.keys().map(String::as_str)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Attack {
+    pub str: String,
+    pub atk: i32,
+    pub pre: i32,
+    pub ld0: i32,
+    pub ld1: i32,
+    pub targ: i32,
+    pub count: i32,
+    pub dire: i32,
+    pub alt: i32,
+    #[serde(rename = "move")]
+    pub movement: i32,
+    pub range: bool,
+    #[serde(rename = "specialTrait")]
+    pub special_trait: bool,
+    pub proc: Proc,
+}
+
+impl Default for Attack {
+    fn default() -> Self {
+        Self {
+            str: String::new(),
+            atk: 0,
+            pre: 1,
+            ld0: 0,
+            ld1: 0,
+            targ: 1,
+            count: -1,
+            dire: 1,
+            alt: 0,
+            movement: 0,
+            range: true,
+            special_trait: false,
+            proc: Proc::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Pooled {
+    pub pool: Vec<Attack>,
+    pub data: Vec<i32>,
+}
+
+impl Pooled {
+    pub fn listed(&self) -> Vec<&Attack> {
+        self.data.iter().filter_map(|at| usize::try_from(*at).ok().and_then(|at| self.pool.get(at))).collect()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Entity {
+    pub hp: i32,
+    pub hb: i32,
+    pub speed: i32,
+    pub range: i32,
+    pub abi: i32,
+    pub width: i32,
+    #[serde(rename = "loop")]
+    pub loops: i32,
+    pub will: i32,
+    pub death: Option<Identifier>,
+    pub traits: Vec<Identifier>,
+    pub rev: Option<Attack>,
+    pub res: Option<Attack>,
+    pub bur: Option<Attack>,
+    pub resu: Option<Attack>,
+    pub revi: Option<Attack>,
+    pub glas: Option<Attack>,
+    pub cntr: Option<Attack>,
+    pub rep: Option<Attack>,
+    pub atks: Pooled,
+    pub tba: i32,
+    pub base: i32,
+    pub touch: i32,
+    pub common: bool,
+    #[serde(rename = "kbBounce")]
+    pub kb_bounce: bool,
+    #[serde(rename = "bossBounce")]
+    pub boss_bounce: bool,
+}
+
+impl Default for Entity {
+    fn default() -> Self {
+        Self {
+            hp: 0,
+            hb: 0,
+            speed: 0,
+            range: 0,
+            abi: 0,
+            width: 0,
+            loops: -1,
+            will: 0,
+            death: None,
+            traits: Vec::new(),
+            rev: None,
+            res: None,
+            bur: None,
+            resu: None,
+            revi: None,
+            glas: None,
+            cntr: None,
+            rep: None,
+            atks: Pooled::default(),
+            tba: 0,
+            base: 0,
+            touch: 1,
+            common: true,
+            kb_bounce: true,
+            boss_bounce: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct EnemyData {
+    #[serde(flatten)]
+    pub entity: Entity,
+    pub star: i32,
+    pub drop: i32,
+    pub limit: f64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct UnitData {
+    #[serde(flatten)]
+    pub entity: Entity,
+    pub price: i32,
+    pub resp: i32,
+    pub back: i32,
+    pub front: i32,
+    pub limit: i32,
+    pub pcoin: Option<Value>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Enemy {
+    pub id: Identifier,
+    pub anim: Option<Location>,
+    pub de: EnemyData,
+    pub names: Names,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Form {
+    pub fid: i32,
+    pub anim: Option<Location>,
+    pub du: UnitData,
+    pub names: Names,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Unit {
+    pub id: Identifier,
+    pub rarity: i32,
+    pub max: i32,
+    pub maxp: i32,
+    pub forms: Vec<Form>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Background {
+    pub id: Identifier,
+    pub cs: Vec<Vec<i32>>,
+    pub effect: i32,
+    #[serde(rename = "overlayAlpha")]
+    pub overlay_alpha: i32,
+    pub overlay: Option<Vec<Vec<i32>>>,
+    pub top: bool,
+}
+
+impl Default for Background {
+    fn default() -> Self {
+        Self { id: Identifier::default(), cs: Vec::new(), effect: -1, overlay_alpha: 0, overlay: None, top: true }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Music {
+    pub id: Identifier,
+    #[serde(rename = "loop")]
+    pub loop_point: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Castle {
+    pub id: Identifier,
+    pub boss_spawn: f64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Soul {
+    pub id: Identifier,
+    pub anim: Option<Location>,
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Manifest {
+    pub id: Option<String>,
+    pub enemies: Vec<Enemy>,
+    pub units: Vec<Unit>,
+    pub souls: Vec<Soul>,
+    pub backgrounds: Vec<Background>,
+    pub musics: Vec<Music>,
+    pub castles: Vec<Castle>,
+    pub unread: usize,
+}
+
+fn listed<T: DeserializeOwned>(root: &Value, section: &str, unread: &mut usize) -> Vec<T> {
+    let Some(slots) = root.get(section).and_then(|held| held.get(DATA)).and_then(Value::as_array) else {
+        return Vec::new();
+    };
+
+    slots
+        .iter()
+        .filter_map(|slot| {
+            let read = slot.get(VALUE).and_then(|value| T::deserialize(value).ok());
+
+            if read.is_none() {
+                *unread += 1;
+            }
+
+            read
+        })
+        .collect()
+}
+
+impl Manifest {
+    pub fn parse(bytes: impl AsRef<[u8]>) -> Result<Self, Error> {
+        Self::parse_inner(bytes.as_ref())
+    }
+
+    fn parse_inner(bytes: &[u8]) -> Result<Self, Error> {
+        let root: Value = serde_json::from_slice(bytes).map_err(|_| Error::InvalidJson)?;
+        let mut unread = 0;
+
+        Ok(Self {
+            id: root.get(DESCRIPTION).and_then(|held| held.get(PACK_ID)).and_then(Value::as_str).map(str::to_owned),
+            enemies: listed(&root, "enemies", &mut unread),
+            units: listed(&root, "units", &mut unread),
+            souls: listed(&root, "souls", &mut unread),
+            backgrounds: listed(&root, "bgs", &mut unread),
+            musics: listed(&root, "musics", &mut unread),
+            castles: listed(&root, "castles", &mut unread),
+            unread,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PACK: &str = r#"{
+        "desc": {"id": "abc", "author": "someone"},
+        "enemies": {"data": [
+            {"ind": 0, "val": {
+                "anim": {"pack": "abc", "id": "dog", "base": "animations"},
+                "id": {"cls": "common.util.unit.Enemy", "pack": "abc", "id": 0},
+                "names": {"dat": [{"key": "EN", "val": ""}, {"key": "JP", "val": "Dog"}]},
+                "de": {
+                    "hp": 900, "hb": 3, "speed": 10, "range": 140, "abi": 32, "width": 320, "loop": -1, "will": 0,
+                    "death": {"cls": "common.util.pack.Soul", "pack": "000000", "id": 2},
+                    "traits": [{"cls": "common.util.unit.Trait", "pack": "000000", "id": 0}],
+                    "rev": null, "rep": {"proc": {"KB": {"prob": 30, "time": 0, "dis": 0}}},
+                    "atks": {"pool": [{"str": "a", "atk": 50, "pre": 8, "range": false, "proc": {}}, {"atk": 70, "pre": 4}], "data": [0, 1, 0]},
+                    "tba": 20, "base": 0, "touch": 1, "common": true, "kbBounce": true, "bossBounce": true,
+                    "star": 1, "drop": 25, "limit": 0.0,
+                    "_class": "common.battle.data.CustomEnemy"
+                }
+            }},
+            {"ind": 1, "val": "not an enemy"}
+        ]},
+        "units": {"data": [{"ind": 0, "val": {"id": {"pack": "abc", "id": 0}, "rarity": 2, "max": 50, "maxp": 0,
+            "forms": [{"fid": 0, "anim": {"pack": "abc", "id": "cat", "base": "animations"}, "du": {"hp": 100, "price": 75, "resp": 60, "back": 0, "front": 9}}]}}]},
+        "bgs": {"data": [{"ind": 0, "val": {"id": {"id": 0}, "cs": [[1,2,3],[4,5,6],[7,8,9],[10,11,12]], "effect": -1, "overlayAlpha": 0, "overlay": null, "top": true}}]},
+        "musics": {"data": [{"ind": 3, "val": {"id": {"id": 3}, "loop": 1500}}]}
+    }"#;
+
+    // Every list in pack.json is a run of numbered slots, and a slot this reader cannot take
+    // is counted instead of costing the whole file.
+    #[test]
+    fn a_pack_is_read_list_by_list() {
+        let found = Manifest::parse(PACK).expect("json");
+
+        assert_eq!(found.unread, 1);
+        assert_eq!(found.id.as_deref(), Some("abc"));
+        assert_eq!(found.enemies.len(), 1);
+
+        let enemy = &found.enemies[0];
+
+        assert_eq!(enemy.names.first(), Some("Dog"));
+        assert_eq!(enemy.anim.as_ref().map(|anim| anim.id.as_str()), Some("dog"));
+        assert_eq!((enemy.de.entity.hp, enemy.de.star, enemy.de.drop), (900, 1, 25));
+        assert_eq!(enemy.de.entity.death.as_ref().map(|death| (death.vanilla(), death.id)), Some((true, 2)));
+        assert_eq!(enemy.de.entity.rep.as_ref().map(|rep| rep.proc.value("KB", "prob")), Some(30));
+
+        let hits: Vec<(i32, i32, bool)> = enemy.de.entity.atks.listed().iter().map(|hit| (hit.atk, hit.pre, hit.range)).collect();
+
+        assert_eq!(hits, [(50, 8, false), (70, 4, true), (50, 8, false)]);
+
+        assert_eq!(found.units[0].forms[0].du.price, 75);
+        assert_eq!(found.backgrounds[0].cs[3], [10, 11, 12]);
+        assert_eq!(found.musics[0].loop_point, 1500);
+        assert!(found.castles.is_empty() && found.souls.is_empty());
+    }
+
+    #[test]
+    fn a_file_that_is_not_json_is_refused() {
+        assert_eq!(Manifest::parse("pack"), Err(Error::InvalidJson));
+    }
+}

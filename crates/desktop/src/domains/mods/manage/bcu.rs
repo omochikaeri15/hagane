@@ -5,8 +5,7 @@ use iced::alignment::Horizontal;
 use iced::widget::{column, container, scrollable, text, text_input, Column};
 use iced::{Element, Length, Size, Task, Theme};
 
-use foundry::domains::mods::bcu::{self, Landed, Note, Pack, Probe};
-use foundry::domains::studio::{self as sets, Aim};
+use foundry::domains::mods::bcu::{Landed, Note, Pack, Probe, Seat};
 use foundry::Vault;
 
 use crate::app::theme;
@@ -33,8 +32,6 @@ const PASSWORD_TITLE: &str = "Pack Password";
 const PASSWORD_HINT: &str = "Password...";
 const PASSWORD_ASK: &str = "This pack is password protected";
 const WRONG_LABEL: &str = "Incorrect!";
-const AIM_HINT: &str = "Unit...";
-const AIM_NOTE: &str = "Type a unit like 000_f, 000-1 or its name";
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -72,7 +69,7 @@ pub struct State {
     pack: Option<Arc<Pack>>,
     cursor: usize,
     aimed: String,
-    aim: Aim,
+    seat: Seat,
     notes: Vec<Note>,
     refusal: Slot<()>,
     landing: bool,
@@ -97,7 +94,7 @@ impl Default for State {
             pack: None,
             cursor: 0,
             aimed: String::new(),
-            aim: Aim::Blank,
+            seat: Seat::None,
             notes: Vec::new(),
             refusal: Slot::default(),
             landing: false,
@@ -107,10 +104,6 @@ impl Default for State {
             title: String::new(),
         }
     }
-}
-
-fn entity(aim: &Aim) -> bool {
-    matches!(aim, Aim::Cat { .. } | Aim::Enemy { .. })
 }
 
 impl State {
@@ -145,7 +138,7 @@ impl State {
         self.pack = None;
         self.cursor = 0;
         self.aimed.clear();
-        self.aim = Aim::Blank;
+        self.seat = Seat::None;
         self.notes.clear();
         self.refusal.clear();
         self.landing = false;
@@ -155,20 +148,24 @@ impl State {
     }
 
     fn close(&mut self, headline: &str) -> Verdict {
-        let left = self.pack.as_ref().map_or_else(Vec::new, |pack| pack.left.lines());
+        let (replays, unread) = self.pack.as_ref().map_or((0, 0), |pack| (pack.replays, pack.unread));
         let changed = self.imported > 0;
 
         let mut lines = vec![
             headline.to_string(),
-            format!("Imported {}, skipped {}", plural(self.imported, "rig"), self.skipped),
+            format!("Imported {}, skipped {}", plural(self.imported, "item"), self.skipped),
         ];
 
         if self.faulted > 0 {
-            lines.push(format!("{} would crash the game, fix them in Studio", plural(self.faulted, "rig")));
+            lines.push(format!("{} would crash the game, fix them in Studio", plural(self.faulted, "item")));
         }
 
-        if !left.is_empty() {
-            lines.push(format!("Left out {}", left.join(", ")));
+        if replays > 0 {
+            lines.push(format!("Left out {}, only BCU plays them", plural(replays, "replay")));
+        }
+
+        if unread > 0 {
+            lines.push(format!("{} in the pack couldn't be read, check the log", plural(unread, "entry")));
         }
 
         self.epoch += 1;
@@ -182,21 +179,23 @@ impl State {
     }
 
     pub(super) fn aim_at(&mut self, muster: &Muster<'_>) {
-        let Some(rig) = self.pack.as_ref().and_then(|pack| pack.rigs.get(self.cursor)) else {
+        let (Some(pack), Some(name)) = (self.pack.as_ref(), self.target.as_deref()) else {
             return;
         };
 
-        let aim = sets::resolve(&self.aimed, muster);
+        let seat = pack.resolve(muster.vfs, self.cursor, &self.aimed, muster);
 
-        if aim == self.aim {
+        if seat == self.seat {
             return;
         }
 
-        self.notes = match entity(&aim) {
-            true => bcu::convert(muster.vfs, rig, &aim).map_or_else(|reason| vec![Note { text: reason, grave: true }], |converted| converted.notes),
+        self.notes = match seat.ready() {
+            true => pack
+                .convert(muster.vfs, name, self.cursor, &seat)
+                .map_or_else(|reason| vec![Note { text: reason, grave: true }], |converted| converted.notes),
             false => Vec::new(),
         };
-        self.aim = aim;
+        self.seat = seat;
     }
 
     pub(super) fn update(&mut self, message: Message, vault: &Arc<Vault>) -> (Task<Message>, Option<Verdict>) {
@@ -280,10 +279,10 @@ impl State {
                 self.typed.clear();
 
                 match result {
-                    Ok(pack) if pack.rigs.is_empty() => {
+                    Ok(pack) if pack.items.is_empty() => {
                         self.pack = Some(pack);
 
-                        (Task::none(), Some(self.close("No rigs in this pack")))
+                        (Task::none(), Some(self.close("Nothing to import in this pack")))
                     }
                     Ok(pack) => {
                         self.pack = Some(pack);
@@ -305,7 +304,7 @@ impl State {
                 (Task::none(), None)
             }
             Message::Apply => {
-                if self.landing || !entity(&self.aim) {
+                if self.landing || !self.seat.ready() {
                     return (Task::none(), None);
                 }
 
@@ -313,16 +312,13 @@ impl State {
                     return (Task::none(), None);
                 };
 
-                let (cursor, aim, epoch) = (self.cursor, self.aim.clone(), self.epoch);
+                let (cursor, seat, epoch) = (self.cursor, self.seat.clone(), self.epoch);
                 let vault = Arc::clone(vault);
 
                 self.landing = true;
 
                 let task = Task::perform(
-                    smol::unblock(move || match pack.rigs.get(cursor) {
-                        Some(rig) => bcu::install(&vault.vfs, &name, rig, &aim),
-                        None => Err("The pack holds no such rig".to_string()),
-                    }),
+                    smol::unblock(move || pack.install(&vault.vfs, &name, cursor, &seat)),
                     move |result| Message::Landed(epoch, result),
                 );
 
@@ -384,7 +380,7 @@ impl State {
     fn advance(&mut self) -> Option<Verdict> {
         self.cursor += 1;
 
-        if self.pack.as_ref().is_some_and(|pack| self.cursor < pack.rigs.len()) {
+        if self.pack.as_ref().is_some_and(|pack| self.cursor < pack.items.len()) {
             self.present();
             return None;
         }
@@ -393,11 +389,12 @@ impl State {
     }
 
     fn present(&mut self) {
-        let total = self.pack.as_ref().map_or(0, |pack| pack.rigs.len());
+        let total = self.pack.as_ref().map_or(0, |pack| pack.items.len());
+        let label = self.pack.as_ref().and_then(|pack| pack.items.get(self.cursor)).map_or("", |item| item.kind.label());
 
-        self.title = format!("Import Rig{}{} of {}", theme::HEADER_SEPARATOR, self.cursor + 1, total);
+        self.title = format!("Import {}{}{} of {}", label, theme::HEADER_SEPARATOR, self.cursor + 1, total);
         self.aimed.clear();
-        self.aim = Aim::Blank;
+        self.seat = Seat::None;
         self.notes.clear();
         self.refusal.clear();
 
@@ -438,13 +435,13 @@ impl State {
     }
 
     pub(super) fn rig_view(&self, window: Size) -> Option<Element<'_, Message>> {
-        let rig = self.pack.as_ref()?.rigs.get(self.cursor)?;
+        let item = self.pack.as_ref()?.items.get(self.cursor)?;
 
         Some(self.rig.view(&self.title, RIG, window, Message::Rig, move || {
-            let ready = entity(&self.aim);
+            let ready = self.seat.ready();
             let free = !self.landing;
 
-            let field = text_input(AIM_HINT, &self.aimed)
+            let field = text_input(item.kind.hint(), &self.aimed)
                 .size(LABEL)
                 .padding(picker::COMBO_PADDING)
                 .width(Length::Fixed(SEAT_WIDTH))
@@ -452,10 +449,7 @@ impl State {
                 .on_submit(Message::Apply)
                 .style(theme::rounded_input);
 
-            let landing = match ready {
-                true => self.aim.caption(&rig.name),
-                false => AIM_NOTE.to_string(),
-            };
+            let landing = self.seat.caption().unwrap_or_else(|| item.kind.prompt().to_string());
 
             let apply = match (self.refusal.is_set(), self.landing) {
                 (true, _) => theme::sized_button(FAILURE_LABEL, ACTION_WIDTH, theme::danger_status),
@@ -470,7 +464,7 @@ impl State {
             let skip = theme::sized_button("Skip", ACTION_WIDTH, theme::danger_button).on_press_maybe(free.then_some(Message::Skip));
 
             let mut body = column![
-                text(format!("Import \"{}\" to?", rig.name)).size(LABEL),
+                text(format!("Import \"{}\" to?", item.name)).size(LABEL),
                 field,
                 text(landing).size(LABEL).style(|theme: &Theme| text::Style { color: Some(theme::weak_text_color(theme)) }),
                 iced::widget::row![apply, skip].spacing(ACTION_GAP),

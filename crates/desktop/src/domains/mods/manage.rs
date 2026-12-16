@@ -53,7 +53,7 @@ const RESTORE_EMPTY_HINT: &str = "This mod has no backup yet";
 const AUDIT_HINT: &str = "Compares every table in the mod to the game's\nShows each file's changes so you can pick what to take\nStages you changed are left alone";
 const APPEND_HINT: &str = "Adds every row and column the game has that the mod doesn't\nNever changes what's already in the mod\nStages you changed are left alone";
 const BCM_HINT: &str = "Merges another mod into this one\nNew files are added as they are\nFiles both mods changed are shown so you can pick what to keep";
-const BCU_HINT: &str = "Brings the rigs of a BCU pack into this mod\nAsks which unit each one replaces\nFiles are renamed and rewritten for the game";
+const BCU_HINT: &str = "Brings a BCU pack's units, enemies and art into this mod\nAsks what each one replaces in the game\nFiles and stats are rewritten for the game";
 const END_LABEL: &str = "End";
 const END_CONFIRM_LABEL: &str = "Continue?";
 const MOUNTING: &str = "The mod is still mounting\nTry again in a moment";
@@ -240,6 +240,7 @@ fn plural(count: usize, noun: &str) -> String {
     match count {
         1 => format!("1 {noun}"),
         _ if noun.ends_with('h') => format!("{count} {noun}es"),
+        _ if noun.ends_with('y') => format!("{count} {}ies", noun.trim_end_matches('y')),
         _ => format!("{count} {noun}s"),
     }
 }

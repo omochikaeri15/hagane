@@ -2,7 +2,7 @@ use crate::combat::{Column, Entity, EntityError, Faction, entity};
 use crate::common::columns;
 use crate::common::file::Separator;
 
-const HEADER_LINES: usize = 2;
+pub const HEADER_LINES: usize = 2;
 
 pub fn parse<B: AsRef<[u8]>>(bytes: B, separator: Option<Separator>) -> Result<Vec<Entity>, EntityError> {
     entity::parse_rows(bytes.as_ref(), HEADER_LINES, separator, from_row)

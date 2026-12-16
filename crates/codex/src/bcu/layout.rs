@@ -6,6 +6,7 @@ const BACKGROUNDS: &str = "backgrounds";
 const CASTLES: &str = "castles";
 const MUSICS: &str = "musics";
 const REPLAYS: &str = "replays";
+const MANIFEST: &str = "pack.json";
 
 const SHEET: &str = "sprite.png";
 const CUTS: &str = "imgcut.txt";
@@ -102,12 +103,29 @@ impl Rig {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Numbered {
+    pub name: String,
+    pub id: Option<i32>,
+    pub data: Vec<u8>,
+}
+
+impl Numbered {
+    fn read(name: &str, data: Vec<u8>) -> Self {
+        let stem = name.split_once('.').map_or(name, |(stem, _)| stem);
+        let id = stem.parse::<i32>().ok().filter(|_| stem.bytes().all(|byte| byte.is_ascii_digit()));
+
+        Self { name: name.to_owned(), id, data }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Layout {
+    pub manifest: Option<Vec<u8>>,
     pub rigs: Vec<Rig>,
-    pub backgrounds: usize,
-    pub castles: usize,
-    pub musics: usize,
+    pub backgrounds: Vec<Numbered>,
+    pub castles: Vec<Numbered>,
+    pub musics: Vec<Numbered>,
     pub replays: usize,
     pub others: usize,
 }
@@ -125,9 +143,10 @@ impl Layout {
                     Some(base) => layout.seat(name, base, leaf, file.data),
                     None => layout.others += 1,
                 },
-                [BACKGROUNDS, _] => layout.backgrounds += 1,
-                [CASTLES, _] => layout.castles += 1,
-                [MUSICS, _] => layout.musics += 1,
+                [MANIFEST] => layout.manifest = Some(file.data),
+                [BACKGROUNDS, name] => layout.backgrounds.push(Numbered::read(name, file.data)),
+                [CASTLES, name] => layout.castles.push(Numbered::read(name, file.data)),
+                [MUSICS, name] => layout.musics.push(Numbered::read(name, file.data)),
                 [REPLAYS, _] => layout.replays += 1,
                 _ => layout.others += 1,
             }
@@ -137,6 +156,10 @@ impl Layout {
 
         for rig in &mut layout.rigs {
             rig.tracks.sort_by_key(|(track, _)| *track);
+        }
+
+        for held in [&mut layout.backgrounds, &mut layout.castles, &mut layout.musics] {
+            held.sort_by(|left, right| left.name.cmp(&right.name));
         }
 
         layout
@@ -196,8 +219,9 @@ mod tests {
             "./souls/ghost/maanim_soul.txt",
             "./backgrounds/000.png",
             "./castles/000.png",
-            "./musics/000.ogg",
             "./musics/001.ogg",
+            "./musics/000.ogg",
+            "./musics/theme.ogg",
             "./animations/dog/notes.txt",
         ]));
 
@@ -213,7 +237,11 @@ mod tests {
         assert!(dog.sheet.is_some() && dog.cuts.is_some() && dog.model.is_some() && dog.deploy_icon.is_some());
         assert_eq!(dog.display_icon, None);
 
-        assert_eq!((layout.backgrounds, layout.castles, layout.musics, layout.replays), (1, 1, 2, 0));
-        assert_eq!(layout.others, 2);
+        let musics: Vec<(&str, Option<i32>)> = layout.musics.iter().map(|held| (held.name.as_str(), held.id)).collect();
+
+        assert_eq!(musics, [("000.ogg", Some(0)), ("001.ogg", Some(1)), ("theme.ogg", None)]);
+        assert_eq!((layout.backgrounds.len(), layout.castles.len(), layout.replays), (1, 1, 0));
+        assert_eq!(layout.manifest.as_deref(), Some("./pack.json".as_bytes()));
+        assert_eq!(layout.others, 1);
     }
 }

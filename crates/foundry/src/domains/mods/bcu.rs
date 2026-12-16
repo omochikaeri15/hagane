@@ -1,34 +1,37 @@
+mod assets;
+mod rigs;
+mod stats;
+
 use std::fmt;
 use std::fs;
-use std::io::Cursor;
 use std::path::Path;
 
 use codex::bcu::cryptology;
-use codex::bcu::layout::{Base, Layout, Rig, Track};
-use codex::graphics::rig::Model;
-use codex::graphics::tools::crash::{self, Encoding, Fault, Side, Sited};
-use codex::graphics::tools::property;
-use image::{imageops, ImageFormat, RgbaImage};
+use codex::bcu::layout::{Base, Layout, Numbered, Rig};
+use codex::bcu::manifest::{Location, Manifest};
+use codex::files::sound;
+use codex::graphics::tools::crash::{Encoding, Fault, Sited};
 use tracing::{debug, error, info, warn};
 
-use crate::domains::studio::Aim;
-use crate::systems::animation::authoring::{Imgcut, Maanim, Mamodel};
+use crate::common::architecture;
+use crate::domains::cat::files as cat_files;
+use crate::domains::enemy::files as enemy_files;
+use crate::domains::studio::{self, Aim, Roster};
 use crate::Vfs;
 
-use super::create;
+use super::{create, locate};
 
-const SHEET_EXT: &str = "png";
-const CUTS_EXT: &str = "imgcut";
-const MODEL_EXT: &str = "mamodel";
-const ANIM_EXT: &str = "maanim";
+const ANIMATIONS: &str = "animations";
+const MAPPED: &str = "_mapped_";
 
-const ICON_FRAME: &str = "uni.imgcut";
-
-const SCALE: i32 = 8;
-const SCALES: [i32; 3] = [8, 9, 10];
-const WHOLE_SCALE: i32 = 53;
-
-const NO_PART: i32 = -1;
+const SOUL_STEM: &str = "battle_soul_";
+const SOUL_PREFIXES: [&str; 2] = ["battle_soul_", "soul"];
+const SOUL_PROBE: &str = "mamodel";
+const BACKGROUND_STEM: &str = "bg";
+const CASTLE_FAMILIES: [&str; 4] = ["rc", "ec", "wc", "sc"];
+const MUSIC_PREFIXES: [&str; 1] = ["snd"];
+const IMAGE_EXT: &str = "png";
+const DIGITS: usize = 4;
 
 pub const WRONG_PASSWORD: &str = "Incorrect password";
 
@@ -43,23 +46,116 @@ impl fmt::Debug for Probe {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Left {
-    pub souls: usize,
-    pub backgrounds: usize,
-    pub castles: usize,
-    pub musics: usize,
-    pub replays: usize,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Enemy,
+    Form,
+    Rig,
+    Soul,
+    Background,
+    Castle,
+    Music,
+}
+
+impl Kind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Enemy => "Enemy",
+            Self::Form => "Cat",
+            Self::Rig => "Rig",
+            Self::Soul => "Soul",
+            Self::Background => "Background",
+            Self::Castle => "Castle",
+            Self::Music => "Music",
+        }
+    }
+
+    pub fn hint(self) -> &'static str {
+        match self {
+            Self::Enemy => "Enemy...",
+            Self::Form => "Cat...",
+            Self::Rig => "Unit...",
+            Self::Soul => "Soul...",
+            Self::Background => "Background...",
+            Self::Castle => "Castle...",
+            Self::Music => "Track...",
+        }
+    }
+
+    pub fn prompt(self) -> &'static str {
+        match self {
+            Self::Enemy => "Type an enemy like 002_e, 002-E or its name",
+            Self::Form => "Type a cat like 000_f, 000-1 or its name",
+            Self::Rig => "Type a unit like 000_f, 002-E or its name",
+            Self::Soul => "Type the number of a soul the game has",
+            Self::Background => "Type the number of a background the game has",
+            Self::Castle => "Type a castle the game has, like rc005 or ec012",
+            Self::Music => "Type the number of a track the game has",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Source {
+    Enemy(usize),
+    Form(usize, usize),
+    Rig(usize),
+    Soul(usize),
+    Background(usize),
+    Castle(usize),
+    Music(usize),
+}
+
+#[derive(Debug, Clone)]
+pub struct Item {
+    pub kind: Kind,
+    pub name: String,
+    source: Source,
 }
 
 pub struct Pack {
-    pub rigs: Vec<Rig>,
-    pub left: Left,
+    pub items: Vec<Item>,
+    pub replays: usize,
+    pub unread: usize,
+    rigs: Vec<Rig>,
+    souls: Vec<Rig>,
+    backgrounds: Vec<Numbered>,
+    castles: Vec<Numbered>,
+    musics: Vec<Numbered>,
+    manifest: Manifest,
 }
 
 impl fmt::Debug for Pack {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.debug_struct("Pack").field("rigs", &self.rigs.len()).field("left", &self.left).finish()
+        formatter.debug_struct("Pack").field("items", &self.items.len()).field("replays", &self.replays).finish()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Slot {
+    stem: String,
+    file: String,
+    id: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Seat {
+    None,
+    Unit(Aim),
+    Slot(Slot),
+}
+
+impl Seat {
+    pub fn ready(&self) -> bool {
+        !matches!(self, Self::None)
+    }
+
+    pub fn caption(&self) -> Option<String> {
+        match self {
+            Self::None => None,
+            Self::Unit(aim) => Some(aim.caption("")),
+            Self::Slot(slot) => Some(format!("Replaces {}", slot.file)),
+        }
     }
 }
 
@@ -79,6 +175,81 @@ pub struct Converted {
 pub struct Landed {
     pub files: usize,
     pub notes: Vec<Note>,
+}
+
+fn encoding(found: Encoding) -> &'static str {
+    match found {
+        Encoding::Webp => "a WebP image",
+        Encoding::Jpeg => "a JPEG image",
+        Encoding::Gif => "a GIF image",
+        Encoding::Bmp => "a bitmap image",
+        _ => "not a PNG image",
+    }
+}
+
+fn detail(sited: &Sited) -> String {
+    match sited.fault {
+        Fault::ScaleUnit => "Scale unit is 0 and the game divides by it".to_owned(),
+        Fault::OpacityUnit => "Opacity unit is 0 and the game divides by it".to_owned(),
+        Fault::PolynomialTie { first, second, frame } => {
+            format!("Keyframes {first} and {second} share frame {frame} in a curved run and the game divides by the gap")
+        }
+        Fault::ForeignSheet { id } => format!("A part draws from sheet {id} which the unit doesnt load"),
+        Fault::AttackLength => "The attack has no length and the game divides by it".to_owned(),
+        Fault::EndlessAttack => "The attack loops forever on frame 0 and the game divides by its length".to_owned(),
+        Fault::MissingAlignment { row } => format!("Offset row {row} is missing and the game reads a null pointer"),
+        Fault::StrayAlignment { row, part } => format!("Offset row {row} names part {part} which the model doesnt hold"),
+        Fault::ForeignImage { found } => format!("It is {} and the game only decodes PNG", encoding(found)),
+        _ => "The game faults on this file".to_owned(),
+    }
+}
+
+fn grave(notes: &mut Vec<Note>, heading: &str, faults: &[Sited]) {
+    notes.extend(faults.iter().map(|sited| Note { text: format!("{heading}: {}", detail(sited)), grave: true }));
+}
+
+fn counted(count: usize, noun: &str) -> String {
+    match count {
+        1 => format!("1 {noun}"),
+        _ => format!("{count} {noun}s"),
+    }
+}
+
+fn shown(name: &str) -> String {
+    name.strip_prefix(MAPPED).unwrap_or(name).to_owned()
+}
+
+fn plain(notes: &mut Vec<Note>, text: String) {
+    notes.push(Note { text, grave: false });
+}
+
+fn numbered(typed: &str, prefixes: &[&str]) -> Option<(Option<usize>, u32)> {
+    let lowered = typed.trim().to_ascii_lowercase();
+    let prefixed = prefixes.iter().enumerate().find_map(|(at, prefix)| lowered.strip_prefix(prefix).map(|rest| (Some(at), rest)));
+    let (prefix, rest) = prefixed.unwrap_or((None, lowered.as_str()));
+    let digits = rest.trim_start_matches(['_', ' ']);
+
+    if digits.is_empty() || digits.len() > DIGITS || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+
+    digits.parse().ok().map(|id| (prefix, id))
+}
+
+fn held(vfs: &Vfs, stem: String, file: String, id: u32) -> Seat {
+    match vfs.locate(&file) {
+        Some(_) => Seat::Slot(Slot { stem, file, id }),
+        None => Seat::None,
+    }
+}
+
+fn table(vfs: &Vfs, mod_name: &str, name: &str) -> Option<Vec<u8>> {
+    let own = locate(&Path::new(architecture::MODS).join(mod_name), name);
+    let path = own.or_else(|| vfs.rooted(architecture::GAME, name))?;
+
+    fs::read(&path)
+        .inspect_err(|err| error!(path = %path.display(), "Failed to read a table to write BCU stats into: {}", err))
+        .ok()
 }
 
 impl Probe {
@@ -109,399 +280,243 @@ impl Probe {
             return Err(WRONG_PASSWORD.to_string());
         }
 
-        let opened = cryptology::decrypt(&self.bytes, &cryptology::derive_decryption_key(password)).map_err(|err| {
+        self.unsealed(&cryptology::derive_decryption_key(password))
+    }
+
+    fn unsealed(&self, key: &[u8; 16]) -> Result<Pack, String> {
+        let opened = cryptology::decrypt(&self.bytes, key).map_err(|err| {
             error!("Failed to open a BCU pack: {}", err);
             err.to_string()
         })?;
 
         let layout = Layout::sort(opened);
+
+        let manifest = layout.manifest.as_deref().map_or_else(Manifest::default, |bytes| {
+            Manifest::parse(bytes).unwrap_or_else(|err| {
+                warn!("The pack's pack.json cannot be read, only its files are offered: {}", err);
+                Manifest::default()
+            })
+        });
+
         let (rigs, souls): (Vec<Rig>, Vec<Rig>) = layout.rigs.into_iter().partition(|rig| rig.base == Base::Animation);
 
-        let left = Left {
-            souls: souls.len(),
+        let mut pack = Pack {
+            items: Vec::new(),
+            replays: layout.replays,
+            unread: manifest.unread,
+            rigs,
+            souls,
             backgrounds: layout.backgrounds,
             castles: layout.castles,
             musics: layout.musics,
-            replays: layout.replays,
+            manifest,
         };
 
-        info!(rigs = rigs.len(), souls = left.souls, backgrounds = left.backgrounds, castles = left.castles, musics = left.musics, "Opened a BCU pack");
+        pack.items = pack.listed();
 
-        Ok(Pack { rigs, left })
+        info!(items = pack.items.len(), rigs = pack.rigs.len(), enemies = pack.manifest.enemies.len(), units = pack.manifest.units.len(), unread = pack.unread, "Opened a BCU pack");
+
+        Ok(pack)
     }
 }
 
-impl Left {
-    pub fn lines(self) -> Vec<String> {
-        [
-            (self.souls, "soul"),
-            (self.backgrounds, "background"),
-            (self.castles, "castle"),
-            (self.musics, "music track"),
-            (self.replays, "replay"),
-        ]
-        .into_iter()
-        .filter(|(count, _)| *count > 0)
-        .map(|(count, noun)| match count {
-            1 => format!("1 {noun}"),
-            _ => format!("{count} {noun}s"),
-        })
-        .collect()
-    }
-}
+impl Pack {
+    fn link(&self, anim: Option<&Location>) -> Option<usize> {
+        let anim = anim.filter(|anim| anim.base == ANIMATIONS)?;
+        let own = self.manifest.id.as_deref().is_none_or(|id| id == anim.pack);
 
-fn seat(track: Track, stem: &str) -> Option<String> {
-    let tag = match track {
-        Track::Walk => "00",
-        Track::Idle => "01",
-        Track::Attack => "02",
-        Track::Knockback => "03",
-        Track::BurrowDown => "_zombie00",
-        Track::BurrowMove => "_zombie01",
-        Track::BurrowUp => "_zombie02",
-        Track::Soul => return None,
-    };
-
-    Some(format!("{stem}{tag}.{ANIM_EXT}"))
-}
-
-fn label(track: Track) -> &'static str {
-    match track {
-        Track::Walk => "Walk",
-        Track::Idle => "Idle",
-        Track::Attack => "Attack",
-        Track::Knockback => "Knockback",
-        Track::BurrowDown => "Burrow",
-        Track::BurrowMove => "Burrowed",
-        Track::BurrowUp => "Surface",
-        Track::Soul => "Soul",
-    }
-}
-
-fn optional(track: Track) -> bool {
-    matches!(track, Track::BurrowDown | Track::BurrowMove | Track::BurrowUp)
-}
-
-fn encoding(found: Encoding) -> &'static str {
-    match found {
-        Encoding::Webp => "a WebP image",
-        Encoding::Jpeg => "a JPEG image",
-        Encoding::Gif => "a GIF image",
-        Encoding::Bmp => "a bitmap image",
-        _ => "not a PNG image",
-    }
-}
-
-fn detail(sited: &Sited) -> String {
-    match sited.fault {
-        Fault::ScaleUnit => "Scale unit is 0 and the game divides by it".to_owned(),
-        Fault::OpacityUnit => "Opacity unit is 0 and the game divides by it".to_owned(),
-        Fault::PolynomialTie { first, second, frame } => {
-            format!("Keyframes {first} and {second} share frame {frame} in a curved run and the game divides by the gap")
-        }
-        Fault::ForeignSheet { id } => format!("A part draws from sheet {id} which the unit doesnt load"),
-        Fault::AttackLength => "The attack has no length and the game divides by it".to_owned(),
-        Fault::EndlessAttack => "The attack loops forever on frame 0 and the game divides by its length".to_owned(),
-        Fault::MissingAlignment { row } => format!("Offset row {row} is missing and the game reads a null pointer"),
-        Fault::StrayAlignment { row, part } => format!("Offset row {row} names part {part} which the model doesnt hold"),
-        Fault::ForeignImage { found } => format!("The sprite sheet is {} and the game only decodes PNG", encoding(found)),
-        _ => "The game faults on this rig".to_owned(),
-    }
-}
-
-fn grave(notes: &mut Vec<Note>, heading: &str, faults: &[Sited]) {
-    notes.extend(faults.iter().map(|sited| Note { text: format!("{heading}: {}", detail(sited)), grave: true }));
-}
-
-fn plain(notes: &mut Vec<Note>, text: String) {
-    notes.push(Note { text, grave: false });
-}
-
-fn side(aim: &Aim) -> Option<Side> {
-    match aim {
-        Aim::Cat { .. } => Some(Side::Cat),
-        Aim::Enemy { .. } => Some(Side::Enemy),
-        Aim::Blank | Aim::Zip(_) => None,
-    }
-}
-
-fn lacking(model: &Model, side: Side) -> bool {
-    crash::alignment_faults(model, side).iter().any(|sited| matches!(sited.fault, Fault::MissingAlignment { .. }))
-}
-
-fn model(bytes: &[u8], unit: i32, side: Side, notes: &mut Vec<Note>) -> Result<Mamodel, String> {
-    let mut doc = Mamodel::parse(bytes).map_err(|err| format!("The model cannot be read: {err}"))?;
-
-    doc.restamp(unit);
-
-    let unanchored: Vec<usize> = (0..doc.offsets()).filter(|row| doc.anchor(*row) == Some(NO_PART)).collect();
-    let moved = unanchored.iter().filter(|row| doc.set_anchor(**row, 0)).count();
-
-    if moved > 0 {
-        plain(notes, format!("Model: {moved} offset rows named no part, pointed at part 0 as BCU reads them"));
+        own.then(|| self.rigs.iter().position(|rig| rig.name == anim.id)).flatten()
     }
 
-    let mut added = 0;
+    fn listed(&self) -> Vec<Item> {
+        let mut items = Vec::new();
+        let mut used = vec![false; self.rigs.len()];
 
-    while lacking(doc.model(), side) && doc.add_offset().is_some() {
-        added += 1;
-    }
+        for (at, enemy) in self.manifest.enemies.iter().enumerate() {
+            let rig = self.link(enemy.anim.as_ref());
 
-    if added > 0 {
-        plain(notes, format!("Model: added {added} empty offset rows the game reads"));
-    }
+            if let Some(rig) = rig {
+                used[rig] = true;
+            }
 
-    let mut faults = crash::model_faults(doc.model());
+            let name = enemy
+                .names
+                .first()
+                .map(str::to_owned)
+                .or_else(|| rig.map(|rig| shown(&self.rigs[rig].name)))
+                .unwrap_or_else(|| format!("Enemy {}", enemy.id.id));
 
-    faults.extend(crash::sheet_faults(doc.model(), unit));
-    faults.extend(crash::alignment_faults(doc.model(), side));
-    grave(notes, "Model", &faults);
-
-    Ok(doc)
-}
-
-fn track(kind: Track, bytes: &[u8], model: &Model, side: Side, notes: &mut Vec<Note>) -> Option<Vec<u8>> {
-    let heading = label(kind);
-
-    let mut doc = Maanim::parse(bytes)
-        .inspect_err(|err| notes.push(Note { text: format!("{heading}: cannot be read, left out ({err})"), grave: true }))
-        .ok()?;
-
-    if optional(kind) && doc.tracks().is_empty() {
-        return None;
-    }
-
-    let scaled = |doc: &Maanim, part: i32| doc.tracks().iter().any(|held| held.part == part && SCALES.contains(&held.kind));
-
-    let whole: Vec<usize> = (0..doc.tracks().len()).filter(|at| doc.tracks()[*at].kind == WHOLE_SCALE).collect();
-    let (mut turned, mut stuck) = (0, 0);
-
-    for at in whole {
-        let part = doc.tracks()[at].part;
-
-        if scaled(&doc, part) {
-            stuck += 1;
-            continue;
+            items.push(Item { kind: Kind::Enemy, name, source: Source::Enemy(at) });
         }
 
-        if let Some(held) = doc.edit(at) {
-            held.kind = SCALE;
-            turned += 1;
+        for (at, unit) in self.manifest.units.iter().enumerate() {
+            for (slot, form) in unit.forms.iter().enumerate() {
+                if let Some(rig) = self.link(form.anim.as_ref()) {
+                    used[rig] = true;
+                }
+
+                let name = form.names.first().map_or_else(|| format!("Unit {} form {}", unit.id.id, form.fid + 1), str::to_owned);
+
+                items.push(Item { kind: Kind::Form, name, source: Source::Form(at, slot) });
+            }
         }
-    }
 
-    let foreign = doc.tracks().iter().filter(|held| held.kind != WHOLE_SCALE && property::property(held.kind).is_none()).count();
-
-    if turned > 0 {
-        plain(notes, format!("{heading}: {turned} whole scale channels written as the game's scale"));
-    }
-
-    if stuck > 0 {
-        plain(notes, format!("{heading}: {stuck} whole scale channels sit beside a scale and only BCU draws them"));
-    }
-
-    if foreign > 0 {
-        plain(notes, format!("{heading}: {foreign} channels only BCU draws were left as they are"));
-    }
-
-    let anim = doc.shared();
-    let mut faults = crash::anim_faults(&anim, model);
-
-    if kind == Track::Attack {
-        faults.extend(crash::attack_faults(&anim, side));
-    }
-
-    grave(notes, heading, &faults);
-
-    Some(if turned > 0 { doc.write() } else { bytes.to_vec() })
-}
-
-fn framed(icon: &[u8], frame: &[u8], held: &[u8]) -> Result<Vec<u8>, String> {
-    let icon = image::load_from_memory(icon).map_err(|err| format!("cannot be decoded ({err})"))?.to_rgba8();
-    let canvas = image::load_from_memory(held).map_err(|err| format!("the unit's own icon cannot be decoded ({err})"))?;
-    let (width, height) = (canvas.width(), canvas.height());
-
-    if icon.dimensions() == (width, height) {
-        return encoded(&icon);
-    }
-
-    let cut = Imgcut::parse(frame).ok().and_then(|doc| doc.cut(0).cloned()).ok_or_else(|| "the game's icon frame cannot be read".to_string())?;
-    let fits = u32::try_from(cut.width).ok() == Some(icon.width()) && u32::try_from(cut.height).ok() == Some(icon.height());
-
-    if !fits {
-        return Err(format!("is {}x{} and the game's is {}x{}", icon.width(), icon.height(), cut.width, cut.height));
-    }
-
-    let mut placed = RgbaImage::new(width, height);
-
-    imageops::replace(&mut placed, &icon, i64::from(cut.x), i64::from(cut.y));
-    encoded(&placed)
-}
-
-fn encoded(image: &RgbaImage) -> Result<Vec<u8>, String> {
-    let mut held = Cursor::new(Vec::new());
-
-    image.write_to(&mut held, ImageFormat::Png).map_err(|err| format!("cannot be encoded ({err})"))?;
-
-    Ok(held.into_inner())
-}
-
-pub fn convert(vfs: &Vfs, rig: &Rig, aim: &Aim) -> Result<Converted, String> {
-    let (Some(stem), Some(unit), Some(side)) = (aim.stem(), aim.unit(), side(aim)) else {
-        return Err("The target names no unit".to_string());
-    };
-
-    let (Some(sheet), Some(cuts), Some(raw)) = (rig.sheet.as_deref(), rig.cuts.as_deref(), rig.model.as_deref()) else {
-        return Err("The rig is missing its sheet, cut list or model".to_string());
-    };
-
-    let mut notes = Vec::new();
-    let mut files = Vec::new();
-
-    grave(&mut notes, "Sheet", &crash::image_faults(sheet));
-    files.push((format!("{stem}.{SHEET_EXT}"), sheet.to_vec()));
-
-    let named = format!("{stem}.{SHEET_EXT}");
-    let mut list = Imgcut::parse(cuts).map_err(|err| format!("The cut list cannot be read: {err}"))?;
-
-    list.set_sheet(&named);
-    files.push((format!("{stem}.{CUTS_EXT}"), list.write()));
-
-    let doc = model(raw, unit, side, &mut notes)?;
-
-    files.push((format!("{stem}.{MODEL_EXT}"), doc.write()));
-
-    for (kind, bytes) in &rig.tracks {
-        let Some(name) = seat(*kind, &stem) else {
-            continue;
+        let named = |kind: Kind, held: &[Numbered], source: fn(usize) -> Source| -> Vec<Item> {
+            held.iter().enumerate().map(|(at, held)| Item { kind, name: held.name.clone(), source: source(at) }).collect()
         };
 
-        if let Some(body) = track(*kind, bytes, doc.model(), side, &mut notes) {
-            files.push((name, body));
+        items.extend(self.rigs.iter().enumerate().filter(|(at, _)| !used[*at]).map(|(at, rig)| Item { kind: Kind::Rig, name: shown(&rig.name), source: Source::Rig(at) }));
+        items.extend(self.souls.iter().enumerate().map(|(at, rig)| Item { kind: Kind::Soul, name: shown(&rig.name), source: Source::Soul(at) }));
+        items.extend(named(Kind::Background, &self.backgrounds, Source::Background));
+        items.extend(named(Kind::Castle, &self.castles, Source::Castle));
+        items.extend(named(Kind::Music, &self.musics, Source::Music));
+
+        items
+    }
+
+    pub fn resolve(&self, vfs: &Vfs, index: usize, typed: &str, roster: &impl Roster) -> Seat {
+        let Some(item) = self.items.get(index) else {
+            return Seat::None;
+        };
+
+        match item.kind {
+            Kind::Enemy | Kind::Form | Kind::Rig => match (item.kind, studio::resolve(typed, roster)) {
+                (Kind::Enemy | Kind::Rig, aim @ Aim::Enemy { .. }) => Seat::Unit(aim),
+                (Kind::Form | Kind::Rig, aim @ Aim::Cat { .. }) => Seat::Unit(aim),
+                _ => Seat::None,
+            },
+            Kind::Soul => numbered(typed, &SOUL_PREFIXES).map_or(Seat::None, |(_, id)| {
+                let stem = format!("{SOUL_STEM}{id:03}");
+
+                held(vfs, stem.clone(), format!("{stem}.{SOUL_PROBE}"), id)
+            }),
+            Kind::Background => numbered(typed, &[BACKGROUND_STEM]).map_or(Seat::None, |(_, id)| {
+                let stem = format!("{BACKGROUND_STEM}{id:03}");
+
+                held(vfs, stem.clone(), format!("{stem}.{IMAGE_EXT}"), id)
+            }),
+            Kind::Castle => match numbered(typed, &CASTLE_FAMILIES) {
+                Some((Some(family), id)) => {
+                    let stem = format!("{}{id:03}", CASTLE_FAMILIES[family]);
+
+                    held(vfs, stem.clone(), format!("{stem}.{IMAGE_EXT}"), id)
+                }
+                _ => Seat::None,
+            },
+            Kind::Music => numbered(typed, &MUSIC_PREFIXES).map_or(Seat::None, |(_, id)| {
+                sound::names(id, sound::MUSIC)
+                    .into_iter()
+                    .map(|file| {
+                        let stem = file.split_once('.').map_or(file.as_str(), |(stem, _)| stem).to_owned();
+
+                        held(vfs, stem, file, id)
+                    })
+                    .find(Seat::ready)
+                    .unwrap_or(Seat::None)
+            }),
         }
     }
 
-    if rig.track(Track::Attack).is_none() {
-        notes.push(Note { text: "Attack: the rig has none and the game divides by its length".to_owned(), grave: true });
-    }
-
-    if side == Side::Cat
-        && let Some(icon) = rig.deploy_icon.as_deref()
-    {
-        let name = format!("uni{stem}00.{SHEET_EXT}");
-
-        match vfs.load(ICON_FRAME).zip(vfs.load(&name)).map(|(frame, held)| framed(icon, &frame, &held)) {
-            Some(Ok(body)) => files.push((name, body)),
-            Some(Err(reason)) => plain(&mut notes, format!("Deploy icon: {reason}, left out")),
-            None => plain(&mut notes, "Deploy icon: the unit has no icon in the game to match, left out".to_owned()),
+    fn rigged(&self, vfs: &Vfs, anim: Option<&Location>, aim: &Aim) -> Result<Converted, String> {
+        match self.link(anim) {
+            Some(rig) => rigs::unit(vfs, &self.rigs[rig], aim),
+            None => Ok(Converted {
+                files: Vec::new(),
+                notes: vec![Note { text: "Rig: the pack holds no animation for it, the unit keeps its own".to_owned(), grave: false }],
+            }),
         }
     }
 
-    if rig.display_icon.is_some() {
-        plain(&mut notes, "Display icon: the game has no file of its shape, left out".to_owned());
+    pub fn convert(&self, vfs: &Vfs, mod_name: &str, index: usize, seat: &Seat) -> Result<Converted, String> {
+        let misfit = || "The target does not fit this item".to_string();
+        let item = self.items.get(index).ok_or_else(misfit)?;
+
+        match (item.source, seat) {
+            (Source::Enemy(at), Seat::Unit(aim @ Aim::Enemy { id, .. })) => {
+                let enemy = self.manifest.enemies.get(at).ok_or_else(misfit)?;
+                let mut converted = self.rigged(vfs, enemy.anim.as_ref(), aim)?;
+                let held = table(vfs, mod_name, enemy_files::STATS).ok_or_else(|| format!("The game has no {}", enemy_files::STATS))?;
+                let (body, notes) = stats::enemy(&held, *id, &enemy.de)?;
+
+                converted.files.push((enemy_files::STATS.to_owned(), body));
+                converted.notes.extend(notes);
+
+                Ok(converted)
+            }
+            (Source::Form(at, slot), Seat::Unit(aim @ Aim::Cat { id, form, .. })) => {
+                let held = self.manifest.units.get(at).and_then(|unit| unit.forms.get(slot)).ok_or_else(misfit)?;
+                let mut converted = self.rigged(vfs, held.anim.as_ref(), aim)?;
+                let name = cat_files::stats_file(*id);
+                let sheet = table(vfs, mod_name, &name).ok_or_else(|| format!("The game has no {name}"))?;
+                let (body, notes) = stats::form(&sheet, *form, &held.du)?;
+
+                converted.files.push((name, body));
+                converted.notes.extend(notes);
+
+                Ok(converted)
+            }
+            (Source::Rig(at), Seat::Unit(aim)) => rigs::unit(vfs, self.rigs.get(at).ok_or_else(misfit)?, aim),
+            (Source::Soul(at), Seat::Slot(slot)) => rigs::soul(self.souls.get(at).ok_or_else(misfit)?, &slot.stem),
+            (Source::Background(at), Seat::Slot(slot)) => {
+                let image = self.backgrounds.get(at).ok_or_else(misfit)?;
+                let listed = image.id.and_then(|id| self.manifest.backgrounds.iter().find(|held| held.id.id == id));
+                let held = table(vfs, mod_name, assets::TABLE);
+
+                Ok(assets::background(held.as_deref(), slot, &image.data, listed))
+            }
+            (Source::Castle(at), Seat::Slot(slot)) => {
+                let image = self.castles.get(at).ok_or_else(misfit)?;
+                let listed = image.id.and_then(|id| self.manifest.castles.iter().find(|held| held.id.id == id));
+
+                Ok(assets::castle(slot, &image.data, listed))
+            }
+            (Source::Music(at), Seat::Slot(slot)) => {
+                let track = self.musics.get(at).ok_or_else(misfit)?;
+                let listed = track.id.and_then(|id| self.manifest.musics.iter().find(|held| held.id.id == id));
+
+                Ok(assets::music(slot, &track.data, listed))
+            }
+            _ => Err(misfit()),
+        }
     }
 
-    Ok(Converted { files, notes })
-}
+    pub fn install(&self, vfs: &Vfs, mod_name: &str, index: usize, seat: &Seat) -> Result<Landed, String> {
+        let converted = self.convert(vfs, mod_name, index, seat)?;
 
-pub fn install(vfs: &Vfs, mod_name: &str, rig: &Rig, aim: &Aim) -> Result<Landed, String> {
-    let converted = convert(vfs, rig, aim)?;
+        for (name, body) in &converted.files {
+            create(mod_name, name, body).map_err(|err| {
+                error!(mod_name, file = %name, "Failed to write a converted BCU file: {}", err);
+                format!("{name} could not be written: {err}")
+            })?;
+        }
 
-    for (name, body) in &converted.files {
-        create(mod_name, name, body).map_err(|err| {
-            error!(mod_name, file = %name, "Failed to write a converted BCU file: {}", err);
-            format!("{name} could not be written: {err}")
-        })?;
+        debug!(mod_name, index, files = converted.files.len(), notes = converted.notes.len(), "Installed a BCU item");
+
+        Ok(Landed { files: converted.files.len(), notes: converted.notes })
     }
-
-    debug!(mod_name, rig = %rig.name, files = converted.files.len(), notes = converted.notes.len(), "Installed a BCU rig onto a unit");
-
-    Ok(Landed { files: converted.files.len(), notes: converted.notes })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const CUTS: &[u8] = b"[imgcut]\n0\ndog\n2\n0,0,8,8,head\n8,0,8,8,body\n";
-    const MODEL: &[u8] = b"[mamodel]\n3\n2\n-1,-1,0,0,0,0,0,0,1000,1000,0,1000,0,root\n0,0,1,1,0,0,0,0,1000,1000,0,1000,0,body\n1000,3600,1000\n1\n-1,0,0,0,0,0,base\n";
-    const WALK: &[u8] = b"[maanim]\n1\n2\n1,53,-1,0,0,grow\n2\n0,1000,0,0,\n10,1200,0,0,\n1,4,-1,0,0,slide\n2\n0,0,0,0,\n10,5,0,0,\n";
-    const ATTACK: &[u8] = b"[maanim]\n1\n1\n1,4,1,0,0,lunge\n2\n0,0,0,0,\n12,9,0,0,\n";
-    const EMPTY: &[u8] = b"[maanim]\n1\n0\n";
-    const PNG: &[u8] = &[0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
-
-    fn rig() -> Rig {
-        Rig {
-            name: "dog".to_owned(),
-            base: Base::Animation,
-            sheet: Some(PNG.to_vec()),
-            cuts: Some(CUTS.to_vec()),
-            model: Some(MODEL.to_vec()),
-            tracks: vec![
-                (Track::Walk, WALK.to_vec()),
-                (Track::Attack, ATTACK.to_vec()),
-                (Track::BurrowDown, EMPTY.to_vec()),
-            ],
-            deploy_icon: None,
-            display_icon: None,
-        }
-    }
-
-    fn body<'a>(converted: &'a Converted, name: &str) -> &'a str {
-        let (_, bytes) = converted.files.iter().find(|(held, _)| held == name).expect("the file was written");
-
-        std::str::from_utf8(bytes).expect("text")
-    }
-
-    // The game names every file after the unit, draws only parts stamped with that unit,
-    // and a cat reads two offset rows where BCU is happy with one that points nowhere.
     #[test]
-    fn a_rig_lands_under_the_units_names_with_what_the_game_needs() {
-        let aim = Aim::Cat { id: 44, form: 2, name: String::new() };
-        let converted = convert(&Vfs::detached(), &rig(), &aim).expect("converted");
-        let names: Vec<&str> = converted.files.iter().map(|(name, _)| name.as_str()).collect();
-
-        assert_eq!(names, ["044_s.png", "044_s.imgcut", "044_s.mamodel", "044_s00.maanim", "044_s02.maanim"]);
-        assert!(body(&converted, "044_s.imgcut").contains("\n044_s.png\n"));
-
-        let model = Model::parse(body(&converted, "044_s.mamodel")).expect("a model");
-
-        assert_eq!(model.parts.iter().map(|part| part.id).collect::<Vec<i32>>(), [-1, 44]);
-        assert_eq!(model.alignment.iter().map(|row| row.part).collect::<Vec<i32>>(), [0, 0]);
-        assert!(converted.notes.iter().all(|note| !note.grave), "{:?}", converted.notes);
+    fn a_typed_slot_takes_a_number_with_or_without_its_prefix() {
+        assert_eq!(numbered("5", &[BACKGROUND_STEM]), Some((None, 5)));
+        assert_eq!(numbered(" BG012 ", &[BACKGROUND_STEM]), Some((Some(0), 12)));
+        assert_eq!(numbered("battle_soul_003", &SOUL_PREFIXES), Some((Some(0), 3)));
+        assert_eq!(numbered("soul 3", &SOUL_PREFIXES), Some((Some(1), 3)));
+        assert_eq!(numbered("ec012", &CASTLE_FAMILIES), Some((Some(1), 12)));
+        assert_eq!(numbered("", &[BACKGROUND_STEM]), None);
+        assert_eq!(numbered("bg", &[BACKGROUND_STEM]), None);
+        assert_eq!(numbered("12345", &[BACKGROUND_STEM]), None);
+        assert_eq!(numbered("1a", &[BACKGROUND_STEM]), None);
     }
 
-    // BCU's whole scale channel is the game's scale channel when nothing else scales the part.
+    // BCU saves a pack's own animations under a prefixed folder name, which is not part of the name.
     #[test]
-    fn a_whole_scale_channel_becomes_the_games_scale() {
-        let aim = Aim::Enemy { id: 7, name: String::new() };
-        let converted = convert(&Vfs::detached(), &rig(), &aim).expect("converted");
-
-        assert!(body(&converted, "007_e00.maanim").contains("1,8,-1,0,0,grow"));
-        assert_eq!(converted.files[4].1, ATTACK, "an untouched track is written as it came");
-    }
-
-    #[test]
-    fn what_would_crash_the_game_is_named() {
-        let mut broken = rig();
-
-        broken.model = Some(String::from_utf8_lossy(MODEL).replace("1000,3600,1000", "0,3600,1000").into_bytes());
-        broken.tracks.retain(|(kind, _)| *kind != Track::Attack);
-        broken.sheet = Some(b"RIFF\x10\0\0\0WEBPVP8 ".to_vec());
-
-        let aim = Aim::Enemy { id: 7, name: String::new() };
-        let converted = convert(&Vfs::detached(), &broken, &aim).expect("converted");
-        let graves: Vec<&str> = converted.notes.iter().filter(|note| note.grave).map(|note| note.text.as_str()).collect();
-
-        assert_eq!(graves.len(), 3, "{graves:?}");
-        assert!(graves[0].starts_with("Sheet: The sprite sheet is a WebP image"));
-        assert!(graves[1].starts_with("Model: Scale unit is 0"));
-        assert!(graves[2].starts_with("Attack: the rig has none"));
-    }
-
-    #[test]
-    fn a_target_that_is_not_a_unit_is_refused() {
-        assert!(convert(&Vfs::detached(), &rig(), &Aim::Zip("dog".to_owned())).is_err());
-        assert!(convert(&Vfs::detached(), &rig(), &Aim::Blank).is_err());
+    fn a_rig_is_shown_without_the_prefix_bcu_files_it_under() {
+        assert_eq!(shown("_mapped_Bass Zombie"), "Bass Zombie");
+        assert_eq!(shown("plain"), "plain");
     }
 }
