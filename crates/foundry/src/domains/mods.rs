@@ -1,5 +1,7 @@
 #[cfg(feature = "mods")]
 pub mod backup;
+#[cfg(feature = "bcu")]
+pub mod bcu;
 #[cfg(feature = "mods")]
 mod disk;
 #[cfg(feature = "mods")]

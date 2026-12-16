@@ -26,6 +26,7 @@ use foundry::Vault;
 use crate::app::state::ModsListState;
 use crate::app::theme;
 use crate::common::feedback::{Slot, CONFIRM_SHORT_LABEL};
+use crate::domains::studio::Muster;
 use crate::widget::{hover_hint, section};
 
 const RULE_THICKNESS: f32 = 1.0;
@@ -231,7 +232,7 @@ impl State {
                 }
                 self.export.update(msg, &mut self.data, settings).map(Message::Export)
             }
-            Message::Manage(msg) => self.manage_update(msg, vault, stages),
+            Message::Manage(msg) => self.manage_update(msg, settings, vault, stages),
 
             Message::SearchChanged(query) => {
                 self.data.search_query = query;
@@ -306,7 +307,7 @@ impl State {
         }
     }
 
-    fn manage_update(&mut self, msg: manage::Message, vault: &Arc<Vault>, stages: &StageRegistry) -> Task<Message> {
+    fn manage_update(&mut self, msg: manage::Message, settings: &Settings, vault: &Arc<Vault>, stages: &StageRegistry) -> Task<Message> {
         if msg.writes() {
             if self.mounting {
                 return Task::none();
@@ -315,7 +316,7 @@ impl State {
             self.flush_metadata();
         }
 
-        let task = self.manage.update(msg, vault, stages).map(Message::Manage);
+        let task = self.manage.update(msg, vault, stages, settings.game_data.enforce_key_validation, self.mounting).map(Message::Manage);
 
         if self.manage.take_restored() {
             self.reload_metadata();
@@ -593,6 +594,34 @@ impl State {
 
     pub fn audit_popup_open(&self) -> bool {
         self.manage.auditing()
+    }
+
+    pub fn merge_popup_open(&self) -> bool {
+        self.manage.merging()
+    }
+
+    pub fn password_popup_open(&self) -> bool {
+        self.manage.asking()
+    }
+
+    pub fn rig_popup_open(&self) -> bool {
+        self.manage.placing()
+    }
+
+    pub(crate) fn aim_at(&mut self, muster: &Muster<'_>) {
+        self.manage.aim_at(muster);
+    }
+
+    pub fn merge_popup_view(&self, window: Size) -> Option<Element<'_, Message>> {
+        self.manage.merge_view(window).map(|view| view.map(Message::Manage))
+    }
+
+    pub fn password_popup_view(&self, window: Size) -> Option<Element<'_, Message>> {
+        self.manage.password_view(window).map(|view| view.map(Message::Manage))
+    }
+
+    pub fn rig_popup_view(&self, window: Size) -> Option<Element<'_, Message>> {
+        self.manage.rig_view(window).map(|view| view.map(Message::Manage))
     }
 
     pub fn manage_popup_view(&self, window: Size) -> Option<Element<'_, Message>> {

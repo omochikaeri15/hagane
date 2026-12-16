@@ -16,10 +16,10 @@ fn code(text: &str) -> u64 {
 pub(super) struct Row<'a> {
     pub(super) text: &'a str,
     code: u64,
-    cells: Vec<&'a str>,
+    pub(super) cells: Vec<&'a str>,
     codes: Vec<u64>,
-    closed: bool,
-    rest: &'a str,
+    pub(super) closed: bool,
+    pub(super) rest: &'a str,
 }
 
 fn padding(current: char, separator: Option<char>) -> bool {

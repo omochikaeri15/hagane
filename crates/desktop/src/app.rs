@@ -284,6 +284,9 @@ enum ActivePopup {
     ModsExport,
     ModsManage,
     ModsAudit,
+    ModsMerge,
+    ModsPassword,
+    ModsRig,
     SettingsKeys,
     SettingsExceptions,
     SettingsPem,
@@ -329,7 +332,7 @@ enum ActivePopup {
 
 impl ActivePopup {
     #[cfg(test)]
-    const ALL: [Self; 57] = [
+    const ALL: [Self; 60] = [
         Self::InitErrors,
         Self::Updater,
         Self::VersionNotice,
@@ -346,6 +349,9 @@ impl ActivePopup {
         Self::ModsExport,
         Self::ModsManage,
         Self::ModsAudit,
+        Self::ModsMerge,
+        Self::ModsPassword,
+        Self::ModsRig,
         Self::SettingsKeys,
         Self::SettingsExceptions,
         Self::SettingsPem,
@@ -410,6 +416,9 @@ impl ActivePopup {
             Self::ModsExport => popup::Kind::ModExport,
             Self::ModsManage => popup::Kind::ModManage,
             Self::ModsAudit => popup::Kind::ModAudit,
+            Self::ModsMerge => popup::Kind::ModMerge,
+            Self::ModsPassword => popup::Kind::ModPassword,
+            Self::ModsRig => popup::Kind::ModRig,
             Self::SettingsKeys => popup::Kind::Keys,
             Self::SettingsExceptions => popup::Kind::Exceptions,
             Self::SettingsPem => popup::Kind::Pem,
@@ -1925,6 +1934,14 @@ impl HaganeApp {
                 self.sync_popup(ActivePopup::ModsExport, self.mods_state.export_popup_open());
                 self.sync_popup(ActivePopup::ModsManage, self.mods_state.manage_popup_open());
                 self.sync_popup(ActivePopup::ModsAudit, self.mods_state.audit_popup_open());
+                self.mods_state.aim_at(&studio::Muster {
+                    cats: &self.cat_state.data.cats,
+                    enemies: &self.enemy_state.data.enemies,
+                    vfs: &self.vault.vfs,
+                });
+                self.sync_popup(ActivePopup::ModsMerge, self.mods_state.merge_popup_open());
+                self.sync_popup(ActivePopup::ModsPassword, self.mods_state.password_popup_open());
+                self.sync_popup(ActivePopup::ModsRig, self.mods_state.rig_popup_open());
 
                 if !mount_settled {
                     return task;
@@ -2791,6 +2808,27 @@ impl HaganeApp {
                         }
 
                         self.mods_state.audit_popup_view(self.window_size).map(|view| view.map(Message::Mod))
+                    }
+                    ActivePopup::ModsMerge => {
+                        if !matches!(self.current_page, Page::Mods) {
+                            return None;
+                        }
+
+                        self.mods_state.merge_popup_view(self.window_size).map(|view| view.map(Message::Mod))
+                    }
+                    ActivePopup::ModsPassword => {
+                        if !matches!(self.current_page, Page::Mods) {
+                            return None;
+                        }
+
+                        self.mods_state.password_popup_view(self.window_size).map(|view| view.map(Message::Mod))
+                    }
+                    ActivePopup::ModsRig => {
+                        if !matches!(self.current_page, Page::Mods) {
+                            return None;
+                        }
+
+                        self.mods_state.rig_popup_view(self.window_size).map(|view| view.map(Message::Mod))
                     }
                     ActivePopup::SettingsKeys => {
                         if !matches!(self.current_page, Page::Settings) {

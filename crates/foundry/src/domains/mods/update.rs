@@ -1,4 +1,5 @@
 mod align;
+pub mod merge;
 mod row;
 
 use std::collections::HashSet;
@@ -150,6 +151,29 @@ fn separator(name: &str, vanilla: &str, ours: &str) -> Option<char> {
 
 fn unmarked(text: &str) -> &str {
     text.strip_prefix(MARK).unwrap_or(text)
+}
+
+fn assemble(kept: &[(&str, &'static str)], marked: bool, closed: bool, fallback: &'static str) -> String {
+    let mut merged = String::new();
+
+    if marked {
+        merged.push(MARK);
+    }
+
+    for (at, (text, ending)) in kept.iter().enumerate() {
+        let last = at + 1 == kept.len();
+
+        merged.push_str(text);
+
+        match (last, ending.is_empty()) {
+            (false, false) => merged.push_str(ending),
+            (false, true) => merged.push_str(fallback),
+            (true, _) if closed => merged.push_str(if ending.is_empty() { fallback } else { ending }),
+            (true, _) => {}
+        }
+    }
+
+    merged
 }
 
 fn compare(name: &str, path: &Path, ours: &[u8], vanilla: &[u8]) -> Option<Audit> {
@@ -379,26 +403,7 @@ impl Audit {
             })
             .collect();
 
-        let mut merged = String::new();
-
-        if self.marked {
-            merged.push(MARK);
-        }
-
-        for (at, (text, ending)) in kept.iter().enumerate() {
-            let last = at + 1 == kept.len();
-
-            merged.push_str(text);
-
-            match (last, ending.is_empty()) {
-                (false, false) => merged.push_str(ending),
-                (false, true) => merged.push_str(self.ending),
-                (true, _) if self.closed => merged.push_str(if ending.is_empty() { self.ending } else { ending }),
-                (true, _) => {}
-            }
-        }
-
-        merged
+        assemble(&kept, self.marked, self.closed, self.ending)
     }
 
     pub fn apply(&self, picks: Picks) -> Result<(), String> {

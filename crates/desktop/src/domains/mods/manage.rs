@@ -1,3 +1,6 @@
+mod bcu;
+mod merge;
+
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -16,11 +19,12 @@ use crate::app::theme;
 use crate::common::feedback::{Slot, CONFIRM_SHORT_LABEL, FAILURE_LABEL};
 use crate::common::glyphs;
 use crate::common::row_window::{self, RowWindow};
+use crate::domains::studio::Muster;
 use crate::widget::{hover_hint, popup, smooth_scroll, subsection};
 
 use super::{POPUP_PADDING, RULE_PADDING, RULE_THICKNESS, SCROLLBAR_GAP};
 
-const POPUP: popup::Spec = popup::Spec::new(popup::Kind::ModManage, Size::new(348.0, 270.0));
+const POPUP: popup::Spec = popup::Spec::new(popup::Kind::ModManage, Size::new(348.0, 334.0));
 const VIEWER: popup::Spec = popup::Spec::new(popup::Kind::ModAudit, Size::new(640.0, 460.0));
 
 const ACTION_WIDTH: f32 = 154.0;
@@ -48,8 +52,11 @@ const RESTORE_HINT: &str = "Deletes every file in the mod and brings the backup 
 const RESTORE_EMPTY_HINT: &str = "This mod has no backup yet";
 const AUDIT_HINT: &str = "Compares every table in the mod to the game's\nShows each file's changes so you can pick what to take\nStages you changed are left alone";
 const APPEND_HINT: &str = "Adds every row and column the game has that the mod doesn't\nNever changes what's already in the mod\nStages you changed are left alone";
+const BCM_HINT: &str = "Merges another mod into this one\nNew files are added as they are\nFiles both mods changed are shown so you can pick what to keep";
+const BCU_HINT: &str = "Brings the rigs of a BCU pack into this mod\nAsks which unit each one replaces\nFiles are renamed and rewritten for the game";
 const END_LABEL: &str = "End";
 const END_CONFIRM_LABEL: &str = "Continue?";
+const MOUNTING: &str = "The mod is still mounting\nTry again in a moment";
 const STAGES_LOADING: &str = "Stages are still loading\nTry again in a moment";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +65,25 @@ pub enum Action {
     Restore,
     Audit,
     Append,
+    Bcm,
+    Bcu,
+}
+
+pub(super) struct Verdict {
+    note: String,
+    passed: bool,
+    changed: bool,
+    flash: bool,
+}
+
+impl Verdict {
+    fn quiet() -> Self {
+        Self { note: String::new(), passed: true, changed: false, flash: false }
+    }
+
+    fn refused(reason: &str) -> Self {
+        Self { note: reason.to_string(), passed: false, changed: false, flash: true }
+    }
 }
 
 impl Action {
@@ -67,6 +93,8 @@ impl Action {
             Self::Restore => "Restore",
             Self::Audit => "Audit",
             Self::Append => "Append",
+            Self::Bcm => "BCM",
+            Self::Bcu => "BCU",
         }
     }
 
@@ -76,6 +104,8 @@ impl Action {
             Self::Restore => "Restoring...",
             Self::Audit => "Comparing...",
             Self::Append => "Appending...",
+            Self::Bcm => "Merging...",
+            Self::Bcu => "Importing...",
         }
     }
 
@@ -85,6 +115,8 @@ impl Action {
             Self::Restore => "Restored!",
             Self::Audit => "Audited!",
             Self::Append => "Appended!",
+            Self::Bcm => "Merged!",
+            Self::Bcu => "Imported!",
         }
     }
 }
@@ -114,11 +146,18 @@ pub enum Message {
     Scrolled(f32),
     FlashExpired,
     RefusalExpired,
+    Merge(merge::Message),
+    Bcu(bcu::Message),
 }
 
 impl Message {
     pub(super) fn writes(&self) -> bool {
-        matches!(self, Message::Start(_) | Message::Settle)
+        match self {
+            Message::Start(_) | Message::Settle => true,
+            Message::Merge(msg) => msg.writes(),
+            Message::Bcu(msg) => msg.writes(),
+            _ => false,
+        }
     }
 }
 
@@ -157,6 +196,8 @@ pub struct State {
     list: widget::Id,
     remount: Option<String>,
     restored: bool,
+    merge: merge::State,
+    bcu: bcu::State,
 }
 
 impl Default for State {
@@ -189,6 +230,8 @@ impl Default for State {
             list: widget::Id::unique(),
             remount: None,
             restored: false,
+            merge: merge::State::default(),
+            bcu: bcu::State::default(),
         }
     }
 }
@@ -196,6 +239,7 @@ impl Default for State {
 fn plural(count: usize, noun: &str) -> String {
     match count {
         1 => format!("1 {noun}"),
+        _ if noun.ends_with('h') => format!("{count} {noun}es"),
         _ => format!("{count} {noun}s"),
     }
 }
@@ -228,7 +272,7 @@ impl State {
             return;
         }
 
-        if self.changed > 0 {
+        if self.changed > 0 || self.merge.touched() || self.bcu.touched() {
             self.remount = self.target.take();
         }
 
@@ -240,6 +284,8 @@ impl State {
         self.confirm.clear();
         self.note.clear();
         self.leave();
+        self.merge.reset(target);
+        self.bcu.reset(target);
 
         if target.is_none() {
             self.is_open = false;
@@ -248,6 +294,45 @@ impl State {
 
     pub(super) fn auditing(&self) -> bool {
         self.audit.is_some()
+    }
+
+    pub(super) fn merging(&self) -> bool {
+        self.merge.viewing()
+    }
+
+    pub(super) fn asking(&self) -> bool {
+        self.bcu.asking()
+    }
+
+    pub(super) fn placing(&self) -> bool {
+        self.bcu.placing()
+    }
+
+    pub(super) fn aim_at(&mut self, muster: &Muster<'_>) {
+        self.bcu.aim_at(muster);
+    }
+
+    fn engaged(&self) -> bool {
+        self.auditing() || self.merge.active() || self.bcu.active()
+    }
+
+    fn conclude(&mut self, action: Action, verdict: Option<Verdict>) -> Task<Message> {
+        let Some(verdict) = verdict else {
+            return Task::none();
+        };
+
+        self.busy = None;
+
+        if verdict.changed {
+            self.remount = self.target.clone();
+        }
+
+        if !verdict.flash {
+            return Task::none();
+        }
+
+        self.note = verdict.note;
+        self.flash.set((action, verdict.passed), Message::FlashExpired)
     }
 
     pub(super) fn take_remount(&mut self) -> Option<String> {
@@ -287,8 +372,20 @@ impl State {
         self.leave();
     }
 
-    pub fn update(&mut self, message: Message, vault: &Arc<Vault>, stages: &StageRegistry) -> Task<Message> {
+    pub fn update(&mut self, message: Message, vault: &Arc<Vault>, stages: &StageRegistry, enforce: bool, locked: bool) -> Task<Message> {
         match message {
+            Message::Merge(merge::Message::Picked(Some(_))) if locked => self.conclude(Action::Bcm, Some(Verdict::refused(MOUNTING))),
+            Message::Bcu(bcu::Message::Picked(Some(_))) if locked => self.conclude(Action::Bcu, Some(Verdict::refused(MOUNTING))),
+            Message::Merge(msg) => {
+                let (task, verdict) = self.merge.update(msg, vault, enforce);
+
+                Task::batch([task.map(Message::Merge), self.conclude(Action::Bcm, verdict)])
+            }
+            Message::Bcu(msg) => {
+                let (task, verdict) = self.bcu.update(msg, vault);
+
+                Task::batch([task.map(Message::Bcu), self.conclude(Action::Bcu, verdict)])
+            }
             Message::Popup(msg) => {
                 if self.popup.update(msg, POPUP) {
                     self.is_open = false;
@@ -372,13 +469,15 @@ impl State {
     }
 
     fn start(&mut self, action: Action, vault: &Arc<Vault>, stages: &StageRegistry) -> Task<Message> {
-        if self.busy.is_some() || self.auditing() {
+        if self.busy.is_some() || self.engaged() {
             return Task::none();
         }
 
         let Some(name) = self.target.clone() else {
             return Task::none();
         };
+
+
 
         if action == Action::Restore {
             if !self.backed {
@@ -398,23 +497,29 @@ impl State {
             return Task::none();
         }
 
+        let vault = Arc::clone(vault);
+
+        let job: Box<dyn FnOnce() -> Outcome + Send> = match action {
+            Action::Backup => Box::new(move || Outcome::BackedUp(backup::save(&name))),
+            Action::Restore => Box::new(move || Outcome::Restored(backup::restore(&name))),
+            Action::Audit => Box::new(move || Outcome::Surveyed(update::survey(&vault.vfs, &name, &spared))),
+            Action::Append => Box::new(move || Outcome::Appended(update::append(&vault.vfs, &name, &spared))),
+            Action::Bcm => return self.launch(action, merge::State::begin().map(Message::Merge)),
+            Action::Bcu => return self.launch(action, bcu::State::begin().map(Message::Bcu)),
+        };
+
+        let epoch = self.epoch;
+
+        self.launch(action, Task::perform(smol::unblock(job), move |outcome| Message::Finished(epoch, outcome)))
+    }
+
+    fn launch(&mut self, action: Action, task: Task<Message>) -> Task<Message> {
         self.busy = Some(action);
         self.flash.clear();
         self.confirm.clear();
         self.note.clear();
 
-        let epoch = self.epoch;
-        let vault = Arc::clone(vault);
-
-        Task::perform(
-            smol::unblock(move || match action {
-                Action::Backup => Outcome::BackedUp(backup::save(&name)),
-                Action::Restore => Outcome::Restored(backup::restore(&name)),
-                Action::Audit => Outcome::Surveyed(update::survey(&vault.vfs, &name, &spared)),
-                Action::Append => Outcome::Appended(update::append(&vault.vfs, &name, &spared)),
-            }),
-            move |outcome| Message::Finished(epoch, outcome),
-        )
+        task
     }
 
     fn landed(&mut self, action: Action, passed: bool) -> Task<Message> {
@@ -599,7 +704,13 @@ impl State {
             ]
                 .spacing(ACTION_GAP);
 
-            let mut body = column![subsection("Data", data), subsection("Update", updating)].spacing(SECTION_GAP);
+            let importing = row![
+                self.action(Action::Bcm, locked, BCM_HINT),
+                self.action(Action::Bcu, locked, BCU_HINT),
+            ]
+                .spacing(ACTION_GAP);
+
+            let mut body = column![subsection("Data", data), subsection("Import", importing), subsection("Update", updating)].spacing(SECTION_GAP);
 
             if !self.note.is_empty() {
                 body = body.push(text(self.note.as_str()).size(NOTE_SIZE).style(text::secondary));
@@ -616,7 +727,7 @@ impl State {
 
     fn action<'a>(&'a self, action: Action, locked: bool, hint: &'a str) -> Element<'a, Message> {
         let flashed = self.flash.get().filter(|(flashed, _)| *flashed == action).map(|(_, passed)| *passed);
-        let ready = !locked && self.busy.is_none() && !self.auditing() && (action != Action::Restore || self.backed);
+        let ready = !locked && self.busy.is_none() && !self.engaged() && (action != Action::Restore || self.backed);
         let idle: theme::ButtonStyleFn = if action == Action::Restore { theme::danger_button } else { theme::primary_button };
         let confirming = action == Action::Restore && self.confirm.is_set();
 
@@ -653,6 +764,18 @@ impl State {
                 .padding(POPUP_PADDING)
                 .into()
         }, None))
+    }
+
+    pub fn merge_view(&self, window: Size) -> Option<Element<'_, Message>> {
+        self.merge.view(window).map(|view| view.map(Message::Merge))
+    }
+
+    pub fn password_view(&self, window: Size) -> Option<Element<'_, Message>> {
+        self.bcu.password_view(window).map(|view| view.map(Message::Bcu))
+    }
+
+    pub fn rig_view(&self, window: Size) -> Option<Element<'_, Message>> {
+        self.bcu.rig_view(window).map(|view| view.map(Message::Bcu))
     }
 
     fn view_queue(&self, tally: Tally) -> Element<'_, Message> {

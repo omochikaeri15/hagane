@@ -177,6 +177,24 @@ impl Mamodel {
         self.model.alignment.get(row).map(|row| (row.x, row.y))
     }
 
+    pub fn anchor(&self, row: usize) -> Option<i32> {
+        self.model.alignment.get(row).map(|row| row.part)
+    }
+
+    pub fn set_anchor(&mut self, row: usize, part: i32) -> bool {
+        let Some(row) = Arc::make_mut(&mut self.model).alignment.get_mut(row) else {
+            return false;
+        };
+
+        if row.part == part {
+            return false;
+        }
+
+        row.part = part;
+
+        true
+    }
+
     pub fn offset_name(&self, row: usize) -> Option<&str> {
         self.model.alignment.get(row).map(|row| row.name.as_str())
     }
