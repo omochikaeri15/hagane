@@ -28,6 +28,16 @@ pub(super) fn localized(base: &str, code: &str) -> String {
     }
 }
 
+pub(super) fn relocalized(file: &str, code: &str) -> String {
+    let (stem, extension) = file.rsplit_once('.').map_or((file, None), |(stem, extension)| (stem, Some(extension)));
+    let bare = LANGUAGES.iter().find_map(|(_, held)| stem.strip_suffix(held).and_then(|rest| rest.strip_suffix('_'))).unwrap_or(stem);
+
+    match extension {
+        Some(extension) => format!("{bare}_{code}.{extension}"),
+        None => format!("{bare}_{code}"),
+    }
+}
+
 fn plain(text: &str) -> String {
     text.chars().filter(|held| !matches!(held, '\r' | '\n' | '\t')).map(|held| if held == DELIMITER { ' ' } else { held }).collect::<String>().trim().to_owned()
 }
@@ -93,6 +103,8 @@ mod tests {
         assert_eq!(language("ru"), None);
         assert_eq!(localized("Enemyname.tsv", "ja"), "Enemyname_ja.tsv");
         assert_eq!(localized("Unit_Explanation1.csv", "en"), "Unit_Explanation1_en.csv");
+        assert_eq!(relocalized("StageName_RN_ja.csv", "en"), "StageName_RN_en.csv");
+        assert_eq!(relocalized("StageName_RN.csv", "en"), "StageName_RN_en.csv");
     }
 
     // An enemy's name is a whole line; a cat's is the first cell of its form's row, with the

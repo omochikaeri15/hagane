@@ -24,6 +24,7 @@ use tracing::{debug, error, info, warn};
 use crate::common::{architecture, io::recase};
 use crate::domains::cat::files as cat_files;
 use crate::domains::enemy::files as enemy_files;
+use crate::domains::stage::files as stage_files;
 use crate::domains::stage::{GlobalMapId, GlobalStageId, StageRegistry};
 use crate::domains::studio::{self, Aim, Roster};
 use crate::Vfs;
@@ -43,6 +44,7 @@ const IMAGE_EXT: &str = "png";
 const DIGITS: usize = 4;
 const LEDGER: &str = "bcu.json";
 const CASTLE_PACKS: [&str; 4] = ["000000", "000001", "000002", "000003"];
+const STORY: [Category; 4] = [Category::EmpireOfCats, Category::IntoTheFuture, Category::CatsOfTheCosmos, Category::ZombieOutbreaks];
 
 pub const WRONG_PASSWORD: &str = "Incorrect password";
 
@@ -160,6 +162,9 @@ pub struct Ground {
     name: String,
     file: String,
     table: Option<String>,
+    titles: Option<String>,
+    global: Option<u32>,
+    map: u32,
     stage: u32,
 }
 
@@ -649,12 +654,17 @@ impl Pack {
             Kind::Stage => coded(typed).map_or(Seat::None, |id| match stages.grounds.get(&id) {
                 Some(file) => {
                     let map = GlobalMapId { category: id.category.clone(), map: id.map };
+                    let address = stages.addresses.get(&map);
+                    let story = STORY.contains(&id.category);
 
                     Seat::Stage(Ground {
                         code: id.code(),
                         name: stages.stages.get(&id).map_or_else(String::new, |held| held.name.clone()),
                         file: file.to_string(),
-                        table: stages.addresses.get(&map).and_then(|held| held.data_file.as_deref()).map(str::to_owned),
+                        table: address.and_then(|held| held.data_file.as_deref()).map(str::to_owned),
+                        titles: address.filter(|_| !story).and_then(|held| held.name_file.as_deref()).map(str::to_owned),
+                        global: address.and_then(|held| held.global),
+                        map: id.map,
                         stage: id.stage,
                     })
                 }
@@ -792,8 +802,27 @@ impl Pack {
                 let map = self.manifest.maps.get(at).ok_or_else(misfit)?;
                 let stage = map.stages.get(slot).ok_or_else(misfit)?;
                 let held = desk.table(&ground.file).ok_or_else(|| format!("The game has no {}", ground.file))?;
-                let (body, mut notes) = stages::ground(&held, stage, &map.lim, ledger)?;
+                let (body, mut notes) = stages::ground(&held, stage, ledger)?;
                 let mut files = vec![(ground.file.clone(), body)];
+                let rules = ground.global.zip(desk.table(stage_files::STAGE_OPTION));
+
+                if let Some(body) = rules.as_ref().and_then(|(global, held)| stages::limits(held, *global, ground.stage, stage, &map.lim, slot)) {
+                    files.push((stage_files::STAGE_OPTION.to_owned(), body));
+                }
+
+                notes.extend(stages::limit_notes(stage, &map.lim, slot, rules.is_some()));
+
+                for (key, text) in stage.names.localized() {
+                    let Some((code, base)) = names::language(key).zip(ground.titles.as_deref()) else {
+                        continue;
+                    };
+
+                    let file = names::relocalized(base, code);
+
+                    if let Some(body) = desk.table(&file).and_then(|held| stages::titled(&held, ground.map, ground.stage, text)) {
+                        files.push((file, body));
+                    }
+                }
 
                 match ground.table.as_deref().and_then(|name| desk.table(name).map(|held| (name, held))) {
                     Some((name, held)) => match stages::tracks(&held, ground.stage, stage, ledger) {

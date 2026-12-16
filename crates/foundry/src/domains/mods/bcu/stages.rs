@@ -1,5 +1,5 @@
 use codex::bcu::manifest::{Identifier, Line, Stage};
-use codex::chapter::stage::{Battleground, BattlegroundEntry, MapStageDataEntry, AMOUNT_CELL, ATTACK_CELL, ENEMY_CELL};
+use codex::chapter::stage::{Battleground, BattlegroundEntry, MapStageDataEntry, StageOptionEntry, AMOUNT_CELL, ATTACK_CELL, ENEMY_CELL};
 use codex::common::Column;
 use serde_json::Value;
 
@@ -16,6 +16,8 @@ const NO_TRACK: i64 = -1;
 const TABLE_HEADER: usize = 2;
 const TABLE_DELIMITER: char = ',';
 const ROW_CELLS: usize = 14;
+const TITLE_DELIMITER: char = '|';
+const TITLE_END: &str = "＠";
 
 fn at<T>(columns: &[Column<T>], field: &str) -> Option<usize> {
     columns.iter().find(|column| column.field == field).map(|column| column.index)
@@ -63,13 +65,22 @@ fn spawned(line: &Line, enemy: u32, base: bool) -> Spawned {
     Spawned { cells, odd: [start, least, most].iter().any(|frames| frames % HALF != 0) }
 }
 
-fn limited(limit: &Value) -> bool {
-    let number = |held: &Value, field: &str| held.get(field).and_then(Value::as_i64);
+const RULES: [&str; 5] = ["rare", "num", "line", "min", "max"];
+const EVERY: i64 = -1;
+
+fn number(held: &Value, field: &str) -> Option<i64> {
+    held.get(field).and_then(Value::as_i64)
+}
+
+fn ruled(limit: &Value) -> bool {
+    RULES.iter().any(|field| number(limit, field).is_some_and(|value| value != 0))
+}
+
+fn beyond(limit: &Value) -> bool {
     let flat = |held: &Value, field: &str, rest: i64| {
         held.get(field).and_then(Value::as_array).is_some_and(|cells| cells.iter().any(|cell| cell.as_i64() != Some(rest)))
     };
 
-    let plain = ["rare", "num", "line", "min", "max"].iter().any(|field| number(limit, field).is_some_and(|value| value != 0));
     let grouped = ["group", "lvr"].iter().any(|field| limit.get(*field).is_some_and(|held| !held.is_null()));
 
     let battle = limit.get("stageLimit").filter(|held| !held.is_null()).is_some_and(|held| {
@@ -83,14 +94,94 @@ fn limited(limit: &Value) -> bool {
             || held.get("bannedCatCombo").and_then(Value::as_array).is_some_and(|banned| !banned.is_empty())
     });
 
-    plain || grouped || battle
+    grouped || battle
+}
+
+fn applying<'a>(stage: &'a Stage, shared: &'a [Value], slot: usize) -> impl Iterator<Item = &'a Value> {
+    let aimed = move |limit: &&Value| number(limit, "sid").is_none_or(|sid| sid == EVERY || usize::try_from(sid).ok() == Some(slot));
+
+    stage.lim.iter().filter(|held| !held.is_null()).chain(shared.iter().filter(aimed))
+}
+
+pub(super) fn limits(table: &[u8], global: u32, seat: u32, stage: &Stage, shared: &[Value], slot: usize) -> Option<Vec<u8>> {
+    let text = std::str::from_utf8(table).ok()?;
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let map = at(StageOptionEntry::COLUMNS, "map_id")?;
+    let target = at(StageOptionEntry::COLUMNS, "target_stage")?;
+
+    let own = |line: &&str| {
+        let cells: Vec<&str> = line.split("//").next().unwrap_or("").split(TABLE_DELIMITER).map(str::trim).collect();
+        let read = |index: usize| cells.get(index).and_then(|cell| cell.parse::<i64>().ok());
+
+        read(map) == Some(i64::from(global)) && read(target) == Some(i64::from(seat))
+    };
+
+    let rows: Vec<String> = applying(stage, shared, slot)
+        .filter(|limit| ruled(limit))
+        .map(|limit| {
+            let read = |field: &str| number(limit, field).unwrap_or(0);
+            let cells = [i64::from(global), number(limit, "star").unwrap_or(EVERY), i64::from(seat), read("rare"), read("num"), read("line"), read("min"), read("max"), 0];
+
+            cells.iter().map(i64::to_string).collect::<Vec<String>>().join(&TABLE_DELIMITER.to_string())
+        })
+        .collect();
+
+    if rows.is_empty() && !lines.iter().any(own) {
+        return None;
+    }
+
+    let ending = lines.iter().map(|line| &line[line.trim_end_matches(['\r', '\n']).len()..]).find(|ending| !ending.is_empty()).unwrap_or("\n");
+    let mut body: String = lines.iter().filter(|line| !own(line)).copied().collect();
+
+    if !body.is_empty() && !body.ends_with('\n') {
+        body.push_str(ending);
+    }
+
+    for row in rows {
+        body.push_str(&row);
+        body.push(TABLE_DELIMITER);
+        body.push_str(ending);
+    }
+
+    Some(body.into_bytes())
+}
+
+pub(super) fn limit_notes(stage: &Stage, shared: &[Value], slot: usize, filed: bool) -> Vec<Note> {
+    let mut notes = Vec::new();
+    let held: Vec<&Value> = applying(stage, shared, slot).collect();
+
+    if !filed && held.iter().any(|limit| ruled(limit)) {
+        plain(&mut notes, "Limits: the map has no number to file them under, left out".to_owned());
+    }
+
+    if held.iter().any(|limit| beyond(limit)) {
+        plain(&mut notes, "Limits: unit groups, level caps and battle rules are only in BCU, left out".to_owned());
+    }
+
+    notes
+}
+
+pub(super) fn titled(table: &[u8], map: u32, seat: u32, name: &str) -> Option<Vec<u8>> {
+    let text = std::str::from_utf8(table).ok()?;
+    let mut lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let line = map as usize;
+    let mut row = Cells::read(lines.get(line).copied()?, TITLE_DELIMITER);
+    let cell = row.cells.get_mut(seat as usize).filter(|cell| cell.trim() != TITLE_END)?;
+
+    *cell = name.chars().filter(|held| !matches!(held, '\r' | '\n' | '\t')).map(|held| if held == TITLE_DELIMITER { ' ' } else { held }).collect::<String>().trim().to_owned();
+
+    let rebuilt = row.write(TITLE_DELIMITER);
+
+    lines[line] = &rebuilt;
+
+    Some(lines.concat().into_bytes())
 }
 
 fn random(enemy: &Identifier) -> bool {
     enemy.cls == RANDOM
 }
 
-pub(super) fn ground(table: &[u8], stage: &Stage, shared: &[Value], ledger: &Ledger) -> Result<(Vec<u8>, Vec<Note>), String> {
+pub(super) fn ground(table: &[u8], stage: &Stage, ledger: &Ledger) -> Result<(Vec<u8>, Vec<Note>), String> {
     let rows = Battleground::rows(table, None).map_err(|err| format!("The stage file cannot be read: {err}"))?;
     let text = std::str::from_utf8(table).map_err(|_| "The stage file is not text".to_string())?;
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
@@ -221,10 +312,6 @@ pub(super) fn ground(table: &[u8], stage: &Stage, shared: &[Value], ledger: &Led
         plain(&mut notes, "Timed score stage: BCU counts base damage its own way".to_owned());
     }
 
-    if stage.lim.iter().chain(shared).any(limited) {
-        plain(&mut notes, "Limits: the pack's deploy limits are not carried over".to_owned());
-    }
-
     Ok((body.into_bytes(), notes))
 }
 
@@ -300,7 +387,7 @@ mod tests {
     // only knows enemies that have a number in the game.
     #[test]
     fn a_stage_is_written_over_the_enemy_rows_and_nothing_else() {
-        let (written, notes) = ground(GROUND.as_bytes(), &stage(), &[], &ledger()).expect("written");
+        let (written, notes) = ground(GROUND.as_bytes(), &stage(), &ledger()).expect("written");
 
         assert_eq!(
             String::from_utf8_lossy(&written),
@@ -316,23 +403,64 @@ mod tests {
         assert!(said.iter().any(|(text, _)| text.starts_with("Castle: the pack's own was not imported first")), "{said:?}");
     }
 
-    // BCU writes a limit block on every stage, so only one that restricts something is worth a line.
+    const IDLE: &str = r#"{"star":-1,"sid":-1,"rich":0,"sniper":0,"rare":0,"num":0,"line":0,"min":0,"max":0,"group":null,"lvr":null,"stageLimit":{"maxMoney":0,"globalCooldown":0,"globalCost":-1,"maxUnitSpawn":-1,"cooldownMultiplier":[100,100],"costMultiplier":[100,100],"rarityDeployLimit":[-1,-1],"deployDuplicationTimes":[0,0],"deployDuplicationDelay":[0,0],"coolStart":false,"cannonMultiplier":100,"unitSpeedOverride":-1,"enemySpeedOverride":-1,"bannedCatCombo":[]}}"#;
+
+    fn limit(edit: impl FnOnce(&mut Value)) -> Value {
+        let mut held: Value = serde_json::from_str(IDLE).expect("json");
+
+        edit(&mut held);
+        held
+    }
+
+    // The game files a stage's deploy rules as rows keyed by map, crown and stage, so the pack's
+    // rules replace the target stage's rows and leave every other stage's alone.
     #[test]
-    fn only_a_limit_that_restricts_something_is_mentioned() {
-        let idle: Value = serde_json::from_str(r#"{"star":-1,"sid":-1,"rich":0,"sniper":0,"rare":0,"num":0,"line":0,"min":0,"max":0,"group":null,"lvr":null,"stageLimit":{"maxMoney":0,"globalCooldown":0,"globalCost":-1,"maxUnitSpawn":-1,"cooldownMultiplier":[100,100],"costMultiplier":[100,100],"rarityDeployLimit":[-1,-1],"deployDuplicationTimes":[0,0],"deployDuplicationDelay":[0,0],"coolStart":false,"cannonMultiplier":100,"unitSpeedOverride":-1,"enemySpeedOverride":-1,"bannedCatCombo":[]}}"#).expect("json");
-        let mut capped = idle.clone();
-        let mut rowed = idle.clone();
+    fn deploy_rules_replace_the_target_stages_rows() {
+        let table = "//map,crown,stage\n3006,0,1,61,0,0,0,0,0,\n3006,0,2,61,0,0,0,0,0,\n3006,-1,-1,0,10,0,0,0,0,\n7,0,1,3,0,0,0,0,0,\n";
+        let rare = limit(|held| held["rare"] = Value::from(12));
+        let costly = limit(|held| {
+            held["star"] = Value::from(2);
+            held["max"] = Value::from(1200);
+            held["sid"] = Value::from(4);
+        });
+        let elsewhere = limit(|held| {
+            held["num"] = Value::from(5);
+            held["sid"] = Value::from(9);
+        });
 
-        capped["stageLimit"]["maxMoney"] = Value::from(18000);
-        rowed["line"] = Value::from(1);
+        let written = limits(table.as_bytes(), 3006, 1, &stage(), &[rare, costly, elsewhere, limit(|_| {})], 4).expect("written");
 
-        assert!(!limited(&idle));
-        assert!(limited(&capped) && limited(&rowed));
+        assert_eq!(
+            String::from_utf8_lossy(&written),
+            "//map,crown,stage\n3006,0,2,61,0,0,0,0,0,\n3006,-1,-1,0,10,0,0,0,0,\n7,0,1,3,0,0,0,0,0,\n3006,-1,1,12,0,0,0,0,0,\n3006,2,1,0,0,0,0,1200,0,\n"
+        );
 
-        let said = |shared: &[Value]| ground(GROUND.as_bytes(), &stage(), shared, &ledger()).expect("written").1.iter().any(|note| note.text.starts_with("Limits:"));
+        let cleared = limits(table.as_bytes(), 3006, 2, &stage(), &[], 0).expect("written");
 
-        assert!(!said(&[idle]));
-        assert!(said(&[capped]));
+        assert!(!String::from_utf8_lossy(&cleared).contains("3006,0,2,"), "a stage with no rules loses the ones it replaced");
+        assert!(limits(table.as_bytes(), 3006, 5, &stage(), &[], 0).is_none(), "nothing to add and nothing to remove");
+    }
+
+    #[test]
+    fn rules_only_bcu_has_are_said_once() {
+        let capped = limit(|held| held["stageLimit"]["maxMoney"] = Value::from(18000));
+        let rare = limit(|held| held["rare"] = Value::from(12));
+
+        assert!(limit_notes(&stage(), &[limit(|_| {})], 0, true).is_empty());
+        assert_eq!(limit_notes(&stage(), &[capped], 0, true).len(), 1);
+        assert!(limit_notes(&stage(), std::slice::from_ref(&rare), 0, false)[0].text.contains("no number to file"));
+        assert!(limit_notes(&stage(), &[rare], 0, true).is_empty());
+    }
+
+    // A map's stage names sit on one line, closed by a marker cell that is not a name.
+    #[test]
+    fn a_stage_name_lands_in_its_cell_of_the_maps_line() {
+        let table = "A|B|\u{ff20}||\nC|D|E|\u{ff20}||\n";
+        let written = titled(table.as_bytes(), 1, 2, "New|Name").expect("written");
+
+        assert_eq!(String::from_utf8_lossy(&written), "A|B|\u{ff20}||\nC|D|New Name|\u{ff20}||\n");
+        assert!(titled(table.as_bytes(), 0, 2, "x").is_none(), "the closing marker is never renamed");
+        assert!(titled(table.as_bytes(), 5, 0, "x").is_none());
     }
 
     // The music lives in the map's own table, one row per stage under two header rows.
