@@ -39,6 +39,7 @@ pub struct Location {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct Named {
+    pub key: Option<String>,
     pub val: Option<String>,
 }
 
@@ -51,6 +52,10 @@ pub struct Names {
 impl Names {
     pub fn first(&self) -> Option<&str> {
         self.dat.iter().filter_map(|named| named.val.as_deref()).find(|name| !name.trim().is_empty())
+    }
+
+    pub fn localized(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.dat.iter().filter_map(|named| named.key.as_deref().zip(named.val.as_deref())).filter(|(_, text)| !text.trim().is_empty())
     }
 }
 
@@ -220,6 +225,7 @@ pub struct Enemy {
     pub anim: Option<Location>,
     pub de: EnemyData,
     pub names: Names,
+    pub description: Names,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -229,6 +235,7 @@ pub struct Form {
     pub anim: Option<Location>,
     pub du: UnitData,
     pub names: Names,
+    pub description: Names,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -512,6 +519,7 @@ mod tests {
         let enemy = &found.enemies[0];
 
         assert_eq!(enemy.names.first(), Some("Dog"));
+        assert_eq!(enemy.names.localized().collect::<Vec<(&str, &str)>>(), [("JP", "Dog")]);
         assert_eq!(enemy.anim.as_ref().map(|anim| anim.id.as_str()), Some("dog"));
         assert_eq!((enemy.de.entity.hp, enemy.de.star, enemy.de.drop), (900, 1, 25));
         assert_eq!(enemy.de.entity.death.as_ref().map(|death| (death.vanilla(), death.id)), Some((true, 2)));

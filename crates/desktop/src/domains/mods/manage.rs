@@ -53,7 +53,7 @@ const RESTORE_EMPTY_HINT: &str = "This mod has no backup yet";
 const AUDIT_HINT: &str = "Compares every table in the mod to the game's\nShows each file's changes so you can pick what to take\nStages you changed are left alone";
 const APPEND_HINT: &str = "Adds every row and column the game has that the mod doesn't\nNever changes what's already in the mod\nStages you changed are left alone";
 const BCM_HINT: &str = "Merges another mod into this one\nNew files are added as they are\nFiles both mods changed are shown so you can pick what to keep";
-const BCU_HINT: &str = "Brings a BCU pack's units, enemies, stages and art into this mod\nAsks what each one replaces in the game\nFiles and stats are rewritten for the game";
+const BCU_HINT: &str = "Brings a BCU pack's units, enemies, stages and art into this mod\nLists everything so you can say what each one replaces\nFiles and stats are rewritten for the game";
 const END_LABEL: &str = "End";
 const END_CONFIRM_LABEL: &str = "Continue?";
 const MOUNTING: &str = "The mod is still mounting\nTry again in a moment";
@@ -776,7 +776,7 @@ impl State {
     }
 
     pub fn rig_view(&self, window: Size) -> Option<Element<'_, Message>> {
-        self.bcu.rig_view(window).map(|view| view.map(Message::Bcu))
+        self.bcu.board_view(window).map(|view| view.map(Message::Bcu))
     }
 
     fn view_queue(&self, tally: Tally) -> Element<'_, Message> {

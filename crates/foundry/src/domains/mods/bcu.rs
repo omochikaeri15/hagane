@@ -1,30 +1,34 @@
 mod assets;
 mod cells;
+mod names;
 mod rigs;
 mod stages;
 mod stats;
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt;
 use std::fs;
-use std::path::Path;
+use std::io;
+use std::path::{Path, PathBuf};
 
 use codex::bcu::cryptology;
 use codex::bcu::layout::{Base, Layout, Numbered, Rig};
-use codex::bcu::manifest::{Identifier, Location, Manifest};
+use codex::bcu::manifest::{Identifier, Location, Manifest, Names};
 use codex::chapter::Category;
 use codex::files::sound;
 use codex::graphics::tools::crash::{Encoding, Fault, Sited};
+use serde::{Deserialize, Serialize};
 use tracing::{debug, error, info, warn};
 
-use crate::common::architecture;
+use crate::common::{architecture, io::recase};
 use crate::domains::cat::files as cat_files;
 use crate::domains::enemy::files as enemy_files;
 use crate::domains::stage::{GlobalMapId, GlobalStageId, StageRegistry};
 use crate::domains::studio::{self, Aim, Roster};
 use crate::Vfs;
 
-use super::{create, locate};
+use super::{assets_root, create, locate, CACHE};
 
 const ANIMATIONS: &str = "animations";
 const MAPPED: &str = "_mapped_";
@@ -37,6 +41,7 @@ const CASTLE_FAMILIES: [&str; 4] = ["rc", "ec", "wc", "sc"];
 const MUSIC_PREFIXES: [&str; 1] = ["snd"];
 const IMAGE_EXT: &str = "png";
 const DIGITS: usize = 4;
+const LEDGER: &str = "bcu.json";
 const CASTLE_PACKS: [&str; 4] = ["000000", "000001", "000002", "000003"];
 
 pub const WRONG_PASSWORD: &str = "Incorrect password";
@@ -167,6 +172,7 @@ pub enum Seat {
 }
 
 type Key = (String, i32);
+type Placed = (String, i32, u32);
 
 #[derive(Debug, Clone, Default)]
 pub struct Ledger {
@@ -176,7 +182,62 @@ pub struct Ledger {
     musics: HashMap<Key, u32>,
 }
 
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Saved {
+    enemies: Vec<Placed>,
+    backgrounds: Vec<Placed>,
+    castles: Vec<Placed>,
+    musics: Vec<Placed>,
+}
+
+fn flat(held: &HashMap<Key, u32>) -> Vec<Placed> {
+    let mut placed: Vec<Placed> = held.iter().map(|((pack, id), seat)| (pack.clone(), *id, *seat)).collect();
+
+    placed.sort();
+    placed
+}
+
+fn keyed(placed: Vec<Placed>) -> HashMap<Key, u32> {
+    placed.into_iter().map(|(pack, id, seat)| ((pack, id), seat)).collect()
+}
+
 impl Ledger {
+    fn path(mod_name: &str) -> PathBuf {
+        Path::new(architecture::MODS).join(mod_name).join(CACHE).join(LEDGER)
+    }
+
+    pub fn load(mod_name: &str) -> Self {
+        let saved: Saved = fs::read(Self::path(mod_name)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+
+        Self {
+            enemies: keyed(saved.enemies),
+            backgrounds: keyed(saved.backgrounds),
+            castles: keyed(saved.castles),
+            musics: keyed(saved.musics),
+        }
+    }
+
+    fn save(&self, mod_name: &str) {
+        let path = Self::path(mod_name);
+        let saved = Saved {
+            enemies: flat(&self.enemies),
+            backgrounds: flat(&self.backgrounds),
+            castles: flat(&self.castles),
+            musics: flat(&self.musics),
+        };
+
+        let written = path
+            .parent()
+            .map_or(Ok(()), fs::create_dir_all)
+            .and_then(|()| serde_json::to_vec_pretty(&saved).map_err(io::Error::other))
+            .and_then(|body| fs::write(&path, body));
+
+        if let Err(err) = written {
+            warn!(path = %path.display(), "Failed to save what a BCU import placed, a later import will not find it: {}", err);
+        }
+    }
+
     fn placed(held: &HashMap<Key, u32>, named: &Identifier) -> Option<u32> {
         match named.vanilla() {
             true => u32::try_from(named.id).ok(),
@@ -324,13 +385,93 @@ fn held(vfs: &Vfs, stem: String, file: String, id: u32) -> Seat {
     }
 }
 
-fn table(vfs: &Vfs, mod_name: &str, name: &str) -> Option<Vec<u8>> {
-    let own = locate(&Path::new(architecture::MODS).join(mod_name), name);
-    let path = own.or_else(|| vfs.rooted(architecture::GAME, name))?;
+pub struct Desk<'a> {
+    vfs: &'a Vfs,
+    mod_name: &'a str,
+    own: Option<Vfs>,
+    fresh: RefCell<HashMap<String, PathBuf>>,
+}
 
-    fs::read(&path)
-        .inspect_err(|err| error!(path = %path.display(), "Failed to read a table to write BCU stats into: {}", err))
-        .ok()
+impl<'a> Desk<'a> {
+    pub fn light(vfs: &'a Vfs, mod_name: &'a str) -> Self {
+        Self { vfs, mod_name, own: None, fresh: RefCell::new(HashMap::new()) }
+    }
+
+    fn indexed(vfs: &'a Vfs, mod_name: &'a str) -> Result<Self, String> {
+        let own = Vfs::detached();
+
+        own.create(Path::new(architecture::MODS).join(mod_name).as_path()).map_err(|err| {
+            error!(mod_name, "Failed to index the mod before a BCU import: {}", err);
+            err.to_string()
+        })?;
+
+        Ok(Self { vfs, mod_name, own: Some(own), fresh: RefCell::new(HashMap::new()) })
+    }
+
+    fn held(&self, name: &str) -> Option<PathBuf> {
+        if let Some(path) = self.fresh.borrow().get(name) {
+            return Some(path.clone());
+        }
+
+        match &self.own {
+            Some(own) => own.rooted(self.mod_name, name),
+            None => locate(&Path::new(architecture::MODS).join(self.mod_name), name),
+        }
+    }
+
+    fn table(&self, name: &str) -> Option<Vec<u8>> {
+        let path = self.held(name).or_else(|| self.vfs.rooted(architecture::GAME, name))?;
+
+        fs::read(&path)
+            .inspect_err(|err| error!(path = %path.display(), "Failed to read a table to write BCU data into: {}", err))
+            .ok()
+    }
+
+    fn write(&self, name: &str, body: &[u8]) -> io::Result<()> {
+        if self.own.is_none() {
+            return create(self.mod_name, name, body).map(|_| ());
+        }
+
+        let path = self.held(name).unwrap_or_else(|| {
+            let path = assets_root(self.mod_name).join(name);
+
+            recase(&path);
+            path
+        });
+
+        fs::write(&path, body)?;
+        self.fresh.borrow_mut().insert(name.to_owned(), path);
+
+        Ok(())
+    }
+}
+
+fn bumped(typed: &str, leading: bool) -> Option<String> {
+    let digit = |held: &char| held.is_ascii_digit();
+    let chars: Vec<char> = typed.chars().collect();
+
+    let start = match leading {
+        true => chars.iter().position(digit)?,
+        false => {
+            let last = chars.iter().rposition(digit)?;
+
+            chars[..last].iter().rposition(|held| !held.is_ascii_digit()).map_or(0, |at| at + 1)
+        }
+    };
+
+    let end = chars[start..].iter().position(|held| !held.is_ascii_digit()).map_or(chars.len(), |at| start + at);
+    let run: String = chars[start..end].iter().collect();
+    let next = run.parse::<u32>().ok()?.checked_add(1)?;
+    let head: String = chars[..start].iter().collect();
+    let tail: String = chars[end..].iter().collect();
+
+    Some(format!("{head}{next:0width$}{tail}", width = run.len()))
+}
+
+pub fn advance(kind: Kind, typed: &str) -> Option<String> {
+    let typed = typed.trim();
+
+    bumped(typed, matches!(kind, Kind::Enemy | Kind::Form | Kind::Rig))
 }
 
 impl Probe {
@@ -522,7 +663,7 @@ impl Pack {
         }
     }
 
-    pub fn record(&self, ledger: &mut Ledger, index: usize, seat: &Seat) {
+    fn record(&self, ledger: &mut Ledger, index: usize, seat: &Seat) {
         let Some(item) = self.items.get(index) else {
             return;
         };
@@ -554,6 +695,25 @@ impl Pack {
         }
     }
 
+    fn worded(desk: &Desk<'_>, converted: &mut Converted, base: &str, write: impl Fn(&[u8], &str) -> Option<Vec<u8>>, told: &Names) {
+        for (key, text) in told.localized() {
+            let Some(code) = names::language(key) else {
+                continue;
+            };
+
+            let file = names::localized(base, code);
+            let staged = converted.files.iter().position(|(name, _)| *name == file);
+            let held = staged.map_or_else(|| desk.table(&file), |at| Some(std::mem::take(&mut converted.files[at].1)));
+
+            match (held.as_deref().and_then(|held| write(held, text)), staged, held) {
+                (Some(body), Some(at), _) => converted.files[at].1 = body,
+                (Some(body), None, _) => converted.files.push((file, body)),
+                (None, Some(at), Some(held)) => converted.files[at].1 = held,
+                (None, _, _) => plain(&mut converted.notes, format!("Text: {file} has no line for it, left out")),
+            }
+        }
+    }
+
     fn rigged(&self, vfs: &Vfs, anim: Option<&Location>, aim: &Aim) -> Result<Converted, String> {
         match self.link(anim) {
             Some(rig) => rigs::unit(vfs, &self.rigs[rig], aim),
@@ -564,7 +724,8 @@ impl Pack {
         }
     }
 
-    pub fn convert(&self, vfs: &Vfs, mod_name: &str, index: usize, seat: &Seat, ledger: &Ledger) -> Result<Converted, String> {
+    pub fn convert(&self, desk: &Desk<'_>, index: usize, seat: &Seat, ledger: &Ledger) -> Result<Converted, String> {
+        let vfs = desk.vfs;
         let misfit = || "The target does not fit this item".to_string();
         let item = self.items.get(index).ok_or_else(misfit)?;
 
@@ -572,23 +733,37 @@ impl Pack {
             (Source::Enemy(at), Seat::Unit(aim @ Aim::Enemy { id, .. })) => {
                 let enemy = self.manifest.enemies.get(at).ok_or_else(misfit)?;
                 let mut converted = self.rigged(vfs, enemy.anim.as_ref(), aim)?;
-                let held = table(vfs, mod_name, enemy_files::STATS).ok_or_else(|| format!("The game has no {}", enemy_files::STATS))?;
+                let held = desk.table(enemy_files::STATS).ok_or_else(|| format!("The game has no {}", enemy_files::STATS))?;
                 let (body, notes) = stats::enemy(&held, *id, &enemy.de)?;
 
                 converted.files.push((enemy_files::STATS.to_owned(), body));
                 converted.notes.extend(notes);
 
+                Self::worded(desk, &mut converted, enemy_files::NAMES, |held, text| names::title(held, *id, text), &enemy.names);
+                Self::worded(desk, &mut converted, enemy_files::PICTURE_BOOK, |held, text| names::entry(held, *id as usize, None, Some(text)), &enemy.description);
+
                 Ok(converted)
             }
             (Source::Form(at, slot), Seat::Unit(aim @ Aim::Cat { id, form, .. })) => {
-                let held = self.manifest.units.get(at).and_then(|unit| unit.forms.get(slot)).ok_or_else(misfit)?;
+                let unit = self.manifest.units.get(at).ok_or_else(misfit)?;
+                let held = unit.forms.get(slot).ok_or_else(misfit)?;
                 let mut converted = self.rigged(vfs, held.anim.as_ref(), aim)?;
                 let name = cat_files::stats_file(*id);
-                let sheet = table(vfs, mod_name, &name).ok_or_else(|| format!("The game has no {name}"))?;
+                let sheet = desk.table(&name).ok_or_else(|| format!("The game has no {name}"))?;
                 let (body, notes) = stats::form(&sheet, *form, &held.du)?;
 
                 converted.files.push((name, body));
                 converted.notes.extend(notes);
+
+                let told = cat_files::explanation_file(*id);
+
+                Self::worded(desk, &mut converted, &told, |held, text| names::entry(held, *form, Some(text), None), &held.names);
+                Self::worded(desk, &mut converted, &told, |held, text| names::entry(held, *form, None, Some(text)), &held.description);
+
+                match desk.table(cat_files::UNIT_BUY).and_then(|bought| stats::caps(&bought, *id, unit)) {
+                    Some(body) => converted.files.push((cat_files::UNIT_BUY.to_owned(), body)),
+                    None => plain(&mut converted.notes, format!("Rarity and level caps: {} has no row for this unit, left out", cat_files::UNIT_BUY)),
+                }
 
                 Ok(converted)
             }
@@ -597,7 +772,7 @@ impl Pack {
             (Source::Background(at), Seat::Slot(slot)) => {
                 let image = self.backgrounds.get(at).ok_or_else(misfit)?;
                 let listed = image.id.and_then(|id| self.manifest.backgrounds.iter().find(|held| held.id.id == id));
-                let held = table(vfs, mod_name, assets::TABLE);
+                let held = desk.table(assets::TABLE);
 
                 Ok(assets::background(held.as_deref(), slot, &image.data, listed))
             }
@@ -616,11 +791,11 @@ impl Pack {
             (Source::Stage(at, slot), Seat::Stage(ground)) => {
                 let map = self.manifest.maps.get(at).ok_or_else(misfit)?;
                 let stage = map.stages.get(slot).ok_or_else(misfit)?;
-                let held = table(vfs, mod_name, &ground.file).ok_or_else(|| format!("The game has no {}", ground.file))?;
+                let held = desk.table(&ground.file).ok_or_else(|| format!("The game has no {}", ground.file))?;
                 let (body, mut notes) = stages::ground(&held, stage, &map.lim, ledger)?;
                 let mut files = vec![(ground.file.clone(), body)];
 
-                match ground.table.as_deref().and_then(|name| table(vfs, mod_name, name).map(|held| (name, held))) {
+                match ground.table.as_deref().and_then(|name| desk.table(name).map(|held| (name, held))) {
                     Some((name, held)) => match stages::tracks(&held, ground.stage, stage, ledger) {
                         Some((body, more)) => {
                             files.push((name.to_owned(), body));
@@ -637,19 +812,55 @@ impl Pack {
         }
     }
 
-    pub fn install(&self, vfs: &Vfs, mod_name: &str, index: usize, seat: &Seat, ledger: &Ledger) -> Result<Landed, String> {
-        let converted = self.convert(vfs, mod_name, index, seat, ledger)?;
+    fn install(&self, desk: &Desk<'_>, index: usize, seat: &Seat, ledger: &Ledger) -> Result<Landed, String> {
+        let converted = self.convert(desk, index, seat, ledger)?;
 
         for (name, body) in &converted.files {
-            create(mod_name, name, body).map_err(|err| {
-                error!(mod_name, file = %name, "Failed to write a converted BCU file: {}", err);
+            desk.write(name, body).map_err(|err| {
+                error!(mod_name = desk.mod_name, file = %name, "Failed to write a converted BCU file: {}", err);
                 format!("{name} could not be written: {err}")
             })?;
         }
 
-        debug!(mod_name, index, files = converted.files.len(), notes = converted.notes.len(), "Installed a BCU item");
+        debug!(mod_name = desk.mod_name, index, files = converted.files.len(), notes = converted.notes.len(), "Installed a BCU item");
 
         Ok(Landed { files: converted.files.len(), notes: converted.notes })
+    }
+
+    pub fn planned<'a>(&self, ledger: &Ledger, plan: impl Iterator<Item = (usize, &'a Seat)>) -> Ledger {
+        let mut planned = ledger.clone();
+
+        for (index, seat) in plan {
+            self.record(&mut planned, index, seat);
+        }
+
+        planned
+    }
+
+    pub fn install_many(&self, vfs: &Vfs, mod_name: &str, plan: &[(usize, Seat)], ledger: &mut Ledger) -> Vec<(usize, Result<Landed, String>)> {
+        let desk = match Desk::indexed(vfs, mod_name) {
+            Ok(desk) => desk,
+            Err(reason) => return plan.iter().map(|(index, _)| (*index, Err(reason.clone()))).collect(),
+        };
+
+        let landed: Vec<(usize, Result<Landed, String>)> = plan
+            .iter()
+            .map(|(index, seat)| {
+                let result = self.install(&desk, *index, seat, ledger);
+
+                if result.is_ok() {
+                    self.record(ledger, *index, seat);
+                }
+
+                (*index, result)
+            })
+            .collect();
+
+        ledger.save(mod_name);
+
+        info!(mod_name, asked = plan.len(), landed = landed.iter().filter(|(_, result)| result.is_ok()).count(), "Imported BCU items into a mod");
+
+        landed
     }
 }
 
@@ -680,6 +891,31 @@ mod tests {
         assert_eq!(coded("N000"), None);
         assert_eq!(coded("000-00").map(|held| held.category), Some(Category::EmpireOfCats));
         assert_eq!(coded("N-00"), None);
+    }
+
+    // Filling a run of targets counts the unit or the slot up and keeps the way it was typed.
+    #[test]
+    fn the_next_target_counts_up_in_the_shape_that_was_typed() {
+        assert_eq!(advance(Kind::Enemy, "297_e").as_deref(), Some("298_e"));
+        assert_eq!(advance(Kind::Enemy, "297-E").as_deref(), Some("298-E"));
+        assert_eq!(advance(Kind::Form, "009-2").as_deref(), Some("010-2"));
+        assert_eq!(advance(Kind::Form, "044_s").as_deref(), Some("045_s"));
+        assert_eq!(advance(Kind::Stage, "N000-09").as_deref(), Some("N000-10"));
+        assert_eq!(advance(Kind::Castle, "rc005").as_deref(), Some("rc006"));
+        assert_eq!(advance(Kind::Music, " 7 ").as_deref(), Some("8"));
+        assert_eq!(advance(Kind::Background, "bg099").as_deref(), Some("bg100"));
+        assert_eq!(advance(Kind::Enemy, "Snache"), None);
+    }
+
+    #[test]
+    fn what_was_placed_is_written_in_a_stable_order() {
+        let mut ledger = Ledger::default();
+
+        ledger.enemies.insert(("b".to_owned(), 1), 5);
+        ledger.enemies.insert(("a".to_owned(), 9), 7);
+
+        assert_eq!(flat(&ledger.enemies), [("a".to_owned(), 9, 7), ("b".to_owned(), 1, 5)]);
+        assert_eq!(keyed(flat(&ledger.enemies)), ledger.enemies);
     }
 
     // What an enemy was placed on is remembered by the pack it came from, so a later pack's stages find it.

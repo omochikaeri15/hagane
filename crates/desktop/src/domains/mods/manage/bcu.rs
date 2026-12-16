@@ -1,25 +1,27 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use iced::alignment::Horizontal;
-use iced::widget::{column, container, scrollable, text, text_input, Column};
-use iced::{Element, Length, Size, Task, Theme};
+use iced::alignment::{Horizontal, Vertical};
+use iced::widget::{column, container, mouse_area, responsive, row, rule, scrollable, space, text, text_input, Column};
+use iced::{widget, Background, Color, Element, Length, Padding, Size, Task, Theme};
 
-use foundry::domains::mods::bcu::{Landed, Ledger, Note, Pack, Probe, Seat};
+use foundry::domains::mods::bcu::{self, Desk, Kind, Landed, Ledger, Note, Pack, Probe, Seat};
 use foundry::domains::stage::StageRegistry;
 use foundry::Vault;
 
 use crate::app::theme;
 use crate::common::dialog;
-use crate::common::feedback::{Slot, FAILURE_LABEL};
+use crate::common::feedback::Slot;
+use crate::common::glyphs;
+use crate::common::row_window::{self, RowWindow};
 use crate::domains::studio::Muster;
 use crate::widget::{picker, popup, smooth_scroll};
 
-use super::super::SCROLLBAR_GAP;
+use super::super::{RULE_PADDING, RULE_THICKNESS, SCROLLBAR_GAP};
 use super::{plural, Verdict};
 
 const PASSWORD: popup::Spec = popup::Spec::new(popup::Kind::ModPassword, Size::new(304.0, 150.0));
-const RIG: popup::Spec = popup::Spec::new(popup::Kind::ModRig, Size::new(340.0, 300.0));
+const BOARD: popup::Spec = popup::Spec::new(popup::Kind::ModRig, Size::new(780.0, 520.0));
 
 const PADDING: f32 = 12.0;
 const STEP: f32 = 9.0;
@@ -27,39 +29,69 @@ const LABEL: f32 = 13.0;
 const NOTE: f32 = 12.0;
 const SEAT_WIDTH: f32 = 216.0;
 const ACTION_GAP: f32 = 8.0;
-const ACTION_WIDTH: f32 = (SEAT_WIDTH - ACTION_GAP) / 2.0;
+const ACTION_WIDTH: f32 = theme::POPUP_ACTION_BUTTON_WIDTH;
+
+const ROW_HEIGHT: f32 = 30.0;
+const ROW_PADDING: f32 = 6.0;
+const KIND_WIDTH: f32 = 84.0;
+const AIM_WIDTH: f32 = 140.0;
+const STATUS_WIDTH: f32 = 230.0;
+const NOTES_HEIGHT: f32 = 92.0;
+const FOCUS_TINT: f32 = 0.12;
+const SCROLLBAR_ALLOWANCE: f32 = 14.0;
 
 const PASSWORD_TITLE: &str = "Pack Password";
 const PASSWORD_HINT: &str = "Password...";
 const PASSWORD_ASK: &str = "This pack is password protected";
 const WRONG_LABEL: &str = "Incorrect!";
+const BOARD_TITLE: &str = "Import Pack";
+const SEARCH_HINT: &str = "Search Pack...";
+const UNPLACED: &str = "Nothing in the game by that";
+const IDLE_NOTE: &str = "Type what each one replaces, then Import\nFill Down counts up from the row you last typed in\nAnything left blank is skipped";
 
 #[derive(Debug, Clone)]
 pub enum Message {
     Password(popup::Message),
-    Rig(popup::Message),
+    Board(popup::Message),
     Picked(Option<PathBuf>),
     Probed(u64, Result<Arc<Probe>, String>),
     Typed(String),
     Unlock,
     WrongExpired,
-    Opened(u64, Result<Arc<Pack>, String>),
-    Aimed(String),
-    Apply,
-    Skip,
-    Landed(u64, Result<Landed, String>),
-    RefusalExpired,
+    Opened(u64, Result<(Arc<Pack>, Ledger), String>),
+    Searched(String),
+    Aimed(usize, String),
+    Focused(usize),
+    Fill,
+    Clear,
+    Import,
+    Landed(u64, Vec<(usize, Result<Landed, String>)>, Ledger),
+    Scrolled(f32),
+    Done,
 }
 
 impl Message {
     pub(super) fn writes(&self) -> bool {
-        matches!(self, Message::Apply)
+        matches!(self, Message::Import)
     }
+}
+
+enum Status {
+    Pending,
+    Imported { warned: bool },
+    Failed(String),
+}
+
+struct Line {
+    typed: String,
+    seat: Seat,
+    caption: String,
+    status: Status,
 }
 
 pub struct State {
     password: popup::State,
-    rig: popup::State,
+    board: popup::State,
     target: Option<String>,
     epoch: u64,
     probe: Option<Arc<Probe>>,
@@ -68,24 +100,24 @@ pub struct State {
     wrong: Slot<()>,
     opening: bool,
     pack: Option<Arc<Pack>>,
-    cursor: usize,
-    aimed: String,
-    seat: Seat,
-    ledger: Ledger,
+    lines: Vec<Line>,
+    shown: Vec<usize>,
+    query: String,
+    current: Option<usize>,
     notes: Vec<Note>,
-    refusal: Slot<()>,
+    dirty: Vec<usize>,
+    stale: bool,
+    ledger: Ledger,
     landing: bool,
-    imported: usize,
-    skipped: usize,
-    faulted: usize,
-    title: String,
+    offset: f32,
+    list: widget::Id,
 }
 
 impl Default for State {
     fn default() -> Self {
         Self {
             password: popup::State::default(),
-            rig: popup::State::default(),
+            board: popup::State::default(),
             target: None,
             epoch: 0,
             probe: None,
@@ -94,17 +126,17 @@ impl Default for State {
             wrong: Slot::default(),
             opening: false,
             pack: None,
-            cursor: 0,
-            aimed: String::new(),
-            seat: Seat::None,
-            ledger: Ledger::default(),
+            lines: Vec::new(),
+            shown: Vec::new(),
+            query: String::new(),
+            current: None,
             notes: Vec::new(),
-            refusal: Slot::default(),
+            dirty: Vec::new(),
+            stale: false,
+            ledger: Ledger::default(),
             landing: false,
-            imported: 0,
-            skipped: 0,
-            faulted: 0,
-            title: String::new(),
+            offset: 0.0,
+            list: widget::Id::unique(),
         }
     }
 }
@@ -113,7 +145,6 @@ impl State {
     pub(super) fn reset(&mut self, target: Option<&str>) {
         self.epoch += 1;
         self.target = target.map(str::to_owned);
-        self.ledger = Ledger::default();
         self.leave();
     }
 
@@ -130,7 +161,7 @@ impl State {
     }
 
     pub(super) fn touched(&self) -> bool {
-        self.imported > 0
+        self.lines.iter().any(|line| matches!(line.status, Status::Imported { .. }))
     }
 
     fn leave(&mut self) {
@@ -140,28 +171,32 @@ impl State {
         self.wrong.clear();
         self.opening = false;
         self.pack = None;
-        self.cursor = 0;
-        self.aimed.clear();
-        self.seat = Seat::None;
+        self.lines.clear();
+        self.shown.clear();
+        self.query.clear();
+        self.current = None;
         self.notes.clear();
-        self.refusal.clear();
+        self.dirty.clear();
+        self.stale = false;
+        self.ledger = Ledger::default();
         self.landing = false;
-        self.imported = 0;
-        self.skipped = 0;
-        self.faulted = 0;
     }
 
     fn close(&mut self, headline: &str) -> Verdict {
         let (replays, unread) = self.pack.as_ref().map_or((0, 0), |pack| (pack.replays, pack.unread));
-        let changed = self.imported > 0;
+        let count = |held: fn(&Status) -> bool| self.lines.iter().filter(|line| held(&line.status)).count();
+        let imported = count(|status| matches!(status, Status::Imported { .. }));
+        let warned = count(|status| matches!(status, Status::Imported { warned: true }));
+        let failed = count(|status| matches!(status, Status::Failed(_)));
 
-        let mut lines = vec![
-            headline.to_string(),
-            format!("Imported {}, skipped {}", plural(self.imported, "item"), self.skipped),
-        ];
+        let mut lines = vec![headline.to_string(), format!("Imported {} of {}", plural(imported, "item"), self.lines.len())];
 
-        if self.faulted > 0 {
-            lines.push(format!("{} came with a warning in red", plural(self.faulted, "item")));
+        if warned > 0 {
+            lines.push(format!("{} came with a warning in red", plural(warned, "item")));
+        }
+
+        if failed > 0 {
+            lines.push(format!("{} couldn't be written, check the log", plural(failed, "item")));
         }
 
         if replays > 0 {
@@ -175,11 +210,37 @@ impl State {
         self.epoch += 1;
         self.leave();
 
-        Verdict { note: lines.join("\n"), passed: true, changed, flash: true }
+        Verdict { note: lines.join("\n"), passed: failed == 0, changed: imported > 0, flash: true }
     }
 
     pub(super) fn begin() -> Task<Message> {
         Task::perform(dialog::file("BCU Pack", &["bcuzip"]), Message::Picked)
+    }
+
+    fn refilter(&mut self) {
+        let Some(pack) = self.pack.as_ref() else {
+            self.shown.clear();
+            return;
+        };
+
+        let wanted = self.query.trim().to_lowercase();
+
+        self.shown = pack
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| wanted.is_empty() || item.name.to_lowercase().contains(&wanted) || item.kind.label().to_lowercase().contains(&wanted))
+            .map(|(at, _)| at)
+            .collect();
+    }
+
+    fn ready(&self) -> Vec<(usize, Seat)> {
+        self.lines
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| matches!(line.status, Status::Pending) && line.seat.ready())
+            .map(|(at, line)| (at, line.seat.clone()))
+            .collect()
     }
 
     pub(super) fn aim_at(&mut self, muster: &Muster<'_>, stages: &StageRegistry) {
@@ -187,19 +248,57 @@ impl State {
             return;
         };
 
-        let seat = pack.resolve(muster.vfs, self.cursor, &self.aimed, muster, stages);
+        for at in std::mem::take(&mut self.dirty) {
+            if let Some(line) = self.lines.get_mut(at) {
+                line.seat = pack.resolve(muster.vfs, at, &line.typed, muster, stages);
+                line.caption = line.seat.caption().unwrap_or_default();
+            }
+        }
 
-        if seat == self.seat {
+        if !std::mem::take(&mut self.stale) {
             return;
         }
 
-        self.notes = match seat.ready() {
-            true => pack
-                .convert(muster.vfs, name, self.cursor, &seat, &self.ledger)
-                .map_or_else(|reason| vec![Note { text: reason, grave: true }], |converted| converted.notes),
-            false => Vec::new(),
+        let seated = self.current.and_then(|at| self.lines.get(at).map(|line| (at, &line.seat))).filter(|(_, seat)| seat.ready());
+
+        self.notes = seated.map_or_else(Vec::new, |(at, seat)| {
+            let planned = pack.planned(&self.ledger, self.lines.iter().enumerate().filter(|(_, line)| line.seat.ready()).map(|(at, line)| (at, &line.seat)));
+
+            pack.convert(&Desk::light(muster.vfs, name), at, seat, &planned)
+                .map_or_else(|reason| vec![Note { text: reason, grave: true }], |converted| converted.notes)
+        });
+    }
+
+    fn retype(&mut self, at: usize, typed: String) {
+        let Some(line) = self.lines.get_mut(at).filter(|line| matches!(line.status, Status::Pending)) else {
+            return;
         };
-        self.seat = seat;
+
+        line.typed = typed;
+        self.dirty.push(at);
+        self.stale = true;
+    }
+
+    fn fill(&mut self) {
+        let Some((pack, from)) = self.pack.clone().zip(self.current) else {
+            return;
+        };
+
+        let Some(kind) = pack.items.get(from).map(|item| item.kind) else {
+            return;
+        };
+
+        let mut typed = self.lines.get(from).map_or_else(String::new, |line| line.typed.clone());
+        let later: Vec<usize> = (from + 1..self.lines.len()).filter(|at| pack.items.get(*at).is_some_and(|item| item.kind == kind)).collect();
+
+        for at in later {
+            let Some(next) = bcu::advance(kind, &typed) else {
+                return;
+            };
+
+            typed.clone_from(&next);
+            self.retype(at, next);
+        }
     }
 
     pub(super) fn update(&mut self, message: Message, vault: &Arc<Vault>) -> (Task<Message>, Option<Verdict>) {
@@ -214,12 +313,19 @@ impl State {
 
                 (Task::none(), None)
             }
-            Message::Rig(msg) => {
-                if self.rig.update(msg, RIG) && self.placing() {
-                    return (Task::none(), Some(self.close("Import stopped")));
+            Message::Board(msg) => {
+                if self.board.update(msg, BOARD) && self.placing() && !self.landing {
+                    return (Task::none(), Some(self.close("Import ended")));
                 }
 
                 (Task::none(), None)
+            }
+            Message::Done => {
+                if self.landing || !self.placing() {
+                    return (Task::none(), None);
+                }
+
+                (Task::none(), Some(self.close("Import ended")))
             }
             Message::Picked(None) => (Task::none(), Some(Verdict::quiet())),
             Message::Picked(Some(path)) => {
@@ -251,7 +357,7 @@ impl State {
 
                         (self.open(), None)
                     }
-                    Err(reason) => (Task::none(), Some(Verdict { note: reason, passed: false, changed: false, flash: true })),
+                    Err(reason) => (Task::none(), Some(Verdict::refused(&reason))),
                 }
             }
             Message::Typed(typed) => {
@@ -283,15 +389,24 @@ impl State {
                 self.typed.clear();
 
                 match result {
-                    Ok(pack) if pack.items.is_empty() => {
+                    Ok((pack, _)) if pack.items.is_empty() => {
                         self.pack = Some(pack);
 
                         (Task::none(), Some(self.close("Nothing to import in this pack")))
                     }
-                    Ok(pack) => {
+                    Ok((pack, ledger)) => {
+                        self.lines = pack
+                            .items
+                            .iter()
+                            .map(|_| Line { typed: String::new(), seat: Seat::None, caption: String::new(), status: Status::Pending })
+                            .collect();
                         self.pack = Some(pack);
-                        self.cursor = 0;
-                        self.present();
+                        self.ledger = ledger;
+                        self.current = None;
+                        self.offset = 0.0;
+                        self.list = widget::Id::unique();
+                        self.refilter();
+                        popup::raise(BOARD.kind());
 
                         (Task::none(), None)
                     }
@@ -299,16 +414,52 @@ impl State {
                         self.epoch += 1;
                         self.leave();
 
-                        (Task::none(), Some(Verdict { note: reason, passed: false, changed: false, flash: true }))
+                        (Task::none(), Some(Verdict::refused(&reason)))
                     }
                 }
             }
-            Message::Aimed(typed) => {
-                self.aimed = typed;
+            Message::Searched(query) => {
+                self.query = query;
+                self.offset = 0.0;
+                self.list = widget::Id::unique();
+                self.refilter();
+
                 (Task::none(), None)
             }
-            Message::Apply => {
-                if self.landing || !self.seat.ready() {
+            Message::Aimed(at, typed) => {
+                if !self.landing {
+                    self.current = Some(at);
+                    self.retype(at, typed);
+                }
+
+                (Task::none(), None)
+            }
+            Message::Focused(at) => {
+                self.current = Some(at);
+                self.stale = true;
+
+                (Task::none(), None)
+            }
+            Message::Fill => {
+                if !self.landing {
+                    self.fill();
+                }
+
+                (Task::none(), None)
+            }
+            Message::Clear => {
+                if !self.landing {
+                    for at in 0..self.lines.len() {
+                        self.retype(at, String::new());
+                    }
+                }
+
+                (Task::none(), None)
+            }
+            Message::Import => {
+                let plan = self.ready();
+
+                if self.landing || plan.is_empty() {
                     return (Task::none(), None);
                 }
 
@@ -316,55 +467,47 @@ impl State {
                     return (Task::none(), None);
                 };
 
-                let (cursor, seat, epoch) = (self.cursor, self.seat.clone(), self.epoch);
-                let ledger = self.ledger.clone();
+                let epoch = self.epoch;
+                let mut ledger = self.ledger.clone();
                 let vault = Arc::clone(vault);
 
                 self.landing = true;
 
                 let task = Task::perform(
-                    smol::unblock(move || pack.install(&vault.vfs, &name, cursor, &seat, &ledger)),
-                    move |result| Message::Landed(epoch, result),
+                    smol::unblock(move || {
+                        let landed = pack.install_many(&vault.vfs, &name, &plan, &mut ledger);
+
+                        (landed, ledger)
+                    }),
+                    move |(landed, ledger)| Message::Landed(epoch, landed, ledger),
                 );
 
                 (task, None)
             }
-            Message::Skip => {
-                if self.landing || !self.placing() {
-                    return (Task::none(), None);
-                }
-
-                self.skipped += 1;
-
-                (Task::none(), self.advance())
-            }
-            Message::Landed(epoch, result) => {
+            Message::Landed(epoch, landed, ledger) => {
                 if epoch != self.epoch {
                     return (Task::none(), None);
                 }
 
                 self.landing = false;
+                self.ledger = ledger;
+                self.stale = true;
 
-                match result {
-                    Ok(landed) => {
-                        if let Some(pack) = self.pack.as_ref() {
-                            pack.record(&mut self.ledger, self.cursor, &self.seat);
-                        }
+                for (at, result) in landed {
+                    let Some(line) = self.lines.get_mut(at) else {
+                        continue;
+                    };
 
-                        self.imported += 1;
-                        self.faulted += usize::from(landed.notes.iter().any(|note| note.grave));
-
-                        (Task::none(), self.advance())
-                    }
-                    Err(reason) => {
-                        self.notes = vec![Note { text: reason, grave: true }];
-
-                        (self.refusal.set((), Message::RefusalExpired), None)
-                    }
+                    line.status = match result {
+                        Ok(held) => Status::Imported { warned: held.notes.iter().any(|note| note.grave) },
+                        Err(reason) => Status::Failed(reason),
+                    };
                 }
+
+                (Task::none(), None)
             }
-            Message::RefusalExpired => {
-                self.refusal.expire();
+            Message::Scrolled(offset) => {
+                self.offset = offset;
                 (Task::none(), None)
             }
         }
@@ -377,37 +520,14 @@ impl State {
 
         let epoch = self.epoch;
         let password = self.typed.clone();
+        let name = self.target.clone();
 
         self.opening = true;
 
         Task::perform(
-            smol::unblock(move || probe.open(&password).map(Arc::new)),
+            smol::unblock(move || probe.open(&password).map(|pack| (Arc::new(pack), name.as_deref().map_or_else(Ledger::default, Ledger::load)))),
             move |result| Message::Opened(epoch, result),
         )
-    }
-
-    fn advance(&mut self) -> Option<Verdict> {
-        self.cursor += 1;
-
-        if self.pack.as_ref().is_some_and(|pack| self.cursor < pack.items.len()) {
-            self.present();
-            return None;
-        }
-
-        Some(self.close("Import done"))
-    }
-
-    fn present(&mut self) {
-        let total = self.pack.as_ref().map_or(0, |pack| pack.items.len());
-        let label = self.pack.as_ref().and_then(|pack| pack.items.get(self.cursor)).map_or("", |item| item.kind.label());
-
-        self.title = format!("Import {}{}{} of {}", label, theme::HEADER_SEPARATOR, self.cursor + 1, total);
-        self.aimed.clear();
-        self.seat = Seat::None;
-        self.notes.clear();
-        self.refusal.clear();
-
-        popup::raise(RIG.kind());
     }
 
     pub(super) fn password_view(&self, window: Size) -> Option<Element<'_, Message>> {
@@ -443,62 +563,171 @@ impl State {
         }, None))
     }
 
-    pub(super) fn rig_view(&self, window: Size) -> Option<Element<'_, Message>> {
-        let item = self.pack.as_ref()?.items.get(self.cursor)?;
+    pub(super) fn board_view(&self, window: Size) -> Option<Element<'_, Message>> {
+        let pack = self.pack.as_ref()?;
 
-        Some(self.rig.view(&self.title, RIG, window, Message::Rig, move || {
-            let ready = self.seat.ready();
+        Some(self.board.view(BOARD_TITLE, BOARD, window, Message::Board, move || {
+            let ready = self.lines.iter().filter(|line| matches!(line.status, Status::Pending) && line.seat.ready()).count();
             let free = !self.landing;
 
-            let field = text_input(item.kind.hint(), &self.aimed)
+            let search = text_input(SEARCH_HINT, &self.query)
                 .size(LABEL)
                 .padding(picker::COMBO_PADDING)
-                .width(Length::Fixed(SEAT_WIDTH))
-                .on_input_maybe(free.then_some(Message::Aimed))
-                .on_submit(Message::Apply)
+                .width(Length::Fill)
+                .on_input(Message::Searched)
                 .style(theme::rounded_input);
 
-            let landing = self.seat.caption().unwrap_or_else(|| item.kind.prompt().to_string());
+            let tally = text(format!("{} of {} ready", ready, self.lines.len()))
+                .size(LABEL)
+                .style(|theme: &Theme| text::Style { color: Some(theme::weak_text_color(theme)) });
 
-            let apply = match (self.refusal.is_set(), self.landing) {
-                (true, _) => theme::sized_button(FAILURE_LABEL, ACTION_WIDTH, theme::danger_status),
-                (false, true) => theme::sized_button("Importing...", ACTION_WIDTH, theme::warning_status),
-                (false, false) => {
-                    let style: theme::ButtonStyleFn = if ready { theme::success_button } else { theme::neutral_button };
+            let list = container(responsive(move |size: Size| self.view_list(pack, size)))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .style(theme::list_panel_container);
 
-                    theme::sized_button("Apply", ACTION_WIDTH, style).on_press_maybe(ready.then_some(Message::Apply))
-                }
+            let fillable = free
+                && self.current.is_some_and(|at| {
+                    pack.items.get(at).zip(self.lines.get(at)).is_some_and(|(item, line)| bcu::advance(item.kind, &line.typed).is_some())
+                });
+
+            let go = match (self.landing, ready > 0) {
+                (true, _) => theme::sized_button("Importing...", ACTION_WIDTH, theme::warning_status),
+                (false, true) => theme::sized_button(format!("Import {ready}"), ACTION_WIDTH, theme::success_button).on_press(Message::Import),
+                (false, false) => theme::sized_button("Import", ACTION_WIDTH, theme::neutral_button),
             };
 
-            let skip = theme::sized_button("Skip", ACTION_WIDTH, theme::danger_button).on_press_maybe(free.then_some(Message::Skip));
-
-            let mut body = column![
-                text(format!("Import \"{}\" to?", item.name)).size(LABEL),
-                field,
-                text(landing).size(LABEL).style(|theme: &Theme| text::Style { color: Some(theme::weak_text_color(theme)) }),
-                iced::widget::row![apply, skip].spacing(ACTION_GAP),
+            let footer = row![
+                theme::sized_button("Fill Down", ACTION_WIDTH, theme::primary_button).on_press_maybe(fillable.then_some(Message::Fill)),
+                theme::sized_button("Clear", ACTION_WIDTH, theme::danger_button).on_press_maybe(free.then_some(Message::Clear)),
+                space().width(Length::Fill),
+                go,
+                theme::sized_button("Done", ACTION_WIDTH, theme::primary_button).on_press_maybe(free.then_some(Message::Done)),
             ]
-                .spacing(STEP)
-                .align_x(Horizontal::Center);
+                .spacing(ACTION_GAP)
+                .align_y(Vertical::Center);
 
-            if !self.notes.is_empty() {
-                let mut notes = Column::with_capacity(self.notes.len()).spacing(4).width(Length::Fill);
+            column![
+                row![search, tally].spacing(ACTION_GAP).align_y(Vertical::Center),
+                space().height(RULE_PADDING),
+                list,
+                space().height(RULE_PADDING),
+                self.view_notes(pack),
+                space().height(RULE_PADDING),
+                rule::horizontal(RULE_THICKNESS),
+                space().height(RULE_PADDING),
+                footer,
+            ]
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .padding(PADDING)
+                .into()
+        }, None))
+    }
+
+    fn view_notes<'a>(&'a self, pack: &'a Pack) -> Element<'a, Message> {
+        let weak = |theme: &Theme| text::Style { color: Some(theme::weak_text_color(theme)) };
+        let chosen = self.current.and_then(|at| pack.items.get(at).zip(self.lines.get(at)));
+
+        let mut notes = Column::with_capacity(self.notes.len() + 1).spacing(4).width(Length::Fill);
+
+        match chosen {
+            None => notes = notes.push(text(IDLE_NOTE).size(NOTE).style(weak)),
+            Some((item, line)) => {
+                let head = match (&line.status, line.seat.ready()) {
+                    (Status::Failed(reason), _) => text(reason.as_str()).size(NOTE).style(text::danger),
+                    (_, true) if self.notes.is_empty() => text(format!("{}: nothing to note", item.name)).size(NOTE).style(weak),
+                    (_, true) => text(item.name.as_str()).size(NOTE).style(weak),
+                    (_, false) => text(item.kind.prompt()).size(NOTE).style(weak),
+                };
+
+                notes = notes.push(head);
 
                 for note in &self.notes {
                     let style: fn(&Theme) -> text::Style = if note.grave { text::danger } else { text::secondary };
 
                     notes = notes.push(text(note.text.as_str()).size(NOTE).style(style));
                 }
-
-                body = body.push(notes);
             }
+        }
 
-            smooth_scroll(
-                scrollable(container(body).padding(PADDING).width(Length::Fill).center_x(Length::Fill))
-                    .spacing(SCROLLBAR_GAP)
-                    .height(Length::Fill),
-            )
-                .into()
-        }, None))
+        container(smooth_scroll(scrollable(notes).spacing(SCROLLBAR_GAP).height(Length::Fill)))
+            .width(Length::Fill)
+            .height(Length::Fixed(NOTES_HEIGHT))
+            .into()
+    }
+
+    fn view_list<'a>(&'a self, pack: &'a Pack, size: Size) -> Element<'a, Message> {
+        let RowWindow { range, pad_before, pad_after } = row_window::compute_with(self.shown.len(), size.height, self.offset, ROW_HEIGHT, 0.0);
+        let width = size.width - SCROLLBAR_ALLOWANCE;
+        let mut list = Column::with_capacity(range.len() + 2);
+
+        if pad_before > 0.0 {
+            list = list.push(space().height(Length::Fixed(pad_before)));
+        }
+
+        for at in self.shown.get(range).unwrap_or_default() {
+            if let Some((item, line)) = pack.items.get(*at).zip(self.lines.get(*at)) {
+                list = list.push(self.view_line(*at, item.kind, &item.name, line, width));
+            }
+        }
+
+        if pad_after > 0.0 {
+            list = list.push(space().height(Length::Fixed(pad_after)));
+        }
+
+        smooth_scroll(
+            scrollable(list)
+                .id(self.list.clone())
+                .on_scroll(|viewport| Message::Scrolled(viewport.absolute_offset().y))
+                .spacing(SCROLLBAR_GAP)
+                .width(Length::Fill)
+                .height(Length::Fill),
+        )
+            .into()
+    }
+
+    fn view_line<'a>(&'a self, at: usize, kind: Kind, name: &'a str, line: &'a Line, width: f32) -> Element<'a, Message> {
+        let weak = |theme: &Theme| text::Style { color: Some(theme::weak_text_color(theme)) };
+        let pending = matches!(line.status, Status::Pending);
+        let focused = self.current == Some(at);
+
+        let label = text(kind.label()).size(LABEL).width(Length::Fixed(KIND_WIDTH)).style(weak);
+
+        let named = container(text(name).size(LABEL).shaping(glyphs::shaping(name)).wrapping(text::Wrapping::None))
+            .width(Length::Fill)
+            .clip(true);
+
+        let field = text_input(kind.hint(), &line.typed)
+            .size(LABEL)
+            .padding([3, 6])
+            .width(Length::Fixed(AIM_WIDTH))
+            .on_input_maybe((pending && !self.landing).then_some(move |typed| Message::Aimed(at, typed)))
+            .style(theme::rounded_input);
+
+        let status = match (&line.status, line.seat.ready()) {
+            (Status::Imported { warned: false }, _) => text("Imported").size(LABEL).style(text::success),
+            (Status::Imported { warned: true }, _) => text("Imported with a warning").size(LABEL).style(text::warning),
+            (Status::Failed(_), _) => text("Failed").size(LABEL).style(text::danger),
+            (Status::Pending, true) => text(line.caption.as_str()).size(LABEL).shaping(glyphs::shaping(&line.caption)),
+            (Status::Pending, false) if line.typed.trim().is_empty() => text("").size(LABEL),
+            (Status::Pending, false) => text(UNPLACED).size(LABEL).style(weak),
+        };
+
+        let status = container(status.wrapping(text::Wrapping::None)).width(Length::Fixed(STATUS_WIDTH)).clip(true);
+
+        let content = row![label, named, field, status].spacing(ACTION_GAP).align_y(Vertical::Center);
+
+        let held = container(content)
+            .width(Length::Fixed(width))
+            .height(Length::Fixed(ROW_HEIGHT))
+            .align_y(Vertical::Center)
+            .padding(Padding::default().left(ROW_PADDING).right(ROW_PADDING))
+            .style(move |theme: &Theme| container::Style {
+                background: focused.then(|| Background::Color(Color { a: FOCUS_TINT, ..theme.palette().primary })),
+                ..container::Style::default()
+            });
+
+        mouse_area(held).on_press(Message::Focused(at)).into()
     }
 }

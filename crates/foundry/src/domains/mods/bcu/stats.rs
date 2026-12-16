@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
-use codex::bcu::manifest::{Attack, EnemyData, Entity, Identifier, Proc, UnitData};
+use codex::bcu::manifest::{Attack, EnemyData, Entity, Identifier, Proc, Unit, UnitData};
+use codex::cat::unit::UnitBuy;
 use codex::cat::unitid;
 use codex::combat::Column;
 use codex::enemy::t_unit;
@@ -545,6 +546,24 @@ pub(super) fn form(table: &[u8], form: usize, data: &UnitData) -> Result<(Vec<u8
     Ok((rewrite(table, form, &values, unitid::COLUMNS)?, notes))
 }
 
+pub(super) fn caps(table: &[u8], id: u32, unit: &Unit) -> Option<Vec<u8>> {
+    let text = std::str::from_utf8(table).ok()?;
+    let mut lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let line = id as usize;
+    let mut row = Cells::read(lines.get(line).copied()?, DELIMITER);
+    let at = |field: &str| UnitBuy::COLUMNS.iter().find(|column| column.field == field).map(|column| column.index);
+
+    for (field, value) in [("rarity", unit.rarity), ("level_cap_catseye", unit.max), ("level_cap_plus", unit.maxp)] {
+        row.put(at(field)?, value.to_string());
+    }
+
+    let rebuilt = row.write(DELIMITER);
+
+    lines[line] = &rebuilt;
+
+    Some(lines.concat().into_bytes())
+}
+
 fn rewrite(table: &[u8], line: usize, values: &BTreeMap<usize, i64>, columns: &[Column]) -> Result<Vec<u8>, String> {
     let text = std::str::from_utf8(table).map_err(|_| "The table is not text".to_string())?;
     let mut lines: Vec<&str> = text.split_inclusive('\n').collect();
@@ -687,6 +706,20 @@ mod tests {
 
         assert_eq!(enemy_sheet(&held.de).missing, Vec::<&str>::new());
         assert_eq!(form_sheet(&unit.du).missing, Vec::<&str>::new());
+    }
+
+    // Rarity and the two level caps live in the unit's row of another table, which has no header.
+    #[test]
+    fn rarity_and_level_caps_land_on_the_units_row() {
+        let unit = Unit { rarity: 4, max: 50, maxp: 70, ..Unit::default() };
+        let row: Vec<String> = (0..60).map(|_| "1".to_owned()).collect();
+        let table = format!("{}\n{}\n", row.join(","), row.join(","));
+        let written = caps(table.as_bytes(), 1, &unit).expect("written");
+        let cells = cells(&written, 1);
+
+        assert_eq!((cells[13], cells[50], cells[51]), (4, 50, 70));
+        assert_eq!(std::str::from_utf8(&written).expect("text").lines().next(), Some(row.join(",").as_str()));
+        assert!(caps(table.as_bytes(), 9, &unit).is_none());
     }
 
     #[test]
