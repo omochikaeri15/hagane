@@ -6,10 +6,9 @@ use codex::combat::Column;
 use codex::enemy::t_unit;
 use tracing::warn;
 
+use super::cells::Cells;
 use super::{counted, Note};
 
-const MARK: char = '\u{feff}';
-const COMMENT: &str = "//";
 const DELIMITER: char = ',';
 
 const HITS: usize = 3;
@@ -551,47 +550,19 @@ fn rewrite(table: &[u8], line: usize, values: &BTreeMap<usize, i64>, columns: &[
     let mut lines: Vec<&str> = text.split_inclusive('\n').collect();
     let held = lines.get(line).copied().ok_or_else(|| "The table has no row for this unit".to_string())?;
 
-    let ending_at = held.trim_end_matches(['\r', '\n']).len();
-    let (row, ending) = held.split_at(ending_at);
-    let (marked, row) = row.strip_prefix(MARK).map_or((false, row), |rest| (true, rest));
-    let (body, comment) = row.find(COMMENT).map_or((row, ""), |at| row.split_at(at));
-    let spaced = body.trim_end_matches([' ', '\t']);
-    let (spaced, padding) = body.split_at(spaced.len());
-    let (data, closed) = spaced.strip_suffix(DELIMITER).map_or((spaced, false), |data| (data, true));
-
-    let mut cells: Vec<String> = match data.is_empty() {
-        true => Vec::new(),
-        false => data.split(DELIMITER).map(str::to_owned).collect(),
-    };
-
     let fallback = |index: usize| columns.iter().find(|column| column.index == index).map_or(0, absent);
     let reach = values.iter().filter(|(index, value)| **value != fallback(**index)).map(|(index, _)| index + 1).max().unwrap_or(0);
+    let mut row = Cells::read(held, DELIMITER);
 
-    for index in cells.len()..reach {
-        cells.push(fallback(index).to_string());
-    }
+    row.grow(reach, |index| fallback(index).to_string());
 
     for (index, value) in values {
-        if let Some(cell) = cells.get_mut(*index) {
+        if let Some(cell) = row.cells.get_mut(*index) {
             *cell = value.to_string();
         }
     }
 
-    let mut rebuilt = String::with_capacity(held.len() + 32);
-
-    if marked {
-        rebuilt.push(MARK);
-    }
-
-    rebuilt.push_str(&cells.join(&DELIMITER.to_string()));
-
-    if closed {
-        rebuilt.push(DELIMITER);
-    }
-
-    rebuilt.push_str(padding);
-    rebuilt.push_str(comment);
-    rebuilt.push_str(ending);
+    let rebuilt = row.write(DELIMITER);
 
     lines[line] = &rebuilt;
 

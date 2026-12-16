@@ -608,8 +608,8 @@ impl State {
         self.manage.placing()
     }
 
-    pub(crate) fn aim_at(&mut self, muster: &Muster<'_>) {
-        self.manage.aim_at(muster);
+    pub(crate) fn aim_at(&mut self, muster: &Muster<'_>, stages: &StageRegistry) {
+        self.manage.aim_at(muster, stages);
     }
 
     pub fn merge_popup_view(&self, window: Size) -> Option<Element<'_, Message>> {

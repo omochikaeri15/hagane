@@ -8,6 +8,9 @@ const DATA: &str = "data";
 const VALUE: &str = "val";
 const DESCRIPTION: &str = "desc";
 const PACK_ID: &str = "id";
+const CAMPAIGN: &str = "mc";
+const MAPS: &str = "maps";
+const STAGES: &str = "list";
 
 pub const GAME_PACK: &str = "000000";
 
@@ -279,6 +282,105 @@ pub struct Soul {
     pub name: Option<String>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Line {
+    pub enemy: Option<Identifier>,
+    pub number: i32,
+    pub boss: i32,
+    pub multiple: i32,
+    pub group: i32,
+    pub spawn_0: i32,
+    pub spawn_1: i32,
+    pub respawn_0: i32,
+    pub respawn_1: i32,
+    pub castle_0: i32,
+    pub castle_1: i32,
+    pub layer_0: i32,
+    pub layer_1: i32,
+    pub mult_atk: i32,
+    pub kill_count: i32,
+    pub score: i32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Spawns {
+    pub datas: Vec<Line>,
+    pub sub: Value,
+    pub smap: Value,
+    pub sdef: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Stage {
+    pub id: Identifier,
+    pub names: Names,
+    pub non_con: bool,
+    pub trail: bool,
+    #[serde(rename = "bossGuard")]
+    pub boss_guard: bool,
+    pub len: i32,
+    pub health: i32,
+    pub max: i32,
+    pub mush: i32,
+    pub bgh: i32,
+    #[serde(rename = "timeLimit")]
+    pub time_limit: i32,
+    #[serde(rename = "minSpawn")]
+    pub min_spawn: i32,
+    #[serde(rename = "maxSpawn")]
+    pub max_spawn: i32,
+    pub castle: Option<Identifier>,
+    pub bg: Option<Identifier>,
+    pub bg1: Option<Identifier>,
+    pub mus0: Option<Identifier>,
+    pub mus1: Option<Identifier>,
+    pub data: Spawns,
+    pub lim: Option<Value>,
+}
+
+impl Default for Stage {
+    fn default() -> Self {
+        Self {
+            id: Identifier::default(),
+            names: Names::default(),
+            non_con: false,
+            trail: false,
+            boss_guard: false,
+            len: 0,
+            health: 0,
+            max: 0,
+            mush: 0,
+            bgh: 0,
+            time_limit: 0,
+            min_spawn: 1,
+            max_spawn: 1,
+            castle: None,
+            bg: None,
+            bg1: None,
+            mus0: None,
+            mus1: None,
+            data: Spawns::default(),
+            lim: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct StageMap {
+    pub id: Identifier,
+    pub names: Names,
+    pub price: i32,
+    pub cast: i32,
+    pub stars: Vec<i32>,
+    pub lim: Vec<Value>,
+    #[serde(skip)]
+    pub stages: Vec<Stage>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Manifest {
     pub id: Option<String>,
@@ -288,24 +390,37 @@ pub struct Manifest {
     pub backgrounds: Vec<Background>,
     pub musics: Vec<Music>,
     pub castles: Vec<Castle>,
+    pub maps: Vec<StageMap>,
     pub unread: usize,
 }
 
-fn listed<T: DeserializeOwned>(root: &Value, section: &str, unread: &mut usize) -> Vec<T> {
-    let Some(slots) = root.get(section).and_then(|held| held.get(DATA)).and_then(Value::as_array) else {
-        return Vec::new();
-    };
+fn slots(holder: Option<&Value>) -> &[Value] {
+    holder.and_then(|held| held.get(DATA)).and_then(Value::as_array).map_or(&[], Vec::as_slice)
+}
 
-    slots
+fn read<T: DeserializeOwned>(slot: &Value, unread: &mut usize) -> Option<T> {
+    let read = slot.get(VALUE).and_then(|value| T::deserialize(value).ok());
+
+    if read.is_none() {
+        *unread += 1;
+    }
+
+    read
+}
+
+fn listed<T: DeserializeOwned>(root: &Value, section: &str, unread: &mut usize) -> Vec<T> {
+    slots(root.get(section)).iter().filter_map(|slot| read(slot, unread)).collect()
+}
+
+fn maps(root: &Value, unread: &mut usize) -> Vec<StageMap> {
+    slots(root.get(CAMPAIGN).and_then(|held| held.get(MAPS)))
         .iter()
         .filter_map(|slot| {
-            let read = slot.get(VALUE).and_then(|value| T::deserialize(value).ok());
+            let mut map: StageMap = read(slot, unread)?;
 
-            if read.is_none() {
-                *unread += 1;
-            }
+            map.stages = slots(slot.get(VALUE).and_then(|held| held.get(STAGES))).iter().filter_map(|stage| read(stage, unread)).collect();
 
-            read
+            Some(map)
         })
         .collect()
 }
@@ -327,6 +442,7 @@ impl Manifest {
             backgrounds: listed(&root, "bgs", &mut unread),
             musics: listed(&root, "musics", &mut unread),
             castles: listed(&root, "castles", &mut unread),
+            maps: maps(&root, &mut unread),
             unread,
         })
     }
@@ -359,7 +475,19 @@ mod tests {
         "units": {"data": [{"ind": 0, "val": {"id": {"pack": "abc", "id": 0}, "rarity": 2, "max": 50, "maxp": 0,
             "forms": [{"fid": 0, "anim": {"pack": "abc", "id": "cat", "base": "animations"}, "du": {"hp": 100, "price": 75, "resp": 60, "back": 0, "front": 9}}]}}]},
         "bgs": {"data": [{"ind": 0, "val": {"id": {"id": 0}, "cs": [[1,2,3],[4,5,6],[7,8,9],[10,11,12]], "effect": -1, "overlayAlpha": 0, "overlay": null, "top": true}}]},
-        "musics": {"data": [{"ind": 3, "val": {"id": {"id": 3}, "loop": 1500}}]}
+        "musics": {"data": [{"ind": 3, "val": {"id": {"id": 3}, "loop": 1500}}]},
+        "mc": {"si": [], "maps": {"order": [0], "data": [{"ind": 0, "val": {
+            "id": {"pack": "abc", "id": 0}, "names": {"dat": [{"key": "en", "val": "World"}]}, "price": 1, "cast": -1, "stars": [100, 150],
+            "list": {"data": [
+                {"ind": 0, "val": {
+                    "id": {"pack": "abc/0", "id": 0}, "names": {"dat": [{"key": "en", "val": "Day 1"}]},
+                    "len": 4200, "health": 60000, "max": 8, "minSpawn": 1, "maxSpawn": 60, "bossGuard": true,
+                    "castle": null, "bg": {"pack": "000000", "id": 39}, "mus0": {"pack": "abc", "id": 3}, "mus1": null,
+                    "data": {"datas": [{"enemy": {"cls": "common.util.unit.Enemy", "pack": "abc", "id": 0}, "number": 5, "multiple": 200, "spawn_0": -60, "respawn_0": 50, "respawn_1": 100, "castle_0": 100, "layer_0": 5, "layer_1": 6, "mult_atk": 200}], "sdef": 0}
+                }},
+                {"ind": 1, "val": 7}
+            ]}
+        }}]}}
     }"#;
 
     // Every list in pack.json is a run of numbered slots, and a slot this reader cannot take
@@ -368,8 +496,17 @@ mod tests {
     fn a_pack_is_read_list_by_list() {
         let found = Manifest::parse(PACK).expect("json");
 
-        assert_eq!(found.unread, 1);
+        assert_eq!(found.unread, 2);
         assert_eq!(found.id.as_deref(), Some("abc"));
+
+        let map = &found.maps[0];
+        let stage = &map.stages[0];
+
+        assert_eq!((map.names.first(), map.stars.as_slice(), map.stages.len()), (Some("World"), [100, 150].as_slice(), 1));
+        assert_eq!((stage.names.first(), stage.len, stage.health, stage.max_spawn, stage.boss_guard), (Some("Day 1"), 4200, 60000, 60, true));
+        assert_eq!(stage.bg.as_ref().map(|bg| (bg.vanilla(), bg.id)), Some((true, 39)));
+        assert_eq!(stage.data.datas[0].spawn_0, -60);
+        assert_eq!(stage.data.datas[0].enemy.as_ref().map(|enemy| enemy.pack.as_str()), Some("abc"));
         assert_eq!(found.enemies.len(), 1);
 
         let enemy = &found.enemies[0];

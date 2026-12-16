@@ -1,4 +1,5 @@
 use std::fmt;
+use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
@@ -29,6 +30,18 @@ impl fmt::Display for BattlegroundError {
 }
 
 impl std::error::Error for BattlegroundError {}
+
+pub const ENEMY_CELL: usize = 0;
+pub const AMOUNT_CELL: usize = 1;
+pub const ATTACK_CELL: usize = 11;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rows {
+    pub separator: char,
+    pub header: Option<usize>,
+    pub config: usize,
+    pub enemies: Range<usize>,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub enum BossType {
@@ -145,6 +158,45 @@ impl Battleground {
     pub fn parse<B: AsRef<[u8]>>(bytes: B, separator: Option<Separator>) -> Result<Self, BattlegroundError> {
         parse_inner(bytes.as_ref(), separator)
     }
+
+    pub fn rows<B: AsRef<[u8]>>(bytes: B, separator: Option<Separator>) -> Result<Rows, BattlegroundError> {
+        rows_inner(bytes.as_ref(), separator)
+    }
+}
+
+fn headed(parts: &[&str]) -> bool {
+    parts.len() <= 7 || parts.get(6).is_some_and(|part| part.trim().is_empty())
+}
+
+fn rows_inner(bytes: &[u8], separator: Option<Separator>) -> Result<Rows, BattlegroundError> {
+    let file_content = file::scrub(bytes);
+    let separator_char = file::resolve(separator, &file_content);
+
+    let mut clean = file_content.lines().enumerate().filter_map(|(at, line)| {
+        let clean = file::uncommented(line).trim();
+        if clean.is_empty() { None } else { Some((at, clean)) }
+    });
+
+    let Some((first, first_line)) = clean.next() else {
+        return Err(BattlegroundError::EmptyFile);
+    };
+
+    let first_parts: Vec<&str> = first_line.split(separator_char).collect();
+
+    let (header, config) = match headed(&first_parts) {
+        true => (Some(first), clean.next().map(|(at, _)| at).ok_or(BattlegroundError::MissingConfigLine)?),
+        false => (None, first),
+    };
+
+    let closing = clean.find(|(_, line)| {
+        let parts: Vec<&str> = line.split(separator_char).collect();
+
+        read_u32(&parts, ENEMY_CELL) == 0
+    });
+
+    let end = closing.map_or_else(|| file_content.lines().count(), |(at, _)| at);
+
+    Ok(Rows { separator: separator_char, header, config, enemies: config + 1..end })
 }
 
 fn parse_inner(bytes: &[u8], separator: Option<Separator>) -> Result<Battleground, BattlegroundError> {
@@ -162,13 +214,7 @@ fn parse_inner(bytes: &[u8], separator: Option<Separator>) -> Result<Battlegroun
 
     let first_line_parts: Vec<&str> = first_line.split(separator_char).collect();
 
-    let mut has_header = false;
-    if first_line_parts.len() <= 7 {
-        has_header = true;
-    } else if let Some(part) = first_line_parts.get(6)
-        && part.trim().is_empty() {
-            has_header = true;
-        }
+    let has_header = headed(&first_line_parts);
 
     let mut ground = Battleground::default();
 
@@ -196,7 +242,7 @@ fn parse_inner(bytes: &[u8], separator: Option<Separator>) -> Result<Battlegroun
         enemy_parts.clear();
         enemy_parts.extend(enemy_line.split(separator_char));
 
-        let raw_enemy_id = read_u32(&enemy_parts, 0);
+        let raw_enemy_id = read_u32(&enemy_parts, ENEMY_CELL);
         if raw_enemy_id == 0 {
             break;
         }
@@ -207,11 +253,11 @@ fn parse_inner(bytes: &[u8], separator: Option<Separator>) -> Result<Battlegroun
         entry.enemy_id = raw_enemy_id.saturating_sub(2);
         entry.is_base = raw_enemy_id == ground.anim_base_id;
 
-        let declared_amount = read_u32(&enemy_parts, 1);
+        let declared_amount = read_u32(&enemy_parts, AMOUNT_CELL);
         entry.amount = if declared_amount == 0 { EnemyAmount::Infinite } else { EnemyAmount::Limit(declared_amount) };
 
         entry.atk_magnification = columns::parse_cell::<u32>(
-            enemy_parts.get(11).copied(),
+            enemy_parts.get(ATTACK_CELL).copied(),
             "0",
             Scale::Raw,
         )
@@ -250,6 +296,30 @@ mod tests {
         let amounts: Vec<&EnemyAmount> = held.entries.iter().map(|entry| &entry.amount).collect();
 
         assert_eq!(amounts, [&EnemyAmount::Limit(1), &EnemyAmount::Infinite, &EnemyAmount::Limit(3)]);
+    }
+
+    // A writer needs to know which lines are which, counted the way the reader walks them.
+    #[test]
+    fn the_rows_of_a_stage_file_are_told_apart() {
+        let headed = Battleground::rows("4,0,0,0,0,0,
+
+4000,60000,1,90,35,7,0,0,0,0,
+31,1,100,0,300,100,0,0,0,
+//note
+31,0,100,0,300,100,0,0,0,
+0,0,0,0,0,0,0,9,0,100,
+0,0,0,0,0,0,0,9,0,100,
+", None).expect("a stage file");
+
+        assert_eq!(headed, Rows { separator: ',', header: Some(0), config: 2, enemies: 3..6 });
+
+        let bare = Battleground::rows("4000,60000,1,90,35,7,0,0,0,0,
+31,1,100,0,300,100,0,0,0,
+", None).expect("a stage file");
+
+        assert_eq!(bare, Rows { separator: ',', header: None, config: 0, enemies: 1..2 });
+        assert_eq!(Battleground::rows("4,0,0,0,0,0,
+", None), Err(BattlegroundError::MissingConfigLine));
     }
 
     // The first row also says where a win may lead: the odds, the map and the range of stages one is drawn from.

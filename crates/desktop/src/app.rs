@@ -1934,11 +1934,14 @@ impl HaganeApp {
                 self.sync_popup(ActivePopup::ModsExport, self.mods_state.export_popup_open());
                 self.sync_popup(ActivePopup::ModsManage, self.mods_state.manage_popup_open());
                 self.sync_popup(ActivePopup::ModsAudit, self.mods_state.audit_popup_open());
-                self.mods_state.aim_at(&studio::Muster {
-                    cats: &self.cat_state.data.cats,
-                    enemies: &self.enemy_state.data.enemies,
-                    vfs: &self.vault.vfs,
-                });
+                self.mods_state.aim_at(
+                    &studio::Muster {
+                        cats: &self.cat_state.data.cats,
+                        enemies: &self.enemy_state.data.enemies,
+                        vfs: &self.vault.vfs,
+                    },
+                    &self.stage_state.data.registry,
+                );
                 self.sync_popup(ActivePopup::ModsMerge, self.mods_state.merge_popup_open());
                 self.sync_popup(ActivePopup::ModsPassword, self.mods_state.password_popup_open());
                 self.sync_popup(ActivePopup::ModsRig, self.mods_state.rig_popup_open());

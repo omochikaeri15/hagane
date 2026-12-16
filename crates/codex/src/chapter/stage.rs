@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use crate::chapter::Category;
 
 pub use background::{Background, BackgroundEntry, BackgroundError, Rgba};
-pub use battleground::{Battleground, BattlegroundEntry, BattlegroundError, BossType, EnemyAmount};
+pub use battleground::{Battleground, BattlegroundEntry, BattlegroundError, BossType, EnemyAmount, Rows, AMOUNT_CELL, ATTACK_CELL, ENEMY_CELL};
 pub use certification_preset::{AbilityType, CannonType, CertificationPreset, CertificationPresetError, EvolutionForm, PresetAbility, PresetChara, PresetTreasure, TreasureType};
 pub use charagroup::{CharaGroup, CharaGroupEntry, CharaGroupError, CharaGroupType};
 pub use continuation::{continuations, Continuation};

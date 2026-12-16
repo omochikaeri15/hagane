@@ -5,7 +5,8 @@ use iced::alignment::Horizontal;
 use iced::widget::{column, container, scrollable, text, text_input, Column};
 use iced::{Element, Length, Size, Task, Theme};
 
-use foundry::domains::mods::bcu::{Landed, Note, Pack, Probe, Seat};
+use foundry::domains::mods::bcu::{Landed, Ledger, Note, Pack, Probe, Seat};
+use foundry::domains::stage::StageRegistry;
 use foundry::Vault;
 
 use crate::app::theme;
@@ -70,6 +71,7 @@ pub struct State {
     cursor: usize,
     aimed: String,
     seat: Seat,
+    ledger: Ledger,
     notes: Vec<Note>,
     refusal: Slot<()>,
     landing: bool,
@@ -95,6 +97,7 @@ impl Default for State {
             cursor: 0,
             aimed: String::new(),
             seat: Seat::None,
+            ledger: Ledger::default(),
             notes: Vec::new(),
             refusal: Slot::default(),
             landing: false,
@@ -110,6 +113,7 @@ impl State {
     pub(super) fn reset(&mut self, target: Option<&str>) {
         self.epoch += 1;
         self.target = target.map(str::to_owned);
+        self.ledger = Ledger::default();
         self.leave();
     }
 
@@ -157,7 +161,7 @@ impl State {
         ];
 
         if self.faulted > 0 {
-            lines.push(format!("{} would crash the game, fix them in Studio", plural(self.faulted, "item")));
+            lines.push(format!("{} came with a warning in red", plural(self.faulted, "item")));
         }
 
         if replays > 0 {
@@ -178,12 +182,12 @@ impl State {
         Task::perform(dialog::file("BCU Pack", &["bcuzip"]), Message::Picked)
     }
 
-    pub(super) fn aim_at(&mut self, muster: &Muster<'_>) {
+    pub(super) fn aim_at(&mut self, muster: &Muster<'_>, stages: &StageRegistry) {
         let (Some(pack), Some(name)) = (self.pack.as_ref(), self.target.as_deref()) else {
             return;
         };
 
-        let seat = pack.resolve(muster.vfs, self.cursor, &self.aimed, muster);
+        let seat = pack.resolve(muster.vfs, self.cursor, &self.aimed, muster, stages);
 
         if seat == self.seat {
             return;
@@ -191,7 +195,7 @@ impl State {
 
         self.notes = match seat.ready() {
             true => pack
-                .convert(muster.vfs, name, self.cursor, &seat)
+                .convert(muster.vfs, name, self.cursor, &seat, &self.ledger)
                 .map_or_else(|reason| vec![Note { text: reason, grave: true }], |converted| converted.notes),
             false => Vec::new(),
         };
@@ -313,12 +317,13 @@ impl State {
                 };
 
                 let (cursor, seat, epoch) = (self.cursor, self.seat.clone(), self.epoch);
+                let ledger = self.ledger.clone();
                 let vault = Arc::clone(vault);
 
                 self.landing = true;
 
                 let task = Task::perform(
-                    smol::unblock(move || pack.install(&vault.vfs, &name, cursor, &seat)),
+                    smol::unblock(move || pack.install(&vault.vfs, &name, cursor, &seat, &ledger)),
                     move |result| Message::Landed(epoch, result),
                 );
 
@@ -342,6 +347,10 @@ impl State {
 
                 match result {
                     Ok(landed) => {
+                        if let Some(pack) = self.pack.as_ref() {
+                            pack.record(&mut self.ledger, self.cursor, &self.seat);
+                        }
+
                         self.imported += 1;
                         self.faulted += usize::from(landed.notes.iter().any(|note| note.grave));
 

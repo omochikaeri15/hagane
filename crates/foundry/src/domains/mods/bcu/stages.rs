@@ -1,0 +1,348 @@
+use codex::bcu::manifest::{Identifier, Line, Stage};
+use codex::chapter::stage::{Battleground, BattlegroundEntry, MapStageDataEntry, AMOUNT_CELL, ATTACK_CELL, ENEMY_CELL};
+use codex::common::Column;
+use serde_json::Value;
+
+use super::cells::Cells;
+use super::{counted, plain, Ledger, Note};
+
+const RANDOM: &str = "common.util.unit.EneRand";
+
+const ENEMY_OFFSET: i64 = 2;
+const HALF: i64 = 2;
+const WHOLE: i64 = 100;
+const NO_BASE: i64 = 0;
+const NO_TRACK: i64 = -1;
+const TABLE_HEADER: usize = 2;
+const TABLE_DELIMITER: char = ',';
+const ROW_CELLS: usize = 14;
+
+fn at<T>(columns: &[Column<T>], field: &str) -> Option<usize> {
+    columns.iter().find(|column| column.field == field).map(|column| column.index)
+}
+
+fn set<T>(row: &mut Cells<'_>, columns: &[Column<T>], field: &str, value: i64) {
+    if let Some(index) = at(columns, field) {
+        row.put(index, value.to_string());
+    }
+}
+
+struct Spawned {
+    cells: Vec<i64>,
+    odd: bool,
+}
+
+fn spawned(line: &Line, enemy: u32, base: bool) -> Spawned {
+    let magnification = if line.multiple == 0 { WHOLE } else { i64::from(line.multiple) };
+    let attack = if line.multiple == 0 || line.mult_atk == 0 { magnification } else { i64::from(line.mult_atk) };
+    let start = i64::from(line.spawn_0).abs();
+    let (least, most) = (i64::from(line.respawn_0), i64::from(line.respawn_1));
+    let mut cells = vec![0; ROW_CELLS];
+    let mut put = |field: &str, value: i64| {
+        if let Some(cell) = at(BattlegroundEntry::COLUMNS, field).and_then(|index| cells.get_mut(index)) {
+            *cell = value;
+        }
+    };
+
+    put("start_frame", start / HALF);
+    put("respawn_min", least / HALF);
+    put("respawn_max", most / HALF);
+    put("base_hp_perc", if base { WHOLE } else { i64::from(line.castle_0) });
+    put("layer_min", i64::from(line.layer_0));
+    put("layer_max", i64::from(line.layer_1));
+    put("boss_type", i64::from(line.boss));
+    put("magnification", magnification);
+    put("score", i64::from(line.score));
+    put("time_flag", i64::from(line.spawn_0 < 0));
+    put("kill_count", i64::from(line.kill_count));
+
+    cells[ENEMY_CELL] = i64::from(enemy) + ENEMY_OFFSET;
+    cells[AMOUNT_CELL] = i64::from(line.number).max(0);
+    cells[ATTACK_CELL] = attack;
+
+    Spawned { cells, odd: [start, least, most].iter().any(|frames| frames % HALF != 0) }
+}
+
+fn limited(limit: &Value) -> bool {
+    let number = |held: &Value, field: &str| held.get(field).and_then(Value::as_i64);
+    let flat = |held: &Value, field: &str, rest: i64| {
+        held.get(field).and_then(Value::as_array).is_some_and(|cells| cells.iter().any(|cell| cell.as_i64() != Some(rest)))
+    };
+
+    let plain = ["rare", "num", "line", "min", "max"].iter().any(|field| number(limit, field).is_some_and(|value| value != 0));
+    let grouped = ["group", "lvr"].iter().any(|field| limit.get(*field).is_some_and(|held| !held.is_null()));
+
+    let battle = limit.get("stageLimit").filter(|held| !held.is_null()).is_some_and(|held| {
+        [("maxMoney", 0), ("globalCooldown", 0), ("globalCost", -1), ("maxUnitSpawn", -1), ("cannonMultiplier", 100), ("unitSpeedOverride", -1), ("enemySpeedOverride", -1)]
+            .iter()
+            .any(|(field, rest)| number(held, field).is_some_and(|value| value != *rest))
+            || [("cooldownMultiplier", 100), ("costMultiplier", 100), ("rarityDeployLimit", -1), ("deployDuplicationTimes", 0), ("deployDuplicationDelay", 0)]
+                .iter()
+                .any(|(field, rest)| flat(held, field, *rest))
+            || held.get("coolStart").and_then(Value::as_bool).unwrap_or(false)
+            || held.get("bannedCatCombo").and_then(Value::as_array).is_some_and(|banned| !banned.is_empty())
+    });
+
+    plain || grouped || battle
+}
+
+fn random(enemy: &Identifier) -> bool {
+    enemy.cls == RANDOM
+}
+
+pub(super) fn ground(table: &[u8], stage: &Stage, shared: &[Value], ledger: &Ledger) -> Result<(Vec<u8>, Vec<Note>), String> {
+    let rows = Battleground::rows(table, None).map_err(|err| format!("The stage file cannot be read: {err}"))?;
+    let text = std::str::from_utf8(table).map_err(|_| "The stage file is not text".to_string())?;
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let config = lines.get(rows.config).copied().ok_or_else(|| "The stage file has no settings row".to_string())?;
+    let separator = rows.separator;
+    let mut notes = Vec::new();
+
+    let listed = &stage.data.datas;
+    let base = listed.last().filter(|line| line.castle_0 == 0).and_then(|line| line.enemy.as_ref()).and_then(|enemy| ledger.enemy(enemy));
+    let (mut written, mut rolled, mut unplaced, mut odd) = (Vec::new(), 0, 0, 0);
+
+    for (slot, line) in listed.iter().enumerate().rev() {
+        let Some(enemy) = line.enemy.as_ref() else {
+            continue;
+        };
+
+        if random(enemy) {
+            rolled += 1;
+            continue;
+        }
+
+        let Some(id) = ledger.enemy(enemy) else {
+            unplaced += 1;
+            continue;
+        };
+
+        let held = spawned(line, id, base.is_some() && slot + 1 == listed.len());
+
+        odd += usize::from(held.odd);
+        written.push(held.cells);
+    }
+
+    let mut settings = Cells::read(config, separator);
+    let ending = if settings.ending().is_empty() { "\n" } else { settings.ending() };
+    let backdrop = stage.bg.as_ref().and_then(|held| ledger.background(held));
+    let castle = stage.castle.as_ref().and_then(|held| ledger.castle(held));
+
+    set(&mut settings, Battleground::CONFIG_COLUMNS, "width", i64::from(stage.len));
+    set(&mut settings, Battleground::CONFIG_COLUMNS, "base_hp", i64::from(stage.health));
+    set(&mut settings, Battleground::CONFIG_COLUMNS, "min_spawn", i64::from(stage.min_spawn));
+    set(&mut settings, Battleground::CONFIG_COLUMNS, "max_spawn", i64::from(stage.max_spawn));
+    set(&mut settings, Battleground::CONFIG_COLUMNS, "max_enemies", i64::from(stage.max));
+    set(&mut settings, Battleground::CONFIG_COLUMNS, "anim_base_id", base.map_or(NO_BASE, |id| i64::from(id) + ENEMY_OFFSET));
+    set(&mut settings, Battleground::CONFIG_COLUMNS, "time_limit", i64::from(stage.time_limit));
+    set(&mut settings, Battleground::CONFIG_COLUMNS, "is_base_indestructible", i64::from(stage.boss_guard));
+
+    if let Some(id) = backdrop {
+        set(&mut settings, Battleground::CONFIG_COLUMNS, "background_id", i64::from(id));
+    }
+
+    let mut body = String::with_capacity(table.len());
+
+    for (index, line) in lines.iter().enumerate().take(rows.enemies.start) {
+        match (Some(index) == rows.header, index == rows.config) {
+            (true, _) => {
+                let mut header = Cells::read(line, separator);
+
+                set(&mut header, Battleground::HEADER_COLUMNS, "is_no_continues", i64::from(stage.non_con));
+
+                if let Some(id) = castle {
+                    set(&mut header, Battleground::HEADER_COLUMNS, "base_id", i64::from(id));
+                }
+
+                body.push_str(&header.write(separator));
+            }
+            (false, true) => body.push_str(&settings.write(separator)),
+            (false, false) => body.push_str(line),
+        }
+    }
+
+    if !body.is_empty() && !body.ends_with('\n') {
+        body.push_str(ending);
+    }
+
+    for cells in &written {
+        let row: Vec<String> = cells.iter().map(i64::to_string).collect();
+
+        body.push_str(&row.join(&separator.to_string()));
+        body.push(separator);
+        body.push_str(ending);
+    }
+
+    for line in lines.iter().skip(rows.enemies.end) {
+        body.push_str(line);
+    }
+
+    if rolled > 0 {
+        plain(&mut notes, format!("Enemies: {} left out for drawing a random enemy, only BCU has those", counted(rolled, "line")));
+    }
+
+    if unplaced > 0 {
+        notes.push(Note { text: format!("Enemies: {} left out for naming a pack enemy that was not imported first", counted(unplaced, "line")), grave: true });
+    }
+
+    if odd > 0 {
+        plain(&mut notes, format!("Enemies: the game counts spawn times in twos, {} rounded down", counted(odd, "line")));
+    }
+
+    let wide = listed.iter().filter(|line| i64::from(line.spawn_1).abs() > i64::from(line.spawn_0).abs()).count();
+    let floored = listed.iter().filter(|line| line.castle_1 > line.castle_0).count();
+    let grouped = listed.iter().filter(|line| line.group != 0).count();
+
+    if wide > 0 {
+        plain(&mut notes, format!("Enemies: {} set to start at the earliest time, BCU picks a random one", counted(wide, "line")));
+    }
+
+    if floored > 0 {
+        plain(&mut notes, format!("Enemies: {} tied to a band of base health, the game only has the upper edge", counted(floored, "line")));
+    }
+
+    if grouped > 0 {
+        plain(&mut notes, format!("Enemies: {} in a spawn group, only BCU caps those", counted(grouped, "line")));
+    }
+
+    if stage.bg.is_some() && backdrop.is_none() {
+        plain(&mut notes, "Background: the pack's own was not imported first, the stage keeps its background".to_owned());
+    }
+
+    if stage.castle.is_some() && castle.is_none() {
+        plain(&mut notes, "Castle: the pack's own was not imported first, the stage keeps its castle".to_owned());
+    }
+
+    if stage.bg1.is_some() {
+        plain(&mut notes, "Second background: only BCU swaps one in mid battle".to_owned());
+    }
+
+    if stage.trail {
+        plain(&mut notes, "Timed score stage: BCU counts base damage its own way".to_owned());
+    }
+
+    if stage.lim.iter().chain(shared).any(limited) {
+        plain(&mut notes, "Limits: the pack's deploy limits are not carried over".to_owned());
+    }
+
+    Ok((body.into_bytes(), notes))
+}
+
+pub(super) fn tracks(table: &[u8], slot: u32, stage: &Stage, ledger: &Ledger) -> Option<(Vec<u8>, Vec<Note>)> {
+    let text = std::str::from_utf8(table).ok()?;
+    let mut lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let line = TABLE_HEADER + slot as usize;
+    let mut row = Cells::read(lines.get(line).copied()?, TABLE_DELIMITER);
+    let mut notes = Vec::new();
+
+    let opening = stage.mus0.as_ref().map(|held| ledger.music(held));
+    let boss = stage.mus1.as_ref().map(|held| ledger.music(held));
+
+    match opening {
+        Some(Some(id)) => set(&mut row, MapStageDataEntry::COLUMNS, "init_track", i64::from(id)),
+        Some(None) => plain(&mut notes, "Music: the pack's own track was not imported first, the stage keeps its music".to_owned()),
+        None => {}
+    }
+
+    match boss {
+        Some(Some(id)) => {
+            set(&mut row, MapStageDataEntry::COLUMNS, "boss_track", i64::from(id));
+            set(&mut row, MapStageDataEntry::COLUMNS, "bgm_change_percent", i64::from(stage.mush));
+        }
+        Some(None) => plain(&mut notes, "Boss music: the pack's own track was not imported first, the stage keeps its music".to_owned()),
+        None => {
+            set(&mut row, MapStageDataEntry::COLUMNS, "boss_track", NO_TRACK);
+            set(&mut row, MapStageDataEntry::COLUMNS, "bgm_change_percent", i64::from(stage.mush));
+        }
+    }
+
+    let rebuilt = row.write(TABLE_DELIMITER);
+
+    lines[line] = &rebuilt;
+
+    Some((lines.concat().into_bytes(), notes))
+}
+
+#[cfg(test)]
+mod tests {
+    use codex::bcu::manifest::Manifest;
+
+    use super::*;
+
+    const PACK: &str = r#"{"desc": {"id": "abc"}, "mc": {"maps": {"data": [{"ind": 0, "val": {"list": {"data": [{"ind": 0, "val": {
+        "len": 4200, "health": 90000, "max": 12, "minSpawn": 1, "maxSpawn": 30, "bossGuard": true, "non_con": true, "timeLimit": 0, "mush": 50,
+        "bg": {"pack": "000000", "id": 39}, "castle": {"pack": "abc", "id": 0},
+        "mus0": {"pack": "abc", "id": 3}, "mus1": null,
+        "data": {"datas": [
+            {"enemy": {"cls": "common.util.unit.Enemy", "pack": "000000", "id": 5}, "number": 3, "multiple": 200, "mult_atk": 150, "spawn_0": -61, "respawn_0": 60, "respawn_1": 120, "castle_0": 80, "layer_0": 1, "layer_1": 4, "boss": 1, "kill_count": 2},
+            {"enemy": {"cls": "common.util.unit.EneRand", "pack": "abc", "id": 0}, "number": 1, "castle_0": 100},
+            {"enemy": {"cls": "common.util.unit.Enemy", "pack": "abc", "id": 7}, "number": 0, "multiple": 0, "castle_0": 100, "spawn_0": 10, "spawn_1": 90},
+            {"enemy": {"cls": "common.util.unit.Enemy", "pack": "abc", "id": 9}, "number": 1, "multiple": 100, "castle_0": 100},
+            {"enemy": {"cls": "common.util.unit.Enemy", "pack": "abc", "id": 7}, "number": 1, "multiple": 300, "castle_0": 0}
+        ]}
+    }}]}}}]}}}"#;
+
+    const GROUND: &str = "4,0,10,81,0,2,\t//head\r\n3000,60000,1,90,35,7,0,0,0,5,\r\n2,50,0,30,90,100,0,9,0,200,\r\n3,50,0,30,90,100,0,9,0,200,\r\n0,0,0,0,0,0,0,9,0,100,\r\nextra\r\n";
+
+    fn stage() -> Stage {
+        Manifest::parse(PACK).expect("json").maps.remove(0).stages.remove(0)
+    }
+
+    fn ledger() -> Ledger {
+        let mut ledger = Ledger::default();
+
+        ledger.enemies.insert(("abc".to_owned(), 7), 297);
+        ledger.musics.insert(("abc".to_owned(), 3), 33);
+        ledger
+    }
+
+    // The game lists a stage's enemies in the opposite order to BCU, puts the base first, and
+    // only knows enemies that have a number in the game.
+    #[test]
+    fn a_stage_is_written_over_the_enemy_rows_and_nothing_else() {
+        let (written, notes) = ground(GROUND.as_bytes(), &stage(), &[], &ledger()).expect("written");
+
+        assert_eq!(
+            String::from_utf8_lossy(&written),
+            "4,1,10,81,0,2,\t//head\r\n4200,90000,1,30,39,12,299,0,1,5,\r\n299,1,0,0,0,100,0,0,0,300,0,300,0,0,\r\n299,0,5,0,0,100,0,0,0,100,0,100,0,0,\r\n7,3,30,30,60,80,1,4,1,200,0,150,1,2,\r\n0,0,0,0,0,0,0,9,0,100,\r\nextra\r\n"
+        );
+
+        let said: Vec<(&str, bool)> = notes.iter().map(|note| (note.text.as_str(), note.grave)).collect();
+
+        assert!(said.contains(&("Enemies: 1 line left out for drawing a random enemy, only BCU has those", false)), "{said:?}");
+        assert!(said.contains(&("Enemies: 1 line left out for naming a pack enemy that was not imported first", true)), "{said:?}");
+        assert!(said.contains(&("Enemies: the game counts spawn times in twos, 1 line rounded down", false)), "{said:?}");
+        assert!(said.iter().any(|(text, _)| text.starts_with("Enemies: 1 line set to start at the earliest time")), "{said:?}");
+        assert!(said.iter().any(|(text, _)| text.starts_with("Castle: the pack's own was not imported first")), "{said:?}");
+    }
+
+    // BCU writes a limit block on every stage, so only one that restricts something is worth a line.
+    #[test]
+    fn only_a_limit_that_restricts_something_is_mentioned() {
+        let idle: Value = serde_json::from_str(r#"{"star":-1,"sid":-1,"rich":0,"sniper":0,"rare":0,"num":0,"line":0,"min":0,"max":0,"group":null,"lvr":null,"stageLimit":{"maxMoney":0,"globalCooldown":0,"globalCost":-1,"maxUnitSpawn":-1,"cooldownMultiplier":[100,100],"costMultiplier":[100,100],"rarityDeployLimit":[-1,-1],"deployDuplicationTimes":[0,0],"deployDuplicationDelay":[0,0],"coolStart":false,"cannonMultiplier":100,"unitSpeedOverride":-1,"enemySpeedOverride":-1,"bannedCatCombo":[]}}"#).expect("json");
+        let mut capped = idle.clone();
+        let mut rowed = idle.clone();
+
+        capped["stageLimit"]["maxMoney"] = Value::from(18000);
+        rowed["line"] = Value::from(1);
+
+        assert!(!limited(&idle));
+        assert!(limited(&capped) && limited(&rowed));
+
+        let said = |shared: &[Value]| ground(GROUND.as_bytes(), &stage(), shared, &ledger()).expect("written").1.iter().any(|note| note.text.starts_with("Limits:"));
+
+        assert!(!said(&[idle]));
+        assert!(said(&[capped]));
+    }
+
+    // The music lives in the map's own table, one row per stage under two header rows.
+    #[test]
+    fn the_tracks_land_on_the_stages_row_of_the_map_table() {
+        let table = "4,-1,-1\n1,\n50,950,33,0,3,1,0,1,-1,\t//one\n55,1045,3,0,3,1,4,1,-1,\n";
+        let (written, notes) = tracks(table.as_bytes(), 1, &stage(), &ledger()).expect("written");
+
+        assert_eq!(String::from_utf8_lossy(&written), "4,-1,-1\n1,\n50,950,33,0,3,1,0,1,-1,\t//one\n55,1045,33,50,-1,1,4,1,-1,\n");
+        assert!(notes.is_empty());
+        assert!(tracks(table.as_bytes(), 9, &stage(), &ledger()).is_none());
+    }
+}

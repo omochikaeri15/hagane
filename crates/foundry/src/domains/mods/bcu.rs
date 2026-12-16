@@ -1,14 +1,18 @@
 mod assets;
+mod cells;
 mod rigs;
+mod stages;
 mod stats;
 
+use std::collections::HashMap;
 use std::fmt;
 use std::fs;
 use std::path::Path;
 
 use codex::bcu::cryptology;
 use codex::bcu::layout::{Base, Layout, Numbered, Rig};
-use codex::bcu::manifest::{Location, Manifest};
+use codex::bcu::manifest::{Identifier, Location, Manifest};
+use codex::chapter::Category;
 use codex::files::sound;
 use codex::graphics::tools::crash::{Encoding, Fault, Sited};
 use tracing::{debug, error, info, warn};
@@ -16,6 +20,7 @@ use tracing::{debug, error, info, warn};
 use crate::common::architecture;
 use crate::domains::cat::files as cat_files;
 use crate::domains::enemy::files as enemy_files;
+use crate::domains::stage::{GlobalMapId, GlobalStageId, StageRegistry};
 use crate::domains::studio::{self, Aim, Roster};
 use crate::Vfs;
 
@@ -32,6 +37,7 @@ const CASTLE_FAMILIES: [&str; 4] = ["rc", "ec", "wc", "sc"];
 const MUSIC_PREFIXES: [&str; 1] = ["snd"];
 const IMAGE_EXT: &str = "png";
 const DIGITS: usize = 4;
+const CASTLE_PACKS: [&str; 4] = ["000000", "000001", "000002", "000003"];
 
 pub const WRONG_PASSWORD: &str = "Incorrect password";
 
@@ -55,6 +61,7 @@ pub enum Kind {
     Background,
     Castle,
     Music,
+    Stage,
 }
 
 impl Kind {
@@ -67,6 +74,7 @@ impl Kind {
             Self::Background => "Background",
             Self::Castle => "Castle",
             Self::Music => "Music",
+            Self::Stage => "Stage",
         }
     }
 
@@ -79,6 +87,7 @@ impl Kind {
             Self::Background => "Background...",
             Self::Castle => "Castle...",
             Self::Music => "Track...",
+            Self::Stage => "Stage...",
         }
     }
 
@@ -91,6 +100,7 @@ impl Kind {
             Self::Background => "Type the number of a background the game has",
             Self::Castle => "Type a castle the game has, like rc005 or ec012",
             Self::Music => "Type the number of a track the game has",
+            Self::Stage => "Type the code of a stage the game has, like N000-00",
         }
     }
 }
@@ -104,6 +114,7 @@ enum Source {
     Background(usize),
     Castle(usize),
     Music(usize),
+    Stage(usize, usize),
 }
 
 #[derive(Debug, Clone)]
@@ -139,10 +150,62 @@ pub struct Slot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ground {
+    code: String,
+    name: String,
+    file: String,
+    table: Option<String>,
+    stage: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Seat {
     None,
     Unit(Aim),
     Slot(Slot),
+    Stage(Ground),
+}
+
+type Key = (String, i32);
+
+#[derive(Debug, Clone, Default)]
+pub struct Ledger {
+    enemies: HashMap<Key, u32>,
+    backgrounds: HashMap<Key, u32>,
+    castles: HashMap<Key, u32>,
+    musics: HashMap<Key, u32>,
+}
+
+impl Ledger {
+    fn placed(held: &HashMap<Key, u32>, named: &Identifier) -> Option<u32> {
+        match named.vanilla() {
+            true => u32::try_from(named.id).ok(),
+            false => held.get(&(named.pack.clone(), named.id)).copied(),
+        }
+    }
+
+    fn enemy(&self, named: &Identifier) -> Option<u32> {
+        Self::placed(&self.enemies, named)
+    }
+
+    fn background(&self, named: &Identifier) -> Option<u32> {
+        Self::placed(&self.backgrounds, named)
+    }
+
+    fn castle(&self, named: &Identifier) -> Option<u32> {
+        match CASTLE_PACKS.contains(&named.pack.as_str()) {
+            true => u32::try_from(named.id).ok(),
+            false => self.castles.get(&(named.pack.clone(), named.id)).copied(),
+        }
+    }
+
+    fn music(&self, named: &Identifier) -> Option<u32> {
+        Self::placed(&self.musics, named)
+    }
+
+    pub fn count(&self) -> usize {
+        self.enemies.len() + self.backgrounds.len() + self.castles.len() + self.musics.len()
+    }
 }
 
 impl Seat {
@@ -155,6 +218,10 @@ impl Seat {
             Self::None => None,
             Self::Unit(aim) => Some(aim.caption("")),
             Self::Slot(slot) => Some(format!("Replaces {}", slot.file)),
+            Self::Stage(ground) => Some(match ground.name.trim() {
+                "" => format!("Replaces {}", ground.code),
+                name => format!("{name} ({})", ground.code),
+            }),
         }
     }
 }
@@ -234,6 +301,20 @@ fn numbered(typed: &str, prefixes: &[&str]) -> Option<(Option<usize>, u32)> {
     }
 
     digits.parse().ok().map(|id| (prefix, id))
+}
+
+fn coded(typed: &str) -> Option<GlobalStageId> {
+    let typed = typed.trim();
+    let split = typed.find(|held: char| held.is_ascii_digit())?;
+    let (prefix, rest) = typed.split_at(split);
+    let (map, stage) = rest.split_once('-')?;
+    let numeric = |text: &str| !text.is_empty() && text.len() <= DIGITS && text.bytes().all(|byte| byte.is_ascii_digit());
+
+    if !numeric(map) || !numeric(stage) {
+        return None;
+    }
+
+    Some(GlobalStageId { category: Category::from_prefix(prefix.trim()), map: map.parse().ok()?, stage: stage.parse().ok()? })
 }
 
 fn held(vfs: &Vfs, stem: String, file: String, id: u32) -> Seat {
@@ -371,10 +452,20 @@ impl Pack {
         items.extend(named(Kind::Castle, &self.castles, Source::Castle));
         items.extend(named(Kind::Music, &self.musics, Source::Music));
 
+        for (at, map) in self.manifest.maps.iter().enumerate() {
+            let world = map.names.first().map_or_else(|| format!("Map {}", map.id.id), str::to_owned);
+
+            for (slot, stage) in map.stages.iter().enumerate() {
+                let name = stage.names.first().map_or_else(|| format!("Stage {}", stage.id.id), str::to_owned);
+
+                items.push(Item { kind: Kind::Stage, name: format!("{world} / {name}"), source: Source::Stage(at, slot) });
+            }
+        }
+
         items
     }
 
-    pub fn resolve(&self, vfs: &Vfs, index: usize, typed: &str, roster: &impl Roster) -> Seat {
+    pub fn resolve(&self, vfs: &Vfs, index: usize, typed: &str, roster: &impl Roster, stages: &StageRegistry) -> Seat {
         let Some(item) = self.items.get(index) else {
             return Seat::None;
         };
@@ -414,6 +505,52 @@ impl Pack {
                     .find(Seat::ready)
                     .unwrap_or(Seat::None)
             }),
+            Kind::Stage => coded(typed).map_or(Seat::None, |id| match stages.grounds.get(&id) {
+                Some(file) => {
+                    let map = GlobalMapId { category: id.category.clone(), map: id.map };
+
+                    Seat::Stage(Ground {
+                        code: id.code(),
+                        name: stages.stages.get(&id).map_or_else(String::new, |held| held.name.clone()),
+                        file: file.to_string(),
+                        table: stages.addresses.get(&map).and_then(|held| held.data_file.as_deref()).map(str::to_owned),
+                        stage: id.stage,
+                    })
+                }
+                None => Seat::None,
+            }),
+        }
+    }
+
+    pub fn record(&self, ledger: &mut Ledger, index: usize, seat: &Seat) {
+        let Some(item) = self.items.get(index) else {
+            return;
+        };
+
+        let own = |id: i32| (self.manifest.id.clone().unwrap_or_default(), id);
+
+        match (item.source, seat) {
+            (Source::Enemy(at), Seat::Unit(Aim::Enemy { id, .. })) => {
+                if let Some(enemy) = self.manifest.enemies.get(at) {
+                    ledger.enemies.insert((enemy.id.pack.clone(), enemy.id.id), *id);
+                }
+            }
+            (Source::Background(at), Seat::Slot(slot)) => {
+                if let Some(id) = self.backgrounds.get(at).and_then(|held| held.id) {
+                    ledger.backgrounds.insert(own(id), slot.id);
+                }
+            }
+            (Source::Castle(at), Seat::Slot(slot)) => {
+                if let Some(id) = self.castles.get(at).and_then(|held| held.id) {
+                    ledger.castles.insert(own(id), slot.id);
+                }
+            }
+            (Source::Music(at), Seat::Slot(slot)) => {
+                if let Some(id) = self.musics.get(at).and_then(|held| held.id) {
+                    ledger.musics.insert(own(id), slot.id);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -427,7 +564,7 @@ impl Pack {
         }
     }
 
-    pub fn convert(&self, vfs: &Vfs, mod_name: &str, index: usize, seat: &Seat) -> Result<Converted, String> {
+    pub fn convert(&self, vfs: &Vfs, mod_name: &str, index: usize, seat: &Seat, ledger: &Ledger) -> Result<Converted, String> {
         let misfit = || "The target does not fit this item".to_string();
         let item = self.items.get(index).ok_or_else(misfit)?;
 
@@ -476,12 +613,32 @@ impl Pack {
 
                 Ok(assets::music(slot, &track.data, listed))
             }
+            (Source::Stage(at, slot), Seat::Stage(ground)) => {
+                let map = self.manifest.maps.get(at).ok_or_else(misfit)?;
+                let stage = map.stages.get(slot).ok_or_else(misfit)?;
+                let held = table(vfs, mod_name, &ground.file).ok_or_else(|| format!("The game has no {}", ground.file))?;
+                let (body, mut notes) = stages::ground(&held, stage, &map.lim, ledger)?;
+                let mut files = vec![(ground.file.clone(), body)];
+
+                match ground.table.as_deref().and_then(|name| table(vfs, mod_name, name).map(|held| (name, held))) {
+                    Some((name, held)) => match stages::tracks(&held, ground.stage, stage, ledger) {
+                        Some((body, more)) => {
+                            files.push((name.to_owned(), body));
+                            notes.extend(more);
+                        }
+                        None => plain(&mut notes, format!("Music: {name} has no row for this stage, left out")),
+                    },
+                    None => plain(&mut notes, "Music: the map has no table to hold it, left out".to_owned()),
+                }
+
+                Ok(Converted { files, notes })
+            }
             _ => Err(misfit()),
         }
     }
 
-    pub fn install(&self, vfs: &Vfs, mod_name: &str, index: usize, seat: &Seat) -> Result<Landed, String> {
-        let converted = self.convert(vfs, mod_name, index, seat)?;
+    pub fn install(&self, vfs: &Vfs, mod_name: &str, index: usize, seat: &Seat, ledger: &Ledger) -> Result<Landed, String> {
+        let converted = self.convert(vfs, mod_name, index, seat, ledger)?;
 
         for (name, body) in &converted.files {
             create(mod_name, name, body).map_err(|err| {
@@ -511,6 +668,34 @@ mod tests {
         assert_eq!(numbered("bg", &[BACKGROUND_STEM]), None);
         assert_eq!(numbered("12345", &[BACKGROUND_STEM]), None);
         assert_eq!(numbered("1a", &[BACKGROUND_STEM]), None);
+    }
+
+    #[test]
+    fn a_stage_is_typed_as_the_code_the_app_shows_for_it() {
+        let found = coded(" N000-07 ").expect("a stage");
+
+        assert_eq!((found.category.clone(), found.map, found.stage), (Category::StoriesOfLegend, 0, 7));
+        assert_eq!(found.code(), "N000-07");
+        assert_eq!(coded("na012-3").map(|held| held.code()).as_deref(), Some("NA012-03"));
+        assert_eq!(coded("N000"), None);
+        assert_eq!(coded("000-00").map(|held| held.category), Some(Category::EmpireOfCats));
+        assert_eq!(coded("N-00"), None);
+    }
+
+    // What an enemy was placed on is remembered by the pack it came from, so a later pack's stages find it.
+    #[test]
+    fn the_ledger_answers_for_the_games_own_ids_and_for_what_was_placed() {
+        let mut ledger = Ledger::default();
+        let named = |pack: &str, id: i32| Identifier { cls: String::new(), pack: pack.to_owned(), id };
+
+        ledger.enemies.insert(("abc".to_owned(), 4), 297);
+
+        assert_eq!(ledger.enemy(&named("000000", 12)), Some(12));
+        assert_eq!(ledger.enemy(&named("abc", 4)), Some(297));
+        assert_eq!(ledger.enemy(&named("abc", 5)), None);
+        assert_eq!(ledger.enemy(&named("other", 4)), None);
+        assert_eq!(ledger.castle(&named("000002", 7)), Some(7));
+        assert_eq!(ledger.count(), 1);
     }
 
     // BCU saves a pack's own animations under a prefixed folder name, which is not part of the name.
