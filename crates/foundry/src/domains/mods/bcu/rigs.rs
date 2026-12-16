@@ -1,16 +1,13 @@
-use std::io::Cursor;
-
 use codex::bcu::layout::{Rig, Track};
 use codex::graphics::rig::Model;
 use codex::graphics::tools::crash::{self, Fault, Side};
 use codex::graphics::tools::property;
-use image::{imageops, ImageFormat, RgbaImage};
 
 use crate::domains::studio::Aim;
 use crate::systems::animation::authoring::{Imgcut, Maanim, Mamodel};
 use crate::Vfs;
 
-use super::{counted, grave, plain, Converted, Note};
+use super::{counted, grave, icons, plain, Converted, Note};
 
 const SHEET_EXT: &str = "png";
 const CUTS_EXT: &str = "imgcut";
@@ -18,6 +15,7 @@ const MODEL_EXT: &str = "mamodel";
 const ANIM_EXT: &str = "maanim";
 
 const ICON_FRAME: &str = "uni.imgcut";
+const BANNER_STEM: &str = "udi";
 
 const SCALE: i32 = 8;
 const SCALES: [i32; 3] = [8, 9, 10];
@@ -156,36 +154,6 @@ fn track(kind: Track, bytes: &[u8], model: &Model, side: Side, notes: &mut Vec<N
     Some(if turned > 0 { doc.write() } else { bytes.to_vec() })
 }
 
-fn framed(icon: &[u8], frame: &[u8], held: &[u8]) -> Result<Vec<u8>, String> {
-    let icon = image::load_from_memory(icon).map_err(|err| format!("cannot be decoded ({err})"))?.to_rgba8();
-    let canvas = image::load_from_memory(held).map_err(|err| format!("the unit's own icon cannot be decoded ({err})"))?;
-    let (width, height) = (canvas.width(), canvas.height());
-
-    if icon.dimensions() == (width, height) {
-        return encoded(&icon);
-    }
-
-    let cut = Imgcut::parse(frame).ok().and_then(|doc| doc.cut(0).cloned()).ok_or_else(|| "the game's icon frame cannot be read".to_string())?;
-    let fits = u32::try_from(cut.width).ok() == Some(icon.width()) && u32::try_from(cut.height).ok() == Some(icon.height());
-
-    if !fits {
-        return Err(format!("is {}x{} and the game's is {}x{}", icon.width(), icon.height(), cut.width, cut.height));
-    }
-
-    let mut placed = RgbaImage::new(width, height);
-
-    imageops::replace(&mut placed, &icon, i64::from(cut.x), i64::from(cut.y));
-    encoded(&placed)
-}
-
-fn encoded(image: &RgbaImage) -> Result<Vec<u8>, String> {
-    let mut held = Cursor::new(Vec::new());
-
-    image.write_to(&mut held, ImageFormat::Png).map_err(|err| format!("cannot be encoded ({err})"))?;
-
-    Ok(held.into_inner())
-}
-
 pub(super) fn unit(vfs: &Vfs, rig: &Rig, aim: &Aim) -> Result<Converted, String> {
     let (Some(stem), Some(unit), Some(side)) = (aim.stem(), aim.unit(), side(aim)) else {
         return Err("The target names no unit".to_string());
@@ -230,15 +198,26 @@ pub(super) fn unit(vfs: &Vfs, rig: &Rig, aim: &Aim) -> Result<Converted, String>
     {
         let name = format!("uni{stem}00.{SHEET_EXT}");
 
-        match vfs.load(ICON_FRAME).zip(vfs.load(&name)).map(|(frame, held)| framed(icon, &frame, &held)) {
-            Some(Ok(body)) => files.push((name, body)),
+        match vfs.load(ICON_FRAME).zip(vfs.load(&name)).map(|(frame, held)| icons::deploy(icon, &frame, &held)) {
+            Some(Ok(fitted)) => {
+                if let Some((width, height)) = fitted.reshaped {
+                    plain(&mut notes, format!("Deploy icon: was {width}x{height}, fitted to the game's frame"));
+                }
+
+                files.push((name, fitted.body));
+            }
             Some(Err(reason)) => plain(&mut notes, format!("Deploy icon: {reason}, left out")),
             None => plain(&mut notes, "Deploy icon: the unit has no icon in the game to match, left out".to_owned()),
         }
     }
 
-    if rig.display_icon.is_some() {
-        plain(&mut notes, "Display icon: the game has no file of its shape, left out".to_owned());
+    if side == Side::Cat
+        && let Some(icon) = rig.display_icon.as_deref()
+    {
+        match icons::banner(icon) {
+            Ok(body) => files.push((format!("{BANNER_STEM}{stem}.{SHEET_EXT}"), body)),
+            Err(reason) => plain(&mut notes, format!("Display icon: {reason}, left out")),
+        }
     }
 
     Ok(Converted { files, notes })

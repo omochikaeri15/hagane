@@ -1,12 +1,14 @@
 mod assets;
 mod cells;
+mod icons;
 mod names;
 mod rigs;
 mod stages;
 mod stats;
+mod talents;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::fs;
 use std::io;
@@ -14,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use codex::bcu::cryptology;
 use codex::bcu::layout::{Base, Layout, Numbered, Rig};
-use codex::bcu::manifest::{Identifier, Location, Manifest, Names};
+use codex::bcu::manifest::{Form, Identifier, Location, Manifest, Names, Unit};
 use codex::chapter::Category;
 use codex::files::sound;
 use codex::graphics::tools::crash::{Encoding, Fault, Sited};
@@ -44,6 +46,7 @@ const IMAGE_EXT: &str = "png";
 const DIGITS: usize = 4;
 const LEDGER: &str = "bcu.json";
 const FRESH: char = '+';
+const TALENTED_FORM: usize = 2;
 const CASTLE_PACKS: [&str; 4] = ["000000", "000001", "000002", "000003"];
 const STORY: [Category; 4] = [Category::EmpireOfCats, Category::IntoTheFuture, Category::CatsOfTheCosmos, Category::ZombieOutbreaks];
 
@@ -476,6 +479,35 @@ impl<'a> Desk<'a> {
         }
     }
 
+    fn effects(&self) -> Vec<u32> {
+        let mut found: BTreeSet<u32> = self.vfs.glob(assets::EFFECT_PREFIX).iter().filter_map(|name| assets::effect_id(name)).collect();
+
+        if let Some(own) = &self.own {
+            found.extend(own.glob(assets::EFFECT_PREFIX).iter().filter_map(|name| assets::effect_id(name)));
+        }
+
+        found.extend(self.fresh.borrow().keys().filter_map(|name| assets::effect_id(name)));
+        found.into_iter().collect()
+    }
+
+    fn game_effects(&self) -> Vec<u32> {
+        let mut found: Vec<u32> = self
+            .vfs
+            .glob(assets::EFFECT_PREFIX)
+            .iter()
+            .filter_map(|name| {
+                let id = assets::effect_id(name)?;
+                let path = self.vfs.rooted(architecture::GAME, name)?;
+
+                fs::metadata(path).is_ok_and(|held| held.len() > 0).then_some(id)
+            })
+            .collect();
+
+        found.sort_unstable();
+        found.dedup();
+        found
+    }
+
     fn table(&self, name: &str) -> Option<Vec<u8>> {
         let path = self.held(name).or_else(|| self.vfs.rooted(architecture::GAME, name))?;
 
@@ -816,6 +848,14 @@ impl Pack {
                 Self::worded(desk, &mut converted, enemy_files::NAMES, |held, text| names::title(held, *id, text), &enemy.names);
                 Self::worded(desk, &mut converted, enemy_files::PICTURE_BOOK, |held, text| names::entry(held, *id as usize, None, Some(text)), &enemy.description);
 
+                match icons::placeholder(enemy.id.id) {
+                    Ok(body) => {
+                        converted.files.push((enemy_files::icon_file(*id), body));
+                        plain(&mut converted.notes, "Icon: BCU has none, a numbered placeholder stands in".to_owned());
+                    }
+                    Err(reason) => plain(&mut converted.notes, format!("Icon: {reason}, left out")),
+                }
+
                 Ok(converted)
             }
             (Source::Form(at, slot), Seat::Unit(aim @ Aim::Cat { id, form, .. })) => {
@@ -834,6 +874,8 @@ impl Pack {
                 Self::worded(desk, &mut converted, &told, |held, text| names::entry(held, *form, Some(text), None), &held.names);
                 Self::worded(desk, &mut converted, &told, |held, text| names::entry(held, *form, None, Some(text)), &held.description);
 
+                Self::talented(desk, &mut converted, *id, *form, held, unit);
+
                 match desk.table(cat_files::UNIT_BUY).and_then(|bought| stats::caps(&bought, *id, unit)) {
                     Some(body) => converted.files.push((cat_files::UNIT_BUY.to_owned(), body)),
                     None => plain(&mut converted.notes, format!("Rarity and level caps: {} has no row for this unit, left out", cat_files::UNIT_BUY)),
@@ -847,20 +889,31 @@ impl Pack {
                 let image = self.backgrounds.get(at).ok_or_else(misfit)?;
                 let listed = image.id.and_then(|id| self.manifest.backgrounds.iter().find(|held| held.id.id == id));
                 let held = desk.table(assets::TABLE);
+                let mut converted = assets::background(held.as_deref(), slot, &image.data, listed);
 
-                Ok(assets::background(held.as_deref(), slot, &image.data, listed))
+                if let Some(listed) = listed {
+                    let renumbered = self.manifest.renumbers_effects();
+                    let want = assets::wanted(listed.effect, renumbered, &if renumbered { desk.game_effects() } else { Vec::new() });
+
+                    if let Some(id) = want.filter(|_| renumbered) {
+                        plain(&mut converted.notes, format!("Effect: an older BCU pack, its effect {} is read as bg{id:03}.json", listed.effect));
+                    }
+
+                    let (files, notes) = assets::effect(slot.id, want, &desk.effects(), |name| desk.table(name));
+
+                    converted.files.extend(files);
+                    converted.notes.extend(notes);
+                }
+
+                Ok(converted)
             }
             (Source::Castle(at), Seat::Slot(slot)) => {
                 let image = self.castles.get(at).ok_or_else(misfit)?;
-                let listed = image.id.and_then(|id| self.manifest.castles.iter().find(|held| held.id.id == id));
-
-                Ok(assets::castle(slot, &image.data, listed))
+                Ok(assets::castle(slot, &image.data))
             }
             (Source::Music(at), Seat::Slot(slot)) => {
                 let track = self.musics.get(at).ok_or_else(misfit)?;
-                let listed = track.id.and_then(|id| self.manifest.musics.iter().find(|held| held.id.id == id));
-
-                Ok(assets::music(slot, &track.data, listed))
+                Ok(assets::music(slot, &track.data))
             }
             (Source::Stage(at, slot), Seat::Stage(ground)) => {
                 let map = self.manifest.maps.get(at).ok_or_else(misfit)?;
@@ -902,6 +955,37 @@ impl Pack {
                 Ok(Converted { files, notes })
             }
             _ => Err(misfit()),
+        }
+    }
+
+    fn talented(desk: &Desk<'_>, converted: &mut Converted, id: u32, form: usize, held: &Form, unit: &Unit) {
+        if form < TALENTED_FORM {
+            if held.du.pcoin.is_some() {
+                plain(&mut converted.notes, "Talents: the game gives them to true and ultra forms only, left out".to_owned());
+            }
+
+            return;
+        }
+
+        let Some(table) = desk.table(cat_files::SKILL_ACQUISITION) else {
+            plain(&mut converted.notes, format!("Talents: the game has no {}, left out", cat_files::SKILL_ACQUISITION));
+            return;
+        };
+
+        let talents = held.du.pcoin.as_ref().or_else(|| unit.forms.iter().find_map(|other| other.du.pcoin.as_ref()));
+
+        let (cells, notes) = match talents {
+            Some(talents) => {
+                let (cells, notes) = talents::row(id, talents, &stats::base(&held.du));
+
+                (Some(cells), notes)
+            }
+            None => (None, vec![Note { text: "Talents: the pack's unit has none, the game's are taken off".to_owned(), grave: false }]),
+        };
+
+        if let Some(body) = talents::written(&table, id, cells.as_deref()) {
+            converted.files.push((cat_files::SKILL_ACQUISITION.to_owned(), body));
+            converted.notes.extend(notes);
         }
     }
 

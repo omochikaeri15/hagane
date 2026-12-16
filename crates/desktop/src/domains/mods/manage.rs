@@ -11,7 +11,7 @@ use iced::widget::text::Shaping;
 
 use foundry::common::architecture;
 use foundry::domains::mods::backup;
-use foundry::domains::mods::bcu::{Seat, Wish};
+use foundry::domains::mods::bcu::Seat;
 use foundry::domains::mods::update::{self, Audit, Entry, Mark, Picks, Shown, Summary, Survey, Tally};
 use foundry::domains::stage::StageRegistry;
 use foundry::Vault;
@@ -24,6 +24,8 @@ use crate::domains::studio::Muster;
 use crate::widget::{hover_hint, popup, smooth_scroll, subsection};
 
 use super::{POPUP_PADDING, RULE_PADDING, RULE_THICKNESS, SCROLLBAR_GAP};
+
+pub(super) use bcu::Wishes;
 
 const POPUP: popup::Spec = popup::Spec::new(popup::Kind::ModManage, Size::new(348.0, 334.0));
 const VIEWER: popup::Spec = popup::Spec::new(popup::Kind::ModAudit, Size::new(640.0, 460.0));
@@ -314,12 +316,12 @@ impl State {
         self.bcu.aim_at(muster, stages);
     }
 
-    pub(super) fn take_wishes(&mut self) -> Option<(String, Vec<(Wish, usize)>)> {
+    pub(super) fn take_wishes(&mut self) -> Option<bcu::Wishes> {
         self.bcu.take_wishes()
     }
 
-    pub(super) fn granted(&mut self, made: Vec<Result<Seat, String>>, vault: &Arc<Vault>) -> Task<Message> {
-        self.bcu.granted(made, vault).map(Message::Bcu)
+    pub(super) fn granted(&mut self, epoch: u64, made: Vec<Result<Seat, String>>, vault: &Arc<Vault>) -> Task<Message> {
+        self.bcu.granted(epoch, made, vault).map(Message::Bcu)
     }
 
     pub(super) fn take_refresh(&mut self) -> bool {

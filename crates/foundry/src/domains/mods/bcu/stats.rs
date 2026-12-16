@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use codex::bcu::manifest::{Attack, EnemyData, Entity, Identifier, Proc, Unit, UnitData};
+use codex::bcu::manifest::{Attack, EnemyData, Entity, Proc, Unit, UnitData};
 use codex::cat::unit::UnitBuy;
 use codex::cat::unitid;
 use codex::combat::Column;
@@ -8,6 +8,7 @@ use codex::enemy::t_unit;
 use tracing::warn;
 
 use super::cells::Cells;
+use super::talents::Base;
 use super::{counted, Note};
 
 const DELIMITER: char = ',';
@@ -351,17 +352,11 @@ fn shared(sheet: &mut Sheet<'_>, entity: &Entity, traits: &[(i32, &'static str)]
         sheet.put(field, 0);
     }
 
-    let (known, custom): (Vec<&Identifier>, Vec<&Identifier>) = entity.traits.iter().partition(|held| held.vanilla());
-
-    for held in known {
+    for held in entity.traits.iter().filter(|held| held.vanilla()) {
         match traits.iter().find(|(id, _)| *id == held.id) {
             Some((_, field)) => sheet.put(field, 1),
             None => sheet.only.push(format!("trait {}", held.id)),
         }
-    }
-
-    if !custom.is_empty() {
-        sheet.only.push(counted(custom.len(), "custom trait"));
     }
 
     hits(sheet, entity, flags);
@@ -486,6 +481,19 @@ pub(super) fn enemy(table: &[u8], id: u32, data: &EnemyData) -> Result<(Vec<u8>,
     Ok((rewrite(table, line, &values, t_unit::COLUMNS)?, notes))
 }
 
+pub(super) fn base(data: &UnitData) -> Base {
+    let (powers, _, _) = powers(&data.entity);
+    let held = |item: &str, field: &str| i32::try_from(powers.value(item, field)).unwrap_or_default();
+
+    Base {
+        weakens: held("WEAK", "prob") != 0,
+        strengthens: held("STRONG", "health") != 0,
+        surge_time: held("VOLC", "time"),
+        mini_surge_time: held("MINIVOLC", "time"),
+        behemoth: (held("BSTHUNT", "prob"), held("BSTHUNT", "time")),
+    }
+}
+
 fn form_sheet(data: &UnitData) -> Sheet<'static> {
     let mut sheet = Sheet::new(unitid::COLUMNS);
     let entity = &data.entity;
@@ -531,10 +539,6 @@ fn form_sheet(data: &UnitData) -> Sheet<'static> {
 
     if has(AB_VKILL) {
         sheet.only.push("a slayer the game has no column for".to_owned());
-    }
-
-    if data.pcoin.is_some() {
-        sheet.only.push("talents".to_owned());
     }
 
     sheet
@@ -667,7 +671,8 @@ mod tests {
 
         assert!(said.iter().any(|note| note.contains("21 became 20")), "{said:?}");
         assert!(said.iter().any(|note| note.contains("1 more hit left out")), "{said:?}");
-        assert!(said.iter().any(|note| note.contains("only BCU has") && note.contains("summon") && note.contains("50% knockback resistance") && note.contains("1 custom trait")), "{said:?}");
+        assert!(said.iter().any(|note| note.contains("only BCU has") && note.contains("summon") && note.contains("50% knockback resistance")), "{said:?}");
+        assert!(!said.iter().any(|note| note.contains("custom trait")), "{said:?}");
     }
 
     const FORM: &str = r#"{"fid": 1, "du": {

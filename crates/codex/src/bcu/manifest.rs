@@ -8,11 +8,14 @@ const DATA: &str = "data";
 const VALUE: &str = "val";
 const DESCRIPTION: &str = "desc";
 const PACK_ID: &str = "id";
+const RELEASE: &str = "BCU_VERSION";
+const EFFECTS_RENUMBERED: &str = "0.7.17.1";
 const CAMPAIGN: &str = "mc";
 const MAPS: &str = "maps";
 const STAGES: &str = "list";
 
 pub const GAME_PACK: &str = "000000";
+pub const BUILT_IN_EFFECTS: i32 = 10;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
@@ -215,7 +218,17 @@ pub struct UnitData {
     pub back: i32,
     pub front: i32,
     pub limit: i32,
-    pub pcoin: Option<Value>,
+    pub pcoin: Option<Talents>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Talents {
+    #[serde(rename = "trait")]
+    pub traits: Vec<Identifier>,
+    #[serde(rename = "traitActivator")]
+    pub trait_activator: Vec<i32>,
+    pub info: Vec<Vec<i32>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -391,6 +404,7 @@ pub struct StageMap {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Manifest {
     pub id: Option<String>,
+    pub version: Option<String>,
     pub enemies: Vec<Enemy>,
     pub units: Vec<Unit>,
     pub souls: Vec<Soul>,
@@ -399,6 +413,13 @@ pub struct Manifest {
     pub castles: Vec<Castle>,
     pub maps: Vec<StageMap>,
     pub unread: usize,
+}
+
+fn release(version: &str) -> u64 {
+    version
+        .split(|glyph: char| !glyph.is_ascii_digit())
+        .filter(|part| !part.is_empty())
+        .fold(0, |held, part| held.saturating_mul(100).saturating_add(part.parse().unwrap_or(0)))
 }
 
 fn slots(holder: Option<&Value>) -> &[Value] {
@@ -433,6 +454,10 @@ fn maps(root: &Value, unread: &mut usize) -> Vec<StageMap> {
 }
 
 impl Manifest {
+    pub fn renumbers_effects(&self) -> bool {
+        self.version.as_deref().is_some_and(|version| release(version) < release(EFFECTS_RENUMBERED))
+    }
+
     pub fn parse(bytes: impl AsRef<[u8]>) -> Result<Self, Error> {
         Self::parse_inner(bytes.as_ref())
     }
@@ -443,6 +468,7 @@ impl Manifest {
 
         Ok(Self {
             id: root.get(DESCRIPTION).and_then(|held| held.get(PACK_ID)).and_then(Value::as_str).map(str::to_owned),
+            version: root.get(DESCRIPTION).and_then(|held| held.get(RELEASE)).and_then(Value::as_str).map(str::to_owned),
             enemies: listed(&root, "enemies", &mut unread),
             units: listed(&root, "units", &mut unread),
             souls: listed(&root, "souls", &mut unread),
@@ -460,7 +486,7 @@ mod tests {
     use super::*;
 
     const PACK: &str = r#"{
-        "desc": {"id": "abc", "author": "someone"},
+        "desc": {"id": "abc", "author": "someone", "BCU_VERSION": "0.7.12.2"},
         "enemies": {"data": [
             {"ind": 0, "val": {
                 "anim": {"pack": "abc", "id": "dog", "base": "animations"},
@@ -480,7 +506,8 @@ mod tests {
             {"ind": 1, "val": "not an enemy"}
         ]},
         "units": {"data": [{"ind": 0, "val": {"id": {"pack": "abc", "id": 0}, "rarity": 2, "max": 50, "maxp": 0,
-            "forms": [{"fid": 0, "anim": {"pack": "abc", "id": "cat", "base": "animations"}, "du": {"hp": 100, "price": 75, "resp": 60, "back": 0, "front": 9}}]}}]},
+            "forms": [{"fid": 0, "anim": {"pack": "abc", "id": "cat", "base": "animations"}, "du": {"hp": 100, "price": 75, "resp": 60, "back": 0, "front": 9,
+                "pcoin": {"trait": [{"cls": "common.util.unit.Trait", "pack": "000000", "id": 6}], "traitActivator": [0], "info": [[8, 10, 3, 30, 0, 0, 0, 0, 0, 0, 73, 13, 304, 0]]}}}]}}]},
         "bgs": {"data": [{"ind": 0, "val": {"id": {"id": 0}, "cs": [[1,2,3],[4,5,6],[7,8,9],[10,11,12]], "effect": -1, "overlayAlpha": 0, "overlay": null, "top": true}}]},
         "musics": {"data": [{"ind": 3, "val": {"id": {"id": 3}, "loop": 1500}}]},
         "mc": {"si": [], "maps": {"order": [0], "data": [{"ind": 0, "val": {
@@ -505,6 +532,7 @@ mod tests {
 
         assert_eq!(found.unread, 2);
         assert_eq!(found.id.as_deref(), Some("abc"));
+        assert!(found.renumbers_effects());
 
         let map = &found.maps[0];
         let stage = &map.stages[0];
@@ -530,9 +558,25 @@ mod tests {
         assert_eq!(hits, [(50, 8, false), (70, 4, true), (50, 8, false)]);
 
         assert_eq!(found.units[0].forms[0].du.price, 75);
+
+        let talents = found.units[0].forms[0].du.pcoin.as_ref().expect("talents");
+
+        assert_eq!((talents.traits[0].id, talents.info[0][0], talents.info[0][12]), (6, 8, 304));
         assert_eq!(found.backgrounds[0].cs[3], [10, 11, 12]);
         assert_eq!(found.musics[0].loop_point, 1500);
         assert!(found.castles.is_empty() && found.souls.is_empty());
+    }
+
+    // BCU 0.7.17.1 started saving a background's effect as the effect file's own number.
+    #[test]
+    fn only_packs_older_than_the_renumbering_count_effects_by_position() {
+        let made = |version: &str| Manifest { version: Some(version.to_owned()), ..Manifest::default() };
+
+        assert!(made("0.7.17.0").renumbers_effects());
+        assert!(!made("0.7.17.1").renumbers_effects());
+        assert!(!made("0.7.19.1").renumbers_effects());
+        assert!(!made("0.8.0.0").renumbers_effects());
+        assert!(!Manifest::default().renumbers_effects());
     }
 
     #[test]

@@ -90,6 +90,12 @@ struct Line {
     status: Status,
 }
 
+pub(crate) struct Wishes {
+    pub(crate) epoch: u64,
+    pub(crate) target: String,
+    pub(crate) wanted: Vec<(Wish, usize)>,
+}
+
 pub struct State {
     password: popup::State,
     board: popup::State,
@@ -197,7 +203,7 @@ impl State {
         self.authored = false;
     }
 
-    pub(super) fn take_wishes(&mut self) -> Option<(String, Vec<(Wish, usize)>)> {
+    pub(super) fn take_wishes(&mut self) -> Option<Wishes> {
         if self.wishing.is_empty() {
             return None;
         }
@@ -216,10 +222,20 @@ impl State {
             })
             .collect();
 
-        Some((target, wishes))
+        Some(Wishes { epoch: self.epoch, target, wanted: wishes })
     }
 
-    pub(super) fn granted(&mut self, made: Vec<Result<Seat, String>>, vault: &Arc<Vault>) -> Task<Message> {
+    pub(super) fn granted(&mut self, epoch: u64, made: Vec<Result<Seat, String>>, vault: &Arc<Vault>) -> Task<Message> {
+        let authored = made.iter().any(Result::is_ok);
+
+        if epoch != self.epoch || self.asked.is_empty() {
+            self.refresh |= authored;
+
+            return Task::none();
+        }
+
+        self.authored |= authored;
+
         let asked = std::mem::take(&mut self.asked);
         let mut plan = std::mem::take(&mut self.plan);
 
@@ -232,7 +248,6 @@ impl State {
                 Ok(seat) => {
                     line.caption = seat.caption().unwrap_or_default();
                     line.seat = seat.clone();
-                    self.authored = true;
 
                     if let Some(held) = plan.iter_mut().find(|(row, _)| *row == at) {
                         held.1 = seat;

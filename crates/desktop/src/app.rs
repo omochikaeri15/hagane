@@ -465,6 +465,7 @@ impl ActivePopup {
 #[derive(Clone, Debug)]
 pub enum Message {
     AutoSave,
+    StagesAuthored(u64, Vec<Result<editor::Fresh, String>>),
     GraphicsSurveyed(graphics::Report),
     GraphicsListed(Vec<GraphicsBackend>),
     DownloadTick,
@@ -1509,6 +1510,7 @@ impl HaganeApp {
                 Task::none()
             }
             Message::ToggleFullscreen => self.set_fullscreen(!self.settings.window.fullscreen),
+            Message::StagesAuthored(epoch, made) => self.seat_stages(epoch, made),
             Message::AutoSave => {
                 self.check_auto_save();
                 self.check_auto_save_state();
@@ -2653,11 +2655,30 @@ impl HaganeApp {
         Task::batch([packs, mined, self.rebuild_content()])
     }
 
+    fn seat_stages(&mut self, epoch: u64, made: Vec<Result<editor::Fresh, String>>) -> Task<Message> {
+        let made: Vec<Result<bcu::Seat, String>> = made
+            .into_iter()
+            .map(|made| {
+                made.map(|fresh| {
+                    let id = GlobalStageId { category: fresh.category, map: fresh.map, stage: fresh.stage };
+
+                    bcu::Seat::Stage(bcu::Ground::fresh(&id, fresh.ground, fresh.table, fresh.titles, fresh.global))
+                })
+            })
+            .collect();
+
+        let task = self.mods_state.granted(epoch, made, &self.vault).map(Message::Mod);
+
+        Task::batch([task, self.author_stages()])
+    }
+
     fn author_stages(&mut self) -> Task<Message> {
         let mut tasks = Vec::new();
 
-        if let Some((target, wishes)) = self.mods_state.take_wishes() {
+        if let Some(wishes) = self.mods_state.take_wishes() {
+            let (epoch, target) = (wishes.epoch, wishes.target);
             let wanted: Vec<editor::Wanted> = wishes
+                .wanted
                 .into_iter()
                 .map(|(wish, group)| match wish.map {
                     Some(map) => editor::Wanted::Stage(GlobalMapId { category: wish.category, map }),
@@ -2665,18 +2686,10 @@ impl HaganeApp {
                 })
                 .collect();
 
-            let made: Vec<Result<bcu::Seat, String>> = editor::author(self, &target, &wanted)
-                .into_iter()
-                .map(|made| {
-                    made.map(|fresh| {
-                        let id = GlobalStageId { category: fresh.category, map: fresh.map, stage: fresh.stage };
+            let drafts = editor::plan(self, &target, &wanted);
+            let vault = Arc::clone(&self.vault);
 
-                        bcu::Seat::Stage(bcu::Ground::fresh(&id, fresh.ground, fresh.table, fresh.titles, fresh.global))
-                    })
-                })
-                .collect();
-
-            tasks.push(self.mods_state.granted(made, &self.vault).map(Message::Mod));
+            tasks.push(Task::perform(smol::unblock(move || editor::build(drafts, &vault.vfs)), move |made| Message::StagesAuthored(epoch, made)));
         }
 
         if self.mods_state.take_refresh() {
