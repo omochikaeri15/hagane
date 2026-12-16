@@ -96,6 +96,10 @@ impl EventGatya {
 }
 
 impl EventEntry {
+    pub fn read(row: &str) -> Option<Self> {
+        entry(row)
+    }
+
     pub fn is_rare(&self) -> bool {
         self.kind == RARE
     }
@@ -208,7 +212,7 @@ fn parse_inner(bytes: &[u8]) -> EventGatya {
     let mut parsed = EventGatya::default();
 
     for row in EventGatya::rows(bytes) {
-        match entry(&row) {
+        match EventEntry::read(&row) {
             Some(read) => parsed.entries.push(read),
             None => parsed.unread.push(row),
         }
