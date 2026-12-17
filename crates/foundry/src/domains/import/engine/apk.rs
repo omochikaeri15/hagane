@@ -22,7 +22,7 @@ const BUNDLE_MANIFEST: &str = "manifest.json";
 
 const JUNK_NAMES: [&str; 3] = ["save_data.old", "stamp-cert-sha256", "dsa_page.html"];
 
-const JUNK_EXTENSIONS: [&str; 5] = ["proto", "properties", "txt", "js", "svg"];
+const JUNK_EXTENSIONS: [&str; 6] = ["proto", "properties", "txt", "js", "svg", "pb"];
 
 const TELEMETRY: &str = "firebase";
 
@@ -358,6 +358,8 @@ mod tests {
         assert!(junk(Path::new("assets/omsdk-v1.js")));
         assert!(junk(Path::new("assets/pob_info_button.svg")));
         assert!(junk(Path::new("assets/dsa_page.html")));
+        assert!(junk(Path::new("/pull/storage-info.pb")));
+        assert!(junk(Path::new("assets/google_mobile_ads_flags.PB")));
 
         assert!(!junk(Path::new("/pull/SAVE_DATA")), "only the .OLD backup is dropped");
         assert!(!junk(Path::new("/pull/unit001.csv")));
