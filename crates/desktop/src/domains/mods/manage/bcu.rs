@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{column, container, mouse_area, responsive, row, rule, scrollable, space, text, text_input, Column};
-use iced::{widget, Background, Color, Element, Length, Padding, Size, Task, Theme};
+use iced::{widget, Background, Color, Element, Font, Length, Padding, Size, Task, Theme};
 
 use foundry::domains::mods::bcu::{self, Desk, Kind, Landed, Ledger, Note, Pack, Probe, Seat, Wish};
 use foundry::domains::stage::StageRegistry;
@@ -12,7 +12,7 @@ use foundry::Vault;
 use crate::app::theme;
 use crate::common::dialog;
 use crate::common::feedback::Slot;
-use crate::common::glyphs;
+use crate::common::glyphs::{self, Ruler};
 use crate::common::row_window::{self, RowWindow};
 use crate::domains::studio::Muster;
 use crate::widget::{picker, popup, smooth_scroll};
@@ -38,7 +38,8 @@ const AIM_WIDTH: f32 = 140.0;
 const STATUS_WIDTH: f32 = 230.0;
 const NOTES_HEIGHT: f32 = 92.0;
 const FOCUS_TINT: f32 = 0.12;
-const SCROLLBAR_ALLOWANCE: f32 = 14.0;
+const NAME_BAR: f32 = 4.0;
+const NAME_BAR_GAP: f32 = 2.0;
 
 const PASSWORD_TITLE: &str = "Pack Password";
 const PASSWORD_HINT: &str = "Password...";
@@ -88,6 +89,38 @@ struct Line {
     seat: Seat,
     caption: String,
     status: Status,
+    span: f32,
+}
+
+impl Line {
+    fn shown(&self) -> (&str, fn(&Theme) -> text::Style) {
+        match (&self.status, self.seat.ready()) {
+            (Status::Imported { warned: false }, _) => ("Imported", text::success),
+            (Status::Imported { warned: true }, _) => ("Imported with a warning", text::warning),
+            (Status::Failed(_), _) => ("Failed", text::danger),
+            (Status::Pending, true) => (self.caption.as_str(), plain),
+            (Status::Pending, false) if self.typed.trim().is_empty() => ("", plain),
+            (Status::Pending, false) => (UNPLACED, weak),
+        }
+    }
+}
+
+fn measure(lines: &mut [Line], rows: impl IntoIterator<Item = usize>, ruler: &mut Ruler) -> f32 {
+    for at in rows {
+        if let Some(line) = lines.get_mut(at) {
+            line.span = ruler.width(line.shown().0).ceil();
+        }
+    }
+
+    lines.iter().map(|line| line.span).fold(0.0, f32::max).min(STATUS_WIDTH)
+}
+
+fn plain(_theme: &Theme) -> text::Style {
+    text::Style { color: None }
+}
+
+fn weak(theme: &Theme) -> text::Style {
+    text::Style { color: Some(theme::weak_text_color(theme)) }
 }
 
 pub(crate) struct Wishes {
@@ -123,6 +156,8 @@ pub struct State {
     refresh: bool,
     offset: f32,
     list: widget::Id,
+    ruler: Ruler,
+    status_width: f32,
 }
 
 impl Default for State {
@@ -154,6 +189,8 @@ impl Default for State {
             refresh: false,
             offset: 0.0,
             list: widget::Id::unique(),
+            ruler: Ruler::new(Font::DEFAULT, LABEL),
+            status_width: 0.0,
         }
     }
 }
@@ -201,6 +238,7 @@ impl State {
         self.wishing.clear();
         self.asked.clear();
         self.authored = false;
+        self.status_width = 0.0;
     }
 
     pub(super) fn take_wishes(&mut self) -> Option<Wishes> {
@@ -239,7 +277,7 @@ impl State {
         let asked = std::mem::take(&mut self.asked);
         let mut plan = std::mem::take(&mut self.plan);
 
-        for (at, result) in asked.into_iter().zip(made) {
+        for (at, result) in asked.iter().copied().zip(made) {
             let Some(line) = self.lines.get_mut(at) else {
                 continue;
             };
@@ -260,6 +298,7 @@ impl State {
             }
         }
 
+        self.status_width = measure(&mut self.lines, asked, &mut self.ruler);
         self.stale = true;
 
         if plan.is_empty() {
@@ -365,11 +404,17 @@ impl State {
             return;
         };
 
-        for at in std::mem::take(&mut self.dirty) {
+        let dirty = std::mem::take(&mut self.dirty);
+
+        for &at in &dirty {
             if let Some(line) = self.lines.get_mut(at) {
                 line.seat = pack.resolve(muster.vfs, at, &line.typed, muster, stages);
                 line.caption = line.seat.caption().unwrap_or_default();
             }
+        }
+
+        if !dirty.is_empty() {
+            self.status_width = measure(&mut self.lines, dirty, &mut self.ruler);
         }
 
         if !std::mem::take(&mut self.stale) {
@@ -519,8 +564,9 @@ impl State {
                         self.lines = pack
                             .items
                             .iter()
-                            .map(|_| Line { typed: String::new(), seat: Seat::None, caption: String::new(), status: Status::Pending })
+                            .map(|_| Line { typed: String::new(), seat: Seat::None, caption: String::new(), status: Status::Pending, span: 0.0 })
                             .collect();
+                        self.status_width = 0.0;
                         self.pack = Some(pack);
                         self.ledger = ledger;
                         self.current = None;
@@ -606,6 +652,8 @@ impl State {
                 self.stale = true;
                 self.refresh = std::mem::take(&mut self.authored);
 
+                let rows: Vec<usize> = landed.iter().map(|(at, _)| *at).collect();
+
                 for (at, result) in landed {
                     let Some(line) = self.lines.get_mut(at) else {
                         continue;
@@ -616,6 +664,8 @@ impl State {
                         Err(reason) => Status::Failed(reason),
                     };
                 }
+
+                self.status_width = measure(&mut self.lines, rows, &mut self.ruler);
 
                 (Task::none(), None)
             }
@@ -739,7 +789,6 @@ impl State {
     }
 
     fn view_notes<'a>(&'a self, pack: &'a Pack) -> Element<'a, Message> {
-        let weak = |theme: &Theme| text::Style { color: Some(theme::weak_text_color(theme)) };
         let chosen = self.current.and_then(|at| pack.items.get(at).zip(self.lines.get(at)));
 
         let mut notes = Column::with_capacity(self.notes.len() + 1).spacing(4).width(Length::Fill);
@@ -772,7 +821,6 @@ impl State {
 
     fn view_list<'a>(&'a self, pack: &'a Pack, size: Size) -> Element<'a, Message> {
         let RowWindow { range, pad_before, pad_after } = row_window::compute_with(self.shown.len(), size.height, self.offset, ROW_HEIGHT, 0.0);
-        let width = size.width - SCROLLBAR_ALLOWANCE;
         let mut list = Column::with_capacity(range.len() + 2);
 
         if pad_before > 0.0 {
@@ -781,7 +829,7 @@ impl State {
 
         for at in self.shown.get(range).unwrap_or_default() {
             if let Some((item, line)) = pack.items.get(*at).zip(self.lines.get(*at)) {
-                list = list.push(self.view_line(*at, item.kind, &item.name, line, width));
+                list = list.push(self.view_line(*at, item.kind, &item.name, line));
             }
         }
 
@@ -800,16 +848,16 @@ impl State {
             .into()
     }
 
-    fn view_line<'a>(&'a self, at: usize, kind: Kind, name: &'a str, line: &'a Line, width: f32) -> Element<'a, Message> {
-        let weak = |theme: &Theme| text::Style { color: Some(theme::weak_text_color(theme)) };
+    fn view_line<'a>(&'a self, at: usize, kind: Kind, name: &'a str, line: &'a Line) -> Element<'a, Message> {
         let pending = matches!(line.status, Status::Pending);
         let focused = self.current == Some(at);
 
         let label = text(kind.label()).size(LABEL).width(Length::Fixed(KIND_WIDTH)).style(weak);
 
-        let named = container(text(name).size(LABEL).shaping(glyphs::shaping(name)).wrapping(text::Wrapping::None))
-            .width(Length::Fill)
-            .clip(true);
+        let bar = scrollable::Scrollbar::new().width(NAME_BAR).scroller_width(NAME_BAR).spacing(NAME_BAR_GAP);
+        let named = scrollable(text(name).size(LABEL).shaping(glyphs::shaping(name)).wrapping(text::Wrapping::None))
+            .direction(scrollable::Direction::Horizontal(bar))
+            .width(Length::Fill);
 
         let field = text_input(kind.hint(), &line.typed)
             .size(LABEL)
@@ -818,21 +866,17 @@ impl State {
             .on_input_maybe((pending && !self.landing).then_some(move |typed| Message::Aimed(at, typed)))
             .style(theme::rounded_input);
 
-        let status = match (&line.status, line.seat.ready()) {
-            (Status::Imported { warned: false }, _) => text("Imported").size(LABEL).style(text::success),
-            (Status::Imported { warned: true }, _) => text("Imported with a warning").size(LABEL).style(text::warning),
-            (Status::Failed(_), _) => text("Failed").size(LABEL).style(text::danger),
-            (Status::Pending, true) => text(line.caption.as_str()).size(LABEL).shaping(glyphs::shaping(&line.caption)),
-            (Status::Pending, false) if line.typed.trim().is_empty() => text("").size(LABEL),
-            (Status::Pending, false) => text(UNPLACED).size(LABEL).style(weak),
-        };
+        let mut content = row![label, named, field].spacing(ACTION_GAP).align_y(Vertical::Center);
 
-        let status = container(status.wrapping(text::Wrapping::None)).width(Length::Fixed(STATUS_WIDTH)).clip(true);
+        if self.status_width > 0.0 {
+            let (shown, style) = line.shown();
+            let status = text(shown).size(LABEL).shaping(glyphs::shaping(shown)).wrapping(text::Wrapping::None).style(style);
 
-        let content = row![label, named, field, status].spacing(ACTION_GAP).align_y(Vertical::Center);
+            content = content.push(container(status).width(Length::Fixed(self.status_width)).clip(true));
+        }
 
         let held = container(content)
-            .width(Length::Fixed(width))
+            .width(Length::Fill)
             .height(Length::Fixed(ROW_HEIGHT))
             .align_y(Vertical::Center)
             .padding(Padding::default().left(ROW_PADDING).right(ROW_PADDING))
