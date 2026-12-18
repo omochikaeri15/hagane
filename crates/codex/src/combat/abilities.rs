@@ -232,13 +232,10 @@ pub struct Reach {
 
 impl Entity {
     pub fn intensity_reach(&self) -> Option<Reach> {
-        let reached = |code: i32| self.intensity_effect == INTENSITY_EVERY || self.intensity_effect == code;
-        let carried = |effect: Identity| get_ability(effect).is_some_and(|ability| !(ability.attributes)(self).is_empty());
-        let mut hit = INTENSIFIED.iter().filter(|(_, code, _)| reached(*code)).peekable();
+        let mut hit = INTENSIFIED.iter().filter(|(effect, _, _)| covers(self, *effect)).peekable();
         let first = hit.peek().map(|(effect, _, _)| *effect)?;
-        let missed = INTENSIFIED.iter().any(|(effect, code, _)| !reached(*code) && carried(*effect));
 
-        Some(Reach { only: missed.then_some(first), timed: hit.any(|(_, _, timed)| *timed) })
+        Some(Reach { only: (self.intensity_effect != INTENSITY_EVERY).then_some(first), timed: hit.any(|(_, _, timed)| *timed) })
     }
 
     pub fn intensified(&self) -> Self {
@@ -2119,14 +2116,13 @@ mod tests {
     }
 
     // The column names one effect by the game's own number for it, and -1 means all of them.
-    // Naming one only matters on a unit that carries another the ability passes over.
     #[test]
     fn intensity_reaches_the_effect_its_column_names() {
         let slower = Entity { slow_chance: 25, ..Entity::default() };
         let reach = |unit: &Entity, effect| Entity { intensity_effect: effect, ..unit.clone() }.intensity_reach();
 
         assert_eq!(reach(&slower, -1), Some(Reach { only: None, timed: true }));
-        assert_eq!(reach(&slower, 3), Some(Reach { only: None, timed: true }), "its one effect is the one named");
+        assert_eq!(reach(&slower, 3), Some(Reach { only: Some(Identity::Slow), timed: true }), "named even when it is all the unit has");
         assert_eq!(reach(&Entity { freeze_chance: 10, ..slower.clone() }, 3), Some(Reach { only: Some(Identity::Slow), timed: true }));
         assert_eq!(reach(&slower, 12), Some(Reach { only: Some(Identity::Knockback), timed: false }));
         assert_eq!(reach(&slower, 1), None);

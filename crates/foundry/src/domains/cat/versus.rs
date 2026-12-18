@@ -127,7 +127,7 @@ fn labeled(ctx: &RenderContext<'_>, label: Identity, mark: Mark) -> AbilityItem 
 fn owns(stats: &Entity, label: Identity) -> bool {
     match label {
         Identity::TraitMetal => stats.aims_at(label),
-        _ => stats.answers(label) || stats.orb_answers(label),
+        _ => stats.answers(label),
     }
 }
 
@@ -204,6 +204,8 @@ pub fn spirit_abilities(ctx: &RenderContext<'_>, foe: Option<Foe>) -> AbilityGro
 
 #[cfg(test)]
 mod tests {
+    use codex::combat::orb::{ATTACK_UP, DEFENSE_UP, Worn};
+
     use super::*;
 
     // The color of a picked trait says what it means for this cat: a crit gets through Metal, though only a cat that
@@ -239,6 +241,19 @@ mod tests {
         assert!(owns(&Entity { trait_metal: 1, ..critter.clone() }, Identity::TraitMetal));
         assert_eq!(Mark::Mixed.tones().map(|(upper, lower)| upper != lower), Some(true));
         assert_eq!(Mark::None.tones(), None);
+    }
+
+    // An Attack or Defense Up orb against a trait is not the cat targeting it, so the trait stays dim until it is
+    // picked, and then it is only half green.
+    #[test]
+    fn a_trait_orb_is_not_a_target() {
+        let worn = |content: i32| Worn { content, mask: 0b1, grade: 4, values: vec![20], ..Worn::default() };
+        let orbed = Entity { orbs: vec![worn(ATTACK_UP), worn(DEFENSE_UP)], ..Entity::default() };
+
+        assert!(!owns(&orbed, Identity::TraitRed));
+        assert_eq!(label_mark(&orbed, Identity::TraitRed, false), Mark::Glancing);
+        assert_eq!(label_mark(&orbed, Identity::TraitAngel, false), Mark::Inert);
+        assert_eq!(label_mark(&Entity { trait_red: 1, ..orbed }, Identity::TraitRed, false), Mark::Hit);
     }
 
     // A Sage only matters to a cat through its crowd control, which it shrugs off unless the cat is a Sage Slayer.

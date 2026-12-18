@@ -1862,7 +1862,7 @@ mod control_tests {
         assert!(told(Identity::Knockback, &cat, None, None, &treasure, versus(Mode::Base)).ends_with("165 Range for 0.40s^12f"));
     }
 
-    // Intensity speaks of crowd control as a whole, and names an effect only on a unit that carries another it passes over.
+    // Intensity names the effect it targets, and speaks of crowd control only when it targets all of it.
     #[test]
     fn intensity_says_what_it_improves() {
         let slow = Entity { intensity_threshold: 50, intensity_effect: 3, intensity_chance: 25, slow_chance: 25, slow_duration: 50, ..Entity::default() };
@@ -1871,7 +1871,7 @@ mod control_tests {
         let push = Entity { intensity_effect: 12, intensity_chance: 0, intensity_duration: 30, ..slow.clone() };
         let second = |stats: &Entity| said(Identity::Intensity, stats, None).lines().nth(1).map(str::to_owned);
 
-        assert_eq!(second(&slow).as_deref(), Some("Improves Crowd Control by +25% chance"));
+        assert_eq!(second(&slow).as_deref(), Some("Improves Slow by +25% chance"));
         assert_eq!(second(&every).as_deref(), Some("Improves Crowd Control by +25% chance and +1.00s^30f duration"));
         assert_eq!(second(&mixed).as_deref(), Some("Improves Slow by +25% chance"));
         assert_eq!(second(&push).as_deref(), Some("Improves nothing"), "a knockback has no duration to add to");
