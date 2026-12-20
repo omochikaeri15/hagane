@@ -198,7 +198,7 @@ pub(super) fn help_page(page_name: &str, section: &str, prefix: &str, prose: Pro
             .field("Aliases", "Your own names for things, up to 50, like `Dasli` for `Kasli the Bane`. An alias beats a real name and keeps what follows it. Show lists them; Remove takes one out or resets them", false),
         ("popular", _) => Voiced::new(prefix, "hg!popular (p)", prose::PAGE_POPULAR.said(prose))
             .field("One list", "`hg!popular enemy`, `stage` or `audio`, or short: `hg!p e`, `s` or `a`. Cats if none is given", false)
-            .field("One rank", "`hg!popular cat Bahamut`, or short: `hg!p c Bahamut`. IDs and aliases work too. `#?` means nobody asked for it yet", false),
+            .field("One rank", "`hg!popular Bahamut`, or short: `hg!p Bahamut`. Put the kind first to be sure: `hg!p c Bahamut`, `hg!p e Doge`, `hg!p a 5`. A map (`m`) lists its stages to pick from. IDs, aliases and `--search` (`-s`) work too, and a name that fits more than one thing asks which. `#?` means nobody asked for it yet", false),
         ("website", _) => Voiced::new(prefix, "hg!website (web, w)", prose::PAGE_WEBSITE.said(prose)),
         ("invite", _) => Voiced::new(prefix, "hg!invite (inv, i)", prose::PAGE_INVITE.said(prose)),
         ("legal", _) => Voiced::new(prefix, "hg!legal (license, l)", prose::PAGE_LEGAL.said(prose)),

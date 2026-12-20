@@ -80,6 +80,10 @@ pub(super) fn list_rows(owner: u64, token: Option<u64>, choices: &[Choice], show
 }
 
 pub(super) async fn offer_as(voice: Voice<'_>, prompt: String, labeled: bool, route: Option<&str>, tails: &[(Kind, String)], leading: Vec<Choice>, found: Vec<Hit>) -> Result<(), Error> {
+    offer_choices(voice, prompt, choices_of(labeled, route, tails, leading, found)).await
+}
+
+pub(super) fn choices_of(labeled: bool, route: Option<&str>, tails: &[(Kind, String)], leading: Vec<Choice>, found: Vec<Hit>) -> Vec<Choice> {
     let room = (SEARCH_SHOWN * LIST_PAGES).saturating_sub(leading.len());
     let mut choices = leading;
 
@@ -96,7 +100,7 @@ pub(super) async fn offer_as(voice: Voice<'_>, prompt: String, labeled: bool, ro
         choices.push((hit.label.chars().take(OPTION_LIMIT).collect::<String>(), value, note.chars().take(OPTION_LIMIT).collect::<String>()));
     }
 
-    offer_choices(voice, prompt, choices).await
+    choices
 }
 
 pub(super) async fn offer_choices(voice: Voice<'_>, prompt: String, choices: Vec<Choice>) -> Result<(), Error> {

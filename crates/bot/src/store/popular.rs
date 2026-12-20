@@ -6,16 +6,25 @@ use tracing::error;
 use foundry::domains::stage::sheet;
 
 use crate::export::audio;
-use crate::library::{Library, Staged, stage_code};
+use crate::library::{Library, stage_code};
 use crate::people::prefs::{self, Prefs};
-use crate::request::{fuzzy, lookup};
+use crate::request::fuzzy;
 use crate::request::grammar::{self, Kind, Request, Tune};
+use crate::request::lookup::{self, Found, Hit};
 
 use super::demand::{Demand, Favorite, Ranking, Subject, Topic};
 
 const SHOWN: usize = 10;
 const UNRANKED: &str = "?";
 const MARKUP: [char; 5] = ['\\', '_', '*', '`', '|'];
+
+pub(crate) enum Sought {
+    Unread(String),
+    Nothing,
+    One(Favorite, Option<usize>),
+    Map(String),
+    Several { asked: String, searched: bool, tails: Vec<(Kind, String)>, hits: Vec<Hit> },
+}
 
 fn plain(text: &str) -> String {
     text.chars().flat_map(|letter| MARKUP.contains(&letter).then_some('\\').into_iter().chain([letter])).collect()
@@ -98,52 +107,81 @@ pub(crate) fn lines(library: &Library, demand: &Demand, ranking: Ranking) -> Vec
         .enumerate()
         .filter_map(|(at, (favorite, counts))| Some((at, told(library, favorite, counts, None)?)))
         .take(SHOWN)
-        .map(|(at, (name, note))| format!("### \\#{} {}\n{}", at + 1, plain(&name), plain(&note)))
+        .map(|(at, (name, note))| format!("**#{}** {}\n-# {}", at + 1, plain(&name), plain(&note)))
         .collect()
 }
 
-fn stage_of<'a>(library: &'a Library, prefs: &Prefs, demand: &Demand, request: Request) -> Option<Staged<'a>> {
-    let request = lookup::settled(request, |name| lookup::names(library, Kind::Stage, name));
-    let found = lookup::hits(library, Kind::Stage, &request.unit, fuzzy::CLOSENESS, prefs);
-    let best = found.first()?.score;
-    let tied: Vec<&str> = found.iter().take_while(|hit| hit.score == best).map(|hit| hit.value.as_str()).collect();
-    let ranked = ranked(library, demand, Ranking::Stages);
-    let wanted = ranked.iter().find_map(|(favorite, _)| match favorite {
-        Favorite::Stage(code) if tied.contains(&code.as_str()) => Some(code.as_str()),
-        _ => None,
-    });
+fn narrowed(library: &Library, prefs: &Prefs, kinds: &[Kind], request: &Request) -> Sought {
+    let searched = request.search.is_some();
 
-    library.stage(wanted.or(tied.first().copied())?)
+    match kinds {
+        [Kind::Cat] if !searched => return lookup::cat_of(library, prefs, request).map_or(Sought::Nothing, |(cat, form)| Sought::One(Favorite::Cat(cat.id), Some(prefs::form_at_most(form, &cat.forms)))),
+        [Kind::Enemy] if !searched => return lookup::enemy_of(library, request).map_or(Sought::Nothing, |enemy| Sought::One(Favorite::Enemy(enemy.id), None)),
+        _ => {}
+    }
+
+    let mut hits = lookup::among(library, kinds, &request.unit, request.search.unwrap_or(fuzzy::CLOSENESS), prefs);
+    let best = hits.first().map(|hit| hit.score);
+
+    if !searched {
+        hits.retain(|hit| Some(hit.score) == best);
+    }
+
+    match (searched, hits.as_slice()) {
+        (_, []) => Sought::Nothing,
+        (false, [only]) if only.kind == Kind::Map => Sought::Map(only.value.clone()),
+        (false, [only]) => Sought::One(Favorite::Stage(only.value.clone()), None),
+        _ => Sought::Several { asked: request.unit.typed(), searched, tails: kinds.iter().map(|kind| (*kind, request.tail.clone())).collect(), hits },
+    }
 }
 
-fn track_of(library: &Library, prefs: &Prefs, demand: &Demand, text: &str) -> Result<Option<u32>, String> {
-    let (request, boss) = match grammar::tune(text)? {
-        Tune::Track(id, _) if audio::has(library, id) => return Ok(Some(id)),
-        Tune::Track(_, typed) => (grammar::place(&typed).ok(), false),
-        Tune::Place(request, boss) => (Some(*request), boss),
+pub(crate) fn heard(library: &Library, prefs: &Prefs, text: &str) -> Sought {
+    let (request, boss) = match grammar::tune(text) {
+        Ok(Tune::Track(id, _)) if audio::has(library, id) => return Sought::One(Favorite::Track(id), None),
+        Ok(Tune::Track(_, typed)) => match grammar::place(&typed) {
+            Ok(request) => (request, false),
+            Err(_) => return Sought::Nothing,
+        },
+        Ok(Tune::Place(request, boss)) => (*request, boss),
+        Err(reason) => return Sought::Unread(reason),
     };
-    let found = request.and_then(|request| stage_of(library, prefs, demand, request));
-    let track = found.and_then(|found| if boss { sheet::boss_track(found.stage) } else { Some(found.stage.init_track) });
 
-    Ok(track.filter(|id| audio::has(library, *id)))
+    match narrowed(library, prefs, &Kind::PLACES, &request) {
+        Sought::One(Favorite::Stage(code), _) => {
+            let found = library.stage(&code);
+            let track = found.and_then(|found| if boss { sheet::boss_track(found.stage) } else { Some(found.stage.init_track) });
+
+            track.filter(|id| audio::has(library, *id)).map_or(Sought::Nothing, |id| Sought::One(Favorite::Track(id), None))
+        }
+        other => other,
+    }
 }
 
-pub(crate) fn find(library: &Library, prefs: &Prefs, demand: &Demand, ranking: Ranking, text: &str) -> Result<Option<(Favorite, Option<usize>)>, String> {
-    let read = |kind: Kind| grammar::parse(text, kind).map(|request| lookup::settled(request, |name| lookup::names(library, kind, name)));
+pub(crate) fn seek(library: &Library, prefs: &Prefs, kinds: &[Kind], text: &str) -> Sought {
+    if let [kind] = *kinds {
+        return match grammar::parse(text, kind) {
+            Ok(request) => narrowed(library, prefs, kinds, &lookup::settled(request, |name| lookup::names(library, kind, name))),
+            Err(reason) => Sought::Unread(reason),
+        };
+    }
 
-    Ok(match ranking {
-        Ranking::Cats => lookup::cat_of(library, prefs, &read(Kind::Cat)?).map(|(cat, form)| (Favorite::Cat(cat.id), Some(prefs::form_at_most(form, &cat.forms)))),
-        Ranking::Enemies => lookup::enemy_of(library, &read(Kind::Enemy)?).map(|enemy| (Favorite::Enemy(enemy.id), None)),
-        Ranking::Stages => stage_of(library, prefs, demand, read(Kind::Stage)?).map(|found| (Favorite::Stage(found.code()), None)),
-        Ranking::Audio => track_of(library, prefs, demand, text)?.map(|id| (Favorite::Track(id), None)),
-    })
+    match lookup::across(library, prefs, text) {
+        Found::Unread(reason) => Sought::Unread(reason),
+        Found::Nothing => Sought::Nothing,
+        Found::One(kind, request) => {
+            let original = prefs.aliases.original(&request, kind).and_then(|text| grammar::parse(&text, kind).ok());
+
+            narrowed(library, prefs, &[kind], &original.unwrap_or(request))
+        }
+        Found::Several { asked, searched, tails, hits } => Sought::Several { asked, searched, tails, hits },
+    }
 }
 
-pub(crate) fn standing(library: &Library, demand: &Demand, ranking: Ranking, favorite: &Favorite, form: Option<usize>) -> Option<String> {
-    let ranked = ranked(library, demand, ranking);
-    let seat = ranked.iter().enumerate().find(|(_, (held, _))| held == favorite);
-    let (name, note) = told(library, favorite, seat.map_or(&[], |(_, (_, counts))| counts.as_slice()), form)?;
-    let rank = seat.map_or_else(|| UNRANKED.to_owned(), |(at, _)| (at + 1).to_string());
+pub(crate) fn standing(library: &Library, demand: &Demand, favorite: &Favorite, form: Option<usize>) -> Option<String> {
+    let ranked = ranked(library, demand, favorite.ranking());
+    let seat = ranked.iter().position(|(held, _)| held == favorite);
+    let (name, note) = told(library, favorite, seat.map_or(&[], |at| ranked[at].1.as_slice()), form)?;
+    let rank = seat.map_or_else(|| UNRANKED.to_owned(), |at| (at + 1).to_string());
 
     Some(format!("## {} • #{rank}\n{}", plain(&name), plain(&note)))
 }

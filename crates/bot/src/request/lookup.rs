@@ -145,10 +145,7 @@ pub(crate) fn across(library: &Library, prefs: &Prefs, text: &str) -> Found {
         return sides.pop().map_or(Found::Nothing, |(kind, request, _)| Found::One(kind, request));
     }
 
-    let Some(asked) = sides.first().map(|(_, request, _)| match &request.unit {
-        Unit::Name(name) | Unit::Code(name) => name.clone(),
-        Unit::Id(id, _) => id.to_string(),
-    }) else {
+    let Some(asked) = sides.first().map(|(_, request, _)| request.unit.typed()) else {
         return Found::Nothing;
     };
     let mut tails = Vec::with_capacity(sides.len());

@@ -73,7 +73,7 @@ pub(crate) enum Favorite {
 }
 
 impl Favorite {
-    fn ranking(&self) -> Ranking {
+    pub(super) fn ranking(&self) -> Ranking {
         match self {
             Favorite::Cat(_) => Ranking::Cats,
             Favorite::Enemy(_) => Ranking::Enemies,

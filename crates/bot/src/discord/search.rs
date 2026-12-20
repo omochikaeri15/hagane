@@ -6,12 +6,13 @@ use crate::people::prefs::Prefs;
 use crate::prose::{self, Line};
 use crate::request::fuzzy;
 use crate::request::alias::{Aliases, Target};
-use crate::request::grammar::{self, Backing, Kind, Request, Tune, Unit};
+use crate::request::grammar::{self, Backing, Kind, Request, Tune};
 use crate::request::lookup::{self, Found};
 
 use super::{Data, Error, counted, open};
 use super::backgrounds::{BACKDROP, backed, serve_background};
 use super::lists::{ABORT, Choice, VALUE_LIMIT, clipped, offer, offer_as, offer_choices};
+use super::popular::{RANKED, on_ranked};
 use super::prefix::prefix_of;
 use super::presses::refuse;
 use super::sounds::{BOSS, THEME, serve_audio, serve_theme, themed};
@@ -20,7 +21,7 @@ use super::units::{serve_cat, serve_enemy};
 use super::voice::{Voice, waits};
 
 pub(super) const FIND: &str = "find|";
-const ALIAS: &str = "a";
+pub(super) const ALIAS: &str = "a";
 
 async fn serve(voice: Voice<'_>, kind: Kind, request: Request) -> Result<(), Error> {
     match kind {
@@ -33,10 +34,7 @@ async fn serve(voice: Voice<'_>, kind: Kind, request: Request) -> Result<(), Err
 
 pub(super) async fn sought(voice: Voice<'_>, library: &Library, prefs: &Prefs, scope: Scope, request: &Request, missing: &Line) -> Result<Option<(Kind, String)>, Error> {
     let kinds = scope.kinds();
-    let asked = match &request.unit {
-        Unit::Name(name) | Unit::Code(name) => name.clone(),
-        Unit::Id(id, _) => id.to_string(),
-    };
+    let asked = request.unit.typed();
     let mut found = lookup::among(library, kinds, &request.unit, request.search.unwrap_or(fuzzy::CLOSENESS), prefs);
     let best = found.first().map(|hit| hit.score);
     let leading = request.search.map_or_else(Vec::new, |closeness| alias_choices(library, prefs, scope, &asked, closeness, &request.tail));
@@ -75,7 +73,7 @@ impl Scope {
         }
     }
 
-    fn tagged(tag: &str) -> Option<Self> {
+    pub(super) fn tagged(tag: &str) -> Option<Self> {
         match tag {
             "" => Some(Scope::Any),
             THEME => Some(Scope::Theme),
@@ -84,7 +82,7 @@ impl Scope {
         }
     }
 
-    fn kinds(&self) -> &[Kind] {
+    pub(super) fn kinds(&self) -> &[Kind] {
         match self {
             Scope::Any => &Kind::ALL,
             Scope::Only(kind) => std::slice::from_ref(kind),
@@ -92,7 +90,7 @@ impl Scope {
         }
     }
 
-    fn route(self) -> Option<&'static str> {
+    pub(super) fn route(self) -> Option<&'static str> {
         match self {
             Scope::Theme => Some(THEME),
             Scope::Backdrop => Some(BACKDROP),
@@ -119,7 +117,7 @@ pub(super) fn rerouted(aliases: &Aliases, scope: Scope, text: &str) -> Option<(S
     }
 }
 
-fn chosen(aliases: &Aliases, scope: Scope, key: &str, tail: &str) -> Option<(Scope, String)> {
+pub(super) fn chosen(aliases: &Aliases, scope: Scope, key: &str, tail: &str) -> Option<(Scope, String)> {
     let (kind, target) = match aliases.keyed(key)? {
         Target::Typed(target) => (None, target),
         Target::Known(kind, unit) | Target::Original(kind, unit) => (Some(kind), unit),
@@ -230,6 +228,10 @@ pub(super) async fn on_found(ctx: &serenity::Context, press: &serenity::Componen
 
     if picked == ABORT {
         return voice.say(prose::SEARCH_ABORT.said(voice.prose())).await;
+    }
+
+    if let Some(ranked) = picked.strip_prefix(RANKED) {
+        return on_ranked(voice, ranked).await;
     }
 
     let mut parts = picked.splitn(3, '|');

@@ -2,19 +2,24 @@ use std::sync::Arc;
 
 use poise::{CreateReply, serenity_prelude as serenity};
 
-use crate::prose::{self, Prose};
-use crate::request::grammar::Kind;
-use crate::store::popular;
+use crate::prose::{self, Line, Prose};
+use crate::request::grammar::{self, Kind, Tune};
+use crate::request::lookup;
 use crate::store::demand::Ranking;
+use crate::store::popular::{self, Sought};
 
 use super::{Context, Data, Error, blocking, open};
+use super::lists::{Choice, VALUE_LIMIT, choices_of, offer_choices};
 use super::prefix::prefix_of;
 use super::presses::refuse;
-use super::search::{Scope, rerouted};
-use super::voice::{Voice, send};
+use super::search::{ALIAS, Scope, alias_choices, chosen, rerouted};
+use super::sounds::{BOSS, STANDARD, THEME};
+use super::stages::{charted, listed};
+use super::voice::{Post, Voice, send};
 use super::widgets::{page, pick, untitled};
 
 pub(super) const POPULAR: &str = "popular|";
+pub(super) const RANKED: &str = "p";
 
 fn popular_view(owner: u64, shown: Ranking, lines: &[String], prose: Prose) -> (serenity::CreateEmbed, Vec<serenity::CreateActionRow>) {
     let text = if lines.is_empty() { prose::NOT_POPULAR.said(prose).to_owned() } else { lines.join("\n") };
@@ -32,59 +37,134 @@ async fn ranked(data: &Data, owner: u64, shown: Ranking) -> Result<Option<(seren
     Ok(Some(popular_view(owner, shown, &lines, prefs.prose)))
 }
 
-fn ranking_of(word: &str) -> Option<Ranking> {
+fn scope_in(word: &str) -> Option<Scope> {
     match word.to_lowercase().as_str() {
-        "" | "cat" | "cats" | "c" => Some(Ranking::Cats),
-        "enemy" | "enemies" | "e" => Some(Ranking::Enemies),
-        "stage" | "stages" | "s" => Some(Ranking::Stages),
-        "audio" | "a" => Some(Ranking::Audio),
+        "" | "cat" | "cats" | "c" => Some(Scope::Only(Kind::Cat)),
+        "enemy" | "enemies" | "e" => Some(Scope::Only(Kind::Enemy)),
+        "stage" | "stages" | "s" => Some(Scope::Only(Kind::Stage)),
+        "map" | "maps" | "m" => Some(Scope::Only(Kind::Map)),
+        "audio" | "a" => Some(Scope::Theme),
         _ => None,
     }
 }
 
-async fn looked_up(voice: Voice<'_>, ranking: Ranking, name: &str) -> Result<Option<serenity::CreateEmbed>, Error> {
+fn ranking_in(scope: Scope) -> Ranking {
+    match scope {
+        Scope::Any | Scope::Only(Kind::Cat) => Ranking::Cats,
+        Scope::Only(Kind::Enemy) => Ranking::Enemies,
+        Scope::Only(Kind::Stage | Kind::Map) | Scope::Backdrop => Ranking::Stages,
+        Scope::Theme => Ranking::Audio,
+    }
+}
+
+fn missing(scope: Scope) -> &'static Line {
+    match scope {
+        Scope::Only(Kind::Cat) => &prose::NO_CAT,
+        Scope::Only(Kind::Enemy) => &prose::NO_ENEMY,
+        Scope::Only(Kind::Stage) => &prose::NO_STAGE,
+        Scope::Only(Kind::Map) => &prose::NO_MAP,
+        Scope::Theme => &prose::NO_AUDIO,
+        Scope::Any | Scope::Backdrop => &prose::NOT_RANKED,
+    }
+}
+
+fn ranked_choices(choices: Vec<Choice>) -> Vec<Choice> {
+    choices.into_iter().map(|(label, value, note)| (label, format!("{RANKED}{value}"), note)).collect()
+}
+
+async fn looked_up(voice: Voice<'_>, scope: Scope, name: &str) -> Result<(), Error> {
+    let aliases = voice.data().book.aliases(voice.user().get());
+    let (scope, text) = rerouted(&aliases, scope, name).unwrap_or_else(|| (scope, name.to_owned()));
+
+    placed(voice, scope, &text).await
+}
+
+async fn placed(voice: Voice<'_>, scope: Scope, text: &str) -> Result<(), Error> {
     let (data, owner) = (voice.data(), voice.user().get());
     let prefs = data.book.get(owner);
-    let prose = prefs.prose;
-    let (scope, missing) = match ranking {
-        Ranking::Cats => (Scope::Only(Kind::Cat), &prose::NO_CAT),
-        Ranking::Enemies => (Scope::Only(Kind::Enemy), &prose::NO_ENEMY),
-        Ranking::Stages => (Scope::Only(Kind::Stage), &prose::NO_STAGE),
-        Ranking::Audio => (Scope::Theme, &prose::NO_AUDIO),
-    };
+    let (prose, prefix) = (prefs.prose, prefix_of(data, owner));
     let Some((_guard, library)) = open(data, &prefs.language).await? else {
-        return voice.say(prose::WARMING.said(prose)).await.map(|()| None);
+        return voice.say(prose::WARMING.said(prose)).await;
     };
-    let text = rerouted(&prefs.aliases, scope, name).map_or_else(|| name.to_owned(), |(_, text)| text);
-    let demand = Arc::clone(&data.demand);
-    let found = blocking(data, move || popular::find(&library, &prefs, &demand, ranking, &text).map(|found| found.and_then(|(favorite, form)| popular::standing(&library, &demand, ranking, &favorite, form)))).await?;
+    let lost = missing(scope).filled(prose, &[("prefix", &prefix)]);
+    let theme = match grammar::tune(text) {
+        Ok(Tune::Place(request, boss)) if scope == Scope::Theme => Some((request, if boss { BOSS } else { STANDARD })),
+        _ => None,
+    };
+    let wide = match &theme {
+        Some((request, tail)) => request.search.map(|closeness| (request.unit.typed(), closeness, (*tail).to_owned())),
+        None => lookup::searching(text),
+    };
+    let leading = wide.map_or_else(Vec::new, |(asked, closeness, tail)| alias_choices(&library, &prefs, scope, &asked, closeness, &tail));
+    let leading: Vec<Choice> = leading.into_iter().filter(|(_, value, _)| value.len() + RANKED.len() <= VALUE_LIMIT).collect();
+
+    let found = if scope == Scope::Theme { popular::heard(&library, &prefs, text) } else { popular::seek(&library, &prefs, scope.kinds(), text) };
 
     match found {
-        Ok(Some(line)) => Ok(Some(untitled(&line))),
-        Ok(None) => voice.say(missing.said(prose)).await.map(|()| None),
-        Err(reason) => voice.say(prose::SEE_HELP.filled(prose, &[("reason", &reason), ("prefix", &prefix_of(data, owner))])).await.map(|()| None),
+        Sought::One(favorite, form) => {
+            let demand = Arc::clone(&data.demand);
+
+            match blocking(data, move || popular::standing(&library, &demand, &favorite, form)).await? {
+                Some(line) => voice.post(Post::embed(untitled(&line))).await.map(|_| ()),
+                None => voice.say(lost).await,
+            }
+        }
+        Sought::Map(code) => {
+            let (route, tail) = theme.map_or((Kind::Stage.tag(), ""), |(_, tail)| (THEME, tail));
+
+            listed(voice, &library, &code, &format!("{RANKED}{route}"), tail).await
+        }
+        Sought::Several { asked, searched, tails, hits } => {
+            let line = if searched { &prose::SEARCH_PICK } else { &prose::EITHER_PICK };
+            let tails = theme.map_or(tails, |(_, tail)| Kind::PLACES.map(|kind| (kind, tail.to_owned())).to_vec());
+            let choices = choices_of(scope.kinds().len() > 1, scope.route(), &tails, leading, hits);
+
+            offer_choices(voice, line.filled(prose, &[("name", &asked)]), ranked_choices(choices)).await
+        }
+        Sought::Nothing | Sought::Unread(_) if !leading.is_empty() => offer_choices(voice, prose::SEARCH_PICK.filled(prose, &[("name", text)]), ranked_choices(leading)).await,
+        Sought::Nothing => voice.say(lost).await,
+        Sought::Unread(reason) => voice.say(prose::SEE_HELP.filled(prose, &[("reason", &reason), ("prefix", &prefix)])).await,
     }
+}
+
+pub(super) async fn on_ranked(voice: Voice<'_>, picked: &str) -> Result<(), Error> {
+    let mut parts = picked.splitn(3, '|');
+    let (Some(tag), Some(unit), Some(tail)) = (parts.next(), parts.next(), parts.next()) else { return Ok(()) };
+
+    if let Some(scope) = tag.strip_prefix(ALIAS).and_then(Scope::tagged) {
+        return match chosen(&voice.data().book.aliases(voice.user().get()), scope, unit, tail) {
+            Some((scope, text)) => placed(voice, scope, &text).await,
+            None => voice.say(prose::ALIAS_GONE.said(voice.prose())).await,
+        };
+    }
+
+    if tag.strip_prefix(Kind::Map.tag()) == Some(THEME) {
+        return charted(voice, voice.data(), voice.user().get(), unit, &format!("{RANKED}{THEME}"), tail).await;
+    }
+
+    let Some(scope) = Scope::tagged(tag) else { return Ok(()) };
+    let text = match (scope, tail) {
+        (Scope::Theme, BOSS) => format!("{unit} --{BOSS}"),
+        (Scope::Theme, _) | (_, "") => unit.to_owned(),
+        _ => format!("{unit} {tail}"),
+    };
+
+    placed(voice, scope, &text).await
 }
 
 pub(super) async fn rank(ctx: Context<'_>, request: Option<&str>) -> Result<(), Error> {
     let voice = Voice::Command(ctx);
     let request = request.unwrap_or_default().trim();
     let (word, name) = request.split_once(char::is_whitespace).map_or((request, ""), |(word, name)| (word, name.trim()));
-    let Some(shown) = ranking_of(word) else {
-        return voice.say(prose::POPULAR_KIND.filled(voice.prose(), &[("prefix", &prefix_of(ctx.data(), ctx.author().id.get()))])).await;
-    };
 
     voice.working().await?;
 
-    if !name.is_empty() {
-        if let Some(embed) = looked_up(voice, shown, name).await? {
-            send(ctx, CreateReply::default().embed(embed)).await?;
-        }
-
-        return Ok(());
-    }
-
-    let Some((embed, rows)) = ranked(ctx.data(), ctx.author().id.get(), shown).await? else {
+    let scope = match (scope_in(word), name) {
+        (Some(scope), "") => scope,
+        (Some(scope), name) => return looked_up(voice, scope, name).await,
+        (None, _) => return looked_up(voice, Scope::Any, request).await,
+    };
+    let Some((embed, rows)) = ranked(ctx.data(), ctx.author().id.get(), ranking_in(scope)).await? else {
         return voice.say(prose::WARMING.said(voice.prose())).await;
     };
 
@@ -110,17 +190,37 @@ pub(super) async fn on_rank(ctx: &serenity::Context, press: &serenity::Component
 
 #[cfg(test)]
 mod tests {
+    use crate::discord::backgrounds::BACKDROP;
+    use crate::discord::lists::ABORT;
+    use crate::discord::stages::CHART;
+    use crate::discord::widgets::JUMP;
+
     use super::*;
 
-    // Every kind has the same short form as its command, and no word at all opens the cats.
+    // A pick for a rank goes through the same menu as every other pick, so its mark may never open one of theirs, and what is left of it has to read as a normal pick.
+    #[test]
+    fn a_ranked_pick_is_never_taken_for_another() {
+        for tag in Kind::ALL.map(Kind::tag).into_iter().chain([THEME, BACKDROP, ALIAS, ABORT]) {
+            assert!(!tag.starts_with(RANKED), "{tag}");
+        }
+
+        let choices = ranked_choices(vec![("Bahamut Cat".to_owned(), "c|25-1|".to_owned(), String::new()), ("Boss".to_owned(), format!("{THEME}|N000-00|{BOSS}"), String::new())]);
+        let read: Vec<(Scope, &str)> = choices.iter().map(|(_, value, _)| value.strip_prefix(RANKED).unwrap().split_once('|').unwrap()).map(|(tag, rest)| (Scope::tagged(tag).unwrap(), rest)).collect();
+
+        assert_eq!(read, [(Scope::Only(Kind::Cat), "25-1|"), (Scope::Theme, "N000-00|boss")]);
+        assert!(format!("{CHART}{}|{RANKED}{THEME}|Space009i|{JUMP}99|{STANDARD}", u64::MAX).len() <= VALUE_LIMIT, "a map's page buttons have room for the mark");
+    }
+
+    // Every kind has the same short form as its command, and alone it opens its list. Maps have no list, so they open their stages'.
     #[test]
     fn kinds_have_short_forms() {
-        let read = |words: &[&str]| words.iter().map(|word| ranking_of(word)).collect::<Vec<_>>();
+        let read = |words: &[&str]| words.iter().map(|word| scope_in(word).map(|scope| (scope, ranking_in(scope)))).collect::<Vec<_>>();
 
-        assert_eq!(read(&["", "c", "cat", "Cats"]), [Some(Ranking::Cats); 4]);
-        assert_eq!(read(&["e", "enemy", "Enemies"]), [Some(Ranking::Enemies); 3]);
-        assert_eq!(read(&["s", "stage", "stages"]), [Some(Ranking::Stages); 3]);
-        assert_eq!(read(&["A", "audio"]), [Some(Ranking::Audio); 2]);
+        assert_eq!(read(&["", "c", "cat", "Cats"]), [Some((Scope::Only(Kind::Cat), Ranking::Cats)); 4]);
+        assert_eq!(read(&["e", "enemy", "Enemies"]), [Some((Scope::Only(Kind::Enemy), Ranking::Enemies)); 3]);
+        assert_eq!(read(&["s", "stage", "stages"]), [Some((Scope::Only(Kind::Stage), Ranking::Stages)); 3]);
+        assert_eq!(read(&["M", "map", "maps"]), [Some((Scope::Only(Kind::Map), Ranking::Stages)); 3]);
+        assert_eq!(read(&["A", "audio"]), [Some((Scope::Theme, Ranking::Audio)); 2]);
         assert_eq!(read(&["bahamut", "bg"]), [None; 2]);
     }
 
@@ -132,9 +232,9 @@ mod tests {
 
             (serde_json::to_value(embed).unwrap(), serde_json::to_value(rows).unwrap()[0]["components"].as_array().unwrap().clone())
         };
-        let (embed, buttons) = view(Ranking::Stages, &["### \\#1 Earthshaker\nThe Legend Begins • Statblocks 12".to_owned(), "### \\#2 Refusal\nThe Legend Begins • Statblocks 40".to_owned()]);
+        let (embed, buttons) = view(Ranking::Stages, &["**#1** Earthshaker\n-# The Legend Begins • Statblocks 12".to_owned(), "**#2** Refusal\n-# The Legend Begins • Statblocks 40".to_owned()]);
 
-        assert_eq!((&embed["title"], &embed["description"]), (&"Popular Stages".into(), &"### \\#1 Earthshaker\nThe Legend Begins • Statblocks 12\n### \\#2 Refusal\nThe Legend Begins • Statblocks 40".into()));
+        assert_eq!((&embed["title"], &embed["description"]), (&"Popular Stages".into(), &"**#1** Earthshaker\n-# The Legend Begins • Statblocks 12\n**#2** Refusal\n-# The Legend Begins • Statblocks 40".into()));
         assert_eq!(buttons.iter().map(|button| button["label"].as_str().unwrap()).collect::<Vec<_>>(), ["Cats", "Enemies", "Stages", "Audio"]);
         assert_eq!(buttons.iter().map(|button| button["style"].as_u64().unwrap()).collect::<Vec<_>>(), [2, 2, 3, 2]);
         assert_eq!(buttons[3]["custom_id"], "popular|7|Audio");

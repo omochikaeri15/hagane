@@ -52,7 +52,7 @@ async fn send_theme(voice: Voice<'_>, library: Arc<Library>, code: String, boss:
     match played {
         Ok(None) => voice.say(prose::NO_AUDIO.said(prose)).await.map(|()| None),
         Ok(Some(track)) if track.bytes.len() > UPLOAD_LIMIT => voice.say(oversized(track.bytes.len(), prose)).await.map(|()| None),
-        Ok(Some(track)) => voice.post(Post { text, files: vec![(track.bytes, track.name)], rows }).await.map(|_| Some(Topic::Track(id))),
+        Ok(Some(track)) => voice.post(Post { text, files: vec![(track.bytes, track.name)], rows, ..Post::default() }).await.map(|_| Some(Topic::Track(id))),
         Err(trouble) => {
             if let Some(reason) = trouble.unexpected() {
                 error!(code, id, "A stage's theme could not be sent: {}", reason);

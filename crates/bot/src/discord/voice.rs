@@ -38,9 +38,14 @@ pub(super) struct Post {
     pub(super) text: String,
     pub(super) files: Vec<(Vec<u8>, String)>,
     pub(super) rows: Vec<serenity::CreateActionRow>,
+    pub(super) embed: Option<serenity::CreateEmbed>,
 }
 
 impl Post {
+    pub(super) fn embed(embed: serenity::CreateEmbed) -> Self {
+        Self { embed: Some(embed), ..Self::default() }
+    }
+
     pub(super) fn text(text: impl Into<String>) -> Self {
         Self { text: text.into(), ..Self::default() }
     }
@@ -60,6 +65,7 @@ impl Post {
     fn reply(self, clearing: bool) -> CreateReply {
         let reply = CreateReply::default().components(self.rows).allowed_mentions(quiet());
         let reply = if clearing || !self.text.is_empty() { reply.content(self.text) } else { reply };
+        let reply = self.embed.into_iter().fold(reply, CreateReply::embed);
 
         self.files.into_iter().fold(reply, |reply, (bytes, name)| reply.attachment(serenity::CreateAttachment::bytes(bytes, name)))
     }
@@ -67,11 +73,11 @@ impl Post {
     pub(super) fn edit(self) -> serenity::EditInteractionResponse {
         let attachments = self.files.into_iter().fold(serenity::EditAttachments::new(), |held, (bytes, name)| held.add(serenity::CreateAttachment::bytes(bytes, name)));
 
-        serenity::EditInteractionResponse::new().content(self.text).components(self.rows).attachments(attachments)
+        serenity::EditInteractionResponse::new().content(self.text).embeds(self.embed.into_iter().collect()).components(self.rows).attachments(attachments)
     }
 
     fn message(self) -> serenity::CreateMessage {
-        let message = serenity::CreateMessage::new().components(self.rows).allowed_mentions(quiet());
+        let message = serenity::CreateMessage::new().embeds(self.embed.into_iter().collect()).components(self.rows).allowed_mentions(quiet());
         let message = if self.text.is_empty() { message } else { message.content(self.text) };
 
         self.files.into_iter().fold(message, |message, (bytes, name)| message.add_file(serenity::CreateAttachment::bytes(bytes, name)))
@@ -80,7 +86,7 @@ impl Post {
     fn revision(self) -> serenity::EditMessage {
         let attachments = self.files.into_iter().fold(serenity::EditAttachments::new(), |held, (bytes, name)| held.add(serenity::CreateAttachment::bytes(bytes, name)));
 
-        serenity::EditMessage::new().content(self.text).components(self.rows).attachments(attachments).allowed_mentions(quiet())
+        serenity::EditMessage::new().content(self.text).embeds(self.embed.into_iter().collect()).components(self.rows).attachments(attachments).allowed_mentions(quiet())
     }
 }
 

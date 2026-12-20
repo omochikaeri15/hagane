@@ -53,6 +53,15 @@ pub(crate) enum Unit {
     Code(String),
 }
 
+impl Unit {
+    pub(crate) fn typed(&self) -> String {
+        match self {
+            Unit::Name(name) | Unit::Code(name) => name.clone(),
+            Unit::Id(id, _) => id.to_string(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Page {
     #[default]
