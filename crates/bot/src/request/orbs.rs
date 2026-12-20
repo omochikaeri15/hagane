@@ -7,10 +7,11 @@ use codex::combat::orb::{bits, FIRST_FORM};
 use foundry::domains::cat::orbs::{self, Allowance, Kind, Titles, GRADES};
 use foundry::domains::cat::scanner::CatEntry;
 
+use crate::library::Library;
+use crate::prose::Trouble;
+
 use super::fuzzy::{self, Query};
 use super::grammar::{self, OrbAsk};
-use super::library::Library;
-use super::prose::Trouble;
 
 const EMPTY: &str = "-";
 const NONE: char = 'x';

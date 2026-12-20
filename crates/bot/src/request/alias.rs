@@ -3,9 +3,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::prose::{self, Line};
+
 use super::fuzzy::{self, Query};
 use super::grammar::{self, Kind, Request, Unit};
-use super::prose::{self, Line};
 
 pub(crate) const HELD: usize = 50;
 pub(crate) const NAME_LIMIT: u16 = 32;

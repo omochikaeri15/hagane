@@ -1,6 +1,6 @@
 use std::hash::{BuildHasher, RandomState};
 
-use super::prose::Prose;
+use super::Prose;
 
 pub(crate) const ENEMIES: &str = "{enemies}";
 pub(crate) const USUAL: &str = "Doges";

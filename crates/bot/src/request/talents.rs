@@ -1,15 +1,17 @@
+mod headers;
+
 use std::cmp::Reverse;
 use std::collections::HashMap;
 
 use codex::cat::unit::TalentGroup;
 use foundry::domains::cat::scanner::CatEntry;
 
+use crate::library::Library;
+use crate::people::prefs::ENGLISH;
+use crate::prose::Trouble;
+
 use super::fuzzy::Query;
 use super::grammar::Talent;
-use super::headers;
-use super::library::Library;
-use super::prefs::ENGLISH;
-use super::prose::Trouble;
 
 fn literal(text: &str) -> String {
     text.chars().filter(|glyph| !glyph.is_whitespace() && !matches!(glyph, '-' | '_')).flat_map(char::to_lowercase).collect()

@@ -6,9 +6,9 @@ use codex::files::sound::{self, EFFECT, MUSIC};
 use tracing::warn;
 use vorbis_enc::{BitrateManagementStrategy, EncoderBuilder};
 
-use super::cache::Cache;
-use super::library::Library;
-use super::prose::Trouble;
+use crate::library::Library;
+use crate::prose::Trouble;
+use crate::store::cache::Cache;
 
 const STAMP: &str = env!("HAGANE_AUDIO_STAMP");
 const QUALITY: f32 = 0.5;

@@ -242,9 +242,9 @@ fn file_name(key: &Key, extension: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::demand::{Subject, Wish};
-    use crate::grammar::Overlays;
-    use crate::render::{Clip, Format, Options};
+    use crate::store::demand::{Subject, Wish};
+    use crate::request::grammar::Overlays;
+    use crate::export::render::{Clip, Format, Options};
 
     const SIZE: usize = 10;
 

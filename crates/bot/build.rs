@@ -3,8 +3,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const ANIMATION: [&str; 28] = [
-    "src/render.rs",
-    "src/encode.rs",
+    "src/export/render.rs",
+    "src/export/encode.rs",
     "../codex/src/graphics.rs",
     "../codex/src/graphics/animate.rs",
     "../codex/src/graphics/engine.rs",
@@ -34,7 +34,7 @@ const ANIMATION: [&str; 28] = [
 ];
 
 const STATBLOCK: [&str; 11] = [
-    "src/statblock.rs",
+    "src/export/statblock.rs",
     "../foundry/src/domains/cat/orbs.rs",
     "../foundry/src/systems/statblock.rs",
     "../foundry/src/systems/statblock",
@@ -48,8 +48,8 @@ const STATBLOCK: [&str; 11] = [
 ];
 
 const BACKDROP: [&str; 29] = [
-    "src/backdrop.rs",
-    "src/encode.rs",
+    "src/export/backdrop.rs",
+    "src/export/encode.rs",
     "../codex/src/chapter/stage/background.rs",
     "../codex/src/common/rng.rs",
     "../codex/src/graphics.rs",
@@ -79,10 +79,10 @@ const BACKDROP: [&str; 29] = [
     "../foundry/src/systems/raster",
 ];
 
-const AUDIO: [&str; 2] = ["src/audio.rs", "../codex/src/files/sound.rs"];
+const AUDIO: [&str; 2] = ["src/export/audio.rs", "../codex/src/files/sound.rs"];
 
 const STAGE: [&str; 6] = [
-    "src/stage.rs",
+    "src/export/stage.rs",
     "../foundry/src/domains/stage/sheet.rs",
     "../foundry/src/systems/statblock.rs",
     "../foundry/src/systems/statblock",

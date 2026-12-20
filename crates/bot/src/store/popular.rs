@@ -2,11 +2,12 @@ use std::time::Duration;
 
 use tracing::error;
 
-use super::audio;
+use crate::export::audio;
+use crate::library::Library;
+use crate::people::prefs::FORMS;
+use crate::request::lookup;
+
 use super::demand::{Demand, Ranking, Subject, Topic};
-use super::library::Library;
-use super::lookup;
-use super::prefs::FORMS;
 
 const SHOWN: usize = 10;
 const MARKUP: [char; 5] = ['\\', '_', '*', '`', '|'];

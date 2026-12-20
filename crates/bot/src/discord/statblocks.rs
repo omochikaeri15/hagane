@@ -1,0 +1,336 @@
+use std::sync::Arc;
+
+use poise::serenity_prelude as serenity;
+use tracing::error;
+
+use foundry::domains::cat::level;
+use foundry::domains::cat::scanner::CatEntry;
+use foundry::systems::combat::lens::Lens;
+use foundry::systems::combat::registry::Magnification;
+
+use crate::export::statblock;
+use crate::library::Library;
+use crate::people::prefs::FORMS;
+use crate::prose::{self, Prose, Trouble};
+use crate::request::{orbs, talents};
+use crate::request::grammar::{self, Page, Versus};
+use crate::store::cache::Cache;
+use crate::store::demand::{Subject, Topic};
+
+use super::{Data, Error, blocking, counted, open};
+use super::panels::{Dialed, followed};
+use super::units::TRUE_FORM;
+use super::voice::{Post, Voice};
+use super::widgets::{LABEL, caption, lit, pick};
+
+pub(super) const MAGNIFICATION_HINT: &str = "400% or 400%/200%";
+pub(super) const CARD_PAGE: &str = "ep";
+pub(super) const CARD_ASK: &str = "em";
+pub(super) const CARD_SET: &str = "ev";
+pub(super) const CARD_VERSUS: &str = "ex";
+pub(super) const LEVEL_LIMIT: u16 = 12;
+
+#[derive(Clone)]
+pub(super) struct Sheet {
+    pub(super) owner: u64,
+    pub(super) id: u32,
+    pub(super) form: usize,
+    pub(super) level: Option<String>,
+    pub(super) talents: Option<String>,
+    pub(super) page: Page,
+    pub(super) versus: Versus,
+    pub(super) lens: Lens,
+    pub(super) orbs: Vec<Option<u32>>,
+}
+
+impl Sheet {
+    pub(super) fn custom(&self, tag: &str, form: usize) -> String {
+        self.turned(tag, form, self.page)
+    }
+
+    pub(super) fn turned(&self, tag: &str, form: usize, page: Page) -> String {
+        format!("{tag}|{}|{}|{}|{}|{}|{}|{:x}|{}|{}", self.owner, self.id, form, self.level.as_deref().unwrap_or_default(), self.talents.as_deref().unwrap_or("-"), page.tag(), self.versus.bits(), grammar::lens_tag(self.lens), orbs::tag(&self.orbs))
+    }
+
+    pub(super) fn read(custom: &str) -> Option<(&str, Self)> {
+        let mut parts = custom.split('|');
+        let tag = parts.next()?;
+        let owner = parts.next()?.parse().ok()?;
+        let id = parts.next()?.parse().ok()?;
+        let form = parts.next()?.parse().ok()?;
+        let level = Some(parts.next()?).filter(|level| !level.is_empty()).map(str::to_owned);
+        let talents = Some(parts.next()?).filter(|levels| *levels != "-").map(str::to_owned);
+        let page = Page::tagged(parts.next()?)?;
+        let versus = Versus::from_bits(u32::from_str_radix(parts.next()?, 16).ok()?);
+        let lens = grammar::lens_tagged(parts.next()?)?;
+        let orbs = parts.next().map(orbs::tagged).unwrap_or_default();
+
+        Some((tag, Self { owner, id, form, level, talents, page, versus, lens, orbs }))
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct Card {
+    pub(super) owner: u64,
+    pub(super) id: u32,
+    pub(super) page: Page,
+    pub(super) magnification: Option<(i32, i32)>,
+    pub(super) lens: Lens,
+}
+
+impl Card {
+    const TAGS: [&'static str; 4] = [CARD_PAGE, CARD_ASK, CARD_SET, CARD_VERSUS];
+
+    pub(super) fn turned(&self, tag: &str, page: Page) -> String {
+        format!("{tag}|{}|{}|{}|{}|{}", self.owner, self.id, page.tag(), self.magnification.map(percents).unwrap_or_default(), grammar::lens_tag(self.lens))
+    }
+
+    pub(super) fn read(custom: &str) -> Option<(&str, Self)> {
+        let mut parts = custom.split('|');
+        let tag = parts.next().filter(|tag| Self::TAGS.contains(tag))?;
+        let owner = parts.next()?.parse().ok()?;
+        let id = parts.next()?.parse().ok()?;
+        let page = Page::tagged(parts.next()?)?;
+        let magnification = grammar::magnification_of(parts.next()?);
+        let lens = grammar::lens_tagged(parts.next()?)?;
+
+        Some((tag, Self { owner, id, page, magnification, lens }))
+    }
+}
+
+pub(super) fn percents((hitpoints, attack): (i32, i32)) -> String {
+    if hitpoints == attack { format!("{hitpoints}%") } else { format!("{hitpoints}%/{attack}%") }
+}
+
+pub(super) fn sheet_level(library: &Library, cat: &CatEntry, sheet: &Sheet) -> i32 {
+    let caps = cat.unitbuy.level_caps();
+    let levels = sheet.talents.as_deref().and_then(talents::decoded);
+    let shown = sheet.level.as_deref().map_or_else(|| library.level_for(cat, sheet.form, levels.as_ref()), |level| level::capped(level, caps));
+
+    level::total(&shown, caps)
+}
+
+pub(super) fn talented(cat: &CatEntry, form: usize) -> bool {
+    cat.talent_data.is_some() && form >= TRUE_FORM
+}
+
+pub(super) fn sheet_png(library: &Library, cache: &Cache, sheet: &Sheet) -> Result<(Vec<u8>, String), Trouble> {
+    let cat = library.cat(sheet.id).ok_or(Trouble::NoCat)?;
+    let id = cat.id_str(sheet.form);
+
+    if sheet.page == Page::Details {
+        return Ok((statblock::cat_details(library, cache, cat, sheet.form)?, format!("{id}.details.png")));
+    }
+
+    let caps = cat.unitbuy.level_caps();
+    let levels = sheet.talents.as_deref().and_then(talents::decoded);
+    let shown = sheet.level.as_deref().map_or_else(|| library.level_for(cat, sheet.form, levels.as_ref()), |level| level::capped(level, caps));
+    let total = level::total(&shown, caps);
+    let worn = statblock::worn(library, cat, sheet.form, total, &sheet.orbs);
+    let asked = statblock::Shown { cat, form: sheet.form, level: total, level_input: &shown, talents: levels.as_ref(), orbs: &worn };
+
+    match sheet.page {
+        Page::Talents => Ok((statblock::talents(library, cache, asked)?, format!("{id}.talents.png"))),
+        _ => Ok((statblock::cat(library, cache, asked, sheet.versus, sheet.lens)?, format!("{id}.png"))),
+    }
+}
+
+pub(super) fn card_png(library: &Library, cache: &Cache, card: &Card) -> Result<(Vec<u8>, String), Trouble> {
+    let enemy = library.enemy(card.id).ok_or(Trouble::NoEnemy)?;
+    let id = enemy.id_str();
+
+    match card.page {
+        Page::Details => Ok((statblock::enemy_details(library, cache, enemy)?, format!("{id}.details.png"))),
+        _ => {
+            let plain = Magnification::default();
+            let (hitpoints, attack) = card.magnification.unwrap_or((plain.hitpoints, plain.attack));
+
+            Ok((statblock::enemy(library, cache, enemy, Magnification::pair(hitpoints, attack), card.lens)?, format!("{id}.png")))
+        }
+    }
+}
+
+pub(super) fn card_rows(card: &Card) -> Vec<serenity::CreateActionRow> {
+    let turn = |page: Page, label: &str| pick(card.page == page, card.turned(CARD_PAGE, page), label);
+    let pages = vec![caption(format!("{LABEL}|0"), "Page"), turn(Page::Stats, "Stats"), turn(Page::Details, "Details")];
+    let tuning = vec![
+        caption(format!("{LABEL}|1"), "Apply"),
+        serenity::CreateButton::new(card.turned(CARD_ASK, card.page)).label("Magnification").style(lit(card.magnification.is_some())),
+        serenity::CreateButton::new(card.turned(CARD_VERSUS, card.page)).label("Versus").style(lit(card.lens.versus)),
+    ];
+
+    vec![serenity::CreateActionRow::Buttons(pages), serenity::CreateActionRow::Buttons(tuning)]
+}
+
+pub(super) fn sheet_rows(library: &Library, sheet: &Sheet) -> Vec<serenity::CreateActionRow> {
+    let Some(cat) = library.cat(sheet.id) else {
+        return Vec::new();
+    };
+    let mut forms = vec![caption(format!("{LABEL}|0"), "Form")];
+
+    forms.extend((0..FORMS.len()).map(|form| {
+        let page = if sheet.page == Page::Talents && !talented(cat, form) { Page::Stats } else { sheet.page };
+
+        pick(form == sheet.form, sheet.turned("sb", form, page), FORMS[form]).disabled(!cat.forms[form])
+    }));
+
+    let turn = |page: Page, label: &str| pick(sheet.page == page, sheet.turned("sp", sheet.form, page), label);
+    let gifted = talented(cat, sheet.form);
+    let pages = vec![caption(format!("{LABEL}|1"), "Page"), turn(Page::Stats, "Stats"), turn(Page::Talents, "Talents").disabled(!gifted), turn(Page::Details, "Details")];
+    let tuning = vec![
+        caption(format!("{LABEL}|2"), "Apply"),
+        serenity::CreateButton::new(sheet.custom("sl", sheet.form)).label("Level").style(lit(sheet.level.is_some())),
+        serenity::CreateButton::new(sheet.custom("st", sheet.form)).label("Talents").style(lit(sheet.talents.is_some())).disabled(!gifted),
+        serenity::CreateButton::new(sheet.custom("sx", sheet.form)).label("Versus").style(lit(sheet.lens.versus)),
+    ];
+
+    vec![serenity::CreateActionRow::Buttons(forms), serenity::CreateActionRow::Buttons(pages), serenity::CreateActionRow::Buttons(tuning)]
+}
+
+pub(super) async fn send_sheet(voice: Voice<'_>, library: Arc<Library>, sheet: Sheet, interactive: bool) -> Result<(), Error> {
+    let rendered = {
+        let (library, sheet) = (Arc::clone(&library), sheet.clone());
+
+        let cache = Arc::clone(&voice.data().cache);
+
+        blocking(voice.data(), move || sheet_png(&library, &cache, &sheet)).await?
+    };
+
+    match rendered {
+        Ok((bytes, name)) => {
+            voice.post(Post::file(bytes, name).rows(if interactive { sheet_rows(&library, &sheet) } else { Vec::new() })).await?;
+            counted(voice, Some(Topic::Statblock(Subject::Cat(sheet.id, sheet.form))));
+
+            Ok(())
+        }
+        Err(trouble) => voice.say(trouble.told(voice.prose())).await,
+    }
+}
+
+pub(super) async fn send_card(voice: Voice<'_>, library: Arc<Library>, card: Card, interactive: bool) -> Result<(), Error> {
+    let rendered = {
+        let (library, card, cache) = (Arc::clone(&library), card.clone(), Arc::clone(&voice.data().cache));
+
+        blocking(voice.data(), move || card_png(&library, &cache, &card)).await?
+    };
+
+    match rendered {
+        Ok((bytes, name)) => {
+            voice.post(Post::file(bytes, name).rows(if interactive { card_rows(&card) } else { Vec::new() })).await?;
+            counted(voice, Some(Topic::Statblock(Subject::Enemy(card.id))));
+
+            Ok(())
+        }
+        Err(trouble) => voice.say(trouble.told(voice.prose())).await,
+    }
+}
+
+pub(super) async fn on_level(ctx: &serenity::Context, form: &serenity::ModalInteraction, data: &Data, mut sheet: Sheet, typed: &str) -> Result<(), Error> {
+    let typed: String = typed.split_whitespace().collect();
+    let level = grammar::level_of(&typed);
+
+    if !typed.is_empty() && level.is_none() {
+        let notice = serenity::CreateInteractionResponseMessage::new().content(prose::NOT_A_LEVEL.said(data.book.prose(sheet.owner))).ephemeral(true);
+
+        form.create_response(ctx, serenity::CreateInteractionResponse::Message(notice)).await?;
+        return Ok(());
+    }
+
+    form.create_response(ctx, serenity::CreateInteractionResponse::Acknowledge).await?;
+    sheet.level = level;
+
+    if let Some(edit) = redrawn(data, &sheet).await? {
+        followed(data, form, Dialed::Sheet(sheet));
+        form.edit_response(ctx, edit).await?;
+    }
+
+    Ok(())
+}
+
+pub(super) async fn redrawn(data: &Data, sheet: &Sheet) -> Result<Option<serenity::EditInteractionResponse>, Error> {
+    let prefs = data.book.get(sheet.owner);
+    let Some((_guard, library)) = open(data, &prefs.language).await? else { return Ok(None) };
+    let rendered = {
+        let (library, sheet) = (Arc::clone(&library), sheet.clone());
+
+        let cache = Arc::clone(&data.cache);
+
+        blocking(data, move || sheet_png(&library, &cache, &sheet)).await?
+    };
+
+    match rendered {
+        Ok((bytes, name)) => {
+            let attachments = serenity::EditAttachments::new().add(serenity::CreateAttachment::bytes(bytes, name));
+
+            Ok(Some(serenity::EditInteractionResponse::new().attachments(attachments).components(sheet_rows(&library, sheet))))
+        }
+        Err(reason) => {
+            error!(cat = sheet.id, "A statblock could not be redrawn: {}", reason.told(Prose::Human));
+            Ok(None)
+        }
+    }
+}
+
+pub(super) async fn recarded(data: &Data, card: &Card) -> Result<Option<serenity::EditInteractionResponse>, Error> {
+    let prefs = data.book.get(card.owner);
+    let Some((_guard, library)) = open(data, &prefs.language).await? else { return Ok(None) };
+    let rendered = {
+        let (library, card, cache) = (Arc::clone(&library), card.clone(), Arc::clone(&data.cache));
+
+        blocking(data, move || card_png(&library, &cache, &card)).await?
+    };
+
+    match rendered {
+        Ok((bytes, name)) => {
+            let attachments = serenity::EditAttachments::new().add(serenity::CreateAttachment::bytes(bytes, name));
+
+            Ok(Some(serenity::EditInteractionResponse::new().attachments(attachments).components(card_rows(card))))
+        }
+        Err(reason) => {
+            error!(enemy = card.id, "A statblock could not be redrawn: {}", reason.told(Prose::Human));
+            Ok(None)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use codex::combat::{Foe, Hits, Mode as Gauge, Switch, Switches};
+
+    use super::*;
+
+    #[test]
+    fn a_sheet_survives_its_button_id() {
+        let sheet = Sheet { owner: 1, id: 25, form: 2, level: Some("50+70".to_owned()), talents: Some("10.0.5".to_owned()), page: Page::Talents, versus: Versus { foe: Foe::from_bits(0b1001), aimed: true }, lens: Lens { mode: Gauge::Maximum, hits: Hits::Only(1), switches: Switches::default().set(Switch::Strengthen, true).set(Switch::Wave, false), versus: true }, orbs: vec![Some(0xa3), None] };
+        let custom = sheet.custom("sb", 3);
+        let (tag, read) = Sheet::read(&custom).unwrap();
+
+        assert_eq!(tag, "sb");
+        assert_eq!((read.owner, read.id, read.form, read.level.as_deref(), read.talents.as_deref(), read.page), (1, 25, 3, Some("50+70"), Some("10.0.5"), Page::Talents));
+        assert_eq!((read.versus, read.lens), (sheet.versus, sheet.lens));
+        assert_eq!(read.orbs, sheet.orbs, "the orbs come back slot for slot");
+        assert!(custom.len() <= 100);
+
+        let widest = Sheet { owner: u64::MAX, id: 9999, level: Some("999+999".to_owned()), talents: Some("10.10.10.10.10.10.10.10.10.10".to_owned()), versus: Versus { foe: Foe::from_bits(u16::MAX), aimed: true }, orbs: vec![Some(0xfff), Some(0xfff)], ..sheet.clone() };
+
+        assert!(widest.custom("sb", 3).len() <= 100);
+
+        let automatic = Sheet { level: None, talents: None, ..sheet };
+        let (_, read) = Sheet::read(&automatic.custom("sl", 3)).unwrap();
+
+        assert_eq!((read.level, read.talents), (None, None), "no level means the automatic one, and it stays that way through a button");
+    }
+
+    #[test]
+    fn a_card_survives_its_button_id() {
+        let card = Card { owner: u64::MAX, id: 763, page: Page::Details, magnification: Some((400, 200)), lens: Lens { mode: Gauge::Base, hits: Hits::All, ..Lens::default() } };
+        let custom = card.turned(CARD_SET, Page::Stats);
+        let (tag, read) = Card::read(&custom).unwrap();
+
+        assert_eq!((tag, read.owner, read.id, read.page, read.magnification, read.lens), (CARD_SET, u64::MAX, 763, Page::Stats, Some((400, 200)), card.lens));
+        assert!(custom.len() <= 100);
+        assert_eq!(Card::read(&Card { magnification: None, ..card }.turned(CARD_PAGE, Page::Details)).map(|(_, read)| read.magnification), Some(None));
+        assert!(Card::read("sb|1|25|2|50|-|s").is_none(), "a cat's button is never read as an enemy's");
+        assert!(Sheet::read(&custom).is_none(), "and an enemy's is never read as a cat's");
+    }
+}

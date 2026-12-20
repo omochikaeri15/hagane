@@ -4,10 +4,11 @@ use foundry::domains::cat::scanner::CatEntry;
 use foundry::domains::enemy::scanner::EnemyEntry;
 use foundry::domains::stage::names;
 
+use crate::library::{Area, Library, Staged};
+use crate::people::prefs::{self, FORMS, Prefs};
+
 use super::fuzzy;
 use super::grammar::{self, Kind, Request, Stats, Unit, Want};
-use super::library::{Area, Library, Staged};
-use super::prefs::{self, FORMS, Prefs};
 
 pub(crate) const CROWN_GLYPH: &str = "\u{1F732}";
 

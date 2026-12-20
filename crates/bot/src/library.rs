@@ -1,3 +1,5 @@
+pub(crate) mod wiki;
+
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -26,9 +28,10 @@ use foundry::domains::settings::{Settings, Stamp, lang, source};
 use foundry::systems::combat::NameBook;
 use foundry::systems::treasure::Bonus;
 
-use super::fuzzy::{self, Query};
-use super::prefs::{ENGLISH, Prefs, Search};
-use super::wiki::Wiki;
+use crate::people::prefs::{ENGLISH, Prefs, Search};
+use crate::request::fuzzy::{self, Query};
+
+use wiki::Wiki;
 
 const ICONS: &str = "img015";
 const COINS: &str = "img022";

@@ -18,10 +18,10 @@ use foundry::systems::combat::lens::Lens;
 use foundry::systems::combat::registry::Magnification;
 use foundry::systems::statblock::{DetailsData, Fonts, PageFonts, StatblockData, build_details_image, build_statblock_image, build_talents_image};
 
-use super::cache::{Cache, Key};
-use super::grammar::Versus;
-use super::library::Library;
-use super::prose::Trouble;
+use crate::library::Library;
+use crate::prose::Trouble;
+use crate::request::grammar::Versus;
+use crate::store::cache::{Cache, Key};
 
 const STAMP: &str = env!("HAGANE_STATBLOCK_STAMP");
 const EXTENSION: &str = "png";

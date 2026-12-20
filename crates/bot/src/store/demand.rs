@@ -11,7 +11,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tracing::{error, info, warn};
 
-use super::{backdrop, render};
+use crate::export::{backdrop, render};
 
 const WISHES: &str = "requests.json";
 const TOPICS: &str = "popular.json";
@@ -314,8 +314,8 @@ impl Demand {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::grammar::Overlays;
-    use crate::render::{Clip, Format};
+    use crate::request::grammar::Overlays;
+    use crate::export::render::{Clip, Format};
 
     fn asked(id: u32, format: Format) -> Wish {
         let options = render::Options { clip: Clip::Attack, format, range: None, cull: None, overlays: Overlays::default(), looping: None, background: false, quality: None, compression: None };

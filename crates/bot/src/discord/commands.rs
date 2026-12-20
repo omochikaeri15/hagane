@@ -1,4 +1,85 @@
-use super::{Context, Error, Kind, Scope, Voice, asked, explain, greet, rank};
+use poise::{CreateReply, serenity_prelude as serenity};
+use tracing::debug;
+
+use crate::people::prefs::ENGLISH;
+use crate::prose::{self, greeting};
+use crate::request::grammar::Kind;
+
+use super::{Context, Data, Error, open, prose_of};
+use super::help::explain;
+use super::popular::rank;
+use super::prefix::unasked;
+use super::search::{Scope, asked};
+use super::settings::{OPEN_SETTINGS, settings_view};
+use super::voice::{Voice, file, say, send};
+
+const LICENSES: &str = concat!(
+    "========================================================================\nHAGANE\n========================================================================\n",
+    include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../LICENSE")),
+    "\n",
+    include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../foundry/assets/licenses.txt")),
+);
+
+const LEGAL: &str = "Not affiliated with PONOS Corp.";
+
+#[poise::command(slash_command, prefix_command, install_context = "Guild|User", interaction_context = "Guild|BotDm|PrivateChannel", aliases("web", "w"))]
+pub(super) async fn website(ctx: Context<'_>) -> Result<(), Error> {
+    say(ctx, prose::WEBSITE.said(prose_of(ctx))).await?;
+    Ok(())
+}
+
+#[poise::command(prefix_command)]
+pub(super) async fn donothing(ctx: Context<'_>) -> Result<(), Error> {
+    say(ctx, prose::DO_NOTHING.said(prose_of(ctx))).await?;
+    Ok(())
+}
+
+async fn greet(ctx: Context<'_>, more: Option<&str>) -> Result<(), Error> {
+    if more.is_some() && unasked(ctx.prefix()) {
+        debug!("Chat that only opened with a greeting was left alone");
+        return Ok(());
+    }
+
+    let line = greeting::said(prose_of(ctx));
+    let line = if line.contains(greeting::ENEMIES) { line.replace(greeting::ENEMIES, &counting(ctx.data()).await?) } else { line.to_owned() };
+
+    say(ctx, line).await?;
+    Ok(())
+}
+
+async fn counting(data: &Data) -> Result<String, Error> {
+    let library = open(data, ENGLISH).await?;
+
+    Ok(library.and_then(|(_guard, library)| greeting::herd(library.enemies.iter().map(|enemy| enemy.name.as_str()))).unwrap_or_else(|| greeting::USUAL.to_owned()))
+}
+
+#[poise::command(slash_command, prefix_command, install_context = "Guild|User", interaction_context = "Guild|BotDm|PrivateChannel", aliases("inv", "i"))]
+pub(super) async fn invite(ctx: Context<'_>) -> Result<(), Error> {
+    say(ctx, prose::INVITE.said(prose_of(ctx))).await?;
+    Ok(())
+}
+
+#[poise::command(slash_command, prefix_command, install_context = "Guild|User", interaction_context = "Guild|BotDm|PrivateChannel", aliases("license", "l"))]
+pub(super) async fn legal(ctx: Context<'_>) -> Result<(), Error> {
+    send(ctx, file(LICENSES.as_bytes().to_vec(), "licenses.txt".to_owned()).content(LEGAL)).await?;
+    Ok(())
+}
+
+#[poise::command(slash_command, prefix_command, install_context = "Guild|User", interaction_context = "Guild|BotDm|PrivateChannel", aliases("set"))]
+pub(super) async fn settings(ctx: Context<'_>) -> Result<(), Error> {
+    if let poise::Context::Prefix(_) = ctx {
+        let open = serenity::CreateButton::new(OPEN_SETTINGS).label("Open Settings").style(serenity::ButtonStyle::Primary);
+
+        send(ctx, CreateReply::default().content(prose::SETTINGS_PROMPT.said(prose_of(ctx))).components(vec![serenity::CreateActionRow::Buttons(vec![open])])).await?;
+        return Ok(());
+    }
+
+    let owner = ctx.author().id.get();
+    let (embed, rows) = settings_view(owner, &ctx.data().book.get(owner), 0);
+
+    send(ctx, CreateReply::default().embed(embed).components(rows).ephemeral(true)).await?;
+    Ok(())
+}
 
 #[poise::command(slash_command, prefix_command, install_context = "Guild|User", interaction_context = "Guild|BotDm|PrivateChannel", aliases("c"))]
 pub(super) async fn cat(ctx: Context<'_>, #[description = "ID-form or name, then stats or anim"] #[rest] request: Option<String>) -> Result<(), Error> {

@@ -16,12 +16,13 @@ use foundry::systems::animation::export::{BACKGROUND, BoundsOutcome, ExportConfi
 use foundry::systems::animation::collision::{self, Combatant, Mark};
 use foundry::systems::animation::{Loop, Motion, MotionSet, Placement, Role, name_prefix, overlay, paint};
 
-use super::cache::{Cache, Key};
+use crate::library::Library;
+use crate::prose::Trouble;
+use crate::request::grammar::{Looping, Overlays};
+use crate::store::cache::{Cache, Key};
+use crate::store::gate::Gate;
+
 use super::encode::{self, Ended, Feed, Kept};
-use super::gate::Gate;
-use super::grammar::{Looping, Overlays};
-use super::library::Library;
-use super::prose::Trouble;
 
 const STAMP: &str = env!("HAGANE_ANIMATION_STAMP");
 const QUALITY: u32 = 80;

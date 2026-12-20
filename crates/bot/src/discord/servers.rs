@@ -1,0 +1,99 @@
+use poise::serenity_prelude as serenity;
+use tracing::{error, warn};
+
+use crate::people::whitelist;
+use crate::prose::{self, Line, Prose};
+
+use super::{Data, Error};
+use super::presses::{on_modal, on_press};
+
+const NOTICE_TRIES: usize = 5;
+
+pub(super) fn refusal(guild: Option<serenity::GuildId>, personal: bool) -> Option<&'static Line> {
+    guild.filter(|guild| !personal && !whitelist::admits(guild.get())).map(|_| &prose::UNLISTED)
+}
+
+pub(super) fn encodes_for(personal: bool, user: serenity::UserId) -> bool {
+    !personal || whitelist::trusts(user.get())
+}
+
+pub(super) fn personal(guild: Option<serenity::GuildId>, owners: &serenity::AuthorizingIntegrationOwners) -> bool {
+    guild.is_none() || !owners.0.iter().any(|owner| matches!(owner, serenity::AuthorizingIntegrationOwner::GuildInstall(_)))
+}
+
+pub(super) async fn on_event(ctx: &serenity::Context, event: &serenity::FullEvent, data: &Data) -> Result<(), Error> {
+    match event {
+        serenity::FullEvent::GuildCreate { guild, .. } if !whitelist::admits(guild.id.get()) => {
+            warn!(guild = guild.id.get(), name = guild.name, "Leaving a server that is not on the whitelist");
+            tell_unlisted(ctx, guild).await;
+
+            if let Err(err) = guild.id.leave(ctx).await {
+                error!(guild = guild.id.get(), "Could not leave a server that is not on the whitelist: {}", err);
+            }
+        }
+        serenity::FullEvent::InteractionCreate { interaction: serenity::Interaction::Component(press) } => on_press(ctx, press, data).await?,
+        serenity::FullEvent::InteractionCreate { interaction: serenity::Interaction::Modal(form) } => on_modal(ctx, form, data).await?,
+        _ => {}
+    }
+
+    Ok(())
+}
+
+async fn tell_unlisted(ctx: &serenity::Context, guild: &serenity::Guild) {
+    let mut text: Vec<&serenity::GuildChannel> = guild.channels.values().filter(|channel| channel.kind == serenity::ChannelType::Text).collect();
+
+    text.sort_by_key(|channel| (channel.position, channel.id));
+
+    let mut tried: Vec<serenity::ChannelId> = Vec::new();
+
+    for channel in guild.system_channel_id.into_iter().chain(text.iter().map(|channel| channel.id)) {
+        if tried.contains(&channel) {
+            continue;
+        }
+
+        if tried.len() >= NOTICE_TRIES {
+            break;
+        }
+
+        tried.push(channel);
+
+        if channel.say(ctx, prose::UNLISTED.said(Prose::Human)).await.is_ok() {
+            return;
+        }
+    }
+
+    warn!(guild = guild.id.get(), "No channel would take the whitelist notice");
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::discord::encodes::may_stop;
+
+    use super::*;
+
+    const ME: serenity::UserId = serenity::UserId::new(42);
+
+    // DMs and a person's own install are open to everyone, but only listed users get something new encoded there.
+    #[test]
+    fn personal_use_answers_but_only_encodes_for_listed_users() {
+        let owner = serenity::UserId::new(1360862647578394704);
+        let listed = Some(serenity::GuildId::new(1456204440951455786));
+        let elsewhere = Some(serenity::GuildId::new(7));
+        let by_server = serenity::AuthorizingIntegrationOwners(vec![serenity::AuthorizingIntegrationOwner::GuildInstall(elsewhere), serenity::AuthorizingIntegrationOwner::UserInstall(ME)]);
+        let by_user = serenity::AuthorizingIntegrationOwners(vec![serenity::AuthorizingIntegrationOwner::UserInstall(ME)]);
+
+        assert!(personal(None, &by_server), "a DM is personal however she was installed");
+        assert!(personal(elsewhere, &by_user), "her own install in someone else's server is personal");
+        assert!(!personal(elsewhere, &by_server), "a server that installed her is not");
+        assert_eq!(refusal(None, true), None);
+        assert_eq!(refusal(listed, false), None);
+        assert_eq!(refusal(elsewhere, false), Some(&prose::UNLISTED));
+        assert_eq!(refusal(elsewhere, true), None, "the whitelist is for servers that install her");
+        assert!(encodes_for(false, ME));
+        assert!(encodes_for(true, owner));
+        assert!(!encodes_for(true, ME));
+        assert!(may_stop(7, 7), "whoever asked can terminate their own encode");
+        assert!(may_stop(7, owner.get()), "and so can a listed user, whoever asked");
+        assert!(!may_stop(7, 8));
+    }
+}

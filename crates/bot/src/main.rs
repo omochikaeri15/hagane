@@ -1,30 +1,11 @@
-mod alias;
-mod audio;
-mod backdrop;
-mod cache;
 mod config;
-mod demand;
 mod discord;
-mod encode;
-mod fuzzy;
-mod gate;
-mod grammar;
-mod greeting;
-mod headers;
-mod idle;
+mod export;
 mod library;
-mod lookup;
-mod orbs;
-mod popular;
-mod prefs;
+mod people;
 mod prose;
-mod render;
-mod stage;
-mod statblock;
-mod talents;
-mod usage;
-mod whitelist;
-mod wiki;
+mod request;
+mod store;
 
 use std::io::{self, IsTerminal};
 use std::process::ExitCode;
@@ -33,9 +14,9 @@ use std::sync::Arc;
 use tracing::error;
 use tracing_subscriber::EnvFilter;
 
-use cache::Cache;
 use config::Config;
-use demand::Demand;
+use store::cache::Cache;
+use store::demand::Demand;
 
 const DEFAULT_LOG: &str = "info";
 

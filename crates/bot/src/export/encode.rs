@@ -7,8 +7,9 @@ use tracing::{error, warn};
 
 use foundry::systems::animation::export::{EncoderMessage, EncoderStatus, ExportConfig, ExportFormat, leader};
 
-use super::cache::{Cache, Key};
-use super::prose::Trouble;
+use crate::prose::Trouble;
+use crate::store::cache::{Cache, Key};
+
 use super::render::{Format, Progress};
 
 pub(crate) const JOB_LIMIT: Duration = Duration::from_secs(180);
@@ -159,7 +160,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::gate::Gate;
+    use crate::store::gate::Gate;
 
     // Someone's request stops the idle work where it stands. The wait costs it no frames and none of its time limit.
     #[test]

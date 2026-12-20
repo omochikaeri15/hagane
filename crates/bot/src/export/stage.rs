@@ -8,9 +8,9 @@ use foundry::domains::stage::sheet::{self, Subject};
 use foundry::domains::stage::Stage;
 use foundry::systems::statblock::{StageFonts, StagePlate, StageSheet, build_stage_pages, stage_file_name};
 
-use super::cache::Cache;
-use super::library::{Library, Staged};
-use super::prose::Trouble;
+use crate::library::{Library, Staged};
+use crate::prose::Trouble;
+use crate::store::cache::Cache;
 
 const STAMP: &str = env!("HAGANE_STAGE_STAMP");
 const EXTENSION: &str = "png";

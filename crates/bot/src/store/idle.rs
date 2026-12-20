@@ -8,15 +8,16 @@ use tracing::{error, info, warn};
 use foundry::domains::cat::animation as cat_animation;
 use foundry::domains::enemy::animation as enemy_animation;
 
+use crate::discord;
+use crate::export::{backdrop, encode};
+use crate::export::render::{self, Format, Progress};
+use crate::library::{Catalog, Library};
+use crate::people::prefs::ENGLISH;
+use crate::prose::Trouble;
+
 use super::cache::{Cache, Key};
 use super::demand::{Demand, Subject, Wish};
-use super::encode;
 use super::gate::Gate;
-use super::library::{Catalog, Library};
-use super::prefs::ENGLISH;
-use super::prose::Trouble;
-use super::render::{self, Format, Progress};
-use super::{backdrop, discord};
 
 const BEAT: Duration = Duration::from_secs(10);
 const QUIET: Duration = Duration::from_secs(10);

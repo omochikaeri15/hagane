@@ -8,10 +8,11 @@ use tracing::{info, warn};
 use foundry::domains::utilities::background::{self, Catalog, DEFAULT_SEED, FRAME_RATE, Overrides, STAGE_WIDTH};
 use foundry::systems::animation::export::{ExportConfig, process};
 
-use super::cache::{Cache, Key};
+use crate::library::Library;
+use crate::prose::Trouble;
+use crate::store::cache::{Cache, Key};
+
 use super::encode::{self, Ended, Feed, Kept};
-use super::library::Library;
-use super::prose::Trouble;
 use super::render::{Format, MAX_FRAMES, Progress};
 
 const STAMP: &str = env!("HAGANE_BACKDROP_STAMP");
