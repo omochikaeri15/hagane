@@ -102,7 +102,7 @@ impl Model for Roster {
             self.keys.borrow_mut().insert(key, row);
             image
         });
-        let (banner, has_banner) = match banner.flatten().or_else(|| self.images.asset(PLACEHOLDER, assets::UDI_F)) {
+        let (banner, has_banner) = match banner.flatten().or_else(|| self.images.asset(PLACEHOLDER, assets::LIST_CELL)) {
             Some(image) => (image, true),
             None => (Image::default(), false),
         };

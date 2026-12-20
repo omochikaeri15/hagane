@@ -59,7 +59,7 @@ pub fn boxed(image: RgbaImage, canvas: u32) -> Option<RgbaImage> {
 }
 
 pub fn banner_frame() -> Option<RgbaImage> {
-    image::load_from_memory(assets::UDI_F).ok().map(|frame| frame.to_rgba8())
+    image::load_from_memory(assets::LIST_CELL).ok().map(|frame| frame.to_rgba8())
 }
 
 pub fn cat_banner(frame: &RgbaImage, mut unit: RgbaImage) -> RgbaImage {

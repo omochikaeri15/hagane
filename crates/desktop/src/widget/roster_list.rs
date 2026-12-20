@@ -131,7 +131,7 @@ pub(crate) struct State<R: Roster> {
 
 impl<R: Roster> Default for State<R> {
     fn default() -> Self {
-        let background = image::load_from_memory(assets::UDI_F).ok().map(|img| Arc::new(img.to_rgba8()));
+        let background = image::load_from_memory(assets::LIST_CELL).ok().map(|img| Arc::new(img.to_rgba8()));
 
         let placeholder = match &background {
             Some(bg) => Handle::from_rgba(bg.width(), bg.height(), bg.as_raw().clone()),
