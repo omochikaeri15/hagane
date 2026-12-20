@@ -98,7 +98,7 @@ pub(crate) fn lines(library: &Library, demand: &Demand, ranking: Ranking) -> Vec
         .enumerate()
         .filter_map(|(at, (favorite, counts))| Some((at, told(library, favorite, counts, None)?)))
         .take(SHOWN)
-        .map(|(at, (name, note))| format!("**#{}** {}\n-# {}", at + 1, plain(&name), plain(&note)))
+        .map(|(at, (name, note))| format!("### \\#{} {}\n{}", at + 1, plain(&name), plain(&note)))
         .collect()
 }
 
@@ -145,7 +145,7 @@ pub(crate) fn standing(library: &Library, demand: &Demand, ranking: Ranking, fav
     let (name, note) = told(library, favorite, seat.map_or(&[], |(_, (_, counts))| counts.as_slice()), form)?;
     let rank = seat.map_or_else(|| UNRANKED.to_owned(), |(at, _)| (at + 1).to_string());
 
-    Some(format!("**{}** • #{rank}\n-# {}", plain(&name), plain(&note)))
+    Some(format!("## {} • #{rank}\n{}", plain(&name), plain(&note)))
 }
 
 #[cfg(test)]
