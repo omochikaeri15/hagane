@@ -29,6 +29,10 @@ pub(super) fn lit(on: bool) -> serenity::ButtonStyle {
     if on { serenity::ButtonStyle::Success } else { serenity::ButtonStyle::Secondary }
 }
 
+pub(super) fn untitled(description: &str) -> serenity::CreateEmbed {
+    serenity::CreateEmbed::new().description(description).color(EMBED_COLOR)
+}
+
 pub(super) fn page(title: &str, description: &str) -> serenity::CreateEmbed {
     serenity::CreateEmbed::new().title(title).description(description).color(EMBED_COLOR)
 }

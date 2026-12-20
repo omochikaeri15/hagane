@@ -7,7 +7,7 @@ use foundry::systems::combat::lens::{self as combat_lens, Lens};
 
 use crate::export::render::Options;
 use crate::library::Library;
-use crate::people::prefs::{self, Block, Buttons, FORMS, Prefs};
+use crate::people::prefs::{Block, Buttons, FORMS, Prefs};
 use crate::prose::{self, Trouble};
 use crate::request::{lookup, orbs, talents};
 use crate::request::grammar::{self, Kind, Matchup, Motion, Page, Request, Stance, Toggle, Unit, Versus, Want};
@@ -89,13 +89,7 @@ pub(super) async fn serve_cat(voice: Voice<'_>, request: Request) -> Result<(), 
 
         return offer(voice, prose::SEARCH_PICK.filled(prefs.prose, &[("name", name)]), false, &[(Kind::Cat, request.tail)], leading, found).await;
     }
-    let found = match &request.unit {
-        Unit::Id(id, form) => library.cat(*id).map(|cat| (cat, form.unwrap_or_else(|| prefs.form_from(&cat.forms)))),
-        Unit::Name(name) => library.find_cat(name, &prefs),
-        Unit::Code(_) => None,
-    };
-    let found = found.map(|(cat, form)| (cat, request.form.map_or(form, |asked| prefs::form_at_most(asked, &cat.forms))));
-    let Some((cat, form)) = found else {
+    let Some((cat, form)) = lookup::cat_of(&library, &prefs, &request) else {
         voice.say(prose::NO_CAT.said(prefs.prose)).await?;
         return Ok(());
     };
@@ -199,12 +193,7 @@ pub(super) async fn serve_enemy(voice: Voice<'_>, request: Request) -> Result<()
 
         return offer(voice, prose::SEARCH_PICK.filled(prefs.prose, &[("name", name)]), false, &[(Kind::Enemy, request.tail)], leading, found).await;
     }
-    let found = match &request.unit {
-        Unit::Id(id, _) => library.enemy(*id),
-        Unit::Name(name) => library.find_enemy(name),
-        Unit::Code(_) => None,
-    };
-    let Some(enemy) = found else {
+    let Some(enemy) = lookup::enemy_of(&library, &request) else {
         voice.say(prose::NO_ENEMY.said(prefs.prose)).await?;
         return Ok(());
     };

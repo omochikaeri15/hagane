@@ -14,7 +14,8 @@ use tracing::{error, info, warn};
 use crate::export::{backdrop, render};
 
 const WISHES: &str = "requests.json";
-const TOPICS: &str = "popular.json";
+const FAVORITES: &str = "popular.json";
+const TOTALS: &str = "totals.json";
 const STAGED: &str = "json.partial";
 const LIMIT: usize = 20_000;
 const DAY: u64 = 24 * 60 * 60;
@@ -34,64 +35,83 @@ pub(crate) enum Wish {
 }
 
 impl Wish {
-    fn topic(&self) -> Topic {
+    fn topic(&self) -> Option<Topic> {
         match self {
-            Wish::Motion(subject, options) => Topic::Motion(*subject, options.clip),
-            Wish::Backdrop(options) => Topic::Backdrop(options.id),
+            Wish::Motion(subject, _) => Some(Topic::Motion(*subject)),
+            Wish::Backdrop(_) => None,
         }
     }
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub(crate) enum Topic {
-    Motion(Subject, render::Clip),
-    Backdrop(u32),
+    Motion(Subject),
     Statblock(Subject),
     Stage(String),
     Track(u32),
 }
 
 impl Topic {
+    fn favorite(&self) -> Favorite {
+        match self {
+            Topic::Motion(Subject::Cat(id, _)) | Topic::Statblock(Subject::Cat(id, _)) => Favorite::Cat(*id),
+            Topic::Motion(Subject::Enemy(id)) | Topic::Statblock(Subject::Enemy(id)) => Favorite::Enemy(*id),
+            Topic::Stage(code) => Favorite::Stage(code.clone()),
+            Topic::Track(id) => Favorite::Track(*id),
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+pub(crate) enum Favorite {
+    Cat(u32),
+    Enemy(u32),
+    Stage(String),
+    Track(u32),
+}
+
+impl Favorite {
     fn ranking(&self) -> Ranking {
         match self {
-            Topic::Motion(..) | Topic::Backdrop(_) => Ranking::Animation,
-            Topic::Statblock(_) => Ranking::Statblock,
-            Topic::Stage(_) => Ranking::Stage,
-            Topic::Track(_) => Ranking::Audio,
+            Favorite::Cat(_) => Ranking::Cats,
+            Favorite::Enemy(_) => Ranking::Enemies,
+            Favorite::Stage(_) => Ranking::Stages,
+            Favorite::Track(_) => Ranking::Audio,
         }
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Ranking {
-    Animation,
-    Statblock,
-    Stage,
+    Cats,
+    Enemies,
+    Stages,
     Audio,
 }
 
 impl Ranking {
-    pub(crate) const ALL: [Ranking; 4] = [Ranking::Animation, Ranking::Statblock, Ranking::Stage, Ranking::Audio];
+    pub(crate) const ALL: [Ranking; 4] = [Ranking::Cats, Ranking::Enemies, Ranking::Stages, Ranking::Audio];
 
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Ranking::Animation => "Animation",
-            Ranking::Statblock => "Statblock",
-            Ranking::Stage => "Stage",
+            Ranking::Cats => "Cats",
+            Ranking::Enemies => "Enemies",
+            Ranking::Stages => "Stages",
             Ranking::Audio => "Audio",
         }
     }
 
     pub(crate) fn title(self) -> &'static str {
         match self {
-            Ranking::Animation => "Popular Animations",
-            Ranking::Statblock => "Popular Statblocks",
-            Ranking::Stage => "Popular Stages",
+            Ranking::Cats => "Popular Cats",
+            Ranking::Enemies => "Popular Enemies",
+            Ranking::Stages => "Popular Stages",
             Ranking::Audio => "Popular Audio",
         }
     }
 }
 
+#[derive(Clone, Serialize, Deserialize)]
 struct Ask<K> {
     score: f64,
     last: u64,
@@ -104,19 +124,27 @@ impl<K> Ask<K> {
     }
 }
 
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct Total {
+    count: u64,
+}
+
 #[derive(Serialize, Deserialize)]
-struct Saved<T, K> {
+struct Saved<T, V> {
     wish: T,
-    score: f64,
-    last: u64,
-    key: K,
+    #[serde(flatten)]
+    value: V,
+}
+
+struct Kept<T, V> {
+    path: PathBuf,
+    values: HashMap<T, V>,
+    dirty: bool,
 }
 
 struct Tally<T, K> {
-    path: PathBuf,
-    asks: HashMap<T, Ask<K>>,
+    asks: Kept<T, Ask<K>>,
     counted: HashMap<(u64, T), u64>,
-    dirty: bool,
 }
 
 impl<T: Clone + Eq + Hash, K: PartialEq> Tally<T, K> {
@@ -138,29 +166,29 @@ impl<T: Clone + Eq + Hash, K: PartialEq> Tally<T, K> {
             return;
         }
 
-        let worth = self.asks.get(&wish).map_or(0.0, |ask| ask.worth(now));
+        let worth = self.asks.values.get(&wish).map_or(0.0, |ask| ask.worth(now));
 
-        self.asks.insert(wish, Ask { score: worth + 1.0, last: now, key });
-        self.dirty = true;
+        self.asks.values.insert(wish, Ask { score: worth + 1.0, last: now, key });
+        self.asks.dirty = true;
 
-        while self.asks.len() > LIMIT {
-            let Some(least) = self.asks.iter().min_by(|(_, one), (_, other)| one.worth(now).total_cmp(&other.worth(now))).map(|(wish, _)| wish.clone()) else {
+        while self.asks.values.len() > LIMIT {
+            let Some(least) = self.asks.values.iter().min_by(|(_, one), (_, other)| one.worth(now).total_cmp(&other.worth(now))).map(|(wish, _)| wish.clone()) else {
                 break;
             };
 
-            self.asks.remove(&least);
+            self.asks.values.remove(&least);
         }
     }
 
     fn place(&mut self, wish: &T, key: K) {
-        if let Some(ask) = self.asks.get_mut(wish).filter(|ask| ask.key != key) {
+        if let Some(ask) = self.asks.values.get_mut(wish).filter(|ask| ask.key != key) {
             ask.key = key;
-            self.dirty = true;
+            self.asks.dirty = true;
         }
     }
 
     fn ranked(&self, now: u64) -> Vec<T> {
-        let mut ranked: Vec<(&T, f64, u64)> = self.asks.iter().map(|(wish, ask)| (wish, ask.worth(now), ask.last)).collect();
+        let mut ranked: Vec<(&T, f64, u64)> = self.asks.values.iter().map(|(wish, ask)| (wish, ask.worth(now), ask.last)).collect();
 
         ranked.sort_by(|(_, one, earlier), (_, other, later)| other.total_cmp(one).then(later.cmp(earlier)));
         ranked.into_iter().map(|(wish, ..)| wish.clone()).collect()
@@ -169,7 +197,8 @@ impl<T: Clone + Eq + Hash, K: PartialEq> Tally<T, K> {
 
 pub(crate) struct Demand {
     wishes: Mutex<Tally<Wish, String>>,
-    topics: Mutex<Tally<Topic, ()>>,
+    favorites: Mutex<Tally<Favorite, ()>>,
+    totals: Mutex<Kept<Topic, Total>>,
     saved: Mutex<Option<Instant>>,
 }
 
@@ -181,7 +210,7 @@ fn held<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn read<T: Eq + Hash + DeserializeOwned, K: DeserializeOwned>(path: &Path) -> io::Result<HashMap<T, Ask<K>>> {
+fn read<T: Eq + Hash + DeserializeOwned, V: DeserializeOwned>(path: &Path) -> io::Result<HashMap<T, V>> {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(HashMap::new()),
@@ -189,48 +218,45 @@ fn read<T: Eq + Hash + DeserializeOwned, K: DeserializeOwned>(path: &Path) -> io
     };
     let listed: Vec<serde_json::Value> = serde_json::from_slice(&bytes)?;
     let whole = listed.len();
-    let asks: HashMap<T, Ask<K>> = listed
-        .into_iter()
-        .filter_map(|entry| serde_json::from_value::<Saved<T, K>>(entry).ok())
-        .map(|entry| (entry.wish, Ask { score: entry.score, last: entry.last, key: entry.key }))
-        .collect();
+    let values: HashMap<T, V> = listed.into_iter().filter_map(|entry| serde_json::from_value::<Saved<T, V>>(entry).ok()).map(|entry| (entry.wish, entry.value)).collect();
 
-    if asks.len() < whole {
-        warn!(file = %path.display(), dropped = whole - asks.len(), "Some remembered requests could not be read and were dropped");
+    if values.len() < whole {
+        warn!(file = %path.display(), dropped = whole - values.len(), "Some remembered requests could not be read and were dropped");
     }
 
-    Ok(asks)
+    Ok(values)
 }
 
-fn opened<T: Eq + Hash + DeserializeOwned, K: DeserializeOwned>(path: PathBuf) -> Mutex<Tally<T, K>> {
-    let asks = read(&path).unwrap_or_else(|err| {
+fn opened<T: Eq + Hash + DeserializeOwned, V: DeserializeOwned>(path: PathBuf) -> Kept<T, V> {
+    let values = read(&path).unwrap_or_else(|err| {
         error!(file = %path.display(), "The remembered requests could not be read, starting with none: {}", err);
         HashMap::new()
     });
 
-    info!(file = %path.display(), requests = asks.len(), "Remembered requests opened");
+    info!(file = %path.display(), requests = values.len(), "Remembered requests opened");
 
-    Mutex::new(Tally { path, asks, counted: HashMap::new(), dirty: false })
+    Kept { path, values, dirty: false }
 }
 
-fn store<T: Clone + Serialize, K: Clone + Serialize>(tally: &Mutex<Tally<T, K>>) -> bool {
+fn store<S, T: Clone + Serialize, V: Clone + Serialize>(shared: &Mutex<S>, kept: impl Fn(&mut S) -> &mut Kept<T, V>) -> bool {
     let (path, entries) = {
-        let mut tally = held(tally);
+        let mut guard = held(shared);
+        let kept = kept(&mut guard);
 
-        if !std::mem::take(&mut tally.dirty) {
+        if !std::mem::take(&mut kept.dirty) {
             return false;
         }
 
-        let entries: Vec<Saved<T, K>> = tally.asks.iter().map(|(wish, ask)| Saved { wish: wish.clone(), score: ask.score, last: ask.last, key: ask.key.clone() }).collect();
+        let entries: Vec<Saved<T, V>> = kept.values.iter().map(|(wish, value)| Saved { wish: wish.clone(), value: value.clone() }).collect();
 
-        (tally.path.clone(), entries)
+        (kept.path.clone(), entries)
     };
     let staged = path.with_extension(STAGED);
     let written = serde_json::to_vec(&entries).map_err(io::Error::from).and_then(|bytes| fs::write(&staged, bytes)).and_then(|()| fs::rename(&staged, &path));
 
     if let Err(err) = written {
         error!(file = %path.display(), "The remembered requests could not be saved: {}", err);
-        held(tally).dirty = true;
+        kept(&mut held(shared)).dirty = true;
     }
 
     true
@@ -242,7 +268,12 @@ impl Demand {
     }
 
     pub(crate) fn at(dir: &Path) -> Self {
-        Self { wishes: opened(dir.join(WISHES)), topics: opened(dir.join(TOPICS)), saved: Mutex::new(None) }
+        Self {
+            wishes: Mutex::new(Tally { asks: opened(dir.join(WISHES)), counted: HashMap::new() }),
+            favorites: Mutex::new(Tally { asks: opened(dir.join(FAVORITES)), counted: HashMap::new() }),
+            totals: Mutex::new(opened(dir.join(TOTALS))),
+            saved: Mutex::new(None),
+        }
     }
 
     pub(crate) fn note(&self, user: u64, wish: Wish, key: String) {
@@ -250,7 +281,10 @@ impl Demand {
     }
 
     fn note_at(&self, user: u64, wish: Wish, key: String, now: u64) {
-        self.count_at(user, wish.topic(), now);
+        if let Some(topic) = wish.topic() {
+            self.count_at(user, topic, now);
+        }
+
         held(&self.wishes).note(user, wish, key, now);
     }
 
@@ -259,7 +293,12 @@ impl Demand {
     }
 
     fn count_at(&self, user: u64, topic: Topic, now: u64) {
-        held(&self.topics).note(user, topic, (), now);
+        held(&self.favorites).note(user, topic.favorite(), (), now);
+
+        let mut totals = held(&self.totals);
+
+        totals.values.entry(topic).or_default().count += 1;
+        totals.dirty = true;
     }
 
     pub(crate) fn place(&self, wish: &Wish, key: String) {
@@ -274,22 +313,26 @@ impl Demand {
         held(&self.wishes).ranked(now)
     }
 
-    pub(crate) fn popular(&self, ranking: Ranking) -> Vec<Topic> {
+    pub(crate) fn popular(&self, ranking: Ranking) -> Vec<(Favorite, Vec<(Topic, u64)>)> {
         self.popular_at(ranking, now())
     }
 
-    fn popular_at(&self, ranking: Ranking, now: u64) -> Vec<Topic> {
-        let mut ranked = held(&self.topics).ranked(now);
+    fn popular_at(&self, ranking: Ranking, now: u64) -> Vec<(Favorite, Vec<(Topic, u64)>)> {
+        let ranked = held(&self.favorites).ranked(now);
+        let mut counts: HashMap<Favorite, Vec<(Topic, u64)>> = HashMap::new();
 
-        ranked.retain(|topic| topic.ranking() == ranking);
-        ranked
+        for (topic, total) in &held(&self.totals).values {
+            counts.entry(topic.favorite()).or_default().push((topic.clone(), total.count));
+        }
+
+        ranked.into_iter().filter(|favorite| favorite.ranking() == ranking).filter_map(|favorite| counts.remove(&favorite).map(|counts| (favorite, counts))).collect()
     }
 
     pub(crate) fn worths(&self) -> HashMap<String, f64> {
         let now = now();
         let mut worths = HashMap::new();
 
-        for ask in held(&self.wishes).asks.values() {
+        for ask in held(&self.wishes).asks.values.values() {
             *worths.entry(ask.key.clone()).or_insert(0.0) += ask.worth(now);
         }
 
@@ -305,9 +348,9 @@ impl Demand {
     }
 
     fn save(&self) -> bool {
-        let (wishes, topics) = (store(&self.wishes), store(&self.topics));
+        let saved = [store(&self.wishes, |tally| &mut tally.asks), store(&self.favorites, |tally| &mut tally.asks), store(&self.totals, |totals| totals)];
 
-        wishes || topics
+        saved.contains(&true)
     }
 }
 
@@ -325,6 +368,10 @@ mod tests {
 
     fn wish(id: u32) -> Wish {
         asked(id, Format::Avif)
+    }
+
+    fn popular(demand: &Demand, ranking: Ranking, now: u64) -> Vec<Favorite> {
+        demand.popular_at(ranking, now).into_iter().map(|(favorite, _)| favorite).collect()
     }
 
     fn scratch(name: &str) -> PathBuf {
@@ -346,7 +393,7 @@ mod tests {
         }
 
         assert_eq!(demand.ranked_at(40), [wish(2), wish(3), wish(1)]);
-        assert_eq!(demand.popular_at(Ranking::Animation, 40), [wish(2).topic(), wish(3).topic(), wish(1).topic()]);
+        assert_eq!(popular(&demand, Ranking::Cats, 40), [2, 3, 1].map(Favorite::Cat));
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -396,46 +443,72 @@ mod tests {
 
         demand.save();
 
-        for file in [WISHES, TOPICS] {
+        for file in [WISHES, FAVORITES, TOTALS] {
             assert!(!fs::read_to_string(dir.join(file)).unwrap().contains(&FAN.to_string()), "{file}");
         }
 
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    // Asking for one attack in every format makes three files but is one person liking one thing, and each list only holds its own kind.
+    // The rank asks how many people want a unit lately, the counts only ever add up, so one fan can run up the numbers and still not take the top.
     #[test]
-    fn the_popular_lists_count_people_not_files() {
+    fn the_rank_and_the_counts_are_kept_apart() {
+        const FAN: u64 = 1;
+
         let dir = scratch("popular");
         let demand = Demand::at(&dir);
 
         for format in [Format::Avif, Format::WebP, Format::Gif] {
-            demand.note_at(1, asked(1, format), String::new(), 10);
+            demand.note_at(FAN, asked(1, format), String::new(), 10);
         }
 
-        for user in [1, 2] {
+        for form in [0, 2, 2] {
+            demand.count_at(FAN, Topic::Statblock(Subject::Cat(1, form)), 10);
+        }
+
+        for user in [2, 3] {
             demand.note_at(user, wish(2), String::new(), 10);
-            demand.count_at(user, Topic::Track(5), 10);
         }
 
+        let mut listed = demand.popular_at(Ranking::Cats, 10);
+
+        listed[1].1.sort_by_key(|(_, count)| *count);
+        assert_eq!(listed, [(Favorite::Cat(2), vec![(Topic::Motion(Subject::Cat(2, 2)), 2)]), (Favorite::Cat(1), vec![(Topic::Statblock(Subject::Cat(1, 0)), 1), (Topic::Statblock(Subject::Cat(1, 2)), 2), (Topic::Motion(Subject::Cat(1, 2)), 3)])]);
+
+        for user in 4..8 {
+            demand.note_at(user, wish(3), String::new(), 180 * DAY);
+        }
+
+        assert_eq!(popular(&demand, Ranking::Cats, 180 * DAY).first(), Some(&Favorite::Cat(3)));
+        assert_eq!(demand.popular_at(Ranking::Cats, 180 * DAY)[1].1.iter().map(|(_, count)| count).sum::<u64>(), 2, "old requests leave the rank and stay in the counts");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // Each list only holds its own kind, and a background is remembered for the idle work but is on none of them.
+    #[test]
+    fn every_list_holds_its_own_kind() {
+        let dir = scratch("kinds");
+        let demand = Demand::at(&dir);
+        let scenery = backdrop::Options { id: 2, seed: None, range: None, offset: None, size: None, format: Format::Avif, quality: None, compression: None };
+
+        demand.note_at(1, wish(1), String::new(), 10);
+        demand.note_at(1, Wish::Backdrop(scenery), String::new(), 10);
         demand.count_at(1, Topic::Statblock(Subject::Enemy(0)), 10);
         demand.count_at(1, Topic::Stage("N000-00".to_owned()), 10);
+        demand.count_at(1, Topic::Track(5), 10);
 
-        assert_eq!(demand.ranked_at(10).len(), 4);
-        assert_eq!(demand.popular_at(Ranking::Animation, 10), [wish(2).topic(), wish(1).topic()]);
-        assert_eq!(demand.popular_at(Ranking::Statblock, 10), [Topic::Statblock(Subject::Enemy(0))]);
-        assert_eq!(demand.popular_at(Ranking::Stage, 10), [Topic::Stage("N000-00".to_owned())]);
-        assert_eq!(demand.popular_at(Ranking::Audio, 10), [Topic::Track(5)]);
+        assert_eq!(demand.ranked_at(10).len(), 2);
+        assert_eq!(Ranking::ALL.map(|ranking| popular(&demand, ranking, 10)), [vec![Favorite::Cat(1)], vec![Favorite::Enemy(0)], vec![Favorite::Stage("N000-00".to_owned())], vec![Favorite::Track(5)]]);
         fs::remove_dir_all(&dir).unwrap();
     }
 
     // A full list lets go of the least wanted request, never of the one that just came in.
     #[test]
     fn a_full_list_drops_the_least_wanted() {
-        let mut tally: Tally<u32, ()> = Tally { path: PathBuf::new(), asks: HashMap::new(), counted: HashMap::new(), dirty: false };
+        let mut tally: Tally<u32, ()> = Tally { asks: Kept { path: PathBuf::new(), values: HashMap::new(), dirty: false }, counted: HashMap::new() };
 
         for id in 0..LIMIT as u32 {
-            tally.asks.insert(id, Ask { score: 1.0, last: u64::from(id), key: () });
+            tally.asks.values.insert(id, Ask { score: 1.0, last: u64::from(id), key: () });
         }
 
         tally.note(1, LIMIT as u32, (), LIMIT as u64);
@@ -484,8 +557,8 @@ mod tests {
         let again = Demand::at(&dir);
 
         assert_eq!(again.ranked(), [wish(2), wish(1)]);
-        assert_eq!(again.popular(Ranking::Animation), [wish(2).topic(), wish(1).topic()]);
-        assert_eq!(again.popular(Ranking::Audio), [Topic::Track(5)]);
+        assert_eq!(again.popular(Ranking::Cats), [(Favorite::Cat(2), vec![(Topic::Motion(Subject::Cat(2, 2)), 2)]), (Favorite::Cat(1), vec![(Topic::Motion(Subject::Cat(1, 2)), 1)])]);
+        assert_eq!(again.popular(Ranking::Audio), [(Favorite::Track(5), vec![(Topic::Track(5), 1)])]);
         fs::remove_dir_all(&dir).unwrap();
     }
 }

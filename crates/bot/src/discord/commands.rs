@@ -112,8 +112,8 @@ pub(super) async fn audio(ctx: Context<'_>, #[description = "A track's ID like 5
 }
 
 #[poise::command(slash_command, prefix_command, install_context = "Guild|User", interaction_context = "Guild|BotDm|PrivateChannel", aliases("p"))]
-pub(super) async fn popular(ctx: Context<'_>) -> Result<(), Error> {
-    rank(ctx).await
+pub(super) async fn popular(ctx: Context<'_>, #[description = "cat, enemy, stage or audio, then a name for its rank"] #[rest] request: Option<String>) -> Result<(), Error> {
+    rank(ctx, request.as_deref()).await
 }
 
 #[poise::command(slash_command, prefix_command, install_context = "Guild|User", interaction_context = "Guild|BotDm|PrivateChannel", aliases("h"))]

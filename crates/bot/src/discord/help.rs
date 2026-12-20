@@ -196,7 +196,9 @@ pub(super) fn help_page(page_name: &str, section: &str, prefix: &str, prose: Pro
             .field("Prefix", "What goes before a command, `hg!` for you now. Up to 16 characters, no spaces; leave it empty to go back to `{default}`. Mentioning me and `/` always work", false)
             .field("Prose", "Human (to start) or Tsundere: how I word things. The facts stay the same", false)
             .field("Aliases", "Your own names for things, up to 50, like `Dasli` for `Kasli the Bane`. An alias beats a real name and keeps what follows it. Show lists them; Remove takes one out or resets them", false),
-        ("popular", _) => Voiced::new(prefix, "hg!popular (p)", prose::PAGE_POPULAR.said(prose)),
+        ("popular", _) => Voiced::new(prefix, "hg!popular (p)", prose::PAGE_POPULAR.said(prose))
+            .field("One list", "`hg!popular enemy`, `stage` or `audio`, or short: `hg!p e`, `s` or `a`. Cats if none is given", false)
+            .field("One rank", "`hg!popular cat Bahamut`, or short: `hg!p c Bahamut`. IDs and aliases work too. `#?` means nobody asked for it yet", false),
         ("website", _) => Voiced::new(prefix, "hg!website (web, w)", prose::PAGE_WEBSITE.said(prose)),
         ("invite", _) => Voiced::new(prefix, "hg!invite (inv, i)", prose::PAGE_INVITE.said(prose)),
         ("legal", _) => Voiced::new(prefix, "hg!legal (license, l)", prose::PAGE_LEGAL.said(prose)),

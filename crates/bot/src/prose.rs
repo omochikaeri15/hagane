@@ -227,8 +227,9 @@ pub(crate) const HOME_AUDIO: Line = Line::new("A music track or sound effect by 
 pub(crate) const PAGE_BACKGROUND: Line = Line::new("The background with that ID, as the game shows it on a 960 by 640 screen. One that moves comes as an animation, and one that doesn't comes as a single picture.", "The background with that ID, as the game shows it on a 960 by 640 screen. One that moves comes as an animation, and one that doesn't comes as a single picture. D-Don't just sit there staring at it!");
 pub(crate) const PAGE_AUDIO: Line = Line::new("The music track or sound effect with that ID, or the theme of the stage with that name. A map's name lists its stages to pick one from.", "The music track or sound effect with that ID, or the theme of the stage with that name. A map's name lists its stages to pick one from. I-It's not like I was humming along!");
 pub(crate) const NOT_POPULAR: Line = Line::new("Nothing to show here!", "Nothing to show here! W-What, did you want me to make something up?!");
-pub(crate) const HOME_POPULAR: Line = Line::new("What people ask for the most", "What people ask for the most. N-Not that I'm keeping score!");
-pub(crate) const PAGE_POPULAR: Line = Line::new("The top 10 of what people ask for the most, with buttons for animations, statblocks, stages and audio. Asking for the same thing again counts once a day, and old requests slowly stop counting.", "The top 10 of what people ask for the most, with buttons for animations, statblocks, stages and audio. Asking for the same thing again counts once a day, and old requests slowly stop counting. So don't even try to cheat, dummy!");
+pub(crate) const POPULAR_KIND: Line = Line::new("Start with `cat`, `enemy`, `stage` or `audio`, like `{prefix}popular cat Bahamut`", "Start with `cat`, `enemy`, `stage` or `audio`, like `{prefix}popular cat Bahamut`! I can't read your mind, dummy!");
+pub(crate) const HOME_POPULAR: Line = Line::new("What people ask for the most, or one thing's rank", "What people ask for the most, or one thing's rank. N-Not that I'm keeping score!");
+pub(crate) const PAGE_POPULAR: Line = Line::new("The top 10 cats, enemies, stages and tracks right now. The rank goes by how many people asked lately: each person counts once a day, and old requests slowly stop counting. The small numbers are every request so far.", "The top 10 cats, enemies, stages and tracks right now. The rank goes by how many people asked lately: each person counts once a day, and old requests slowly stop counting. So don't even try to cheat, dummy! The small numbers are every request so far. N-Not that I counted them all for you!");
 pub(crate) const HOME_SETTINGS: Line = Line::new("Your language, image format, default form, prefix and aliases", "Your language, image format, default form, prefix and aliases. Have it your way, see if I care");
 pub(crate) const HOME_WEBSITE: Line = Line::new("A link to the Hagane website", "A link to the Hagane website, if you really must");
 pub(crate) const HOME_INVITE: Line = Line::new("How to get me into a server", "How to get me into a server... n-not that I want to be invited!");
@@ -262,7 +263,8 @@ pub(crate) const ALIAS_CLEARED: Line = Line::new("Every alias is removed", "They
 pub(crate) const ALIAS_RESET: Line = Line::new("Your aliases are back to the built-in ones", "Your aliases are back to the built-in ones. D-Don't mess them up again!");
 
 #[cfg(test)]
-pub(crate) const LINES: [&Line; 112] = [
+pub(crate) const LINES: [&Line; 113] = [
+    &POPULAR_KIND,
     &NOT_POPULAR,
     &HOME_POPULAR,
     &PAGE_POPULAR,

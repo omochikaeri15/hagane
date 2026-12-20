@@ -101,7 +101,7 @@ impl Scope {
     }
 }
 
-fn rerouted(aliases: &Aliases, scope: Scope, text: &str) -> Option<(Scope, String)> {
+pub(super) fn rerouted(aliases: &Aliases, scope: Scope, text: &str) -> Option<(Scope, String)> {
     match scope {
         Scope::Any => Kind::ALL
             .into_iter()

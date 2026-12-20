@@ -175,20 +175,29 @@ pub(crate) fn searching(text: &str) -> Option<(String, u32, String)> {
     })
 }
 
-fn landed(library: &Library, prefs: &Prefs, kind: Kind, request: &Request) -> Landing {
-    match (kind, &request.unit) {
-        (Kind::Cat, unit) => {
-            let found = match unit {
-                Unit::Id(id, form) => library.cat(*id).map(|cat| (cat, form.unwrap_or_else(|| prefs.form_from(&cat.forms)))),
-                Unit::Name(name) => library.find_cat(name, prefs),
-                Unit::Code(_) => None,
-            };
+pub(crate) fn cat_of<'a>(library: &'a Library, prefs: &Prefs, request: &Request) -> Option<(&'a CatEntry, usize)> {
+    let found = match &request.unit {
+        Unit::Id(id, form) => library.cat(*id).map(|cat| (cat, form.unwrap_or_else(|| prefs.form_from(&cat.forms)))),
+        Unit::Name(name) => library.find_cat(name, prefs),
+        Unit::Code(_) => None,
+    };
 
-            found.map(|(cat, form)| (cat, request.form.map_or(form, |asked| prefs::form_at_most(asked, &cat.forms)))).filter(|(cat, form)| cat.forms.get(*form).copied().unwrap_or(false)).map_or(Landing::Nowhere, |(cat, form)| Landing::One(cat.display_name(form)))
-        }
-        (Kind::Enemy, Unit::Id(id, _)) => library.enemy(*id).map_or(Landing::Nowhere, |enemy| Landing::One(enemy.display_name())),
-        (Kind::Enemy, Unit::Name(name)) => library.find_enemy(name).map_or(Landing::Nowhere, |enemy| Landing::One(enemy.display_name())),
-        _ => {
+    found.map(|(cat, form)| (cat, request.form.map_or(form, |asked| prefs::form_at_most(asked, &cat.forms))))
+}
+
+pub(crate) fn enemy_of<'a>(library: &'a Library, request: &Request) -> Option<&'a EnemyEntry> {
+    match &request.unit {
+        Unit::Id(id, _) => library.enemy(*id),
+        Unit::Name(name) => library.find_enemy(name),
+        Unit::Code(_) => None,
+    }
+}
+
+fn landed(library: &Library, prefs: &Prefs, kind: Kind, request: &Request) -> Landing {
+    match kind {
+        Kind::Cat => cat_of(library, prefs, request).filter(|(cat, form)| cat.forms.get(*form).copied().unwrap_or(false)).map_or(Landing::Nowhere, |(cat, form)| Landing::One(cat.display_name(form))),
+        Kind::Enemy => enemy_of(library, request).map_or(Landing::Nowhere, |enemy| Landing::One(enemy.display_name())),
+        Kind::Stage | Kind::Map => {
             let found = hits(library, kind, &request.unit, fuzzy::CLOSENESS, prefs);
             let best = found.first().map(|hit| hit.score);
             let mut tied = found.into_iter().filter(|hit| Some(hit.score) == best);

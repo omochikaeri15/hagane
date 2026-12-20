@@ -32,6 +32,10 @@ fn held(library: &Library, id: u32, extension: &str) -> Result<Option<Vec<u8>>, 
     Ok(None)
 }
 
+pub(crate) fn has(library: &Library, id: u32) -> bool {
+    [MUSIC, EFFECT].into_iter().flat_map(|extension| sound::names(id, extension)).any(|name| library.vault.vfs.find(name.as_str()).is_some())
+}
+
 pub(crate) fn length(library: &Library, id: u32) -> Result<Option<Duration>, Trouble> {
     if let Some(track) = held(library, id, MUSIC)? {
         return Ok(sound::ogg_length(&track));
