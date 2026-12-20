@@ -3,6 +3,7 @@ use std::mem;
 
 use codex::chapter::Category;
 use codex::combat::{Entity, Foe, Hits, Identity, Mode as Gauge, Switch, Switches};
+use serde::{Deserialize, Serialize};
 use foundry::systems::combat::lens::Lens;
 
 use super::fuzzy::CLOSENESS;
@@ -174,7 +175,7 @@ impl Versus {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub(crate) struct Overlays {
     pub(crate) combat: bool,
     pub(crate) rig: bool,
@@ -188,7 +189,7 @@ impl Overlays {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub(crate) struct Looping {
     pub(crate) minimum: i32,
     pub(crate) maximum: Option<i32>,

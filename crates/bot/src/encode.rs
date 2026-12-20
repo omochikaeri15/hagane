@@ -7,6 +7,8 @@ use tracing::{error, warn};
 
 use foundry::systems::animation::export::{EncoderMessage, EncoderStatus, ExportConfig, ExportFormat, leader};
 
+use super::cache::{Cache, Key};
+use super::prose::Trouble;
 use super::render::{Format, Progress};
 
 pub(crate) const JOB_LIMIT: Duration = Duration::from_secs(180);
@@ -31,6 +33,29 @@ pub(crate) struct Feed<'a> {
     pub(crate) progress: &'a Progress,
 }
 
+pub(crate) struct Kept {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) name: String,
+    pub(crate) key: String,
+}
+
+pub(crate) fn recall(cache: &Cache, key: &Key, extension: &str) -> Result<Option<Kept>, Trouble> {
+    if cache.get(key, TOO_BIG).is_some() {
+        return Err(Trouble::TooBig);
+    }
+
+    let Some(bytes) = cache.get(key, extension) else {
+        return Ok(None);
+    };
+    let name = cache.get(key, FILE_NAME).and_then(|name| String::from_utf8(name).ok());
+
+    Ok(name.map(|name| Kept { bytes, name, key: key.text().to_owned() }))
+}
+
+pub(crate) fn weight(cache: &Cache, key: &Key, extension: &str) -> Option<u64> {
+    cache.size(key, TOO_BIG).map(|_| 0).or_else(|| cache.size(key, FILE_NAME).and(cache.size(key, extension)))
+}
+
 pub(crate) fn container(format: Format) -> ExportFormat {
     match format {
         Format::Avif => ExportFormat::Avif,
@@ -53,10 +78,18 @@ pub(crate) fn run(feed: Feed<'_>, mut draw: impl FnMut(i32) -> Vec<u8>) -> Ended
         let stop = &abort;
 
         scope.spawn(move || {
-            let due = Instant::now() + time;
+            let (mut worked, mut seen) = (Duration::ZERO, Instant::now());
 
             while watch.recv_timeout(WATCH).is_err_and(|reason| reason == mpsc::RecvTimeoutError::Timeout) {
-                if progress.halt.load(Ordering::Relaxed) || Instant::now() >= due {
+                let now = Instant::now();
+
+                if !progress.paused() {
+                    worked += now.saturating_duration_since(seen);
+                }
+
+                seen = now;
+
+                if progress.halt.load(Ordering::Relaxed) || worked >= time {
                     stop.store(true, Ordering::Relaxed);
                     break;
                 }
@@ -82,6 +115,8 @@ pub(crate) fn run(feed: Feed<'_>, mut draw: impl FnMut(i32) -> Vec<u8>) -> Ended
         });
 
         for at in 0..frames {
+            progress.wait();
+
             if abort.load(Ordering::Relaxed) {
                 break;
             }
@@ -116,4 +151,41 @@ pub(crate) fn run(feed: Feed<'_>, mut draw: impl FnMut(i32) -> Vec<u8>) -> Ended
     }
 
     Ended::Finished
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::gate::Gate;
+
+    // Someone's request stops the idle work where it stands. The wait costs it no frames and none of its time limit.
+    #[test]
+    fn paused_work_picks_up_where_it_stopped() {
+        const FRAMES: i32 = 8;
+
+        let path = std::env::temp_dir().join(format!("hagane-paused-{}.webp", std::process::id()));
+        let config = ExportConfig { width: 16, height: 16, format: ExportFormat::WebP, quality_percent: 80, compression_percent: 0, fps: 30, start_frame: 0, end_frame: FRAMES - 1, output_path: path.clone(), base_name: "paused".to_owned(), background: false };
+        let gate = Arc::new(Gate::new());
+        let progress = Progress { gate: Some(Arc::clone(&gate)), ..Progress::default() };
+        let time = Duration::from_secs(2);
+        let hold = gate.hold();
+
+        let ended = thread::scope(|scope| {
+            let work = scope.spawn(|| run(Feed { config, frames: FRAMES, delay: 33, limit: u64::MAX, time, progress: &progress }, |at| [at as u8 * 20, 0, 0, 255].repeat(16 * 16)));
+
+            thread::sleep(time + Duration::from_millis(400));
+            assert_eq!(progress.drawn.load(Ordering::Relaxed), 0, "the idle work kept drawing through a request");
+            drop(hold);
+
+            work.join().unwrap()
+        });
+
+        assert!(matches!(ended, Ended::Finished), "the wait counted against the time limit");
+        assert_eq!(progress.drawn.load(Ordering::Relaxed), FRAMES as u32);
+        assert!(path.exists());
+        fs::remove_file(&path).unwrap();
+    }
 }

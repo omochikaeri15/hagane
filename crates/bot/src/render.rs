@@ -17,7 +17,8 @@ use foundry::systems::animation::collision::{self, Combatant, Mark};
 use foundry::systems::animation::{Loop, Motion, MotionSet, Placement, Role, name_prefix, overlay, paint};
 
 use super::cache::{Cache, Key};
-use super::encode::{self, Ended, Feed};
+use super::encode::{self, Ended, Feed, Kept};
+use super::gate::Gate;
 use super::grammar::{Looping, Overlays};
 use super::library::Library;
 use super::prose::Trouble;
@@ -35,7 +36,7 @@ pub(crate) const MAX_FRAMES: i32 = 8400;
 const NO_CULL: i32 = 0;
 const STILL: i32 = 1;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub(crate) enum Clip {
     Walk,
     Idle,
@@ -84,7 +85,7 @@ impl Clip {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize)]
 pub(crate) enum Format {
     #[default]
     Avif,
@@ -118,6 +119,7 @@ impl Format {
     }
 }
 
+#[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub(crate) struct Options {
     pub(crate) clip: Clip,
     pub(crate) format: Format,
@@ -138,6 +140,23 @@ pub(crate) struct Progress {
     pub(crate) done: AtomicU32,
     pub(crate) total: AtomicU32,
     pub(crate) halt: AtomicBool,
+    pub(crate) gate: Option<Arc<Gate>>,
+}
+
+impl Progress {
+    pub(crate) fn idle(&self) -> bool {
+        self.gate.is_some()
+    }
+
+    pub(crate) fn paused(&self) -> bool {
+        self.gate.as_ref().is_some_and(|gate| gate.shut())
+    }
+
+    pub(crate) fn wait(&self) {
+        if let Some(gate) = self.gate.as_ref() {
+            gate.pass();
+        }
+    }
 }
 
 struct Track {
@@ -168,8 +187,8 @@ pub(crate) struct Job {
     look: CombatLook,
 }
 
-pub(crate) enum Planned {
-    Ready(Vec<u8>, String),
+pub(crate) enum Planned<T> {
+    Ready(T),
     Encode(Box<Job>),
 }
 
@@ -211,7 +230,11 @@ fn too_many(frames: i32) -> Result<(), Trouble> {
     Ok(())
 }
 
-pub(crate) fn plan(library: &Library, cache: &Cache, set: &MotionSet, options: &Options) -> Result<Option<Planned>, Trouble> {
+pub(crate) fn plan(library: &Library, cache: &Cache, set: &MotionSet, options: &Options) -> Result<Option<Planned<Kept>>, Trouble> {
+    draft(library, cache, set, options, |key| encode::recall(cache, key, options.format.extension()))
+}
+
+pub(crate) fn draft<T>(library: &Library, cache: &Cache, set: &MotionSet, options: &Options, held: impl FnOnce(&Key) -> Result<Option<T>, Trouble>) -> Result<Option<Planned<T>>, Trouble> {
     let motions = chosen(set, options.clip);
     let Some(first) = motions.first() else {
         return Ok(None);
@@ -272,14 +295,8 @@ pub(crate) fn plan(library: &Library, cache: &Cache, set: &MotionSet, options: &
 
     let key = recipe.finish();
 
-    if cache.get(&key, encode::TOO_BIG).is_some() {
-        return Err(Trouble::TooBig);
-    }
-
-    if let Some(bytes) = cache.get(&key, options.format.extension())
-        && let Some(name) = cache.get(&key, encode::FILE_NAME).and_then(|name| String::from_utf8(name).ok())
-    {
-        return Ok(Some(Planned::Ready(bytes, name)));
+    if let Some(ready) = held(&key)? {
+        return Ok(Some(Planned::Ready(ready)));
     }
 
     let rig = Rig::parse(&*sheet, &*cuts, &*model).map_err(|err| format!("the rig could not be parsed: {err:?}"))?;
@@ -327,6 +344,10 @@ fn reach(marks: &[Mark]) -> Option<(f32, f32, f32)> {
 }
 
 impl Job {
+    pub(crate) fn key(&self) -> &str {
+        self.key.text()
+    }
+
     fn lengths(&self) -> ShowcaseLengths {
         let length = |role: Role| self.tracks.iter().find(|track| track.role == Some(role)).map_or(0, |track| track.length);
 
@@ -411,6 +432,8 @@ impl Job {
 
         progress.total.store(u32::try_from(frames).unwrap_or(0), Ordering::Relaxed);
 
+        progress.wait();
+
         let swept: Vec<(&Animation, Loop, i32, i32)> = self
             .tracks
             .iter()
@@ -480,7 +503,7 @@ impl Job {
             return Err(Trouble::Other("the animation has no visible area".to_owned()));
         }
 
-        let scratch: PathBuf = cache.scratch(&self.key, self.format.extension());
+        let scratch: PathBuf = if progress.idle() { cache.idle_scratch(&self.key, self.format.extension()) } else { cache.scratch(&self.key, self.format.extension()) };
         let config = ExportConfig {
             width,
             height,

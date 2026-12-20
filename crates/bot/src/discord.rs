@@ -34,6 +34,10 @@ use super::audio;
 use super::backdrop;
 use super::cache::Cache;
 use super::config::Config;
+use super::demand::{Demand, Subject, Wish};
+use super::encode::Kept;
+use super::gate::Gate;
+use super::idle;
 use super::fuzzy;
 use super::grammar::{self, Backing, Kind, Lookup, Matchup, Motion, Page, Request, Scenery, Stance, Toggle, Tune, Unit, Versus, Want};
 use super::library::{self, Catalog, Library, Remote};
@@ -115,7 +119,7 @@ const SETTINGS_PAGES: usize = SETTINGS.len().div_ceil(SETTINGS_ROWS);
 const PAGE_DIGITS: u16 = 2;
 const BLANK: &str = "-";
 const LEVEL_LIMIT: u16 = 12;
-const UPLOAD_LIMIT: usize = 20 * 1024 * 1024;
+pub(crate) const UPLOAD_LIMIT: usize = 20 * 1024 * 1024;
 const MEGABYTE: f64 = 1024.0 * 1024.0;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -155,6 +159,8 @@ pub(crate) struct Data {
     cache: Arc<Cache>,
     sheets: Arc<Semaphore>,
     encoder: Arc<Semaphore>,
+    gate: Arc<Gate>,
+    demand: Arc<Demand>,
     running: Mutex<Option<Running>>,
     book: Arc<Book>,
     lists: Mutex<Lists>,
@@ -348,15 +354,18 @@ fn lists(data: &Data) -> MutexGuard<'_, Lists> {
     data.lists.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-pub(crate) async fn run(config: Config, cache: Cache) -> Result<(), Error> {
+pub(crate) async fn run(config: Config, cache: Cache, demand: Arc<Demand>) -> Result<(), Error> {
     let shelf: Shelf = Arc::new(RwLock::new(None));
     let born = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs());
     let commands = vec![commands::cat(), commands::enemy(), commands::stage(), commands::map(), commands::background(), commands::audio(), settings(), website(), commands::help(), invite(), legal(), donothing()];
+    let (cache, gate) = (Arc::new(cache), Arc::new(Gate::new()));
     let data = Data {
         shelf: Arc::clone(&shelf),
-        cache: Arc::new(cache),
+        cache: Arc::clone(&cache),
         sheets: Arc::new(Semaphore::new(1)),
         encoder: Arc::new(Semaphore::new(1)),
+        gate: Arc::clone(&gate),
+        demand: Arc::clone(&demand),
         running: Mutex::new(None),
         book: Arc::new(Book::open()),
         lists: Mutex::new(Lists::new(born)),
@@ -369,6 +378,7 @@ pub(crate) async fn run(config: Config, cache: Cache) -> Result<(), Error> {
     let wiki = Arc::new(Wiki::open());
 
     tokio::spawn(keep_translated(Arc::clone(&wiki)));
+    tokio::spawn(idle::keep_warm(Arc::clone(&shelf), cache, demand, gate));
     tokio::spawn(keep_fresh(config.source, shelf, wiki));
 
     let options = poise::FrameworkOptions {
@@ -605,6 +615,7 @@ async fn open(data: &Data, language: &str) -> Result<Option<(Guard, Arc<Library>
 }
 
 async fn blocking<T: Send + 'static>(data: &Data, job: impl FnOnce() -> T + Send + 'static) -> Result<T, Error> {
+    let _hold = data.gate.hold();
     let _sheet = Arc::clone(&data.sheets).acquire_owned().await?;
 
     Ok(task::spawn_blocking(job).await?)
@@ -2163,9 +2174,10 @@ fn progress_bar(title: &str, searching: bool, progress: &Progress, elapsed: Dura
     format!("{title}\nEncoding • {} • {done}/{total}\n{}\nElapsed Time: {} • Estimated Time: {estimate}", percent(share), bar(share), clock(elapsed))
 }
 
-async fn animate(voice: Voice<'_>, library: Arc<Library>, set: MotionSet, options: Options, title: String) -> Result<(), Error> {
+async fn animate(voice: Voice<'_>, library: Arc<Library>, subject: Subject, set: MotionSet, options: Options, title: String) -> Result<(), Error> {
     let (clip, format, options_looping) = (options.clip, options.format, options.looping.is_some());
     let prose = voice.prose();
+    let wish = Wish::Motion(subject, options.clone());
     let cache = Arc::clone(&voice.data().cache);
     let planned = {
         let (library, cache) = (Arc::clone(&library), Arc::clone(&cache));
@@ -2181,13 +2193,14 @@ async fn animate(voice: Voice<'_>, library: Arc<Library>, set: MotionSet, option
             voice.say(prose::NO_CLIP.filled(prose, &[("unit", &title), ("clip", clip.motion())])).await?;
             return Ok(());
         }
-        Ok(Some(Planned::Ready(bytes, _))) if bytes.len() > UPLOAD_LIMIT => {
+        Ok(Some(Planned::Ready(Kept { bytes, .. }))) if bytes.len() > UPLOAD_LIMIT => {
             voice.say(oversized(bytes.len(), prose)).await?;
             return Ok(());
         }
-        Ok(Some(Planned::Ready(bytes, name))) => {
+        Ok(Some(Planned::Ready(Kept { bytes, name, key }))) => {
             info!(title, clip = clip.slug(), format = format.extension(), name, "An animation came from the cache");
             voice.post(Post::file(bytes, name)).await?;
+            voice.data().demand.note(voice.user().get(), wish, key);
             return Ok(());
         }
         Ok(Some(Planned::Encode(job))) => job,
@@ -2202,21 +2215,28 @@ async fn animate(voice: Voice<'_>, library: Arc<Library>, set: MotionSet, option
     };
     let label = format!("{title} • {} • {}", clip.motion(), format.label());
 
-    encoded(voice, label, options_looping, move |cache, progress| job.run(cache, progress, UPLOAD_LIMIT as u64)).await
+    let key = job.key().to_owned();
+
+    if encoded(voice, label, options_looping, move |cache, progress| job.run(cache, progress, UPLOAD_LIMIT as u64)).await? {
+        voice.data().demand.note(voice.user().get(), wish, key);
+    }
+
+    Ok(())
 }
 
-async fn encoded(voice: Voice<'_>, label: String, searching: bool, work: impl FnOnce(&Cache, &Progress) -> Result<(Vec<u8>, String), Trouble> + Send + 'static) -> Result<(), Error> {
+async fn encoded(voice: Voice<'_>, label: String, searching: bool, work: impl FnOnce(&Cache, &Progress) -> Result<(Vec<u8>, String), Trouble> + Send + 'static) -> Result<bool, Error> {
     let prose = voice.prose();
 
     if !encodes_for(voice.personal(), voice.user()) {
         voice.say(prose::DM_ENCODE.said(prose)).await?;
-        return Ok(());
+        return Ok(false);
     }
 
     let Ok(_encoding) = Arc::clone(&voice.data().encoder).try_acquire_owned() else {
         voice.say(prose::BUSY.said(prose)).await?;
-        return Ok(());
+        return Ok(false);
     };
+    let _hold = voice.data().gate.hold();
     let started = Instant::now();
     let progress = Arc::new(Progress::default());
     let token = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_nanos() as u64);
@@ -2245,7 +2265,10 @@ async fn encoded(voice: Voice<'_>, label: String, searching: bool, work: impl Fn
 
     let stopper = running(voice.data()).as_ref().and_then(|held| held.stopper);
 
-    match finished? {
+    let finished = finished?;
+    let served = finished.as_ref().is_ok_and(|(bytes, _)| bytes.len() <= UPLOAD_LIMIT);
+
+    match finished {
         Ok((bytes, _)) if bytes.len() > UPLOAD_LIMIT => voice.amend(&posted, Post::text(oversized(bytes.len(), prose))).await?,
         Ok((bytes, name)) => voice.amend(&posted, Post::file(bytes, name)).await?,
         Err(Trouble::Stopped) => {
@@ -2262,7 +2285,7 @@ async fn encoded(voice: Voice<'_>, label: String, searching: bool, work: impl Fn
         }
     }
 
-    Ok(())
+    Ok(served)
 }
 
 async fn tally(voice: Voice<'_>, started: Instant) {
@@ -2285,6 +2308,7 @@ async fn tally(voice: Voice<'_>, started: Instant) {
 async fn send_background(voice: Voice<'_>, library: Arc<Library>, id: u32, scenery: &Scenery, prefs: &Prefs) -> Result<(), Error> {
     let options = backdrop::Options { id, seed: scenery.seed, range: scenery.range, offset: scenery.offset, size: scenery.size, format: scenery.format.unwrap_or(prefs.format), quality: scenery.quality, compression: scenery.compression };
     let format = options.format;
+    let wish = Wish::Backdrop(options.clone());
     let planned = {
         let (library, cache) = (Arc::clone(&library), Arc::clone(&voice.data().cache));
 
@@ -2292,12 +2316,23 @@ async fn send_background(voice: Voice<'_>, library: Arc<Library>, id: u32, scene
     };
 
     match planned {
-        Ok(backdrop::Planned::Ready(bytes, _)) if bytes.len() > UPLOAD_LIMIT => voice.say(oversized(bytes.len(), prefs.prose)).await,
-        Ok(backdrop::Planned::Ready(bytes, name)) => {
+        Ok(backdrop::Planned::Ready(Kept { bytes, .. })) if bytes.len() > UPLOAD_LIMIT => voice.say(oversized(bytes.len(), prefs.prose)).await,
+        Ok(backdrop::Planned::Ready(Kept { bytes, name, key })) => {
             info!(id, format = format.extension(), name, "A background came from the cache");
-            voice.post(Post::file(bytes, name)).await.map(|_| ())
+            voice.post(Post::file(bytes, name)).await?;
+            voice.data().demand.note(voice.user().get(), wish, key);
+
+            Ok(())
         }
-        Ok(backdrop::Planned::Encode(job)) => encoded(voice, format!("Background {id} • {}", format.label()), false, move |cache, progress| job.run(cache, progress, UPLOAD_LIMIT as u64)).await,
+        Ok(backdrop::Planned::Encode(job)) => {
+            let key = job.key().to_owned();
+
+            if encoded(voice, format!("Background {id} • {}", format.label()), false, move |cache, progress| job.run(cache, progress, UPLOAD_LIMIT as u64)).await? {
+                voice.data().demand.note(voice.user().get(), wish, key);
+            }
+
+            Ok(())
+        }
         Err(trouble) => {
             if let Some(reason) = trouble.unexpected() {
                 error!(id, "A background could not be prepared: {}", reason);
@@ -2631,7 +2666,7 @@ async fn serve_cat(voice: Voice<'_>, request: Request) -> Result<(), Error> {
             let set = cat_animation::motions(cat, form, &library.vault.vfs);
             let title = cat.display_name(form);
 
-            animate(voice, Arc::clone(&library), set, options_of(&motion, &prefs), title).await
+            animate(voice, Arc::clone(&library), Subject::Cat(cat.id, form), set, options_of(&motion, &prefs), title).await
         }
     }
 }
@@ -2687,7 +2722,7 @@ async fn serve_enemy(voice: Voice<'_>, request: Request) -> Result<(), Error> {
             let set = enemy_animation::motions(enemy, &library.vault.vfs);
             let title = enemy.display_name();
 
-            animate(voice, Arc::clone(&library), set, options_of(&motion, &prefs), title).await
+            animate(voice, Arc::clone(&library), Subject::Enemy(enemy.id), set, options_of(&motion, &prefs), title).await
         }
     }
 }

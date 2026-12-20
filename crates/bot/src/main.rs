@@ -3,11 +3,14 @@ mod audio;
 mod backdrop;
 mod cache;
 mod config;
+mod demand;
 mod discord;
 mod encode;
 mod fuzzy;
+mod gate;
 mod grammar;
 mod headers;
+mod idle;
 mod library;
 mod lookup;
 mod orbs;
@@ -23,12 +26,14 @@ mod wiki;
 
 use std::io::{self, IsTerminal};
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use tracing::error;
 use tracing_subscriber::EnvFilter;
 
 use cache::Cache;
 use config::Config;
+use demand::Demand;
 
 const DEFAULT_LOG: &str = "info";
 
@@ -42,7 +47,8 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let cache = match Cache::open(config.cache_dir.clone(), config.cache_bytes) {
+    let demand = Arc::new(Demand::open());
+    let cache = match Cache::open(config.cache_dir.clone(), config.cache_bytes, Arc::clone(&demand)) {
         Ok(cache) => cache,
         Err(err) => {
             error!("The cache folder could not be opened: {}", err);
@@ -57,7 +63,7 @@ fn main() -> ExitCode {
         }
     };
 
-    match runtime.block_on(discord::run(config, cache)) {
+    match runtime.block_on(discord::run(config, cache, demand)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             error!("The Discord connection ended: {}", err);

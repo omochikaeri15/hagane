@@ -2,13 +2,14 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use codex::graphics::backdrop::{Backdrop, Camera, Screen};
+use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
 use foundry::domains::utilities::background::{self, Catalog, DEFAULT_SEED, FRAME_RATE, Overrides, STAGE_WIDTH};
 use foundry::systems::animation::export::{ExportConfig, process};
 
 use super::cache::{Cache, Key};
-use super::encode::{self, Ended, Feed};
+use super::encode::{self, Ended, Feed, Kept};
 use super::library::Library;
 use super::prose::Trouble;
 use super::render::{Format, MAX_FRAMES, Progress};
@@ -25,6 +26,7 @@ const MAX_SIDE: u32 = 4096;
 const MAX_PIXELS: u32 = 4 * 1024 * 1024;
 const MAX_OFFSET: i32 = 100_000;
 
+#[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub(crate) struct Options {
     pub(crate) id: u32,
     pub(crate) seed: Option<u32>,
@@ -49,8 +51,8 @@ pub(crate) struct Job {
     camera: Camera,
 }
 
-pub(crate) enum Planned {
-    Ready(Vec<u8>, String),
+pub(crate) enum Planned<T> {
+    Ready(T),
     Encode(Box<Job>),
 }
 
@@ -79,7 +81,11 @@ fn framed(options: &Options) -> Result<Camera, Trouble> {
     Ok(Camera::framing([center[0] - width / 2.0, center[1] - height / 2.0], [width, height]))
 }
 
-pub(crate) fn plan(library: &Library, cache: &Cache, options: &Options) -> Result<Planned, Trouble> {
+pub(crate) fn plan(library: &Library, cache: &Cache, options: &Options) -> Result<Planned<Kept>, Trouble> {
+    draft(library, cache, options, |key| encode::recall(cache, key, options.format.extension()))
+}
+
+pub(crate) fn draft<T>(library: &Library, cache: &Cache, options: &Options, held: impl FnOnce(&Key) -> Result<Option<T>, Trouble>) -> Result<Planned<T>, Trouble> {
     let vfs = &library.vault.vfs;
 
     if !ids(library).ids.contains(&options.id) {
@@ -141,27 +147,25 @@ pub(crate) fn plan(library: &Library, cache: &Cache, options: &Options) -> Resul
 
     let key = recipe.finish();
 
-    if cache.get(&key, encode::TOO_BIG).is_some() {
-        return Err(Trouble::TooBig);
-    }
-
-    if let Some(bytes) = cache.get(&key, options.format.extension())
-        && let Some(name) = cache.get(&key, encode::FILE_NAME).and_then(|name| String::from_utf8(name).ok())
-    {
-        return Ok(Planned::Ready(bytes, name));
+    if let Some(ready) = held(&key)? {
+        return Ok(Planned::Ready(ready));
     }
 
     Ok(Planned::Encode(Box::new(Job { key, id: options.id, format: options.format, scene, seed, first, last, quality, compression, camera })))
 }
 
 impl Job {
+    pub(crate) fn key(&self) -> &str {
+        self.key.text()
+    }
+
     pub(crate) fn run(mut self, cache: &Cache, progress: &Progress, limit: u64) -> Result<(Vec<u8>, String), Trouble> {
         let started = Instant::now();
         let (width, height) = size(self.camera);
         let frames = self.last - self.first + 1;
         let stem = format!("{PREFIX}{}", background::export_stem(self.id));
         let name = process::file_name(&stem, false, self.first, self.last, &encode::container(self.format));
-        let scratch = cache.scratch(&self.key, self.format.extension());
+        let scratch = if progress.idle() { cache.idle_scratch(&self.key, self.format.extension()) } else { cache.scratch(&self.key, self.format.extension()) };
         let config = ExportConfig {
             width,
             height,

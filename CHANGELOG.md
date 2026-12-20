@@ -1,2 +1,3 @@
 Changes:
 - You can now make `uni`/`udi`/`enemy_icon` icons natively in-app.
+- The Bot now re-encodes popular animation requests after a cache purge when idle.
