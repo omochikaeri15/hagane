@@ -1,4 +1,5 @@
 use std::num::{NonZeroU8, NonZeroU32};
+use std::time::Duration;
 
 use codex::files::Caf;
 use codex::files::sound::{self, EFFECT, MUSIC};
@@ -29,6 +30,14 @@ fn held(library: &Library, id: u32, extension: &str) -> Result<Option<Vec<u8>>, 
     }
 
     Ok(None)
+}
+
+pub(crate) fn length(library: &Library, id: u32) -> Result<Option<Duration>, Trouble> {
+    if let Some(track) = held(library, id, MUSIC)? {
+        return Ok(sound::ogg_length(&track));
+    }
+
+    Ok(held(library, id, EFFECT)?.and_then(|effect| Caf::parse(effect).ok()).and_then(|caf| caf.length()))
 }
 
 pub(crate) fn encoded(effect: &[u8]) -> Result<Vec<u8>, String> {

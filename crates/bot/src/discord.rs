@@ -34,7 +34,7 @@ use super::audio;
 use super::backdrop;
 use super::cache::Cache;
 use super::config::Config;
-use super::demand::{Demand, Subject, Wish};
+use super::demand::{Demand, Ranking, Subject, Topic, Wish};
 use super::encode::Kept;
 use super::gate::Gate;
 use super::idle;
@@ -43,6 +43,7 @@ use super::grammar::{self, Backing, Kind, Lookup, Matchup, Motion, Page, Request
 use super::library::{self, Catalog, Library, Remote};
 use super::lookup::{self, CROWN_GLYPH, Found, Hit, Landing};
 use super::orbs::{self, Bench};
+use super::popular;
 use super::prefs::{self, Block, Book, Buttons, FORMS, Prefs, Search};
 use super::prose::{self, Line, Prose, Trouble};
 use super::render::{self, Clip, Format, Options, Planned, Progress};
@@ -92,6 +93,7 @@ const HALT_LABEL: &str = "Terminate";
 const THEME: &str = "t";
 const BACKDROP: &str = "g";
 const THEME_PRESS: &str = "theme|";
+const POPULAR: &str = "popular|";
 const SEEK: &str = "seek|";
 const SEEK_JUMP: &str = "seekjump|";
 const LIST_PAGES: usize = 99;
@@ -211,6 +213,13 @@ impl Dialed {
         match self {
             Dialed::Sheet(sheet) => sheet.lens,
             Dialed::Card(card) => card.lens,
+        }
+    }
+
+    fn subject(&self) -> Subject {
+        match self {
+            Dialed::Sheet(sheet) => Subject::Cat(sheet.id, sheet.form),
+            Dialed::Card(card) => Subject::Enemy(card.id),
         }
     }
 
@@ -357,7 +366,7 @@ fn lists(data: &Data) -> MutexGuard<'_, Lists> {
 pub(crate) async fn run(config: Config, cache: Cache, demand: Arc<Demand>) -> Result<(), Error> {
     let shelf: Shelf = Arc::new(RwLock::new(None));
     let born = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs());
-    let commands = vec![commands::cat(), commands::enemy(), commands::stage(), commands::map(), commands::background(), commands::audio(), settings(), website(), commands::help(), invite(), legal(), donothing()];
+    let commands = vec![commands::cat(), commands::enemy(), commands::stage(), commands::map(), commands::background(), commands::audio(), commands::popular(), settings(), website(), commands::help(), invite(), legal(), donothing()];
     let (cache, gate) = (Arc::new(cache), Arc::new(Gate::new()));
     let data = Data {
         shelf: Arc::clone(&shelf),
@@ -1123,14 +1132,21 @@ fn crown_rows(owner: u64, code: &str, stage: &Stage, shown: u8) -> Vec<serenity:
     vec![serenity::CreateActionRow::Buttons(buttons)]
 }
 
-async fn send_stage(voice: Voice<'_>, library: Arc<Library>, code: String, asked: Option<u8>, interactive: bool) -> Result<(), Error> {
+fn counted(voice: Voice<'_>, served: Option<Topic>) {
+    if let Some(topic) = served {
+        voice.data().demand.count(voice.user().get(), topic);
+    }
+}
+
+async fn send_stage(voice: Voice<'_>, library: Arc<Library>, code: String, asked: Option<u8>, interactive: bool) -> Result<Option<Topic>, Error> {
     let prose = voice.prose();
     let Some(found) = library.stage(&code) else {
-        return voice.say(prose::NO_STAGE.said(prose)).await;
+        return voice.say(prose::NO_STAGE.said(prose)).await.map(|()| None);
     };
+    let topic = Topic::Stage(found.code());
     let crown = match stage::crown(found.stage, asked) {
         Ok(crown) => crown,
-        Err(trouble) => return voice.say(trouble.told(prose)).await,
+        Err(trouble) => return voice.say(trouble.told(prose)).await.map(|()| None),
     };
     let rows = if interactive { crown_rows(voice.user().get(), &code, found.stage, crown) } else { Vec::new() };
     let drawn = {
@@ -1140,14 +1156,14 @@ async fn send_stage(voice: Voice<'_>, library: Arc<Library>, code: String, asked
     };
 
     match drawn {
-        Ok(pages) if pages.iter().map(|(bytes, _)| bytes.len()).sum::<usize>() > UPLOAD_LIMIT => voice.say(prose::STAGE_TOO_BIG.said(prose)).await,
-        Ok(pages) => voice.post(Post::files(pages).rows(rows)).await.map(|_| ()),
+        Ok(pages) if pages.iter().map(|(bytes, _)| bytes.len()).sum::<usize>() > UPLOAD_LIMIT => voice.say(prose::STAGE_TOO_BIG.said(prose)).await.map(|()| None),
+        Ok(pages) => voice.post(Post::files(pages).rows(rows)).await.map(|_| Some(topic)),
         Err(trouble) => {
             if let Some(reason) = trouble.unexpected() {
                 error!(code, "A stage could not be drawn: {}", reason);
             }
 
-            voice.say(trouble.told(prose)).await
+            voice.say(trouble.told(prose)).await.map(|()| None)
         }
     }
 }
@@ -1188,7 +1204,7 @@ async fn serve_stage(voice: Voice<'_>, request: Request) -> Result<(), Error> {
     };
     let Some((_, code)) = sought(voice, &library, &prefs, Scope::Only(Kind::Stage), &request, &prose::NO_STAGE).await? else { return Ok(()) };
 
-    send_stage(voice, Arc::clone(&library), code, request.crowns.map(|crowns| crowns.saturating_sub(1)), interactive(request.buttons(), &prefs)).await
+    send_stage(voice, Arc::clone(&library), code, request.crowns.map(|crowns| crowns.saturating_sub(1)), interactive(request.buttons(), &prefs)).await.map(|served| counted(voice, served))
 }
 
 async fn on_crown(ctx: &serenity::Context, press: &serenity::ComponentInteraction, data: &Data, rest: &str) -> Result<(), Error> {
@@ -1208,7 +1224,7 @@ async fn on_crown(ctx: &serenity::Context, press: &serenity::ComponentInteractio
         return Ok(());
     };
 
-    send_stage(voice, library, code.to_owned(), Some(crown), true).await
+    send_stage(voice, library, code.to_owned(), Some(crown), true).await.map(|_| ())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1399,7 +1415,7 @@ async fn on_found(ctx: &serenity::Context, press: &serenity::ComponentInteractio
         (Some(Some((scope, text))), ..) => answer(voice, scope, &text).await,
         (Some(None), ..) => voice.say(prose::ALIAS_GONE.said(voice.prose())).await,
         (None, _, Some(route), _) => charted(voice, data, owner, unit, route, tail).await,
-        (None, THEME, ..) => themed(voice, data, owner, unit, tail == BOSS).await,
+        (None, THEME, ..) => themed(voice, data, owner, unit, tail == BOSS).await.map(|served| counted(voice, served)),
         (None, BACKDROP, ..) => backed(voice, data, owner, unit, tail).await,
         (None, _, _, Some((kind, Ok(request)))) => serve(voice, kind, request).await,
         (None, _, _, Some((_, Err(reason)))) => voice.say(prose::SEE_HELP.filled(voice.prose(), &[("reason", &reason), ("prefix", &prefix_of(data, owner))])).await,
@@ -1851,6 +1867,7 @@ async fn settle(ctx: &serenity::Context, press: &serenity::ComponentInteraction,
         })
         .await?
     };
+    let served = rendered.is_ok().then(|| Topic::Statblock(dialed.subject()));
     let post = match rendered {
         Ok((bytes, name)) => {
             let rows = match (&dialed, interactive) {
@@ -1865,6 +1882,7 @@ async fn settle(ctx: &serenity::Context, press: &serenity::ComponentInteraction,
     };
 
     press.edit_response(ctx, post.edit()).await?;
+    counted(Voice::Press(ctx, press, data), served);
     Ok(())
 }
 
@@ -2116,11 +2134,14 @@ async fn send_sheet(voice: Voice<'_>, library: Arc<Library>, sheet: Sheet, inter
     };
 
     match rendered {
-        Ok((bytes, name)) => voice.post(Post::file(bytes, name).rows(if interactive { sheet_rows(&library, &sheet) } else { Vec::new() })).await.map(|_| ())?,
-        Err(trouble) => voice.say(trouble.told(voice.prose())).await?,
-    };
+        Ok((bytes, name)) => {
+            voice.post(Post::file(bytes, name).rows(if interactive { sheet_rows(&library, &sheet) } else { Vec::new() })).await?;
+            counted(voice, Some(Topic::Statblock(Subject::Cat(sheet.id, sheet.form))));
 
-    Ok(())
+            Ok(())
+        }
+        Err(trouble) => voice.say(trouble.told(voice.prose())).await,
+    }
 }
 
 async fn send_card(voice: Voice<'_>, library: Arc<Library>, card: Card, interactive: bool) -> Result<(), Error> {
@@ -2131,11 +2152,14 @@ async fn send_card(voice: Voice<'_>, library: Arc<Library>, card: Card, interact
     };
 
     match rendered {
-        Ok((bytes, name)) => voice.post(Post::file(bytes, name).rows(if interactive { card_rows(&card) } else { Vec::new() })).await.map(|_| ())?,
-        Err(trouble) => voice.say(trouble.told(voice.prose())).await?,
-    };
+        Ok((bytes, name)) => {
+            voice.post(Post::file(bytes, name).rows(if interactive { card_rows(&card) } else { Vec::new() })).await?;
+            counted(voice, Some(Topic::Statblock(Subject::Enemy(card.id))));
 
-    Ok(())
+            Ok(())
+        }
+        Err(trouble) => voice.say(trouble.told(voice.prose())).await,
+    }
 }
 
 fn clock(time: Duration) -> String {
@@ -2401,20 +2425,18 @@ fn theme_rows(owner: u64, code: &str, boss: bool) -> Vec<serenity::CreateActionR
     vec![serenity::CreateActionRow::Buttons(vec![button("Standard", STANDARD, !boss), button("Boss", BOSS, boss)])]
 }
 
-async fn send_theme(voice: Voice<'_>, library: Arc<Library>, code: String, boss: bool) -> Result<(), Error> {
+async fn send_theme(voice: Voice<'_>, library: Arc<Library>, code: String, boss: bool) -> Result<Option<Topic>, Error> {
     let prose = voice.prose();
     let Some(found) = library.stage(&code) else {
-        return voice.say(prose::NO_STAGE.said(prose)).await;
+        return voice.say(prose::NO_STAGE.said(prose)).await.map(|()| None);
     };
     let other = sheet::boss_track(found.stage);
     let id = match (boss, other) {
         (false, _) => found.stage.init_track,
         (true, Some(track)) => track,
-        (true, None) => return voice.say(prose::NO_BOSS_THEME.filled(prose, &[("stage", found.name())])).await,
+        (true, None) => return voice.say(prose::NO_BOSS_THEME.filled(prose, &[("stage", found.name())])).await.map(|()| None),
     };
-    let (map, variant) = lookup::stage_line(&library, &found);
-    let line: Vec<&str> = [Some(map).filter(|map| !map.is_empty()), Some(found.name()), variant].into_iter().flatten().collect();
-    let text = format!("**{}**", line.join(" • "));
+    let text = format!("**{}**", lookup::stage_title(&library, &found));
     let rows = if other.is_some() { theme_rows(voice.user().get(), &code, boss) } else { Vec::new() };
     let played = {
         let (library, cache) = (Arc::clone(&library), Arc::clone(&voice.data().cache));
@@ -2423,22 +2445,22 @@ async fn send_theme(voice: Voice<'_>, library: Arc<Library>, code: String, boss:
     };
 
     match played {
-        Ok(None) => voice.say(prose::NO_AUDIO.said(prose)).await,
-        Ok(Some(track)) if track.bytes.len() > UPLOAD_LIMIT => voice.say(oversized(track.bytes.len(), prose)).await,
-        Ok(Some(track)) => voice.post(Post { text, files: vec![(track.bytes, track.name)], rows }).await.map(|_| ()),
+        Ok(None) => voice.say(prose::NO_AUDIO.said(prose)).await.map(|()| None),
+        Ok(Some(track)) if track.bytes.len() > UPLOAD_LIMIT => voice.say(oversized(track.bytes.len(), prose)).await.map(|()| None),
+        Ok(Some(track)) => voice.post(Post { text, files: vec![(track.bytes, track.name)], rows }).await.map(|_| Some(Topic::Track(id))),
         Err(trouble) => {
             if let Some(reason) = trouble.unexpected() {
                 error!(code, id, "A stage's theme could not be sent: {}", reason);
             }
 
-            voice.say(trouble.told(prose)).await
+            voice.say(trouble.told(prose)).await.map(|()| None)
         }
     }
 }
 
-async fn themed(voice: Voice<'_>, data: &Data, owner: u64, code: &str, boss: bool) -> Result<(), Error> {
+async fn themed(voice: Voice<'_>, data: &Data, owner: u64, code: &str, boss: bool) -> Result<Option<Topic>, Error> {
     let Some((_guard, library)) = open(data, &data.book.get(owner).language).await? else {
-        return voice.say(prose::WARMING.said(voice.prose())).await;
+        return voice.say(prose::WARMING.said(voice.prose())).await.map(|()| None);
     };
 
     send_theme(voice, library, code.to_owned(), boss).await
@@ -2457,7 +2479,7 @@ async fn serve_theme(voice: Voice<'_>, request: Request, boss: bool, missing: &L
 
     match kind {
         Kind::Map => listed(voice, &library, &code, THEME, &request.tail).await,
-        _ => send_theme(voice, Arc::clone(&library), code, boss).await,
+        _ => send_theme(voice, Arc::clone(&library), code, boss).await.map(|served| counted(voice, served)),
     }
 }
 
@@ -2471,7 +2493,7 @@ async fn on_theme(ctx: &serenity::Context, press: &serenity::ComponentInteractio
     }
 
     press.create_response(ctx, serenity::CreateInteractionResponse::Acknowledge).await?;
-    themed(Voice::Press(ctx, press, data), data, owner, code, slug == BOSS).await
+    themed(Voice::Press(ctx, press, data), data, owner, code, slug == BOSS).await.map(|_| ())
 }
 
 async fn serve_audio(voice: Voice<'_>, id: u32, typed: String) -> Result<(), Error> {
@@ -2497,7 +2519,10 @@ async fn serve_audio(voice: Voice<'_>, id: u32, typed: String) -> Result<(), Err
                 info!(id, bytes = track.bytes.len(), "A sound effect was converted");
             }
 
-            voice.post(Post::file(track.bytes, track.name)).await.map(|_| ())
+            voice.post(Post::file(track.bytes, track.name)).await?;
+            counted(voice, Some(Topic::Track(id)));
+
+            Ok(())
         }
         (Err(trouble), _) => {
             if let Some(reason) = trouble.unexpected() {
@@ -2727,6 +2752,51 @@ async fn serve_enemy(voice: Voice<'_>, request: Request) -> Result<(), Error> {
     }
 }
 
+fn popular_view(owner: u64, shown: Ranking, lines: &[String], prose: Prose) -> (serenity::CreateEmbed, Vec<serenity::CreateActionRow>) {
+    let text = if lines.is_empty() { prose::NOT_POPULAR.said(prose).to_owned() } else { lines.join("\n") };
+    let buttons = Ranking::ALL.into_iter().map(|ranking| pick(ranking == shown, format!("{POPULAR}{owner}|{}", ranking.label()), ranking.label())).collect();
+
+    (page(shown.title(), &text), vec![serenity::CreateActionRow::Buttons(buttons)])
+}
+
+async fn ranked(data: &Data, owner: u64, shown: Ranking) -> Result<Option<(serenity::CreateEmbed, Vec<serenity::CreateActionRow>)>, Error> {
+    let prefs = data.book.get(owner);
+    let Some((_guard, library)) = open(data, &prefs.language).await? else { return Ok(None) };
+    let demand = Arc::clone(&data.demand);
+    let lines = blocking(data, move || popular::lines(&library, &demand, shown)).await?;
+
+    Ok(Some(popular_view(owner, shown, &lines, prefs.prose)))
+}
+
+async fn rank(ctx: Context<'_>) -> Result<(), Error> {
+    let voice = Voice::Command(ctx);
+
+    voice.working().await?;
+
+    let Some((embed, rows)) = ranked(ctx.data(), ctx.author().id.get(), Ranking::Animation).await? else {
+        return voice.say(prose::WARMING.said(voice.prose())).await;
+    };
+
+    send(ctx, CreateReply::default().embed(embed).components(rows)).await?;
+    Ok(())
+}
+
+async fn on_rank(ctx: &serenity::Context, press: &serenity::ComponentInteraction, data: &Data, rest: &str) -> Result<(), Error> {
+    let Some((owner, label)) = rest.split_once('|') else { return Ok(()) };
+    let Some(shown) = Ranking::ALL.into_iter().find(|ranking| ranking.label() == label) else { return Ok(()) };
+
+    if owner.parse::<u64>().ok() != Some(press.user.id.get()) {
+        return refuse(ctx, press, data).await;
+    }
+
+    press.create_response(ctx, serenity::CreateInteractionResponse::Acknowledge).await?;
+
+    let Some((embed, rows)) = ranked(data, press.user.id.get(), shown).await? else { return Ok(()) };
+
+    press.edit_response(ctx, serenity::EditInteractionResponse::new().embed(embed).components(rows)).await?;
+    Ok(())
+}
+
 async fn explain(ctx: Context<'_>, command: Option<&str>) -> Result<(), Error> {
     let asked = command.map(str::trim).filter(|asked| !asked.is_empty());
     let owner = ctx.author().id.get();
@@ -2749,7 +2819,7 @@ async fn explain(ctx: Context<'_>, command: Option<&str>) -> Result<(), Error> {
 }
 
 const HOME: &str = "home";
-const PAGES: [(&str, &str); 12] = [(HOME, "Home"), ("cat", "Cat"), ("enemy", "Enemy"), ("stage", "Stage"), ("map", "Map"), ("background", "Background"), ("audio", "Audio"), ("settings", "Settings"), ("website", "Website"), ("invite", "Invite"), ("legal", "Legal"), ("help", "Help")];
+const PAGES: [(&str, &str); 13] = [(HOME, "Home"), ("cat", "Cat"), ("enemy", "Enemy"), ("stage", "Stage"), ("map", "Map"), ("background", "Background"), ("audio", "Audio"), ("popular", "Popular"), ("settings", "Settings"), ("website", "Website"), ("invite", "Invite"), ("legal", "Legal"), ("help", "Help")];
 const HELP: &str = "help|";
 const GENERAL: &str = "general";
 const CAT_SECTIONS: [(&str, &str); 6] = [(GENERAL, "General"), ("unit", "Unit"), ("stats", "Stats"), ("versus", "Versus"), ("animation", "Animation"), ("buttons", "Buttons")];
@@ -2778,6 +2848,7 @@ fn canonical(asked: &str) -> Option<&'static str> {
         "map" | "m" => Some("map"),
         "background" | "bg" | "b" => Some("background"),
         "audio" | "a" => Some("audio"),
+        "popular" | "p" => Some("popular"),
         "settings" | "set" => Some("settings"),
         "website" | "web" | "w" => Some("website"),
         "invite" | "i" | "inv" => Some("invite"),
@@ -2914,6 +2985,7 @@ fn help_page(page_name: &str, section: &str, prefix: &str, prose: Prose) -> sere
             .field("Prefix", "What goes before a command, `hg!` for you now. Up to 16 characters, no spaces; leave it empty to go back to `{default}`. Mentioning me and `/` always work", false)
             .field("Prose", "Human (to start) or Tsundere: how I word things. The facts stay the same", false)
             .field("Aliases", "Your own names for things, up to 50, like `Dasli` for `Kasli the Bane`. An alias beats a real name and keeps what follows it. Show lists them; Remove takes one out or resets them", false),
+        ("popular", _) => Voiced::new(prefix, "hg!popular (p)", prose::PAGE_POPULAR.said(prose)),
         ("website", _) => Voiced::new(prefix, "hg!website (web, w)", prose::PAGE_WEBSITE.said(prose)),
         ("invite", _) => Voiced::new(prefix, "hg!invite (inv, i)", prose::PAGE_INVITE.said(prose)),
         ("legal", _) => Voiced::new(prefix, "hg!legal (license, l)", prose::PAGE_LEGAL.said(prose)),
@@ -2925,6 +2997,7 @@ fn help_page(page_name: &str, section: &str, prefix: &str, prose: Prose) -> sere
             .field("`hg!map` (`m`)", prose::HOME_MAP.said(prose), false)
             .field("`hg!background` (`bg`, `b`)", prose::HOME_BACKGROUND.said(prose), false)
             .field("`hg!audio` (`a`)", prose::HOME_AUDIO.said(prose), false)
+            .field("`hg!popular` (`p`)", prose::HOME_POPULAR.said(prose), false)
             .field("`hg!settings` (`set`)", prose::HOME_SETTINGS.said(prose), false)
             .field("`hg!website` (`web`, `w`)", prose::HOME_WEBSITE.said(prose), false)
             .field("`hg!invite` (`inv`, `i`)", prose::HOME_INVITE.said(prose), false)
@@ -3409,6 +3482,10 @@ async fn on_press(ctx: &serenity::Context, press: &serenity::ComponentInteractio
 
     if let Some(rest) = custom.strip_prefix(THEME_PRESS) {
         return on_theme(ctx, press, data, rest).await;
+    }
+
+    if let Some(rest) = custom.strip_prefix(POPULAR) {
+        return on_rank(ctx, press, data, rest).await;
     }
 
     if let Some(rest) = custom.strip_prefix(CHART) {
@@ -4062,7 +4139,7 @@ mod tests {
                 })
                 .collect()
         };
-        let commands = ["Home", "Cat", "Enemy", "Stage", "Map", "Background", "Audio", "Settings", "Website", "Invite", "Legal", "Help"].map(str::to_owned).to_vec();
+        let commands = ["Home", "Cat", "Enemy", "Stage", "Map", "Background", "Audio", "Popular", "Settings", "Website", "Invite", "Legal", "Help"].map(str::to_owned).to_vec();
 
         assert_eq!(lists(HOME, ""), [("help|1|".to_owned(), commands.clone(), vec!["Home".to_owned()])]);
         assert_eq!(lists("audio", ""), [("help|1|".to_owned(), commands.clone(), vec!["Audio".to_owned()])]);
@@ -4153,6 +4230,23 @@ mod tests {
         assert_eq!(held.iter().map(|button| button["style"].as_u64().unwrap()).collect::<Vec<_>>(), [2, 3, 2, 2], "the crown shown is the green one");
         assert_eq!(rows(&fixed, 2)[0]["components"].as_array().unwrap().iter().map(|button| button["disabled"].as_bool().unwrap_or(false)).collect::<Vec<_>>(), [true, true, false]);
         assert!(rows(&Stage { max_crowns: 1, ..Stage::default() }, 0).as_array().unwrap().is_empty());
+    }
+
+    // Four buttons under the list, the one shown is green, and an empty list says so.
+    #[test]
+    fn the_popular_list_turns_by_buttons() {
+        let view = |shown: Ranking, lines: &[String]| {
+            let (embed, rows) = popular_view(7, shown, lines, Prose::Human);
+
+            (serde_json::to_value(embed).unwrap(), serde_json::to_value(rows).unwrap()[0]["components"].as_array().unwrap().clone())
+        };
+        let (embed, buttons) = view(Ranking::Stage, &["1. Legend Begins • Earthshaker".to_owned()]);
+
+        assert_eq!((&embed["title"], &embed["description"]), (&"Popular Stages".into(), &"1. Legend Begins • Earthshaker".into()));
+        assert_eq!(buttons.iter().map(|button| button["label"].as_str().unwrap()).collect::<Vec<_>>(), ["Animation", "Statblock", "Stage", "Audio"]);
+        assert_eq!(buttons.iter().map(|button| button["style"].as_u64().unwrap()).collect::<Vec<_>>(), [2, 2, 3, 2]);
+        assert_eq!(buttons[3]["custom_id"], "popular|7|Audio");
+        assert_eq!(view(Ranking::Animation, &[]).0["description"], "Nothing to show here!");
     }
 
     // A list that was kept can be turned by the person who asked and nobody else, and the oldest go first once too much is held.

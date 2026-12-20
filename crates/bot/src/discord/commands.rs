@@ -1,4 +1,4 @@
-use super::{Context, Error, Kind, Scope, Voice, asked, explain};
+use super::{Context, Error, Kind, Scope, Voice, asked, explain, rank};
 
 #[poise::command(slash_command, prefix_command, install_context = "Guild|User", interaction_context = "Guild|BotDm|PrivateChannel", aliases("c"))]
 pub(super) async fn cat(ctx: Context<'_>, #[description = "ID-form or name, then stats or anim"] #[rest] request: Option<String>) -> Result<(), Error> {
@@ -28,6 +28,11 @@ pub(super) async fn background(ctx: Context<'_>, #[description = "ID or stage na
 #[poise::command(slash_command, prefix_command, install_context = "Guild|User", interaction_context = "Guild|BotDm|PrivateChannel", aliases("a"))]
 pub(super) async fn audio(ctx: Context<'_>, #[description = "A track's ID like 5, or a stage's name, then --boss"] #[rest] id: Option<String>) -> Result<(), Error> {
     asked(Voice::Command(ctx), Scope::Theme, id.as_deref().unwrap_or_default()).await
+}
+
+#[poise::command(slash_command, prefix_command, install_context = "Guild|User", interaction_context = "Guild|BotDm|PrivateChannel", aliases("p"))]
+pub(super) async fn popular(ctx: Context<'_>) -> Result<(), Error> {
+    rank(ctx).await
 }
 
 #[poise::command(slash_command, prefix_command, install_context = "Guild|User", interaction_context = "Guild|BotDm|PrivateChannel", aliases("h"))]

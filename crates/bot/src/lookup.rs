@@ -92,6 +92,13 @@ pub(crate) fn stage_line<'a>(library: &'a Library, found: &Staged<'a>) -> (&'a s
     (library.stage_map(seat).map_or("", |map| map.name.as_str()), found.kind())
 }
 
+pub(crate) fn stage_title<'a>(library: &'a Library, found: &Staged<'a>) -> String {
+    let (map, variant) = stage_line(library, found);
+    let line: Vec<&str> = [Some(map).filter(|map| !map.is_empty()), Some(found.name()), variant].into_iter().flatten().collect();
+
+    line.join(" • ")
+}
+
 fn stage_hit(library: &Library, found: &Staged<'_>, score: u32) -> Hit {
     let (map, variant) = stage_line(library, found);
     let crowns = format!("{}{CROWN_GLYPH}", found.stage.max_crowns.max(1));

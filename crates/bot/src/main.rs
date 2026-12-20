@@ -14,6 +14,7 @@ mod idle;
 mod library;
 mod lookup;
 mod orbs;
+mod popular;
 mod prefs;
 mod prose;
 mod render;

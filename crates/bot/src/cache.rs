@@ -263,7 +263,7 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
 
-        let demand = Arc::new(Demand::at(root.join("requests.json")));
+        let demand = Arc::new(Demand::at(&root));
         let cache = Cache::open(root.join("files"), 3 * 2 * SIZE as u64, Arc::clone(&demand)).unwrap();
         let keep = |name: &str| {
             cache.keep(&key(name), "name", &[0; SIZE]).unwrap();

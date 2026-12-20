@@ -1,4 +1,5 @@
 use std::fmt;
+use std::time::Duration;
 
 pub const MUSIC: &str = "ogg";
 pub const EFFECT: &str = "caf";
@@ -14,6 +15,10 @@ const DESCRIPTION_SIZE: usize = 32;
 const DATA: &[u8; 4] = b"data";
 const EDIT_COUNT: usize = 4;
 const SAMPLE_BITS: u32 = 16;
+const PAGE: &[u8; 4] = b"OggS";
+const PAGE_HEADER: usize = 27;
+const PAGE_SEGMENTS: usize = 26;
+const VORBIS: &[u8; 7] = b"\x01vorbis";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -37,6 +42,24 @@ impl std::error::Error for CafError {}
 
 pub fn names(id: u32, extension: &str) -> [String; 2] {
     [format!("snd{id:03}.{extension}"), format!("{id:03}.{extension}")]
+}
+
+pub fn ogg_length(bytes: &[u8]) -> Option<Duration> {
+    let mut at = 0;
+    let mut rate = None;
+    let mut samples = None;
+
+    while let Some(header) = bytes.get(at..at + PAGE_HEADER).filter(|header| header.starts_with(PAGE)) {
+        let lacing = bytes.get(at + PAGE_HEADER..at + PAGE_HEADER + usize::from(header[PAGE_SEGMENTS]))?;
+        let body = at + PAGE_HEADER + lacing.len();
+        let position = header.get(6..14).and_then(|position| position.try_into().ok()).map(i64::from_le_bytes);
+
+        rate = rate.or_else(|| bytes.get(body..)?.strip_prefix(VORBIS)?.get(5..9)?.try_into().ok().map(u32::from_le_bytes));
+        samples = position.filter(|position| *position >= 0).or(samples);
+        at = body + lacing.iter().map(|size| usize::from(*size)).sum::<usize>();
+    }
+
+    Duration::try_from_secs_f64(samples? as f64 / f64::from(rate?)).ok()
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -107,6 +130,12 @@ impl Caf {
         Err(CafError::NoData)
     }
 
+    pub fn length(&self) -> Option<Duration> {
+        let packets = self.data.len() as f64 / f64::from(self.bytes_per_packet);
+
+        Duration::try_from_secs_f64(packets * f64::from(self.frames_per_packet) / self.sample_rate).ok()
+    }
+
     pub fn samples(&self) -> Option<Vec<i16>> {
         if self.format_id != LINEAR_PCM || self.format_flags & FLOAT != 0 || self.bits_per_channel != SAMPLE_BITS {
             return None;
@@ -148,6 +177,30 @@ mod tests {
     fn the_game_asks_for_the_snd_name_first() {
         assert_eq!(names(5, MUSIC), ["snd005.ogg", "005.ogg"]);
         assert_eq!(names(1234, EFFECT), ["snd1234.caf", "1234.caf"]);
+    }
+
+    // The last page that finishes a packet says how many samples came before it, and -1 marks a page that finishes none.
+    #[test]
+    fn a_track_is_as_long_as_its_last_page_says() {
+        let page = |position: i64, body: &[u8]| {
+            let mut bytes = b"OggS\x00\x00".to_vec();
+
+            bytes.extend(position.to_le_bytes());
+            bytes.extend([0; 12]);
+            bytes.extend([1, body.len() as u8]);
+            bytes.extend(body);
+            bytes
+        };
+        let mut intro = b"\x01vorbis\x00\x00\x00\x00\x02".to_vec();
+
+        intro.extend(44_100u32.to_le_bytes());
+
+        let track = [page(0, &intro), page(44_100, b"OggS inside a packet"), page(110_250, b"sound"), page(-1, b"more")].concat();
+
+        assert_eq!(ogg_length(&track), Some(Duration::from_millis(2_500)));
+        assert_eq!(ogg_length(&page(44_100, b"not vorbis")), None);
+        assert_eq!(ogg_length(b"caff"), None);
+        assert_eq!(Caf::parse(file(LITTLE_ENDIAN, -1, &[0; 44_100])).unwrap().length(), Some(Duration::from_millis(500)));
     }
 
     // A data chunk may give its size or say -1 for "the rest of the file", and either byte order has to read right.
