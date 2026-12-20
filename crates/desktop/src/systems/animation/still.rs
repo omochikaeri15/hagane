@@ -136,7 +136,6 @@ impl State {
         self.rest = None;
         self.subject = None;
         self.pose = None;
-        self.shown = None;
         self.tinted |= !related;
         self.glowing |= !related;
         self.loaded = false;
@@ -223,7 +222,11 @@ impl State {
     }
 
     fn repose(&mut self) {
-        let Some(rig) = self.data.held_unit.as_ref().filter(|_| self.loaded) else {
+        if !self.loaded {
+            return;
+        }
+
+        let Some(rig) = self.data.held_unit.as_ref() else {
             self.subject = None;
             self.pose = None;
             self.shown = None;
@@ -264,7 +267,11 @@ impl State {
     }
 
     pub fn ready(&self) -> bool {
-        self.pose.is_some() && self.shown.is_some()
+        self.pose.is_some() && self.shown.as_ref().is_some_and(|shown| shown.serial == self.serial)
+    }
+
+    pub fn settling(&self) -> bool {
+        self.shown.as_ref().is_some_and(|shown| shown.serial != self.serial)
     }
 
     pub fn holding(&self) -> bool {
@@ -501,6 +508,8 @@ impl shader::Primitive for Still {
 
 #[cfg(test)]
 mod tests {
+    use codex::graphics::rig::{Model, Rig, SpriteSheet};
+
     use super::*;
 
     // Flicking through units leaves older loads in flight, and one landing late must not dress the unit now on show.
@@ -515,6 +524,39 @@ mod tests {
 
         let _ = state.update(loaded(2));
         assert!(state.loaded);
+    }
+
+    // Switching units used to blank the stage until the next one was drawn.
+    #[test]
+    fn the_last_picture_stays_until_the_next_one_is_drawn() {
+        let rig = || Some(Arc::new(Rig { model: Model::default(), sheet: SpriteSheet::default() }));
+        let loaded = |serial: u64| Message::Loaded(Loaded { serial, rig: None, plate: None, rest: None });
+        let drawn = |state: &State| {
+            Message::Drawn(Drawn { serial: state.serial, sitting: state.sitting().unwrap(), aimed: true, window: None, square: None })
+        };
+        let seen = |state: &State| state.shown.as_ref().map(|shown| shown.serial);
+
+        let (mut state, _) = State::open(1, Style::Deploy(0), "first", MotionSet::default());
+        state.data.held_unit = rig();
+        let _ = state.update(loaded(1));
+        let _ = state.update(drawn(&state));
+        assert!(state.ready());
+
+        let _ = state.turn(2, Style::Deploy(1), "second", MotionSet::default(), true);
+        state.data.held_unit = rig();
+        let _ = state.update(Message::Tick);
+        assert_eq!((seen(&state), state.ready(), state.settling()), (Some(1), false, true));
+
+        let _ = state.update(loaded(2));
+        assert_eq!((seen(&state), state.ready(), state.settling()), (Some(1), false, true));
+
+        let _ = state.update(drawn(&state));
+        assert_eq!((seen(&state), state.ready(), state.settling()), (Some(2), true, false));
+
+        // A unit with nothing to draw has to say so, not keep wearing the last one.
+        let _ = state.turn(3, Style::Deploy(0), "third", MotionSet::default(), false);
+        let _ = state.update(loaded(3));
+        assert_eq!((seen(&state), state.ready(), state.settling()), (None, false, false));
     }
 
     // The slider, the input and the wheel all drive one zoom, so each has to show what the others did.

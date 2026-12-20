@@ -299,9 +299,9 @@ impl State {
             }
             Message::Still(msg) => self.update_still(msg),
             Message::Create => {
-                let Some((sitting, place)) =
-                    self.draft.as_ref().and_then(|draft| Some((draft.still.sitting()?, draft.plan.place.clone())))
-                else {
+                let ready = self.draft.as_ref().filter(|draft| draft.still.ready());
+
+                let Some((sitting, place)) = ready.and_then(|draft| Some((draft.still.sitting()?, draft.plan.place.clone()))) else {
                     return Task::none();
                 };
 
@@ -360,7 +360,7 @@ impl State {
     fn body<'a>(&'a self, draft: &'a Draft) -> Element<'a, Message> {
         let stage = container(draft.still.stage_view().map(Message::Still)).width(Length::Fill).height(Length::Fill);
 
-        let side = column![zoom_row(&draft.still), pickers(&draft.still), self.create_button(draft.still.ready())]
+        let side = column![zoom_row(&draft.still), pickers(&draft.still), self.create_button(draft.still.ready() || draft.still.settling())]
             .spacing(GAP)
             .width(Length::Fill);
 
@@ -371,7 +371,7 @@ impl State {
         column![stage, strip].spacing(GAP).padding(BODY_PADDING).width(Length::Fill).height(Length::Fill).into()
     }
 
-    fn create_button<'a>(&self, ready: bool) -> Element<'a, Message> {
+    fn create_button<'a>(&self, lit: bool) -> Element<'a, Message> {
         let (label, style): (&str, theme::ButtonStyleFn) = match (self.failed.is_set(), self.confirm.is_set(), self.created.is_set()) {
             (true, _, _) => (FAILURE_LABEL, theme::danger_button),
             (false, true, _) => (CONFIRM_LABEL, theme::danger_button),
@@ -383,7 +383,7 @@ impl State {
             .width(Length::Fill)
             .padding(BUTTON_PADDING)
             .style(style)
-            .on_press_maybe(ready.then_some(Message::Create))
+            .on_press_maybe(lit.then_some(Message::Create))
             .into()
     }
 }
