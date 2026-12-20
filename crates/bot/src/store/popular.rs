@@ -27,6 +27,18 @@ fn length(time: Duration) -> String {
     if seconds < 60 { format!("{:.1}s", time.as_secs_f64()) } else { format!("{}:{:02}", seconds / 60, seconds % 60) }
 }
 
+fn compact(count: u64) -> String {
+    let (unit, mark) = match count {
+        0..1_000 => return count.to_string(),
+        1_000..10_000 => return format!("{},{:03}", count / 1_000, count % 1_000),
+        10_000..1_000_000 => (1_000, "k"),
+        _ => (1_000_000, "M"),
+    };
+    let tenths = count / (unit / 10);
+
+    if tenths.is_multiple_of(10) { format!("{}{mark}", tenths / 10) } else { format!("{}.{}{mark}", tenths / 10, tenths % 10) }
+}
+
 fn favored(counts: &[(Topic, u64)]) -> usize {
     let mut forms = [0; prefs::FORMS.len()];
 
@@ -42,7 +54,7 @@ fn favored(counts: &[(Topic, u64)]) -> usize {
 }
 
 fn told(library: &Library, favorite: &Favorite, counts: &[(Topic, u64)], form: Option<usize>) -> Option<(String, String)> {
-    let total = |label: &str, wanted: fn(&Topic) -> bool| format!("{label} {}", counts.iter().filter(|(topic, _)| wanted(topic)).map(|(_, count)| count).sum::<u64>());
+    let total = |label: &str, wanted: fn(&Topic) -> bool| format!("{label} {}", compact(counts.iter().filter(|(topic, _)| wanted(topic)).map(|(_, count)| count).sum()));
     let asked = || format!("{} • {}", total("Statblocks", |topic| matches!(topic, Topic::Statblock(_))), total("Animations", |topic| matches!(topic, Topic::Motion(_))));
 
     match favorite {
@@ -151,6 +163,14 @@ mod tests {
     #[test]
     fn lengths_fit_songs_and_sounds() {
         assert_eq!([0.42, 12.34, 59.4, 59.7, 103.2, 600.0].map(|seconds| length(Duration::from_secs_f64(seconds))), ["0.4s", "12.3s", "59.4s", "1:00", "1:43", "10:00"]);
+    }
+
+    // Small counts are told to the last one, big ones are shortened, and shortening never rounds up to a number nobody reached.
+    #[test]
+    fn big_counts_are_shortened() {
+        assert_eq!([0, 999, 1_000, 1_040, 9_999].map(compact), ["0", "999", "1,000", "1,040", "9,999"]);
+        assert_eq!([10_000, 12_345, 99_999, 999_999].map(compact), ["10k", "12.3k", "99.9k", "999.9k"]);
+        assert_eq!([1_000_000, 1_250_000, 12_000_000].map(compact), ["1M", "1.2M", "12M"]);
     }
 
     // A cat goes by the form people ask for the most, over statblocks and animations together, and a tie goes to the higher one.
