@@ -82,6 +82,7 @@ pub enum Kind {
     ModExport,
     ModEdit,
     Artwork,
+    Portrait,
     CatAnimationExport,
     EnemyAnimationExport,
     UtilityAnimationExport,
@@ -271,7 +272,7 @@ pub enum Kind {
     ModRig,
 }
 
-pub(crate) const KIND_COUNT: usize = 194;
+pub(crate) const KIND_COUNT: usize = 195;
 
 const KINDS: [Kind; KIND_COUNT] = [
     Kind::CatFilter,
@@ -281,6 +282,7 @@ const KINDS: [Kind; KIND_COUNT] = [
     Kind::ModExport,
     Kind::ModEdit,
     Kind::Artwork,
+    Kind::Portrait,
     Kind::CatAnimationExport,
     Kind::EnemyAnimationExport,
     Kind::UtilityAnimationExport,
@@ -482,6 +484,7 @@ impl Kind {
             Self::ModExport => "mod_export",
             Self::ModEdit => "mod_edit",
             Self::Artwork => "artwork",
+            Self::Portrait => "portrait",
             Self::CatAnimationExport => "cat_animation_export",
             Self::EnemyAnimationExport => "enemy_animation_export",
             Self::Keys => "keys",

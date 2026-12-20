@@ -1,4 +1,2 @@
 Changes:
-- BCU import UI improved.
-- Equiping a talent orb no longer considers that trait "targeted" and therefore lit.
-- Intensify now specifies what one CC it targets, or "Crowd Control" if it targets all.
+- You can now make `uni`/`udi`/`enemy_icon` icons natively in-app.

@@ -90,11 +90,15 @@ impl State {
         anim: Option<&'a StudioSettings>,
         picked: Option<usize>,
     ) -> Element<'a, Message> {
-        cpu::shader(Viewport { state: self, data, anim, picked })
+        cpu::shader(self.viewport(data, anim, picked))
+    }
+
+    pub(super) fn viewport<'a>(&'a self, data: &'a data::State, anim: Option<&'a StudioSettings>, picked: Option<usize>) -> Viewport<'a> {
+        Viewport { state: self, data, anim, picked }
     }
 }
 
-struct Viewport<'a> {
+pub(super) struct Viewport<'a> {
     state: &'a State,
     data: &'a data::State,
     anim: Option<&'a StudioSettings>,
@@ -102,7 +106,7 @@ struct Viewport<'a> {
 }
 
 #[derive(Default)]
-struct Interaction {
+pub(super) struct Interaction {
     drag_origin: Option<Point>,
 }
 

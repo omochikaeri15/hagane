@@ -60,6 +60,7 @@ pub struct State {
     range_end_input: String,
     hold_dir: i8,
     hold_timer: f32,
+    locked: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -122,8 +123,9 @@ fn bold() -> font::Font {
     font::Font { weight: font::Weight::Bold, ..font::Font::DEFAULT }
 }
 
-fn panel_style(t: &Theme) -> container::Style {
+fn panel_style(t: &Theme, locked: bool) -> container::Style {
     let palette = t.palette();
+    let foot = if locked { theme::RADIUS_LG } else { 0.0 };
     let shade = |c: f32| c * PANEL_SHADE;
 
     container::Style {
@@ -139,8 +141,8 @@ fn panel_style(t: &Theme) -> container::Style {
             radius: Radius {
                 top_left: theme::RADIUS_LG,
                 top_right: theme::RADIUS_LG,
-                bottom_left: 0.0,
-                bottom_right: 0.0,
+                bottom_left: foot,
+                bottom_right: foot,
             },
         },
         ..container::Style::default()
@@ -374,6 +376,10 @@ fn anim_grid<'a>(data: &'a data::State, alarms: &[usize]) -> Element<'a, Message
 }
 
 impl State {
+    pub(super) fn locked() -> Self {
+        Self { locked: true, ..Self::default() }
+    }
+
     pub fn update(&mut self, message: Message, canvas: &mut canvas::State, data: &mut data::State, anim_state: &mut AnimState) {
         match message {
             Message::TogglePlay => canvas.is_playing = !canvas.is_playing,
@@ -477,6 +483,20 @@ impl State {
     }
 
     pub fn view<'a>(&'a self, canvas: &'a canvas::State, data: &'a data::State, anim_state: &AnimState, alarms: &[usize]) -> Element<'a, Message> {
+        let grid = container(anim_grid(data, alarms))
+            .width(Length::Fill)
+            .padding(Padding { top: GRID_PAD, right: 0.0, bottom: GRID_PAD, left: 0.0 })
+            .align_x(alignment::Horizontal::Center);
+
+        let transport = container(self.transport_row(canvas, data))
+            .padding(Padding { top: GRID_PAD, right: 0.0, bottom: 0.0, left: 0.0 });
+
+        if self.locked {
+            let panel = column![grid, rule::horizontal(1), transport].spacing(ROW_GAP).width(Length::Fixed(PANEL_WIDTH));
+
+            return opaque(container(panel).padding(PANEL_PAD).style(|t: &Theme| panel_style(t, true)));
+        }
+
         let is_expanded = anim_state.controls_expanded;
         let expand_icon = if is_expanded { "▼" } else { "▲" };
 
@@ -496,13 +516,9 @@ impl State {
 
         let body = column![
             rule::horizontal(1),
-            container(anim_grid(data, alarms))
-                .width(Length::Fill)
-                .padding(Padding { top: GRID_PAD, right: 0.0, bottom: GRID_PAD, left: 0.0 })
-                .align_x(alignment::Horizontal::Center),
+            grid,
             rule::horizontal(1),
-            container(self.transport_row(canvas, data))
-                .padding(Padding { top: GRID_PAD, right: 0.0, bottom: 0.0, left: 0.0 }),
+            transport,
         ]
         .spacing(ROW_GAP)
         .width(Length::Fill);
@@ -512,7 +528,7 @@ impl State {
             .padding(Padding { top: ROW_GAP, ..Padding::ZERO });
         let panel = column![toggle, slide(drawer, is_expanded, Slide::Down)].width(Length::Fixed(PANEL_WIDTH));
 
-        opaque(container(panel).padding(PANEL_PAD).style(panel_style))
+        opaque(container(panel).padding(PANEL_PAD).style(|t: &Theme| panel_style(t, false)))
     }
 
     fn transport_row<'a>(&'a self, canvas: &'a canvas::State, data: &'a data::State) -> Element<'a, Message> {
@@ -521,11 +537,16 @@ impl State {
 
         let play_icon = if canvas.is_playing { PAUSE_GLYPH } else { PLAY_GLYPH };
 
-        let transport = column![
-            control_button(play_icon, fonts::MISC_SYMBOLS, PLAY_TEXT_SIZE, ICON_W, anim_loaded.then_some(Message::TogglePlay)),
-            control_button("Orient", Font::DEFAULT, TILE_TEXT_SIZE, ICON_W, base_available.then_some(Message::ResetPan)),
-        ]
-        .spacing(GAP);
+        let orient = control_button("Orient", Font::DEFAULT, TILE_TEXT_SIZE, ICON_W, base_available.then_some(Message::ResetPan));
+
+        let transport = match self.locked {
+            true => column![orient],
+            false => column![
+                control_button(play_icon, fonts::MISC_SYMBOLS, PLAY_TEXT_SIZE, ICON_W, anim_loaded.then_some(Message::TogglePlay)),
+                orient,
+            ]
+            .spacing(GAP),
+        };
 
         let frame_row: Element<'a, Message> = if canvas.is_playing {
             row![
@@ -572,8 +593,10 @@ impl State {
             base_available.then_some(Message::OpenExport),
         );
 
-        let output = column![slot, offset_row]
-        .spacing(GAP);
+        let output = match self.locked {
+            true => column![offset_row],
+            false => column![slot, offset_row].spacing(GAP),
+        };
 
         row![transport, divider(), playback, divider(), output]
             .spacing(GAP)

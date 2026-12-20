@@ -70,7 +70,7 @@ pub fn export_view_proj(width: f32, height: f32, region_x: f32, region_y: f32, z
     multiply_mat3(&projection, &view)
 }
 
-pub fn render_parts(sheet: Option<&RgbaImage>, frames: &[FrameData], view_proj: &[f32; 9], background: [u8; 4], width: u32, height: u32) -> Vec<u8> {
+pub fn draw_parts(sheet: Option<&RgbaImage>, frames: &[FrameData], view_proj: &[f32; 9], background: [u8; 4], width: u32, height: u32) -> Vec<u8> {
     let mut pixels = background.repeat(width as usize * height as usize);
 
     if let Some(image) = sheet.filter(|_| !frames.is_empty()) {
@@ -83,5 +83,9 @@ pub fn render_parts(sheet: Option<&RgbaImage>, frames: &[FrameData], view_proj: 
         raster::draw(&mut pixels, width, height, &vertices, &batches);
     }
 
-    pixels.chunks_exact(width as usize * 4).rev().flatten().copied().collect()
+    pixels
+}
+
+pub fn render_parts(sheet: Option<&RgbaImage>, frames: &[FrameData], view_proj: &[f32; 9], background: [u8; 4], width: u32, height: u32) -> Vec<u8> {
+    draw_parts(sheet, frames, view_proj, background, width, height).chunks_exact(width as usize * 4).rev().flatten().copied().collect()
 }

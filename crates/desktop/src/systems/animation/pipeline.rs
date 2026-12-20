@@ -59,6 +59,7 @@ pub(super) struct Batch {
 
 pub(super) struct AtlasBinding {
     pub bind_group: wgpu::BindGroup,
+    texture: wgpu::Texture,
     image: Arc<RgbaImage>,
 }
 
@@ -173,6 +174,27 @@ impl Pipeline {
         }
     }
 
+    pub fn crisp_sibling(&self, device: &wgpu::Device) -> Self {
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("animation_viewer_crisp"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            ..wgpu::SamplerDescriptor::default()
+        });
+
+        Self {
+            pipelines: self.pipelines.clone(),
+            sampler,
+            bind_group_layout: self.bind_group_layout.clone(),
+            atlas: None,
+            vertices: None,
+            vertex_capacity: 0,
+            indices: None,
+            index_capacity: 0,
+            batches: Vec::new(),
+        }
+    }
+
     pub fn upload_atlas(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, image: &Arc<RgbaImage>) {
         if self.atlas.as_ref().is_some_and(|atlas| Arc::ptr_eq(&atlas.image, image)) {
             return;
@@ -183,6 +205,13 @@ impl Pipeline {
             height: image.height(),
             depth_or_array_layers: 1,
         };
+
+        if let Some(atlas) = self.atlas.as_mut().filter(|atlas| atlas.texture.size() == size) {
+            write_atlas(queue, &atlas.texture, image, size);
+            atlas.image = image.clone();
+
+            return;
+        }
 
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("animation_viewer_atlas"),
@@ -195,21 +224,7 @@ impl Pipeline {
             view_formats: &[],
         });
 
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            image.as_raw(),
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(4 * image.width()),
-                rows_per_image: Some(image.height()),
-            },
-            size,
-        );
+        write_atlas(queue, &texture, image, size);
 
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
 
@@ -228,7 +243,7 @@ impl Pipeline {
             ],
         });
 
-        self.atlas = Some(AtlasBinding { bind_group, image: image.clone() });
+        self.atlas = Some(AtlasBinding { bind_group, texture, image: image.clone() });
     }
 
     pub fn upload_vertices(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, vertex_data: &[f32]) {
@@ -276,6 +291,15 @@ impl Pipeline {
             queue.write_buffer(buffer, 0, bytes);
         }
     }
+}
+
+fn write_atlas(queue: &wgpu::Queue, texture: &wgpu::Texture, image: &RgbaImage, size: wgpu::Extent3d) {
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo { texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+        image.as_raw(),
+        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * image.width()), rows_per_image: Some(image.height()) },
+        size,
+    );
 }
 
 pub const NO_TINT: [f32; 4] = [0.0, 0.0, 0.0, 0.0];

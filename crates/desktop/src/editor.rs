@@ -14,6 +14,7 @@ mod cuts;
 mod dungeon;
 mod logins;
 mod unused;
+mod portrait;
 mod preset;
 mod records;
 mod roster;
@@ -31,6 +32,7 @@ use std::fs;
 use std::io::{self, Read};
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use iced::{Element, Point, Size, Task};
 use tracing::{info, trace, warn};
@@ -290,6 +292,7 @@ impl Focus {
 struct IconTarget {
     asset: Exception,
     title: &'static str,
+    sitter: portrait::Sitter,
     unlocked: bool,
     active_mod: Option<String>,
 }
@@ -303,7 +306,7 @@ struct ImageTarget {
 
 struct BannerTarget {
     key: String,
-    forms: Vec<(Option<&'static str>, Exception)>,
+    forms: Vec<(Option<&'static str>, Exception, portrait::Sitter)>,
     unlocked: bool,
     active_mod: Option<String>,
 }
@@ -323,10 +326,16 @@ impl BannerTarget {
     fn scopes(&self, in_mod: bool) -> Vec<Scope<'_>> {
         self.forms
             .iter()
-            .flat_map(|(title, form)| {
+            .flat_map(|(title, form, _)| {
                 form.scopes(in_mod).into_iter().map(|scope| Scope { title: *title, ..scope })
             })
             .collect()
+    }
+}
+
+impl BannerTarget {
+    fn sitters(&self, in_mod: bool) -> Vec<portrait::Sitter> {
+        self.forms.iter().flat_map(|(_, form, sitter)| form.scopes(in_mod).into_iter().map(|_| sitter.clone())).collect()
     }
 }
 
@@ -378,6 +387,8 @@ pub enum Message {
     Logins(logins::Message),
     Unused(unused::Message),
     Audio(audio::Message),
+    Portrait(Seat, portrait::Message),
+    PortraitTick,
 }
 
 struct Item {
@@ -460,6 +471,7 @@ enum Action {
     EditGround(ground::Plan),
     EditProse(prose::Plan),
     Replace { file: String, target_mod: Option<String>, game: Option<PathBuf> },
+    CreatePortrait(portrait::Plan),
     Make(Box<Making>),
     Unmake(Box<Making>),
     Sync { file: String, target_mod: String, game: PathBuf },
@@ -507,6 +519,7 @@ enum Outcome {
     Done,
     Rescanned,
     Opened(Page),
+    Began(Task<Message>),
     Deferred(Task<Message>),
     Failed,
 }
@@ -646,6 +659,7 @@ struct Bank {
     logins: logins::State,
     unused: unused::State,
     audio: audio::State,
+    portrait: portrait::State,
     glossary_aim: Option<(Identity, Faction)>,
     pins: Pins,
 }
@@ -704,6 +718,7 @@ impl Default for Bank {
             logins: logins::State::default(),
             unused: unused::State::default(),
             audio: audio::State::default(),
+            portrait: portrait::State::default(),
             glossary_aim: None,
             pins: Pins::default(),
         }
@@ -828,6 +843,7 @@ impl Bank {
             || self.logins.drafting()
             || self.unused.drafting()
             || self.audio.drafting()
+            || self.portrait.drafting()
     }
 
     fn drifted(&self) -> bool {
@@ -1108,6 +1124,7 @@ struct Snapshot {
     logins: Option<logins::Plan>,
     unused: Option<unused::Plan>,
     audio: Option<audio::Plan>,
+    portrait: portrait::Turn,
 }
 
 #[derive(PartialEq)]
@@ -1208,6 +1225,14 @@ impl State {
 
                 task
             }
+            Message::Portrait(seat, msg) => {
+                self.banks[seat.slot()].portrait.update(msg, vfs).map(move |inner| Message::Portrait(seat, inner))
+            }
+            Message::PortraitTick => Task::batch(Seat::ALL.into_iter().filter_map(|seat| {
+                let portrait = &mut self.banks[seat.slot()].portrait;
+
+                portrait.waking().then(|| portrait.tick(vfs).map(move |inner| Message::Portrait(seat, inner)))
+            })),
             Message::Find(msg) => self.finder.update(msg).map(Message::Find),
             Message::Artwork(msg) => {
                 let bank = &mut self.banks[Seat::Mods.slot()];
@@ -1438,6 +1463,10 @@ impl State {
             }
         }
 
+        if let Some(view) = bank.portrait.view(window, scene(app)) {
+            views.push((bank.portrait.raised(), portrait::kind(), view.map(move |inner| Message::Portrait(seat, inner))));
+        }
+
         if pinned && let Some(view) = bank.artwork.view(window) {
             views.push((bank.artwork.raised(), artwork::kind(), view.map(Message::Artwork)));
         }
@@ -1527,7 +1556,7 @@ impl State {
             .into_iter()
             .map(prose::Subject::kind)
             .chain(figures::SUBJECTS.into_iter().map(figures::kind))
-            .chain([ground::kind(), ground::pick_kind(), finder::kind(), artwork::kind(), sheet::kind(), ledger::kind(), records::kind(), preset::kind(), group::kind(), treasure::kind(), gift::kind(), filter::kind(), evolve::kind(), roster::kind(), captions::kind(), catfruit::kind(), maplayout::kind(), dungeon::kind(), unused::kind(), audio::kind(), cuts::kind(), logins::kind()])
+            .chain([ground::kind(), ground::pick_kind(), finder::kind(), artwork::kind(), portrait::kind(), sheet::kind(), ledger::kind(), records::kind(), preset::kind(), group::kind(), treasure::kind(), gift::kind(), filter::kind(), evolve::kind(), roster::kind(), captions::kind(), catfruit::kind(), maplayout::kind(), dungeon::kind(), unused::kind(), audio::kind(), cuts::kind(), logins::kind()])
             .collect()
     }
 
@@ -1569,6 +1598,10 @@ impl State {
         self.banks.iter().any(Bank::drafting)
     }
 
+    pub(crate) fn stepping(&self) -> bool {
+        self.banks.iter().any(|bank| bank.portrait.waking())
+    }
+
     fn figures_drafting(&self, seat: Seat, subject: figures::Subject) -> bool {
         self.banks[seat.slot()].figures[subject.slot()].drafting()
     }
@@ -1591,9 +1624,12 @@ impl State {
 
     pub(crate) fn apply(&mut self, update: Update, vfs: &Vfs) {
         let Update { snapshot, key } = update;
-        self.synced = Some(key);
         let seat = snapshot.seat;
         let bank = &mut self.banks[seat.slot()];
+
+        bank.portrait.follow(key.focus.active_mod.as_deref(), key.focus.unlocked);
+        bank.portrait.turn(snapshot.portrait);
+        self.synced = Some(key);
 
         for subject in prose::SUBJECTS {
             if !seat.owns(subject.page(), snapshot.page) {
@@ -2018,6 +2054,12 @@ impl State {
             Action::Replace { file, target_mod, game } => {
                 replace_image(file, target_mod.as_deref(), game.as_deref())
             }
+            Action::CreatePortrait(plan) => {
+                let portrait = &mut self.banks[seat.slot()].portrait;
+                let nudge = usize::from(portrait.drafting());
+
+                Outcome::Began(portrait.begin(plan.clone(), nudge, vfs).map(move |inner| Message::Portrait(seat, inner)))
+            }
             Action::Make(making) => match make(making, vfs) {
                 true => Outcome::Rescanned,
                 false => Outcome::Failed,
@@ -2072,6 +2114,7 @@ impl State {
 
         match outcome {
             Outcome::Done => Task::none(),
+            Outcome::Began(task) => task,
             Outcome::Rescanned => {
                 self.rescan = true;
 
@@ -2938,16 +2981,26 @@ fn prose_subject(target: Option<Target>) -> Option<prose::Subject> {
 }
 
 fn icon_target(app: &HaganeApp, focus: &Focus, subject: Option<IconSubject>) -> Option<IconTarget> {
-    let (resolved, title) = match subject? {
+    let (resolved, title, style, actor) = match subject? {
         IconSubject::Cat(id) => {
             let cat = app.cat_state.data.cats.iter().find(|cat| cat.id == id)?;
 
-            (cat.deploy_icon_paths.get(focus.form)?.as_ref()?, CAT_ICON_TITLE)
+            (
+                cat.deploy_icon_paths.get(focus.form)?.as_ref()?,
+                CAT_ICON_TITLE,
+                portrait::Style::Deploy(focus.form),
+                portrait::Actor::Cat(Box::new(cat.clone())),
+            )
         }
         IconSubject::Enemy(id) => {
             let enemy = app.enemy_state.data.enemies.iter().find(|enemy| enemy.id == id)?;
 
-            (enemy.icon_path.as_ref()?, ENEMY_ICON_TITLE)
+            (
+                enemy.icon_path.as_ref()?,
+                ENEMY_ICON_TITLE,
+                portrait::Style::Enemy,
+                portrait::Actor::Enemy(Box::new(enemy.clone())),
+            )
         }
     };
 
@@ -2956,6 +3009,7 @@ fn icon_target(app: &HaganeApp, focus: &Focus, subject: Option<IconSubject>) -> 
     Some(IconTarget {
         asset: exception(&sources(app), focus, name)?,
         title,
+        sitter: portrait::Sitter { page: focus.page, seen: portrait::Seen::of(style, focus), style, actor: Rc::new(actor) },
         unlocked: focus.unlocked,
         active_mod: focus.active_mod.clone(),
     })
@@ -2980,12 +3034,19 @@ fn banner_target(app: &HaganeApp, focus: &Focus, id: u32) -> Option<BannerTarget
     let wanted: Vec<String> =
         (0..cat.forms.len()).map(|form| cat_files::banner_file(id, form, egg_ids)).collect();
 
-    let forms: Vec<(Option<&'static str>, Exception)> = exceptions(&sources(app), focus, wanted)
+    let actor = Rc::new(portrait::Actor::Cat(Box::new(cat.clone())));
+
+    let forms: Vec<(Option<&'static str>, Exception, portrait::Sitter)> = exceptions(&sources(app), focus, wanted)
         .into_iter()
         .enumerate()
         .filter_map(|(form, asset)| {
             let offered = form == NORMAL_FORM || cat.forms[form] || !asset.variants.is_empty();
-            offered.then(|| (BANNER_TITLES.get(form).copied(), asset))
+            offered.then(|| {
+                let style = portrait::Style::Banner(form);
+                let sitter = portrait::Sitter { page: focus.page, seen: portrait::Seen::of(style, focus), style, actor: Rc::clone(&actor) };
+
+                (BANNER_TITLES.get(form).copied(), asset, sitter)
+            })
         })
         .collect();
 
@@ -3674,7 +3735,34 @@ fn snapshot(app: &HaganeApp, editor: &State) -> Snapshot {
         logins: None,
         unused: None,
         audio: None,
+        portrait: portrait_turn(app, focus, &editor.banks[seat.slot()].portrait),
     }
+}
+
+fn portrait_turn(app: &HaganeApp, focus: &Focus, held: &portrait::State) -> portrait::Turn {
+    let Some(style) = held.strayed(focus.page, focus) else {
+        return portrait::Turn::Stay;
+    };
+
+    let found = match style {
+        portrait::Style::Deploy(_) => {
+            icon_target(app, focus, focus.cat.map(IconSubject::Cat)).map(|icon| (icon.asset, icon.sitter))
+        }
+        portrait::Style::Enemy => {
+            icon_target(app, focus, focus.enemy.map(IconSubject::Enemy)).map(|icon| (icon.asset, icon.sitter))
+        }
+        portrait::Style::Banner(_) => focus
+            .cat
+            .and_then(|id| banner_target(app, focus, id))
+            .and_then(|banner| banner.forms.into_iter().find(|(_, _, sitter)| sitter.style == portrait::Style::Banner(focus.form)))
+            .map(|(_, asset, sitter)| (asset, sitter)),
+    };
+
+    let seat = mount(focus.active_mod.as_deref(), focus.unlocked);
+
+    found
+        .and_then(|(asset, sitter)| portrait::plan(sitter, asset.scopes(seat.target.is_some()).first()?, &seat))
+        .map_or(portrait::Turn::Close, portrait::Turn::Take)
 }
 
 fn pinned_snapshot(app: &HaganeApp, bank: &Bank) -> Snapshot {
@@ -3772,6 +3860,7 @@ fn pinned_snapshot(app: &HaganeApp, bank: &Bank) -> Snapshot {
             Some(Planned::Audio(plan)) => Some(plan),
             _ => None,
         },
+        portrait: portrait::Turn::Stay,
     }
 }
 

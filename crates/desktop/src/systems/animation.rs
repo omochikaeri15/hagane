@@ -9,6 +9,7 @@ mod expand;
 mod offscreen;
 pub(crate) mod overlay;
 mod pipeline;
+pub(crate) mod still;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -72,7 +73,7 @@ pub fn debug_toggles<'a, M: Clone + 'a>(
         .into()
 }
 
-fn frame_border<'a>() -> Element<'a, Message> {
+fn frame_border<'a, M: 'a>() -> Element<'a, M> {
     container(Space::new().width(Length::Fill).height(Length::Fill))
         .width(Length::Fill)
         .height(Length::Fill)

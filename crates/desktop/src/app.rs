@@ -39,6 +39,7 @@ use crate::common::feedback::Slot;
 use crate::common::fonts;
 use crate::common::watcher::{self, Asset, Change};
 use crate::domains::{cat, enemy, files, help, home, import, mining, mods, prototype, sandbox, seedtrack, settings as gui_settings, stage, studio, utilities};
+use crate::systems::animation;
 use crate::systems::host;
 use crate::editor;
 use crate::widget::{fade, nightly_label, popup, slide, smooth_scroll, Slide};
@@ -697,6 +698,10 @@ impl HaganeApp {
 
         if !self.window_shown {
             subs.push(window::frames().map(|_| Message::FramePainted));
+        }
+
+        if self.editor.stepping() {
+            subs.push(iced::time::every(animation::PLAYING_TICK).map(|_| Message::Editor(editor::Message::PortraitTick)));
         }
 
         if self.sandbox_state.transitioning() {

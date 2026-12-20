@@ -1,6 +1,6 @@
 use iced::mouse;
 use iced::widget::canvas;
-use iced::widget::canvas::{Geometry, Path, Stroke};
+use iced::widget::canvas::{fill, Fill, Geometry, Path, Stroke};
 use iced::{Color, Element, Length, Point, Rectangle, Renderer, Size, Theme, Vector};
 
 use crate::widget::{toast, Tone};
@@ -65,6 +65,54 @@ fn dim_outside(frame: &mut canvas::Frame, size: Size, top_left: Point, box_size:
     }
     if right < size.width {
         frame.fill_rectangle(Point::new(right, top), Size::new(size.width - right, bottom - top), color);
+    }
+}
+
+pub(super) fn shroud<'a, M: 'a>(corners: Vec<Point>, edge: Option<Color>) -> Element<'a, M> {
+    canvas(Shroud { corners, edge }).width(Length::Fill).height(Length::Fill).into()
+}
+
+pub(super) fn outline_color() -> Color {
+    Color::from_rgb8(255, 255, 0)
+}
+
+struct Shroud {
+    corners: Vec<Point>,
+    edge: Option<Color>,
+}
+
+impl<M> canvas::Program<M> for Shroud {
+    type State = ();
+
+    fn draw(&self, _state: &(), renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
+        let mut frame = canvas::Frame::new(renderer, bounds.size());
+        let center = frame.center();
+
+        let trace = |builder: &mut canvas::path::Builder| {
+            for (at, corner) in self.corners.iter().enumerate() {
+                let seat = Point::new(center.x + corner.x, center.y + corner.y);
+
+                match at {
+                    0 => builder.move_to(seat),
+                    _ => builder.line_to(seat),
+                }
+            }
+
+            builder.close();
+        };
+
+        let outside = Path::new(|builder| {
+            builder.rectangle(Point::ORIGIN, bounds.size());
+            trace(builder);
+        });
+
+        frame.fill(&outside, Fill { style: Color::from_rgba(0.0, 0.0, 0.0, DIM_ALPHA).into(), rule: fill::Rule::EvenOdd });
+
+        if let Some(color) = self.edge {
+            frame.stroke(&Path::new(trace), Stroke::default().with_color(color).with_width(1.0));
+        }
+
+        vec![frame.into_geometry()]
     }
 }
 

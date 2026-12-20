@@ -9,6 +9,7 @@ use crate::widget::cpu::{Alpha, Layer, Pixels, Plan, Rasterize, Sheet, Vertex};
 
 use super::canvas::Scene;
 use super::pipeline::{build_vertices, Painted};
+use super::still::Still;
 
 const FLOATS_PER_VERTEX: usize = 9;
 pub(super) const MAX_DIMENSION: u32 = 16384;
@@ -55,6 +56,28 @@ impl Rasterize for Scene {
         ];
 
         Some(plan(image, &self.parts, &multiply_mat3(&projection, &camera)))
+    }
+}
+
+impl Rasterize for Still {
+    fn plan(&self, bounds: Rectangle) -> Option<Plan> {
+        let under = self.scene.plan(bounds);
+        let over = self.plate.as_ref().and_then(|plate| plate.plan(bounds));
+
+        let (Some(mut held), Some(mut added)) = (under, over) else {
+            return self.scene.plan(bounds).or_else(|| self.plate.as_ref().and_then(|plate| plate.plan(bounds)));
+        };
+
+        let start = held.vertices.len();
+
+        for layer in &mut added.layers {
+            layer.range = layer.range.start + start..layer.range.end + start;
+        }
+
+        held.vertices.append(&mut added.vertices);
+        held.layers.append(&mut added.layers);
+
+        Some(held)
     }
 }
 
