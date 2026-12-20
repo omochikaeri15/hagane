@@ -1,4 +1,4 @@
-use super::{Context, Error, Kind, Scope, Voice, asked, explain, rank};
+use super::{Context, Error, Kind, Scope, Voice, asked, explain, greet, rank};
 
 #[poise::command(slash_command, prefix_command, install_context = "Guild|User", interaction_context = "Guild|BotDm|PrivateChannel", aliases("c"))]
 pub(super) async fn cat(ctx: Context<'_>, #[description = "ID-form or name, then stats or anim"] #[rest] request: Option<String>) -> Result<(), Error> {
@@ -38,4 +38,9 @@ pub(super) async fn popular(ctx: Context<'_>) -> Result<(), Error> {
 #[poise::command(slash_command, prefix_command, install_context = "Guild|User", interaction_context = "Guild|BotDm|PrivateChannel", aliases("h"))]
 pub(super) async fn help(ctx: Context<'_>, #[description = "A command to explain, like cat or enemy"] #[rest] command: Option<String>) -> Result<(), Error> {
     explain(ctx, command.as_deref()).await
+}
+
+#[poise::command(prefix_command)]
+pub(super) async fn hi(ctx: Context<'_>, #[rest] more: Option<String>) -> Result<(), Error> {
+    greet(ctx, more.as_deref()).await
 }

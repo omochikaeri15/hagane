@@ -9,6 +9,7 @@ mod encode;
 mod fuzzy;
 mod gate;
 mod grammar;
+mod greeting;
 mod headers;
 mod idle;
 mod library;

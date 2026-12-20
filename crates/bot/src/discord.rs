@@ -39,6 +39,7 @@ use super::encode::Kept;
 use super::gate::Gate;
 use super::idle;
 use super::fuzzy;
+use super::greeting;
 use super::grammar::{self, Backing, Kind, Lookup, Matchup, Motion, Page, Request, Scenery, Stance, Toggle, Tune, Unit, Versus, Want};
 use super::library::{self, Catalog, Library, Remote};
 use super::lookup::{self, CROWN_GLYPH, Found, Hit, Landing};
@@ -84,6 +85,7 @@ const ENEMY_HINT: &str = "teacher bear, 12-e or an alias";
 const PANEL_PICKS: usize = 25;
 const ENEMY_LIMIT: u16 = 100;
 const EMBED_COLOR: u32 = 0x2468A8;
+const ENGLISH: &str = "en";
 const OPEN_SETTINGS: &str = "set|open";
 const SET_PREFIX: &str = "set|prefix";
 const FIND: &str = "find|";
@@ -366,7 +368,7 @@ fn lists(data: &Data) -> MutexGuard<'_, Lists> {
 pub(crate) async fn run(config: Config, cache: Cache, demand: Arc<Demand>) -> Result<(), Error> {
     let shelf: Shelf = Arc::new(RwLock::new(None));
     let born = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs());
-    let commands = vec![commands::cat(), commands::enemy(), commands::stage(), commands::map(), commands::background(), commands::audio(), commands::popular(), settings(), website(), commands::help(), invite(), legal(), donothing()];
+    let commands = vec![commands::cat(), commands::enemy(), commands::stage(), commands::map(), commands::background(), commands::audio(), commands::popular(), settings(), website(), commands::help(), invite(), legal(), donothing(), commands::hi()];
     let (cache, gate) = (Arc::new(cache), Arc::new(Gate::new()));
     let data = Data {
         shelf: Arc::clone(&shelf),
@@ -3018,6 +3020,25 @@ async fn website(ctx: Context<'_>) -> Result<(), Error> {
 async fn donothing(ctx: Context<'_>) -> Result<(), Error> {
     say(ctx, prose::DO_NOTHING.said(prose_of(ctx))).await?;
     Ok(())
+}
+
+async fn greet(ctx: Context<'_>, more: Option<&str>) -> Result<(), Error> {
+    if more.is_some() && unasked(ctx.prefix()) {
+        debug!("Chat that only opened with a greeting was left alone");
+        return Ok(());
+    }
+
+    let line = greeting::said(prose_of(ctx));
+    let line = if line.contains(greeting::ENEMIES) { line.replace(greeting::ENEMIES, &counting(ctx.data()).await?) } else { line.to_owned() };
+
+    say(ctx, line).await?;
+    Ok(())
+}
+
+async fn counting(data: &Data) -> Result<String, Error> {
+    let library = open(data, ENGLISH).await?;
+
+    Ok(library.and_then(|(_guard, library)| greeting::herd(library.enemies.iter().map(|enemy| enemy.name.as_str()))).unwrap_or_else(|| greeting::USUAL.to_owned()))
 }
 
 #[poise::command(slash_command, prefix_command, install_context = "Guild|User", interaction_context = "Guild|BotDm|PrivateChannel", aliases("inv", "i"))]
