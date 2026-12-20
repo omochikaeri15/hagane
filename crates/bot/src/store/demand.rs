@@ -18,7 +18,9 @@ const FAVORITES: &str = "popular.json";
 const TOTALS: &str = "totals.json";
 const STAGED: &str = "json.partial";
 const LIMIT: usize = 20_000;
-const DAY: u64 = 24 * 60 * 60;
+const HOUR: u64 = 60 * 60;
+const DAY: u64 = 24 * HOUR;
+const COOLDOWN: u64 = 12 * HOUR;
 const SAVE_GAP: Duration = Duration::from_secs(60);
 const HALF_LIFE: f64 = 14.0 * DAY as f64;
 
@@ -149,7 +151,7 @@ struct Tally<T, K> {
 
 impl<T: Clone + Eq + Hash, K: PartialEq> Tally<T, K> {
     fn counts(&mut self, user: u64, wish: &T, now: u64) -> bool {
-        self.counted.retain(|_, counted| now.saturating_sub(*counted) < DAY);
+        self.counted.retain(|_, counted| now.saturating_sub(*counted) < COOLDOWN);
 
         match self.counted.entry((user, wish.clone())) {
             Entry::Occupied(_) => false,
@@ -420,9 +422,9 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    // One person asking over and over is still one person, until the next day, and who they are never reaches the files.
+    // One person asking over and over is still one person until the cooldown is over, and who they are never reaches the files.
     #[test]
-    fn repeats_by_one_person_count_once_a_day() {
+    fn repeats_by_one_person_wait_out_the_cooldown() {
         const FAN: u64 = 777_000_777;
 
         let dir = scratch("repeats");
@@ -438,8 +440,11 @@ mod tests {
 
         assert_eq!(demand.ranked_at(20), [wish(2), wish(1)]);
 
-        demand.note_at(FAN, wish(1), String::new(), DAY + 1);
-        assert_eq!(demand.ranked_at(DAY + 1), [wish(1), wish(2)]);
+        demand.note_at(FAN, wish(1), String::new(), COOLDOWN - 1);
+        assert_eq!(demand.ranked_at(COOLDOWN - 1), [wish(2), wish(1)]);
+
+        demand.note_at(FAN, wish(1), String::new(), COOLDOWN);
+        assert_eq!(demand.ranked_at(COOLDOWN), [wish(1), wish(2)]);
 
         demand.save();
 
