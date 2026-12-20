@@ -24,8 +24,8 @@ const TRUE_FORM: usize = 2;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum Search {
-    #[default]
     Exact,
+    #[default]
     Preferred,
 }
 
@@ -111,7 +111,7 @@ pub(crate) struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { language: ENGLISH.to_owned(), format: Format::Avif, form: TRUE_FORM, search: Search::Exact, prefix: None, prose: Prose::Human, buttons: Buttons::Dormant, block: Block::Info, aliases: Aliases::default() }
+        Self { language: ENGLISH.to_owned(), format: Format::Avif, form: TRUE_FORM, search: Search::Preferred, prefix: None, prose: Prose::Human, buttons: Buttons::Dormant, block: Block::Info, aliases: Aliases::default() }
     }
 }
 
@@ -122,6 +122,13 @@ impl Prefs {
 
     pub(crate) fn form_from(&self, forms: &[bool; 4]) -> usize {
         form_at_most(self.form, forms)
+    }
+
+    pub(crate) fn form_for(&self, named: usize, forms: &[bool; 4]) -> usize {
+        match self.search {
+            Search::Exact => named,
+            Search::Preferred => named.max(self.form_from(forms)),
+        }
     }
 }
 
@@ -317,6 +324,18 @@ mod tests {
         assert_eq!(written["format"], "Jxl");
         assert_eq!(written["form"], 1);
         assert_eq!(written["later"], serde_json::json!({"x":1}));
+    }
+
+    // Someone who types a first form's name wants the unit, so they get their own form of it. Only a higher form's name says more than that.
+    #[test]
+    fn a_typed_name_moves_up_and_never_down() {
+        let all = [true; 4];
+        let shown = |prefs: &Prefs, forms: &[bool; 4]| [0, 1, 2, 3].map(|named| prefs.form_for(named, forms));
+
+        assert_eq!(shown(&Prefs::default(), &all), [2, 2, 2, 3]);
+        assert_eq!(Prefs::default().form_for(0, &[true, true, false, false]), 1);
+        assert_eq!(shown(&Prefs { form: 0, ..Prefs::default() }, &all), [0, 1, 2, 3]);
+        assert_eq!(shown(&Prefs { search: Search::Exact, ..Prefs::default() }, &all), [0, 1, 2, 3]);
     }
 
     // A missing form falls back to the next one down, never up.

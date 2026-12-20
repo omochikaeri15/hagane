@@ -28,7 +28,7 @@ use foundry::domains::settings::{Settings, Stamp, lang, source};
 use foundry::systems::combat::NameBook;
 use foundry::systems::treasure::Bonus;
 
-use crate::people::prefs::{ENGLISH, Prefs, Search};
+use crate::people::prefs::{ENGLISH, Prefs};
 use crate::request::fuzzy::{self, Query};
 
 use wiki::Wiki;
@@ -146,17 +146,14 @@ impl Library {
         let best = scored.iter().map(|(_, _, score)| *score).max()?;
         let (cat, _, _) = scored.iter().filter(|(_, _, score)| *score == best).min_by_key(|(cat, form, _)| (cat.id, *form))?;
 
-        if prefs.search == Search::Preferred {
-            return Some((cat, prefs.form_from(&cat.forms)));
-        }
-
         let wanted = fuzzy::normalized(name);
         let wiki = self.wiki.names();
         let exact: Vec<usize> = cat.names.iter().enumerate().filter(|(form, held)| cat.forms[*form] && named(&wanted, [held.as_deref(), wiki.cat(cat.id, *form)])).map(|(form, _)| form).collect();
 
         if let Some(only) = exact.first().filter(|_| exact.len() == 1) {
-            return Some((cat, *only));
+            return Some((cat, prefs.form_for(*only, &cat.forms)));
         }
+
         let counts = |score: u32| fuzzy::strong(score) || !fuzzy::strong(best);
         let mut forms = [false; 4];
 
@@ -166,7 +163,7 @@ impl Library {
             }
         }
 
-        Some((cat, prefs.form_from(&forms)))
+        Some((cat, prefs.form_for(prefs.form_from(&forms), &cat.forms)))
     }
 
     pub(crate) fn names_cat(&self, name: &str) -> bool {

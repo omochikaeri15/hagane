@@ -190,7 +190,7 @@ pub(super) fn help_page(page_name: &str, section: &str, prefix: &str, prose: Pro
             .field("Language", "Every language the game data has; it also sets which names searches match", false)
             .field("Format", "AVIF (to start, and smallest), WebP or GIF, for animations", false)
             .field("Default form", "What a bare ID gets. True to start, or the next form down", false)
-            .field("Search", "Exact (to start): a form's exact name gets that form. Preferred: always your default form", false)
+            .field("Search", "Preferred (to start): a name gets your default form, or a higher one if you type that form's name. Exact: a form's exact name gets that form", false)
             .field("Buttons", "Dormant (to start): pictures come alone. Interactive: with buttons to change them", false)
             .field("Mode", "Info (to start): base stats and every hit. Versus: Versus Mode every time, at Avg Stats and Avg Hits. `-v` turns it around for one request", false)
             .field("Prefix", "What goes before a command, `hg!` for you now. Up to 16 characters, no spaces; leave it empty to go back to `{default}`. Mentioning me and `/` always work", false)
