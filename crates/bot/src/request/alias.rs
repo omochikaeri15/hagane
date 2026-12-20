@@ -11,7 +11,7 @@ use super::grammar::{self, Kind, Request, Unit};
 pub(crate) const HELD: usize = 50;
 pub(crate) const NAME_LIMIT: u16 = 32;
 pub(crate) const TARGET_LIMIT: u16 = 100;
-const NICKNAMES: [(&str, Kind, &str); 9] = [
+const NICKNAMES: [(&str, Kind, &str); 10] = [
     ("Sgao", Kind::Cat, "333"),
     ("Dmitama", Kind::Cat, "378"),
     ("D'ark", Kind::Cat, "441"),
@@ -21,6 +21,7 @@ const NICKNAMES: [(&str, Kind, &str); 9] = [
     ("Dphono", Kind::Cat, "705"),
     ("Dluna", Kind::Cat, "787"),
     ("Dlunos", Kind::Cat, "859"),
+    ("Pickle", Kind::Enemy, "650"),
 ];
 const ORIGINALS: [(&str, Kind, &str); 38] = [
     ("Yukimura", Kind::Cat, "71"),
