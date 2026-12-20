@@ -86,7 +86,7 @@ pub(crate) fn lines(library: &Library, demand: &Demand, ranking: Ranking) -> Vec
         .enumerate()
         .filter_map(|(at, (favorite, counts))| Some((at, told(library, favorite, counts, None)?)))
         .take(SHOWN)
-        .map(|(at, (name, note))| format!("**{}.** {}\n-# {}", at + 1, plain(&name), plain(&note)))
+        .map(|(at, (name, note))| format!("**#{}** {}\n-# {}", at + 1, plain(&name), plain(&note)))
         .collect()
 }
 

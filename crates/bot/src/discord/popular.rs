@@ -132,9 +132,9 @@ mod tests {
 
             (serde_json::to_value(embed).unwrap(), serde_json::to_value(rows).unwrap()[0]["components"].as_array().unwrap().clone())
         };
-        let (embed, buttons) = view(Ranking::Stages, &["**1.** Earthshaker\n-# The Legend Begins • Statblocks 12".to_owned(), "**2.** Refusal\n-# The Legend Begins • Statblocks 40".to_owned()]);
+        let (embed, buttons) = view(Ranking::Stages, &["**#1** Earthshaker\n-# The Legend Begins • Statblocks 12".to_owned(), "**#2** Refusal\n-# The Legend Begins • Statblocks 40".to_owned()]);
 
-        assert_eq!((&embed["title"], &embed["description"]), (&"Popular Stages".into(), &"**1.** Earthshaker\n-# The Legend Begins • Statblocks 12\n**2.** Refusal\n-# The Legend Begins • Statblocks 40".into()));
+        assert_eq!((&embed["title"], &embed["description"]), (&"Popular Stages".into(), &"**#1** Earthshaker\n-# The Legend Begins • Statblocks 12\n**#2** Refusal\n-# The Legend Begins • Statblocks 40".into()));
         assert_eq!(buttons.iter().map(|button| button["label"].as_str().unwrap()).collect::<Vec<_>>(), ["Cats", "Enemies", "Stages", "Audio"]);
         assert_eq!(buttons.iter().map(|button| button["style"].as_u64().unwrap()).collect::<Vec<_>>(), [2, 2, 3, 2]);
         assert_eq!(buttons[3]["custom_id"], "popular|7|Audio");
