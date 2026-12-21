@@ -1,6 +1,9 @@
 use std::ffi::OsStr;
 use std::path::PathBuf;
 
+use codex::common::padded_id;
+
+use crate::common::ids::IdWidths;
 use crate::systems::animation::{self, Role};
 use crate::systems::animation::authoring::{Imgcut, Mamodel};
 
@@ -26,9 +29,9 @@ impl Aim {
     pub fn stem(&self) -> Option<String> {
         match self {
             Aim::Cat { id, form, .. } => {
-                Some(format!("{:03}_{}", id, FORMS.get(*form).copied().unwrap_or('f')))
+                Some(format!("{}_{}", padded_id(*id), FORMS.get(*form).copied().unwrap_or('f')))
             }
-            Aim::Enemy { id, .. } => Some(format!("{:03}_{}", id, ENEMY_SUFFIX)),
+            Aim::Enemy { id, .. } => Some(format!("{}_{}", padded_id(*id), ENEMY_SUFFIX)),
             Aim::Blank | Aim::Zip(_) => None,
         }
     }
@@ -40,18 +43,18 @@ impl Aim {
         }
     }
 
-    pub fn parted(&self) -> Option<(String, String)> {
+    pub fn parted(&self, widths: IdWidths) -> Option<(String, String)> {
         let titled = self.titled()?;
 
         match self {
-            Aim::Cat { id, form, .. } => Some((titled, format!("{:03}-{}", id, form + 1))),
-            Aim::Enemy { id, .. } => Some((titled, format!("{:03}-E", id))),
+            Aim::Cat { id, form, .. } => Some((titled, format!("{id:0width$}-{}", form + 1, width = widths.cats))),
+            Aim::Enemy { id, .. } => Some((titled, format!("{id:0width$}-E", width = widths.enemies))),
             Aim::Blank | Aim::Zip(_) => None,
         }
     }
 
-    pub fn caption(&self, set: &str) -> String {
-        match self.parted() {
+    pub fn caption(&self, set: &str, widths: IdWidths) -> String {
+        match self.parted(widths) {
             Some((titled, id)) => format!("{} ({})", titled, id),
             None => match self {
                 Aim::Zip(name) => format!("{}{}", name, ZIP),
@@ -234,6 +237,8 @@ pub(super) fn repointed(bytes: &[u8], to: &str) -> Vec<u8> {
 mod tests {
     use super::*;
 
+    const WIDTHS: IdWidths = IdWidths { cats: 3, enemies: 3 };
+
     fn rig(stem: &str, anims: &[&str]) -> Set {
         Set {
             name: stem.to_owned(),
@@ -307,15 +312,15 @@ mod tests {
         assert_eq!(resolve("000_f.ZIP", &Fake), Aim::Zip("000_f".to_owned()));
 
         // and the caption must not double it
-        assert_eq!(resolve("Snache.zip", &Fake).caption("set"), "Snache.zip");
+        assert_eq!(resolve("Snache.zip", &Fake).caption("set", WIDTHS), "Snache.zip");
     }
 
     #[test]
     fn the_caption_names_what_will_actually_be_written() {
-        assert_eq!(resolve("", &Fake).caption("MyRig"), "MyRig.zip");
-        assert_eq!(resolve("000_f", &Fake).caption("MyRig"), "Cat (000-1)");
-        assert_eq!(resolve("002_e", &Fake).caption("MyRig"), "Snache (002-E)");
-        assert_eq!(resolve("loose", &Fake).caption("MyRig"), "loose.zip");
+        assert_eq!(resolve("", &Fake).caption("MyRig", WIDTHS), "MyRig.zip");
+        assert_eq!(resolve("000_f", &Fake).caption("MyRig", WIDTHS), "Cat (000-1)");
+        assert_eq!(resolve("002_e", &Fake).caption("MyRig", WIDTHS), "Snache (002-E)");
+        assert_eq!(resolve("loose", &Fake).caption("MyRig", WIDTHS), "loose.zip");
     }
 
     #[test]
@@ -338,13 +343,13 @@ mod tests {
         let enemy = resolve("297_e", &Fake);
 
         assert_eq!(enemy, Aim::Enemy { id: 297, name: String::new() });
-        assert_eq!(enemy.parted(), Some(("297_e".to_owned(), "297-E".to_owned())));
-        assert_eq!(enemy.caption("MyRig"), "297_e (297-E)");
+        assert_eq!(enemy.parted(WIDTHS), Some(("297_e".to_owned(), "297-E".to_owned())));
+        assert_eq!(enemy.caption("MyRig", WIDTHS), "297_e (297-E)");
         assert_eq!(resolve("297-E", &Fake), enemy);
 
         let cat = resolve("001-4", &Fake);
 
-        assert_eq!(cat.parted(), Some(("001_u".to_owned(), "001-4".to_owned())));
+        assert_eq!(cat.parted(WIDTHS), Some(("001_u".to_owned(), "001-4".to_owned())));
         assert_eq!(cat.stem().as_deref(), Some("001_u"));
     }
 

@@ -9,7 +9,7 @@ use crate::app::theme;
 use crate::common::feedback::Slot;
 use crate::widget::{dropdown, popup, smooth_scroll};
 
-use super::{closed_style, row_style, scroll_menu, Unit, ARROW, DATE_SIZE, LIST_PADDING, LIST_SPACING, ROW_PADDING};
+use super::{closed_style, id_label, row_style, scroll_menu, Unit, ARROW, DATE_SIZE, LIST_PADDING, LIST_SPACING, ROW_PADDING};
 
 const POPUP: popup::Spec = popup::Spec::new(popup::Kind::SeedtrackHistory, Size::new(440.0, 540.0));
 const MENU_ID: &str = "seedtrack-starts";
@@ -246,7 +246,7 @@ impl State {
                     .style(|_: &Theme| container::Style { border: Border { color: Color::BLACK, width: OUTLINE, radius: BOX_RADIUS.into() }, ..container::Style::default() })
                     .into(),
                 (Some(_), Some(held)) => container(text(held.label.clone()).size(START_SIZE).center().style(weak)).center_x(width).center_y(height).into(),
-                (Some(id), None) => container(text(format!("{id:03}")).size(START_SIZE).center().style(weak)).center_x(width).center_y(height).into(),
+                (Some(id), None) => container(text(id_label(units, id)).size(START_SIZE).center().style(weak)).center_x(width).center_y(height).into(),
             },
         };
 

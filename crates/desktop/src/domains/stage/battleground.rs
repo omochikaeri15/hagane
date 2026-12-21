@@ -280,6 +280,7 @@ struct Summary {
 struct Label {
     name: String,
     scored: bool,
+    width: usize,
     shown: String,
 }
 
@@ -309,17 +310,18 @@ impl State {
         self.labels.borrow_mut().clear();
     }
 
-    fn label(&self, id: u32, name: &str, scored: bool) -> String {
+    fn label(&self, id: u32, name: &str, scored: bool, width: usize) -> String {
         if let Some(held) = self.labels.borrow().get(&id)
             && held.scored == scored
+            && held.width == width
             && held.name == name
         {
             return held.shown.clone();
         }
 
-        let shown = Some(stacked(name)).filter(|label| !label.is_empty() && fits(label, enemy_room(scored))).unwrap_or_else(|| format!("{id:03}"));
+        let shown = Some(stacked(name)).filter(|label| !label.is_empty() && fits(label, enemy_room(scored))).unwrap_or_else(|| format!("{id:0width$}"));
 
-        self.labels.borrow_mut().insert(id, Label { name: name.to_owned(), scored, shown: shown.clone() });
+        self.labels.borrow_mut().insert(id, Label { name: name.to_owned(), scored, width, shown: shown.clone() });
         shown
     }
 
@@ -342,6 +344,7 @@ impl State {
         enemy_name_registry: &'a [String],
         bonus: &Bonus,
     ) -> Element<'a, super::Message> {
+        let id_width = enemy_registry.values().next().map_or(0, |entry| entry.id_width);
         let mut content = column![].spacing(BODY_SPACING);
 
         if !self.summary.restrictions.is_empty() {
@@ -404,7 +407,7 @@ impl State {
 
         for (index, spawn) in stage.enemies.iter().enumerate() {
             let given_name = enemy_name_registry.get(spawn.enemy_id as usize).map_or("", String::as_str);
-            let resolved_name = if given_name.is_empty() { format!("{:03}-E", spawn.enemy_id) } else { given_name.to_owned() };
+            let resolved_name = if given_name.is_empty() { format!("{:0width$}-E", spawn.enemy_id, width = id_width) } else { given_name.to_owned() };
             let magnification = Magnification::spawned(stage, spawn, crowns);
 
             let icon_content: Element<'a, super::Message> = enemy_registry.get(&spawn.enemy_id)
@@ -412,7 +415,7 @@ impl State {
                 .and_then(|path| self.icon(spawn.enemy_id, path))
                 .map_or_else(
                     || {
-                        let label = text(self.label(spawn.enemy_id, given_name, show_score_column))
+                        let label = text(self.label(spawn.enemy_id, given_name, show_score_column, id_width))
                             .size(LABEL_TEXT_SIZE)
                             .width(Length::Fill)
                             .align_x(Horizontal::Center)

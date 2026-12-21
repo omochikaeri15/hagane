@@ -773,7 +773,7 @@ fn cell_of(painter: &Painter<'_>, member: Option<&Member>, priced: Priced) -> De
         flagged: false,
         has_icon: icon.is_some(),
         icon: icon.unwrap_or_default(),
-        fallback: format!("{:03}-{}", member.id, member.form + 1).into(),
+        fallback: format!("{:0width$}-{}", member.id, member.form + 1, width = scanner::roster_width(cats)).into(),
         level: if plus > 0 { format!("Lv{level}+{plus}") } else { format!("Lv{level}") }.into(),
         cost: format!("{}\u{00a2}", priced.cost).into(),
         has_cost: true,
@@ -999,7 +999,7 @@ pub fn sync(ui: &AppWindow, state: &Shared, context: &Rc<Context>, staging: Opti
             let vault = context.engine.vault();
             let cat = cats.iter().find(|cat| cat.id == member.id);
 
-            sandbox.set_unit_title(cat.map_or_else(|| format!("Unit {:03}", member.id), |cat| cat.display_name(member.form)).into());
+            sandbox.set_unit_title(cat.map_or_else(|| format!("Unit {:0width$}", member.id, width = scanner::roster_width(&cats)), |cat| cat.display_name(member.form)).into());
             let caps = cat.and_then(|cat| cat.unitbuy.level_caps());
             let count = vault.vds.cats.orb_slots(&vault.vfs).get(&member.id).copied().unwrap_or(0);
             let open = member.open(count, vault.vds.cats.orb_gates(&vault.vfs).get(&member.id), caps);

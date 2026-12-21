@@ -17,6 +17,7 @@ use std::rc::Rc;
 use emulator::runtime::{BattleOptions, CASTLE_PART, Setup, SetupUnit, StageEntry, TechLevel, TutorialFlags, VERSION};
 use foundry::common::context::GlobalContext;
 use foundry::systems::combat::NameBook;
+use foundry::common::ids::IdWidths;
 use foundry::domains::cat::scanner::CatEntry;
 use foundry::domains::sandbox::config::{CatGod, Config};
 use foundry::systems::treasure::{Bonus, Catalog};
@@ -221,13 +222,13 @@ struct Readout {
 }
 
 impl Readout {
-    fn of(probe: &Diagnostics) -> Self {
-        let rows = |side: &[Vitals], base: &str, fallback: &str| {
+    fn of(probe: &Diagnostics, widths: IdWidths) -> Self {
+        let rows = |side: &[Vitals], base: &str, fallback: &str, width: usize| {
             side.iter()
                 .map(|vitals| {
                     let label = match &vitals.occupant {
                         Occupant::Base => base.to_owned(),
-                        Occupant::Unit { id, name } if name.is_empty() => format!("{fallback} {id:03}"),
+                        Occupant::Unit { id, name } if name.is_empty() => format!("{fallback} {id:0width$}"),
                         Occupant::Unit { name, .. } => name.clone(),
                     };
 
@@ -238,8 +239,8 @@ impl Readout {
 
         Self {
             seed: probe.rng.to_string(),
-            cats: rows(&probe.cats, "Cat Base", "Cat"),
-            enemies: rows(&probe.enemies, "Enemy Base", "Enemy"),
+            cats: rows(&probe.cats, "Cat Base", "Cat", widths.cats),
+            enemies: rows(&probe.enemies, "Enemy Base", "Enemy", widths.enemies),
         }
     }
 }
@@ -1163,7 +1164,7 @@ impl State {
                     match session.diagnose().filter(|_| self.diagnosing) {
                         Some(probe) => {
                             if self.probe.as_ref() != Some(&probe) {
-                                self.readout = Readout::of(&probe);
+                                self.readout = Readout::of(&probe, IdWidths::of(ctx.vault));
                                 self.probe = Some(probe);
                             }
                         }

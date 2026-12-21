@@ -23,7 +23,7 @@ use codex::graphics::tools::crash::{Encoding, Fault, Sited};
 use serde::{Deserialize, Serialize};
 use tracing::{debug, error, info, warn};
 
-use crate::common::{architecture, io::recase};
+use crate::common::{architecture, ids::IdWidths, io::recase};
 use crate::domains::cat::files as cat_files;
 use crate::domains::enemy::files as enemy_files;
 use crate::domains::stage::files as stage_files;
@@ -314,10 +314,10 @@ impl Seat {
         }
     }
 
-    pub fn caption(&self) -> Option<String> {
+    pub fn caption(&self, widths: IdWidths) -> Option<String> {
         match self {
             Self::None => None,
-            Self::Unit(aim) => Some(aim.caption("")),
+            Self::Unit(aim) => Some(aim.caption("", widths)),
             Self::Slot(slot) => Some(format!("Replaces {}", slot.file)),
             Self::Stage(ground) => Some(match ground.name.trim() {
                 "" => format!("Replaces {}", ground.code),
@@ -1106,8 +1106,8 @@ mod tests {
         assert_eq!(wished("N000-00"), None);
         assert_eq!(wished("+"), None);
         assert_eq!(wished("Nope+"), None);
-        assert_eq!(Seat::Fresh(Wish { category: Category::StoriesOfLegend, map: Some(7) }).caption().as_deref(), Some("New stage in N007"));
-        assert_eq!(Seat::Fresh(Wish { category: Category::ZeroLegends, map: None }).caption().as_deref(), Some("New map in ND"));
+        assert_eq!(Seat::Fresh(Wish { category: Category::StoriesOfLegend, map: Some(7) }).caption(IdWidths::default()).as_deref(), Some("New stage in N007"));
+        assert_eq!(Seat::Fresh(Wish { category: Category::ZeroLegends, map: None }).caption(IdWidths::default()).as_deref(), Some("New map in ND"));
     }
 
     // What an enemy was placed on is remembered by the pack it came from, so a later pack's stages find it.

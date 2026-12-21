@@ -7,7 +7,7 @@ use iced::{Alignment, Border, Color, Element, Length, Padding, Size, Task, Theme
 use crate::app::theme;
 use crate::widget::{hover_hint, smooth_scroll};
 
-use super::{grid, matches, own_button, Claim, Owning, Place, Unit, OWNED_FILL, OWNED_TINT};
+use super::{grid, id_label, matches, own_button, Claim, Owning, Place, Unit, OWNED_FILL, OWNED_TINT};
 
 const SECTIONS: [&str; 4] = ["[RARE]", "[SUPER RARE]", "[UBER RARE]", "[LEGEND RARE]"];
 const ICON_WIDTH: f32 = 96.0;
@@ -85,7 +85,7 @@ impl State {
 
         for (shown, ids) in self.shown.iter_mut().zip(rarities) {
             shown.clear();
-            shown.extend(ids.iter().copied().filter(|id| matches(units.get(id), *id, &query)));
+            shown.extend(ids.iter().copied().filter(|id| matches(units, *id, &query)));
         }
     }
 
@@ -193,7 +193,7 @@ impl State {
                 let mut tiles = Row::new().spacing(GAP);
 
                 for id in self.shown[section].iter().skip(start).take(columns) {
-                    tiles = tiles.push(tile(*id, section + FIRST_TIER, units.get(id), decor));
+                    tiles = tiles.push(tile(*id, section + FIRST_TIER, units, decor));
                 }
 
                 tiles.into()
@@ -202,12 +202,13 @@ impl State {
     }
 }
 
-fn tile<'a>(id: u32, tier: usize, unit: Option<&'a Unit>, decor: Decor<'a>) -> Element<'a, Message> {
+fn tile<'a>(id: u32, tier: usize, units: &'a HashMap<u32, Unit>, decor: Decor<'a>) -> Element<'a, Message> {
+    let unit = units.get(&id);
     let (width, height) = (Length::Fixed(ICON_WIDTH), Length::Fixed(ICON_HEIGHT));
 
     let face: Element<'a, Message> = match unit.and_then(|unit| unit.icon.clone()) {
         Some(handle) => iced_image(handle).width(width).height(height).into(),
-        None => container(text(unit.map_or_else(|| format!("{id:03}"), |unit| unit.label.clone())).size(FALLBACK_SIZE).center()).center_x(width).center_y(height).into(),
+        None => container(text(unit.map_or_else(|| id_label(units, id), |unit| unit.label.clone())).size(FALLBACK_SIZE).center()).center_x(width).center_y(height).into(),
     };
 
     let count = match decor {

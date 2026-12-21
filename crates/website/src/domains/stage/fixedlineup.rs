@@ -1,6 +1,7 @@
 use dioxus::prelude::*;
 
 use codex::chapter::stage::{AbilityType, CannonType, CertificationPreset, EvolutionForm, TreasureType};
+use foundry::domains::cat::scanner as cat_scanner;
 use foundry::domains::cat::waiter::unitexplanation;
 use foundry::domains::stage::fixedlineup::{ResolvedFixedLineup, ResolvedSlot};
 
@@ -75,6 +76,7 @@ fn slot_view(slot: &ResolvedSlot, preset: &CertificationPreset, globals: &Shared
         return rsx! { div { class: "lineup-slot", {image} } };
     };
     let explanation = unitexplanation(vfs, unit_id);
+    let id_text = format!("{unit_id:0width$}", width = cat_scanner::vault_width(globals.0.vault()));
     let form = preset.characters.get(&unit_id).map_or(0, |chara| match chara.evolution_form {
         EvolutionForm::Normal => 0,
         EvolutionForm::Evolved => 1,
@@ -82,10 +84,10 @@ fn slot_view(slot: &ResolvedSlot, preset: &CertificationPreset, globals: &Shared
         EvolutionForm::Ultra => 3,
         _ => 0,
     });
-    let name = explanation.names.get(form).or_else(|| explanation.names.first()).and_then(|name| name.clone()).unwrap_or_else(|| format!("Unit {unit_id:03}"));
+    let name = explanation.names.get(form).or_else(|| explanation.names.first()).and_then(|name| name.clone()).unwrap_or_else(|| format!("Unit {id_text}"));
     let plus = slot.plus_level.unwrap_or(0);
     let plus_text = if plus > 0 { format!("+{plus}") } else { String::new() };
-    let tip = format!("[Name] {name}\n[ID] {unit_id:03}\n[Level] {level}{plus_text}");
+    let tip = format!("[Name] {name}\n[ID] {id_text}\n[Level] {level}{plus_text}");
 
     rsx! {
         Tip { text: tip,

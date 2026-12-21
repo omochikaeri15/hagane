@@ -20,7 +20,8 @@ use tracing::{debug, info, warn};
 
 use foundry::common::context::GlobalContext;
 use foundry::systems::combat::NameBook;
-use foundry::domains::enemy::scanner::EnemyEntry;
+use foundry::domains::cat::scanner as cat_scanner;
+use foundry::domains::enemy::scanner::{self as enemy_scanner, EnemyEntry};
 use foundry::domains::settings::{Settings, SidebarBehavior};
 use foundry::domains::stage::filter::enemy::EnemyFilter;
 use foundry::domains::stage::filter::StageFilterState;
@@ -361,7 +362,7 @@ impl State {
             }
             Message::ShowEnemyAppearances(id) => {
                 self.is_sidebar_open = true;
-                let filter = EnemyFilter { name_or_id: format!("{:03}", id), ..Default::default() };
+                let filter = EnemyFilter { name_or_id: format!("{:0width$}", id, width = enemy_scanner::vault_width(global_ctx.vault)), ..Default::default() };
                 self.filter.filter_state = StageFilterState { enemies: vec![filter], ..Default::default() };
                 Task::none()
             }
@@ -600,7 +601,7 @@ impl State {
 
         if let Some(preset) = stage.fixed_lineups.get(&self.selected_crown) {
             let resolved = core_fixedlineup::resolve_lineup(vfs, preset);
-            content = content.push(self.fixedlineup.view(&resolved, preset, vfs, global_ctx.names));
+            content = content.push(self.fixedlineup.view(&resolved, preset, vfs, global_ctx.names, cat_scanner::vault_width(global_ctx.vault)));
         }
 
         content = content.push(self.battleground.view(stage, map, self.selected_crown, &self.data.enemy_registry, &self.data.enemy_name_registry, global_ctx.treasure));

@@ -3,7 +3,8 @@ use std::slice;
 use rustc_hash::FxHashMap;
 use crate::domains::cat::files as cat_files;
 use crate::domains::enemy::files as enemy_files;
-use crate::domains::enemy::scanner::EnemyEntry;
+use crate::domains::cat::scanner as cat_scanner;
+use crate::domains::enemy::scanner::{self as enemy_scanner, EnemyEntry};
 use crate::common::architecture;
 use crate::domains::mods;
 use crate::domains::cat::orbs;
@@ -712,7 +713,7 @@ fn orb_slot_targets(sources: &Sources<'_>, focus: &Focus) -> Vec<LevelTarget> {
         .cats
         .iter()
         .find(|cat| cat.id == id)
-        .map_or_else(|| format!("{id:03}"), |cat| cat.display_name(focus.form));
+        .map_or_else(|| format!("{id:0width$}", width = cat_scanner::roster_width(sources.cats)), |cat| cat.display_name(focus.form));
 
     vec![LevelTarget {
         subject: figures::Subject::OrbSlots,
@@ -1079,7 +1080,7 @@ fn cat_label(sources: &Sources<'_>, focus: &Focus, id: u32) -> String {
         .find(|cat| cat.id == id)
         .and_then(|cat| cat.names.get(focus.form).cloned().flatten())
         .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| format!("{id:03}-C"))
+        .unwrap_or_else(|| format!("{id:0width$}-C", width = cat_scanner::roster_width(sources.cats)))
 }
 
 pub fn mod_copy(sources: &Sources<'_>, focus: &Focus, file: &str) -> Option<PathBuf> {
@@ -1666,5 +1667,5 @@ fn enemy_label(sources: &Sources<'_>, id: u32) -> String {
         .enemies
         .iter()
         .find(|enemy| enemy.id == id)
-        .map_or_else(|| format!("{id:03}-E"), EnemyEntry::display_name)
+        .map_or_else(|| format!("{id:0width$}-E", width = enemy_scanner::roster_width(sources.enemies)), EnemyEntry::display_name)
 }

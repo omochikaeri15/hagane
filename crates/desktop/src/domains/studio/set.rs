@@ -450,6 +450,7 @@ impl State {
 
     pub(crate) fn aim_at(&mut self, muster: &shipout::Muster<'_>) {
         self.aim = sets::resolve(&self.aimed, muster);
+        self.widths = IdWidths::of_rosters(muster.cats, muster.enemies);
     }
 
     pub(crate) fn ship_popup_view(&self, window: Size) -> Option<Element<'_, Message>> {
@@ -467,7 +468,7 @@ impl State {
             shipout::SPEC,
             window,
             Message::ShipPopup,
-            || shipout::view(named, &self.aimed, &self.aim, self.ship_armed.armed_for(&()), self.shipping()),
+            || shipout::view(named, &self.aimed, &self.aim, self.widths, self.ship_armed.armed_for(&()), self.shipping()),
             Some(popup::GLASS),
         ))
     }

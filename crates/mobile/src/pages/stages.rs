@@ -16,9 +16,10 @@ use codex::combat::Identity;
 use codex::common::{BreakHandling, strip_html_tags};
 use foundry::Vault;
 use foundry::common::context::GlobalContext;
+use foundry::domains::cat::scanner as cat_scanner;
 use foundry::domains::cat::waiter::unitexplanation;
 use foundry::domains::enemy::filter::EnemyFilterState;
-use foundry::domains::enemy::scanner::EnemyEntry;
+use foundry::domains::enemy::scanner::{self as enemy_scanner, EnemyEntry};
 use foundry::domains::stage::filter::enemy::EnemyFilter;
 use foundry::domains::stage::filter::lineup::LineupFilter;
 use foundry::domains::stage::filter::material::MaterialFilter;
@@ -404,9 +405,9 @@ fn format_diff(difficulty: u16) -> String {
     if difficulty == 0 { "-".to_owned() } else { format!("\u{2605}{difficulty}") }
 }
 
-fn format_base(anim_id: u32, standard_id: i32) -> (String, String) {
+fn format_base(anim_id: u32, standard_id: i32, width: usize) -> (String, String) {
     if anim_id != 0 {
-        return ("Base Enemy".to_owned(), format!("{:03}-E", anim_id.saturating_sub(2)));
+        return ("Base Enemy".to_owned(), format!("{:0width$}-E", anim_id.saturating_sub(2)));
     }
 
     ("Base Img".to_owned(), standard_id.to_string())
@@ -1334,8 +1335,9 @@ fn sync(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
 
                 if let Some(id) = context.appearances.take() {
                     let mut held = state.borrow_mut();
+                    let width = held.enemies.as_deref().map_or(0, |enemies| enemy_scanner::roster_width(enemies));
 
-                    held.filter = StageFilterState { enemies: vec![EnemyFilter { name_or_id: format!("{id:03}"), ..EnemyFilter::default() }], ..StageFilterState::default() };
+                    held.filter = StageFilterState { enemies: vec![EnemyFilter { name_or_id: format!("{id:0width$}"), ..EnemyFilter::default() }], ..StageFilterState::default() };
                     held.category = None;
                     held.map = None;
                     held.stage = None;
@@ -1510,7 +1512,7 @@ fn refresh(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
     let hp_header = if dojo { "Time Limit" } else { "Base HP" };
     let hp_value = if dojo { format_time(stage.time_limit) } else { final_hp.to_string() };
     let resolved_cost = cost::resolve_cost(stage, &vault.vds.items, &vault.vfs);
-    let (base_header, base_value) = format_base(stage.anim_base_id, stage.base_id);
+    let (base_header, base_value) = format_base(stage.anim_base_id, stage.base_id, enemy_scanner::vault_width(&vault));
     let skip = skip_status(&stage.category, stage.map_id, &data.lock_skip_registry, &data.scat_cpu_setting);
 
     stages.set_info_headers_1(headers_of(&[hp_header, "Width", &resolved_cost.header, "XP", "Boss Guard", "Max Enemy", "Respawn"]));
@@ -1673,6 +1675,7 @@ fn slot_view(images: &Images, vault: &Arc<Vault>, slot: &ResolvedSlot, preset: &
         return LineupSlot { has_icon: icon.is_some(), icon: icon.unwrap_or_default(), tip: SharedString::default(), cat_id: -1, form: 0, level: SharedString::default(), jumpable: false };
     };
     let explanation = unitexplanation(&vault.vfs, unit_id);
+    let id_text = format!("{unit_id:0width$}", width = cat_scanner::vault_width(vault));
     let form = preset.characters.get(&unit_id).map_or(0, |chara| match chara.evolution_form {
         EvolutionForm::Normal => 0,
         EvolutionForm::Evolved => 1,
@@ -1680,14 +1683,14 @@ fn slot_view(images: &Images, vault: &Arc<Vault>, slot: &ResolvedSlot, preset: &
         EvolutionForm::Ultra => 3,
         _ => 0,
     });
-    let name = explanation.names.get(form).or_else(|| explanation.names.first()).and_then(|name| name.clone()).unwrap_or_else(|| format!("Unit {unit_id:03}"));
+    let name = explanation.names.get(form).or_else(|| explanation.names.first()).and_then(|name| name.clone()).unwrap_or_else(|| format!("Unit {id_text}"));
     let plus = slot.plus_level.unwrap_or(0);
     let level_text = if plus > 0 { format!("{level}+{plus}") } else { level.to_string() };
 
     LineupSlot {
         has_icon: icon.is_some(),
         icon: icon.unwrap_or_default(),
-        tip: format!("[Name] {name}\n[ID] {unit_id:03}\n[Level] {level_text}").into(),
+        tip: format!("[Name] {name}\n[ID] {id_text}\n[Level] {level_text}").into(),
         cat_id: unit_id as i32,
         form: form as i32,
         level: level_text.into(),
@@ -1747,6 +1750,7 @@ fn refresh_lineup(ui: &AppWindow, images: &Images, vault: &Arc<Vault>, globals: 
 #[allow(clippy::too_many_arguments)]
 fn refresh_battleground(ui: &AppWindow, images: &Images, vault: &Arc<Vault>, globals: &Globals, ctx: &GlobalContext<'_>, stage: &Stage, map: &Map, crown: u8, data: &StageDataState) {
     let stages = ui.global::<Stages>();
+    let id_width = data.enemy_registry.values().next().map_or(0, |entry| entry.id_width);
     let restrictions = restrictions::parse_restrictions(stage, crown as i8, *ctx);
     let rule = map.special_rules.as_ref().map(|rule| special_rule(rule, ctx));
     let bonus = map.score_bonuses.as_ref().map(|bonus| score_bonus(bonus, ctx));
@@ -1795,7 +1799,7 @@ fn refresh_battleground(ui: &AppWindow, images: &Images, vault: &Arc<Vault>, glo
             GroundRow {
                 has_icon: icon.is_some(),
                 icon: icon.unwrap_or_default(),
-                id: format!("{:03}", spawn.enemy_id).into(),
+                id: format!("{:0width$}", spawn.enemy_id, width = id_width).into(),
                 name: name.into(),
                 enemy_id: spawn.enemy_id as i32,
                 magnification: entry.map_or(magnification, |entry| magnification.folded(&entry.stats)).text().into(),

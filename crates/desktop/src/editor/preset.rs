@@ -121,6 +121,7 @@ pub(crate) struct Plan {
     target_mod: String,
     values: EditorMode,
     roster: Vec<Member>,
+    width: usize,
     cannons: Vec<String>,
 }
 
@@ -131,15 +132,16 @@ pub(super) struct Seed {
     pub(super) target_mod: String,
     pub(super) values: EditorMode,
     pub(super) roster: Vec<Member>,
+    pub(super) width: usize,
     pub(super) cannons: Vec<String>,
 }
 
 pub(super) fn plan(seed: Seed) -> Plan {
-    let Seed { label, file, game, target_mod, values, mut roster, cannons } = seed;
+    let Seed { label, file, game, target_mod, values, mut roster, width, cannons } = seed;
 
     roster.sort_unstable_by_key(|member| member.id);
 
-    Plan { label, file, game, target_mod, values, roster, cannons }
+    Plan { label, file, game, target_mod, values, roster, width, cannons }
 }
 
 impl Plan {
@@ -158,7 +160,7 @@ impl Plan {
     fn name(&self, id: u32) -> String {
         self.member(id)
             .and_then(|member| member.forms.first())
-            .map_or_else(|| format!("{UNKNOWN_CAT} {id:03}"), |name| format!("{name} ({id:03})"))
+            .map_or_else(|| format!("{UNKNOWN_CAT} {id:0width$}", width = self.width), |name| format!("{name} ({id:0width$})", width = self.width))
     }
 
     fn cannon(&self, part: i64) -> String {

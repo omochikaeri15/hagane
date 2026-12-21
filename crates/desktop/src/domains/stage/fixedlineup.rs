@@ -57,15 +57,15 @@ impl State {
         Some(handle)
     }
 
-    pub fn view<'a>(&'a self, resolved_lineup: &ResolvedFixedLineup, preset: &'a CertificationPreset, vfs: &'a Vfs, names: &'a NameBook) -> Element<'a, super::Message> {
+    pub fn view<'a>(&'a self, resolved_lineup: &ResolvedFixedLineup, preset: &'a CertificationPreset, vfs: &'a Vfs, names: &'a NameBook, width: usize) -> Element<'a, super::Message> {
         let mut top_row = row![].spacing(ICON_GAP_H);
         for slot in resolved_lineup.slots.iter().take(5) {
-            top_row = top_row.push(self.slot_view(slot, preset, vfs));
+            top_row = top_row.push(self.slot_view(slot, preset, vfs, width));
         }
 
         let mut bottom_row = row![].spacing(ICON_GAP_H);
         for slot in resolved_lineup.slots.iter().skip(5).take(5) {
-            bottom_row = bottom_row.push(self.slot_view(slot, preset, vfs));
+            bottom_row = bottom_row.push(self.slot_view(slot, preset, vfs, width));
         }
 
         let slots_col = column![top_row, bottom_row].spacing(ICON_GAP_V);
@@ -84,7 +84,7 @@ impl State {
         section("Fixed Lineup", Length::Fixed(super::CONTENT_WIDTH), body)
     }
 
-    fn slot_view<'a>(&'a self, slot: &ResolvedSlot, preset: &'a CertificationPreset, vfs: &'a Vfs) -> Element<'a, super::Message> {
+    fn slot_view<'a>(&'a self, slot: &ResolvedSlot, preset: &'a CertificationPreset, vfs: &'a Vfs, width: usize) -> Element<'a, super::Message> {
         let Some(image_path) = &slot.image_path else {
             return empty_slot();
         };
@@ -99,7 +99,7 @@ impl State {
             return image_el;
         };
 
-        let padded_id = format!("{:03}", unit_id);
+        let padded_id = format!("{unit_id:0width$}");
         let explanation = unitexplanation(vfs, unit_id);
 
         let form_index = preset.characters.get(&unit_id).map_or(0, |chara| match chara.evolution_form {

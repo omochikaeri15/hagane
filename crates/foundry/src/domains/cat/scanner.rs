@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use codex::cat::unitid;
+use codex::common::padded_id;
 use codex::cat::unit::{LevelCurve, Talent, TalentCost, UnitBuy, UnitEvolve};
 use codex::combat::{Entity, Faction};
 use codex::graphics::rig::Animation;
@@ -109,7 +110,7 @@ fn egg_fallback(
         return None;
     }
 
-    look(vfs, &format!("{}{:03}_m00.png", asset.prefix(), egg_ids.1), config)
+    look(vfs, &format!("{}{}_m00.png", asset.prefix(), padded_id(egg_ids.1)), config)
 }
 
 fn resolve_banner(vfs: &Vfs, id: u32, form: usize, egg_ids: (i32, i32), config: &ScannerConfig) -> Option<PathBuf> {
@@ -324,8 +325,16 @@ fn differing<'a, V>(cats: &'a [CatEntry], table: &'a HashMap<u32, V>, same: impl
     cats.iter().filter(move |cat| !same(cat, table.get(&cat.id))).map(|cat| cat.id)
 }
 
+pub fn vault_width(vault: &Vault) -> usize {
+    id_width(vault.vds.cats.unitbuy(&vault.vfs).keys().max().copied())
+}
+
+pub fn roster_width(cats: &[CatEntry]) -> usize {
+    cats.first().map_or(0, |cat| cat.id_width)
+}
+
 pub fn fit_ids(cats: &mut [CatEntry], vault: &Vault) {
-    let width = id_width(vault.vds.cats.unitbuy(&vault.vfs).keys().max().copied());
+    let width = vault_width(vault);
 
     for cat in cats {
         cat.id_width = width;

@@ -66,7 +66,7 @@ fn resolve_cat_icon(
 
     if target_egg != -1 {
         trace!(unit_id, target_egg, "Falling back to egg icon");
-        let fallback_name = format!("uni{:03}_m00.png", target_egg);
+        let fallback_name = format!("uni{}_m00.png", codex::common::padded_id(target_egg));
         return vfs.find(&fallback_name);
     }
 

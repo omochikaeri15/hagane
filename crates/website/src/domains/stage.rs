@@ -15,6 +15,7 @@ use std::rc::Rc;
 use dioxus::prelude::*;
 
 use codex::chapter::Category;
+use foundry::domains::enemy::scanner as enemy_scanner;
 use foundry::domains::settings::SidebarBehavior;
 use foundry::domains::stage::filter::StageFilterState;
 use foundry::domains::stage::filter::enemy::EnemyFilter;
@@ -217,7 +218,7 @@ pub(crate) fn Browser(#[props(default)] routed: bool) -> Element {
         enemy_state.appearances.set(None);
         summoned.set(true);
         state.sidebar_open.set(true);
-        state.filter.set(StageFilterState { enemies: vec![EnemyFilter { name_or_id: format!("{id:03}"), ..EnemyFilter::default() }], ..StageFilterState::default() });
+        state.filter.set(StageFilterState { enemies: vec![EnemyFilter { name_or_id: format!("{id:0width$}", width = library.tables().map_or(0, |core| enemy_scanner::vault_width(core.vault()))), ..EnemyFilter::default() }], ..StageFilterState::default() });
     }
 
     let globals = context::globals();

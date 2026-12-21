@@ -9,6 +9,7 @@ use codex::chapter::map::LockSkipDataEntry;
 use codex::chapter::stage::ScatCpuSetting;
 use codex::chapter::Category;
 
+use foundry::domains::enemy::scanner as enemy_scanner;
 use foundry::domains::stage::{cost, files as stage_files, Map, Stage, StageDataState};
 use foundry::Vault;
 use foundry::Source;
@@ -34,10 +35,10 @@ fn format_diff(difficulty_level: u16) -> String {
     format!("★{}", difficulty_level)
 }
 
-fn format_base(anim_id: u32, standard_id: i32) -> (String, String) {
+fn format_base(anim_id: u32, standard_id: i32, width: usize) -> (String, String) {
     if anim_id != 0 {
         let calculated_id = anim_id.saturating_sub(2);
-        return ("Base Enemy".to_string(), format!("{:03}-E", calculated_id));
+        return ("Base Enemy".to_string(), format!("{:0width$}-E", calculated_id));
     }
     ("Base Img".to_string(), standard_id.to_string())
 }
@@ -153,7 +154,7 @@ impl State {
         let difficulty_value = format_diff(stage.difficulty);
         let continue_value = format_bool(stage.is_no_continues, "No", "Yes");
         let indestructible_value = format_bool(stage.is_base_indestructible, "Active", "-");
-        let (base_header, base_value) = format_base(stage.anim_base_id, stage.base_id);
+        let (base_header, base_value) = format_base(stage.anim_base_id, stage.base_id, enemy_scanner::vault_width(vault));
         let respawn_value = format_respawn(stage.min_spawn, stage.max_spawn);
         let boss_bgm_value = format_boss_bgm(stage.boss_track, stage.init_track, stage.bgm_change_percent);
         let skip_value = get_skip_status(&stage.category, stage.map_id, &data.lock_skip_registry, &data.scat_cpu_setting);

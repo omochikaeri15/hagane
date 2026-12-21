@@ -6,6 +6,7 @@ use dioxus::prelude::*;
 use codex::chapter::Category;
 use codex::chapter::map::LockSkipDataEntry;
 use codex::chapter::stage::ScatCpuSetting;
+use foundry::domains::enemy::scanner as enemy_scanner;
 use foundry::domains::stage::{Map, Stage, StageDataState, cost, files as stage_files};
 
 use crate::systems::context::Shared;
@@ -25,9 +26,9 @@ fn format_diff(difficulty: u16) -> String {
     if difficulty == 0 { "-".to_owned() } else { format!("\u{2605}{difficulty}") }
 }
 
-fn format_base(anim_id: u32, standard_id: i32) -> (String, String) {
+fn format_base(anim_id: u32, standard_id: i32, width: usize) -> (String, String) {
     if anim_id != 0 {
-        return ("Base Enemy".to_owned(), format!("{:03}-E", anim_id.saturating_sub(2)));
+        return ("Base Enemy".to_owned(), format!("{:0width$}-E", anim_id.saturating_sub(2)));
     }
 
     ("Base Img".to_owned(), standard_id.to_string())
@@ -117,7 +118,7 @@ pub(crate) fn view(stage: &Stage, map: &Map, data: &StageDataState, globals: &Sh
     let hp_header = if dojo { "Time Limit" } else { "Base HP" };
     let hp_value = if dojo { format_time(stage.time_limit) } else { final_hp.to_string() };
     let resolved_cost = cost::resolve_cost(stage, &globals.0.vault().vds.items, vfs);
-    let (base_header, base_value) = format_base(stage.anim_base_id, stage.base_id);
+    let (base_header, base_value) = format_base(stage.anim_base_id, stage.base_id, enemy_scanner::vault_width(globals.0.vault()));
     let skip = skip_status(&stage.category, stage.map_id, &data.lock_skip_registry, &data.scat_cpu_setting);
 
     rsx! {

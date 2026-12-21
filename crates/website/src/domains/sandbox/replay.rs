@@ -5,6 +5,7 @@ use dioxus::core::spawn_forever;
 use dioxus::prelude::*;
 
 use codex::combat::Switch;
+use codex::common::padded_id;
 use foundry::common::frames;
 use foundry::domains::cat::scanner::{self, CatEntry};
 use foundry::domains::sandbox::jailbreak::Board;
@@ -280,6 +281,7 @@ pub(crate) fn Replays(globals: Shared, cats: Option<Cats>) -> Element {
     let vfs = &vault.vfs;
     let save = latest.as_ref().map(|recorded| &recorded.save);
     let roster = cats.as_ref().map(|cats| Rc::clone(&cats.0));
+    let id_width = roster.as_deref().map_or(0, |roster| scanner::roster_width(roster));
     let cat_of = |id: u32| roster.as_ref().and_then(|roster| roster.iter().find(|cat| cat.id == id));
     let tiles: Vec<Tile> = save.map_or_else(Vec::new, |save| {
         save.setup.lineup.iter().enumerate().map(|(slot, unit)| tile(unit, save, slot, u32::try_from(unit.unit).ok().and_then(cat_of))).collect()
@@ -287,7 +289,7 @@ pub(crate) fn Replays(globals: Shared, cats: Option<Cats>) -> Element {
     let icon_of = |tile: &Tile| -> Option<Rc<str>> {
         let drawn = tile.icon.as_deref().and_then(|name| vfs.find(name));
         let scanned = cat_of(tile.id).and_then(|cat| scanner::deploy_icon(vfs, cat, tile.form));
-        let path = drawn.or(scanned).or_else(|| FORM_LETTERS.get(tile.form).and_then(|letter| vfs.find(format!("uni{:03}_{letter}00.png", tile.id).as_str())));
+        let path = drawn.or(scanned).or_else(|| FORM_LETTERS.get(tile.form).and_then(|letter| vfs.find(format!("uni{}_{letter}00.png", padded_id(tile.id)).as_str())));
 
         path.and_then(|path| pictures.trimmed(&path)).map(|sized| sized.url)
     };
@@ -394,7 +396,7 @@ pub(crate) fn Replays(globals: Shared, cats: Option<Cats>) -> Element {
                                         None => rsx! { div { key: "{slot}", class: "deck-cell", style: "{size_style}" } },
                                         Some(held) => {
                                             let icon = icon_of(held);
-                                            let fallback = format!("{:03}-{}", held.id, held.form + 1);
+                                            let fallback = format!("{:0width$}-{}", held.id, held.form + 1, width = id_width);
                                             let coin = coin.clone().filter(|_| held.talented);
                                             let presser = platform.clone();
                                             let seeded = held.clone();

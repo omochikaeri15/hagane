@@ -9,7 +9,7 @@ use codex::common::{BreakHandling, strip_html_tags};
 
 use crate::Vfs;
 use crate::common::context::GlobalContext;
-use crate::domains::enemy::scanner::EnemyEntry;
+use crate::domains::enemy::scanner::{self as enemy_scanner, EnemyEntry};
 use crate::systems::combat::registry::Magnification;
 use crate::systems::statblock::{StageContinuation, StageCrown, StageDrop, StageDropTable, StageGround, StageMaterial, StageMaterials, StageNote, StagePlate, StageSheet, StageSpawn};
 use crate::systems::treasure;
@@ -64,9 +64,9 @@ fn span(low: impl ToString, high: impl ToString, suffix: &str, joint: &str) -> S
     if low == high { format!("{low}{suffix}") } else { format!("{low}{suffix}{joint}{high}{suffix}") }
 }
 
-fn base(stage: &Stage) -> (String, String) {
+fn base(stage: &Stage, width: usize) -> (String, String) {
     if stage.anim_base_id != 0 {
-        return ("Base Enemy".to_owned(), format!("{:03}-E", stage.anim_base_id.saturating_sub(2)));
+        return ("Base Enemy".to_owned(), format!("{:0width$}-E", stage.anim_base_id.saturating_sub(2)));
     }
 
     ("Base Img".to_owned(), stage.base_id.to_string())
@@ -172,7 +172,7 @@ fn information(subject: &Subject<'_>) -> [Vec<String>; 4] {
     let dojo = matches!(stage.category, Category::DojoRankingEvents | Category::DojoHallOfInitiates);
     let (health_header, health) = if dojo { ("Time Limit", dash_unless(stage.time_limit != 0, || format!("{}m", stage.time_limit))) } else { ("Base HP", hitpoints.to_string()) };
     let energy = cost::resolve_cost(stage, items, vfs);
-    let (base_header, base_value) = base(stage);
+    let (base_header, base_value) = base(stage, enemy_scanner::vault_width(subject.ctx.vault));
     let boss_music = boss_track(stage).map_or_else(|| "-".to_owned(), |track| track.to_string());
     let owned = |labels: [&str; 7]| labels.map(str::to_owned).to_vec();
 
@@ -327,6 +327,7 @@ fn ground(subject: &Subject<'_>) -> StageGround {
     headers.push(("Kills".to_owned(), KILLS_COLUMN));
 
     let names = subject.ctx.vault.vds.enemies.names(&subject.ctx.vault.vfs);
+    let width = enemy_scanner::vault_width(subject.ctx.vault);
     let spawns = stage
         .enemies
         .iter()
@@ -363,7 +364,7 @@ fn ground(subject: &Subject<'_>) -> StageGround {
             StageSpawn {
                 icon: entry.and_then(|entry| entry.icon_path.as_deref()).map(|path| subject.ctx.vault.vfs.source(path)),
                 name: names.get(spawn.enemy_id as usize).filter(|name| !name.is_empty()).map(|name| stacked(name)),
-                fallback: format!("{:03}", spawn.enemy_id),
+                fallback: format!("{:0width$}", spawn.enemy_id),
                 cells,
             }
         })

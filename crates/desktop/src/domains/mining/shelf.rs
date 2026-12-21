@@ -49,6 +49,8 @@ pub(super) struct Ready {
     pub(super) foes_new: Vec<u32>,
     pub(super) foes_changed: Vec<(usize, forms::Diff)>,
     pub(super) foes_spoken: Vec<usize>,
+    pub(super) cat_width: usize,
+    pub(super) enemy_width: usize,
 }
 
 #[derive(Default)]

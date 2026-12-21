@@ -208,8 +208,16 @@ pub fn scan_single(id: u32, vault: &Vault, show_invalid: bool) -> Option<EnemyEn
     process_enemy_entry(id, vfs, stats, name, description, show_invalid, highest_width(table.len()))
 }
 
+pub fn vault_width(vault: &Vault) -> usize {
+    highest_width(vault.vds.enemies.stats(&vault.vfs).len())
+}
+
+pub fn roster_width(enemies: &[EnemyEntry]) -> usize {
+    enemies.first().map_or(0, |enemy| enemy.id_width)
+}
+
 pub fn fit_ids(enemies: &mut [EnemyEntry], vault: &Vault) {
-    let width = highest_width(vault.vds.enemies.stats(&vault.vfs).len());
+    let width = vault_width(vault);
 
     for enemy in enemies {
         enemy.id_width = width;

@@ -1892,7 +1892,7 @@ impl Builder<'_> {
             let explanation = cat_files::explanation_file(cat.id);
             let talented = cat.talent_data.is_some();
             let orbed = talented || slotted.contains_key(&cat.id);
-            let parent = self.folder(Some(root), format!("{:03}", cat.id), cat.display_name(0));
+            let parent = self.folder(Some(root), common::padded_id(cat.id), cat.display_name(0));
 
             self.catalog.kit.cat_homes.insert(cat.id, parent);
 
@@ -1901,7 +1901,7 @@ impl Builder<'_> {
                     continue;
                 }
 
-                let tag = format!("{:03}_{}", cat.id, cat_files::form_letter(form));
+                let tag = format!("{}_{}", common::padded_id(cat.id), cat_files::form_letter(form));
                 let folder = self.folder(Some(parent), tag.clone(), cat.display_name(form));
                 let unit = self.unit(Who::Cat { id: cat.id, form }, folder, tag, cat.display_name(form));
 
@@ -1967,7 +1967,7 @@ impl Builder<'_> {
             self.headed(unit, Pane::Figures(figures::Subject::Combo), cat_files::NYANCOMBO_DATA, COMBO_SETUP);
         }
 
-        let tag = format!("{id:03}_{}", cat_files::form_letter(form));
+        let tag = format!("{}_{}", common::padded_id(id), cat_files::form_letter(form));
         let unit = self.unit(Who::Cat { id, form }, group, tag, figures::NEW_COMBO.to_owned());
 
         self.fresh(unit, Pane::Figures(figures::Subject::Combo), cat_files::NYANCOMBO_DATA, figures::NEW_COMBO);
@@ -2002,14 +2002,14 @@ impl Builder<'_> {
                     let home = match self.catalog.kit.cat_homes.get(&id).copied() {
                         Some(home) => home,
                         None => {
-                            let home = self.folder(Some(root), format!("{id:03}"), format!("{id:03}"));
+                            let home = self.folder(Some(root), common::padded_id(id), common::padded_id(id));
 
                             self.catalog.kit.cat_homes.insert(id, home);
                             home
                         }
                     };
 
-                    let tag = format!("{id:03}_{}", cat_files::form_letter(form));
+                    let tag = format!("{}_{}", common::padded_id(id), cat_files::form_letter(form));
                     let titled = figures::FORMS.get(form).copied().unwrap_or_default().to_owned();
                     let folder = self.folder(Some(home), tag.clone(), titled.clone());
                     let unit = self.unit(Who::Global, folder, tag, titled);
@@ -2044,8 +2044,8 @@ impl Builder<'_> {
                 continue;
             };
 
-            let tag = format!("{id:03}_{EGG_MARK}");
-            let name = EGG_NAMES.get(id as usize).map_or_else(|| format!("{id:03}"), |named| (*named).to_owned());
+            let tag = format!("{}_{EGG_MARK}", common::padded_id(id));
+            let name = EGG_NAMES.get(id as usize).map_or_else(|| common::padded_id(id), |named| (*named).to_owned());
             let folder = self.folder(Some(parent), tag, name.clone());
 
             for stage in 0..EGG_STAGES {
@@ -2054,7 +2054,7 @@ impl Builder<'_> {
                     _ => (NO_EGG, raw),
                 };
 
-                let held = format!("{id:03}_{EGG_MARK}{stage:02}");
+                let held = format!("{}_{EGG_MARK}{stage:02}", common::padded_id(id));
                 let titled = figures::FORMS.get(stage).copied().unwrap_or_default().to_owned();
                 let sub = self.folder(Some(folder), held.clone(), titled);
                 let unit = self.unit(Who::Egg, sub, held, name.clone());
@@ -2078,7 +2078,7 @@ impl Builder<'_> {
         enemies.sort_by_key(|enemy| enemy.id);
 
         for enemy in enemies {
-            let tag = format!("{:03}_{ENEMY_MARK}", enemy.id);
+            let tag = format!("{}_{ENEMY_MARK}", common::padded_id(enemy.id));
             let folder = self.folder(Some(root), tag.clone(), enemy.display_name());
             let unit = self.unit(Who::Enemy(enemy.id), folder, tag, enemy.display_name());
 

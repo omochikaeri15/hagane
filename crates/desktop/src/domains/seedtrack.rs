@@ -22,7 +22,7 @@ use iced::{mouse, Alignment, Background, Border, Color, ContentFit, Element, Len
 use codex::gacha::{lines, seed_at, Banner, Line, Spot, Track, UBER};
 use emulator::runtime::VERSION;
 use foundry::common::region::Region;
-use foundry::domains::cat::scanner::CatEntry;
+use foundry::domains::cat::scanner::{self as cat_scanner, CatEntry};
 use foundry::domains::settings::UnitOrder;
 use foundry::domains::seedtrack::{self, versions, Account, Catalog, Failure, Listing, Section, Special};
 use foundry::{Source, Vfs};
@@ -208,6 +208,7 @@ pub struct Sources<'a> {
 pub(super) struct Unit {
     label: String,
     id_text: String,
+    width: usize,
     names: Vec<String>,
     path: Option<PathBuf>,
     icon: Option<Handle>,
@@ -234,9 +235,15 @@ impl Owning<'_> {
     }
 }
 
-fn matches(unit: Option<&Unit>, id: u32, query: &str) -> bool {
-    let Some(unit) = unit else {
-        return format!("{id:03}").contains(query);
+fn id_label(units: &HashMap<u32, Unit>, id: u32) -> String {
+    let width = units.values().next().map_or(0, |unit| unit.width);
+
+    format!("{id:0width$}")
+}
+
+fn matches(units: &HashMap<u32, Unit>, id: u32, query: &str) -> bool {
+    let Some(unit) = units.get(&id) else {
+        return id_label(units, id).contains(query);
     };
 
     unit.id_text.contains(query) || unit.names.iter().any(|name| name.contains(query))
@@ -630,6 +637,7 @@ impl State {
                 let unit = Unit {
                     label: cat.display_name(0),
                     id_text: cat.base_id_str(),
+                    width: cat.id_width,
                     names: cat.names.iter().flatten().map(|name| name.to_lowercase()).collect(),
                     path,
                     icon,
@@ -643,8 +651,10 @@ impl State {
             })
             .collect();
 
+        let width = cat_scanner::roster_width(sources.cats);
+
         for count in 1..=MAX_FUTURE {
-            let unit = Unit { label: format!("{count}?"), id_text: String::new(), names: Vec::new(), path: None, icon: None, shaded: None, cap: 1, np: 0, tier: UBER };
+            let unit = Unit { label: format!("{count}?"), id_text: String::new(), width, names: Vec::new(), path: None, icon: None, shaded: None, cap: 1, np: 0, tier: UBER };
 
             self.units.insert(FUTURE_BASE + count, unit);
         }

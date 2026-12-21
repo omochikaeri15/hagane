@@ -338,6 +338,7 @@ pub struct State {
     rules: Rules,
     priced: HashMap<Cell, Priced>,
     dropped_at: Option<Instant>,
+    id_width: usize,
     clicked: Option<(Cell, Instant)>,
     icons: HashMap<(u32, usize), Handle>,
     decoded: header_icon::Cache,
@@ -367,6 +368,7 @@ impl State {
             rules: Rules::default(),
             priced: HashMap::new(),
             dropped_at: None,
+            id_width: 0,
             clicked: None,
             icons: HashMap::new(),
             decoded: header_icon::Cache::default(),
@@ -397,6 +399,7 @@ impl State {
     }
 
     pub fn adopt_cats(&mut self, cats: &[CatEntry], app_state: &mut AppState, ctx: GlobalContext<'_>) -> Task<Message> {
+        self.id_width = scanner::roster_width(cats);
         let started = Instant::now();
         let forms: HashMap<u32, [bool; 4]> = cats.iter().map(|cat| (cat.id, cat.forms)).collect();
         let moved = app_state.sandbox.roster.settle_forms(&forms);
@@ -1056,7 +1059,7 @@ impl State {
         };
 
         let face: Element<'a, Message> = self.icons.get(&(member.id, member.form)).map_or_else(
-            || container(text(format!("{:03}-{}", member.id, member.form + 1)).size(LEVEL_SIZE)).center_x(Length::Fill).center_y(Length::Fill).into(),
+            || container(text(format!("{:0width$}-{}", member.id, member.form + 1, width = self.id_width)).size(LEVEL_SIZE)).center_x(Length::Fill).center_y(Length::Fill).into(),
             |handle| iced_image(handle.clone()).width(width).height(height).into(),
         );
 

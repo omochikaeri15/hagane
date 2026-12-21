@@ -575,7 +575,7 @@ pub(crate) fn Editor(cats: Cats, globals: Shared, rules: Ruled, altar: Option<u3
         let open = member.open(recruiter.orb_slots.get(&member.id).copied().unwrap_or(0), recruiter.orb_gates.get(&member.id), caps);
         let worn: Vec<u32> = member.worn(&open, &shelf.0.orbs).map(|(_, orb)| orb).collect();
         let orb_size = ORB_SIZE * metrics.scale;
-        let fallback = format!("{:03}-{}", member.id, member.form + 1);
+        let fallback = format!("{:0width$}-{}", member.id, member.form + 1, width = scanner::roster_width(&recruiter.cats));
         let coin = coin.clone().filter(|_| priced_cell.talented);
 
         rsx! {

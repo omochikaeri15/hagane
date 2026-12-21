@@ -21,7 +21,7 @@ pub fn set_id(cat: &CatEntry, form: usize) -> String {
         _ => 'u',
     };
 
-    format!("{:03}_{}", cat.id, form_char)
+    format!("{}_{}", codex::common::padded_id(cat.id), form_char)
 }
 
 pub fn rig_files(cat: &CatEntry, form: usize, vfs: &Vfs) -> Option<RigFiles> {

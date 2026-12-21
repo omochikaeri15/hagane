@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use emulator::runtime::Setup;
+use codex::common::padded_id;
 use foundry::domains::cat::scanner::CatEntry;
 use foundry::domains::stage::{GlobalStageId, StageRegistry, navigate};
 
@@ -97,15 +98,19 @@ fn unit_prefixes(prefixes: &mut BTreeSet<String>, cat: Option<&CatEntry>, id: i3
     let form = usize::try_from(form).unwrap_or(0).min(FORM_TAGS.len() - 1);
     let tag = FORM_TAGS[form];
 
-    prefixes.insert(format!("{id:03}_{tag}"));
-    prefixes.insert(format!("uni{id:03}_{tag}"));
+    let padded = padded_id(id);
+
+    prefixes.insert(format!("{padded}_{tag}"));
+    prefixes.insert(format!("uni{padded}_{tag}"));
 
     if let Some((norm, evol)) = cat.and_then(|cat| cat.egg_ids) {
         let art = if form == 0 { norm } else { evol };
 
         if form <= 1 && art >= 0 {
-            prefixes.insert(format!("{art:03}_m"));
-            prefixes.insert(format!("uni{art:03}_m"));
+            let padded = padded_id(art);
+
+            prefixes.insert(format!("{padded}_m"));
+            prefixes.insert(format!("uni{padded}_m"));
         }
     }
 }
@@ -116,8 +121,10 @@ fn stage_prefixes(prefixes: &mut BTreeSet<String>, registry: &StageRegistry, key
     };
 
     for enemy in &stage.enemies {
-        prefixes.insert(format!("{:03}_e", enemy.enemy_id));
-        prefixes.insert(format!("i{:03}_e", enemy.enemy_id));
+        let padded = padded_id(enemy.enemy_id);
+
+        prefixes.insert(format!("{padded}_e"));
+        prefixes.insert(format!("i{padded}_e"));
     }
 
     prefixes.insert(format!("ec{:03}", stage.anim_base_id));

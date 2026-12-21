@@ -9,7 +9,7 @@ pub fn gatya_item_img(id: u32) -> String {
 }
 
 pub(crate) fn cat_form_img(id: u32, form: &str) -> String {
-    format!("uni{:03}_{}00.png", id, form)
+    format!("uni{}_{}00.png", codex::common::padded_id(id), form)
 }
 
 pub(crate) fn empty_cat_icon() -> String {

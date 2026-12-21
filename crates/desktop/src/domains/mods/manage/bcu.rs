@@ -5,6 +5,7 @@ use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{column, container, mouse_area, responsive, row, rule, scrollable, space, text, text_input, Column};
 use iced::{widget, Background, Color, Element, Font, Length, Padding, Size, Task, Theme};
 
+use foundry::common::ids::IdWidths;
 use foundry::domains::mods::bcu::{self, Desk, Kind, Landed, Ledger, Note, Pack, Probe, Seat, Wish};
 use foundry::domains::stage::StageRegistry;
 use foundry::Vault;
@@ -284,7 +285,7 @@ impl State {
 
             match result {
                 Ok(seat) => {
-                    line.caption = seat.caption().unwrap_or_default();
+                    line.caption = seat.caption(IdWidths::of(vault)).unwrap_or_default();
                     line.seat = seat.clone();
 
                     if let Some(held) = plan.iter_mut().find(|(row, _)| *row == at) {
@@ -409,7 +410,7 @@ impl State {
         for &at in &dirty {
             if let Some(line) = self.lines.get_mut(at) {
                 line.seat = pack.resolve(muster.vfs, at, &line.typed, muster, stages);
-                line.caption = line.seat.caption().unwrap_or_default();
+                line.caption = line.seat.caption(IdWidths::of_rosters(muster.cats, muster.enemies)).unwrap_or_default();
             }
         }
 

@@ -1,4 +1,5 @@
 use codex::chapter::Stage;
+use codex::common::padded_id;
 use codex::chapter::stage::{BattlegroundEntry, BossType, EnemyAmount};
 use serde::{Deserialize, Serialize};
 
@@ -53,7 +54,7 @@ impl EnemyFilter {
 
     pub(crate) fn compile(&self) -> CompiledEnemyFilter {
         let name_or_id = self.name_or_id.trim().to_lowercase();
-        let parsed_id = name_or_id.parse::<u32>().ok();
+        let parsed_id = name_or_id.strip_suffix("-e").unwrap_or(&name_or_id).parse::<u32>().ok();
 
         CompiledEnemyFilter {
             is_exclude: self.is_exclude,
@@ -138,7 +139,7 @@ impl CompiledEnemyFilter {
             .get(enemy.enemy_id as usize)
             .filter(|name| !name.is_empty())
             .map_or_else(
-                || format!("{:03}-e", enemy.enemy_id).contains(&self.name_or_id),
+                || format!("{}-e", padded_id(enemy.enemy_id)).contains(&self.name_or_id),
                 |name| name.to_lowercase().contains(&self.name_or_id)
             )
     }

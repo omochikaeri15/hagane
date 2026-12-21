@@ -40,6 +40,7 @@ use tracing::{info, trace, warn};
 use foundry::domains::cat::animation as cat_animation;
 use codex::combat::{Faction, Identity};
 use foundry::domains::cat::files as cat_files;
+use foundry::domains::cat::scanner as cat_scanner;
 use foundry::domains::enemy::animation as enemy_animation;
 use foundry::common::architecture;
 use foundry::domains::import::engine::rules;
@@ -4297,6 +4298,7 @@ fn preset_plan(app: &HaganeApp, pick: &Pick, values: EditorMode) -> Option<Plann
         target_mod: target,
         values,
         roster,
+        width: cat_scanner::roster_width(&app.cat_state.data.cats),
         cannons,
     })))
 }
@@ -4393,6 +4395,7 @@ fn roster_plan(app: &HaganeApp, pick: &Pick, tier: roster::Tier, values: EditorM
         tier,
         line,
         roster,
+        width: cat_scanner::roster_width(&app.cat_state.data.cats),
     })))
 }
 
@@ -4494,6 +4497,7 @@ fn group_plan(app: &HaganeApp, pick: &Pick, values: EditorMode) -> Option<Planne
         values,
         key,
         roster,
+        width: cat_scanner::roster_width(&app.cat_state.data.cats),
         described,
     })))
 }

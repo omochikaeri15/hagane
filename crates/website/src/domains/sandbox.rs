@@ -15,7 +15,9 @@ use dioxus::prelude::*;
 
 use codex::chapter::Category;
 use emulator::runtime::{CASTLE_PART, CatGod as EngineGod, Setup, SetupUnit, StageEntry, StageVariant, TechLevel, TutorialFlags, offers_cat_god, usable_items};
-use foundry::domains::cat::scanner::CatEntry;
+use foundry::common::ids::IdWidths;
+use foundry::domains::cat::scanner::{self as cat_scanner, CatEntry};
+use foundry::domains::enemy::scanner as enemy_scanner;
 use foundry::domains::sandbox::jailbreak::Board;
 use foundry::domains::sandbox::altar::Altars;
 use foundry::domains::sandbox::base::Parts;
@@ -567,7 +569,7 @@ pub(crate) fn Sandbox() -> Element {
         FaultDialog { battle }
         PurposeDialog { battle }
         SnagDialog { battle }
-        DiagnosticsDialog { battle }
+        DiagnosticsDialog { battle, widths: IdWidths { cats: cats.as_ref().map_or(0, |cats| cat_scanner::roster_width(&cats.0)), enemies: enemy_scanner::vault_width(globals.0.vault()) } }
         QualityToast { battle }
         CutToast { battle }
     }
@@ -820,7 +822,7 @@ fn SnagDialog(battle: Battle) -> Element {
 }
 
 #[component]
-fn DiagnosticsDialog(battle: Battle) -> Element {
+fn DiagnosticsDialog(battle: Battle, widths: IdWidths) -> Element {
     let platform = use_context::<Platform>();
     let shown = (battle.diagnosing)();
     let probe = (battle.diagnostics)();
@@ -828,12 +830,12 @@ fn DiagnosticsDialog(battle: Battle) -> Element {
     let (Some(probe), true) = (probe, shown) else {
         return rsx! {};
     };
-    let rows = |side: &[crate::systems::host::Vitals], base: &str, fallback: &str| -> Vec<(String, String)> {
+    let rows = |side: &[crate::systems::host::Vitals], base: &str, fallback: &str, width: usize| -> Vec<(String, String)> {
         side.iter()
             .map(|vitals| {
                 let label = match &vitals.occupant {
                     crate::systems::host::Occupant::Base => base.to_owned(),
-                    crate::systems::host::Occupant::Unit { id, name } if name.is_empty() => format!("{fallback} {id:03}"),
+                    crate::systems::host::Occupant::Unit { id, name } if name.is_empty() => format!("{fallback} {id:0width$}"),
                     crate::systems::host::Occupant::Unit { name, .. } => name.clone(),
                 };
 
@@ -841,8 +843,8 @@ fn DiagnosticsDialog(battle: Battle) -> Element {
             })
             .collect()
     };
-    let enemies = rows(&probe.enemies, "Enemy Base", "Enemy");
-    let cats = rows(&probe.cats, "Cat Base", "Cat");
+    let enemies = rows(&probe.enemies, "Enemy Base", "Enemy", widths.enemies);
+    let cats = rows(&probe.cats, "Cat Base", "Cat", widths.cats);
     let seed = probe.rng.to_string();
 
     rsx! {

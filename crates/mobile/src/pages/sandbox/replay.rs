@@ -11,6 +11,7 @@ use slint::{ComponentHandle, Image, ModelRc, TimerMode, VecModel};
 use tracing::{error, info, warn};
 
 use emulator::runtime::VERSION;
+use codex::common::padded_id;
 use foundry::common::frames;
 use foundry::common::job::JobOutcome;
 use foundry::domains::cat::scanner::{self, CatEntry};
@@ -874,7 +875,7 @@ fn tile(context: &Rc<Context>, cats: &[CatEntry], book: Option<&Rc<super::orbs::
     let cat = cats.iter().find(|cat| cat.id == id);
     let drawn = save.icons.get(slot).filter(|name| !name.is_empty()).and_then(|name| vfs.find(name.as_str()));
     let scanned = cat.and_then(|cat| scanner::deploy_icon(vfs, cat, form));
-    let path = drawn.or(scanned).or_else(|| FORM_LETTERS.get(form).and_then(|letter| vfs.find(format!("uni{id:03}_{letter}00.png").as_str())));
+    let path = drawn.or(scanned).or_else(|| FORM_LETTERS.get(form).and_then(|letter| vfs.find(format!("uni{}_{letter}00.png", padded_id(id)).as_str())));
     let icon = path.and_then(|path| images.trimmed(&vault, &path));
     let mut worn = unit.orbs.clone();
 
@@ -891,7 +892,7 @@ fn tile(context: &Rc<Context>, cats: &[CatEntry], book: Option<&Rc<super::orbs::
         flagged: false,
         has_icon: icon.is_some(),
         icon: icon.unwrap_or_default(),
-        fallback: format!("{id:03}-{}", form + 1).into(),
+        fallback: format!("{id:0width$}-{}", form + 1, width = scanner::roster_width(cats)).into(),
         level: if plus == 0 { format!("Lv{level}") } else { format!("Lv{level}+{plus}") }.into(),
         cost: cost.map_or_else(String::new, |cost| format!("{cost}\u{00a2}")).into(),
         has_cost: cost.is_some(),
@@ -1023,7 +1024,7 @@ pub fn sync(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
         let form = usize::try_from(unit.form).unwrap_or(0);
         let cat = cats.iter().find(|cat| cat.id == id);
 
-        sandbox.set_unit_title(cat.map_or_else(|| format!("Unit {id:03}"), |cat| cat.display_name(form)).into());
+        sandbox.set_unit_title(cat.map_or_else(|| format!("Unit {id:0width$}", width = scanner::roster_width(cats)), |cat| cat.display_name(form)).into());
         sandbox.set_unit_locked(true);
         ui.global::<Cats>().set_has_orbs(form >= FIRST_TALENT_FORM && !unit.orbs.is_empty());
 

@@ -11,7 +11,7 @@ use rustc_hash::FxHashMap;
 use foundry::common::gfx::autocrop;
 use foundry::domains::cat::combo;
 use foundry::domains::cat::files;
-use foundry::domains::cat::scanner::CatEntry;
+use foundry::domains::cat::scanner::{self as cat_scanner, CatEntry};
 use foundry::domains::settings::EditorMode;
 use codex::cat::unit::ComboStrength;
 use foundry::Vault;
@@ -233,7 +233,7 @@ fn member<'a>(
             .width(Length::Fill)
             .height(Length::Fill)
             .into(),
-        None => theme::centered_text(vacant_label(unit, form))
+        None => theme::centered_text(vacant_label(unit, form, cat_scanner::roster_width(cats)))
             .size(FIELD_SIZE)
             .width(Length::Fill)
             .into(),
@@ -326,7 +326,7 @@ fn tile<'a>(catalog: &Catalog, entry: &Entry, index: usize) -> Element<'a, Messa
             .width(Length::Fill)
             .height(Length::Fill)
             .into(),
-        None => theme::centered_text(format!("{:03}", entry.id)).size(NOTICE_SIZE).into(),
+        None => theme::centered_text(entry.label.clone()).size(NOTICE_SIZE).into(),
     };
 
     button(face)
@@ -387,6 +387,7 @@ impl Catalog {
             return;
         }
 
+        let width = cat_scanner::roster_width(cats);
         let listed: Vec<Entry> = cats
             .iter()
             .flat_map(|cat| {
@@ -394,11 +395,14 @@ impl Catalog {
                     let path = cat.deploy_icon_paths.get(form)?.clone()?;
                     let named = cat.names.get(form).cloned().flatten().unwrap_or_default();
 
+                    let label = format!("{:0width$}", cat.id);
+
                     Some(Entry {
                         id: cat.id,
                         form,
                         path,
-                        hunted: format!("{:03} {}", cat.id, named).to_lowercase(),
+                        hunted: format!("{label} {named}").to_lowercase(),
+                        label,
                     })
                 })
             })

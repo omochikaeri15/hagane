@@ -15,7 +15,7 @@ use crate::common::row_window::{self, RowWindow};
 use crate::widget::{dropdown, hover_hint};
 
 use super::plan::{toned, Tone};
-use super::{menu_style, own_button, row_style, Claim, Owning, Place, Unit, FUTURE_BASE, LEGEND_TICKET, LIST_PADDING, LIST_SPACING, OWNED_FILL, OWNED_TINT, PLATINUM_TICKET, ROW_PADDING};
+use super::{id_label, menu_style, own_button, row_style, Claim, Owning, Place, Unit, FUTURE_BASE, LEGEND_TICKET, LIST_PADDING, LIST_SPACING, OWNED_FILL, OWNED_TINT, PLATINUM_TICKET, ROW_PADDING};
 
 const NUM_WIDTH: f32 = 40.0;
 const CELL_WIDTH: f32 = 126.0;
@@ -1226,7 +1226,7 @@ impl Grid {
         let picture: Element<'a, Message> = match shown {
             Some(handle) => iced_image(handle.clone()).width(width).height(height).into(),
             None => {
-                let label = unit.map_or_else(|| format!("{id:03}"), |unit| unit.label.clone());
+                let label = unit.map_or_else(|| id_label(units, id), |unit| unit.label.clone());
 
                 container(text(label).size(FALLBACK_SIZE).center().style(move |theme: &Theme| text::Style { color: Some(darker(theme.palette().text, dimmed)) }))
                     .center_x(width)
@@ -1608,7 +1608,7 @@ impl Grid {
             let unit = units.get(&badge.unit);
             let picture: Element<'a, Message> = match unit.and_then(|unit| unit.icon.clone()) {
                 Some(handle) => iced_image(handle).width(Length::Fixed(BADGE_WIDTH)).height(Length::Fixed(BADGE_HEIGHT)).into(),
-                None => container(text(unit.map_or_else(|| format!("{:03}", badge.unit), |unit| unit.label.clone())).size(FALLBACK_SIZE).center())
+                None => container(text(unit.map_or_else(|| id_label(units, badge.unit), |unit| unit.label.clone())).size(FALLBACK_SIZE).center())
                     .center_x(Length::Fixed(BADGE_WIDTH))
                     .center_y(Length::Fixed(BADGE_HEIGHT))
                     .into(),

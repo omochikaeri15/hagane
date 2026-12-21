@@ -71,6 +71,7 @@ pub(crate) struct Plan {
     values: EditorMode,
     key: u32,
     roster: Vec<(u32, String)>,
+    width: usize,
     described: Option<(String, String)>,
 }
 
@@ -82,15 +83,16 @@ pub(super) struct Seed {
     pub(super) values: EditorMode,
     pub(super) key: u32,
     pub(super) roster: Vec<(u32, String)>,
+    pub(super) width: usize,
     pub(super) described: Option<(String, String)>,
 }
 
 pub(super) fn plan(seed: Seed) -> Plan {
-    let Seed { label, file, game, target_mod, values, key, mut roster, described } = seed;
+    let Seed { label, file, game, target_mod, values, key, mut roster, width, described } = seed;
 
     roster.sort_unstable_by_key(|(id, _)| *id);
 
-    Plan { label, file, game, target_mod, values, key, roster, described }
+    Plan { label, file, game, target_mod, values, key, roster, width, described }
 }
 
 impl Plan {
@@ -107,7 +109,9 @@ impl Plan {
     }
 
     fn name(&self, id: u32) -> String {
-        self.known(id).map_or_else(|| format!("{UNKNOWN_CAT} {id:03}"), |name| format!("{name} ({id:03})"))
+        let width = self.width;
+
+        self.known(id).map_or_else(|| format!("{UNKNOWN_CAT} {id:0width$}"), |name| format!("{name} ({id:0width$})"))
     }
 }
 

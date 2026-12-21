@@ -203,6 +203,7 @@ pub struct State {
     selected: usize,
     named: String,
     stale: bool,
+    id_width: usize,
     treasure: treasure::Bonus,
 }
 
@@ -249,6 +250,7 @@ impl Default for State {
             selected: 0,
             named: String::new(),
             stale: true,
+            id_width: 0,
         }
     }
 }
@@ -350,6 +352,7 @@ impl State {
 
     pub fn refresh(&mut self, cats: &[CatEntry], config: &Config, ctx: GlobalContext<'_>) -> Task<Message> {
         self.stale = false;
+        self.id_width = scanner::roster_width(cats);
 
         self.sync(cats, config, ctx)
     }
@@ -1027,7 +1030,7 @@ impl State {
         let flagged = recruits_over && matches!(cell, Cell::Slot(_)) && self.board.as_ref().is_some_and(|board| board.recruited(member.id));
 
         let face: Element<'a, Message> = self.icons.get(&(member.id, member.form)).map_or_else(
-            || container(text(format!("{:03}-{}", member.id, member.form + 1)).size(LEVEL_SIZE)).center_x(Length::Fill).center_y(Length::Fill).into(),
+            || container(text(format!("{:0width$}-{}", member.id, member.form + 1, width = self.id_width)).size(LEVEL_SIZE)).center_x(Length::Fill).center_y(Length::Fill).into(),
             |handle| iced_image(handle.clone()).width(width).height(height).into(),
         );
         let (level, plus) = member.levels(None);

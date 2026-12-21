@@ -18,7 +18,7 @@ use crate::common::feedback::{Slot, CONFIRM_LABEL};
 use crate::widget::{dropdown, entry_combo_row, entry_row, hover_hint, popup, section, smooth_scroll};
 
 use super::owned::{self, Decor};
-use super::{closed_style, grid, row_style, scroll_menu, Unit, ARROW, FUTURE_BASE, LIST_PADDING, LIST_SPACING, MAX_ROWS, ROW_PADDING};
+use super::{closed_style, grid, id_label, row_style, scroll_menu, Unit, ARROW, FUTURE_BASE, LIST_PADDING, LIST_SPACING, MAX_ROWS, ROW_PADDING};
 
 const POPUP: popup::Spec = popup::Spec::new(popup::Kind::SeedtrackPlan, Size::new(560.0, 640.0));
 const TARGETS: popup::Spec = popup::Spec::new(popup::Kind::SeedtrackTargets, Size::new(680.0, 560.0));
@@ -1334,7 +1334,7 @@ impl Planner {
             let unit = units.get(&id);
             let face: Element<'a, Message> = match unit.and_then(|unit| unit.icon.clone()) {
                 Some(handle) => iced_image(handle).width(width).height(height).into(),
-                None => container(text(unit.map_or_else(|| format!("{id:03}"), |unit| unit.label.clone())).size(COUNT_SIZE).center()).center_x(width).center_y(height).into(),
+                None => container(text(unit.map_or_else(|| id_label(units, id), |unit| unit.label.clone())).size(COUNT_SIZE).center()).center_x(width).center_y(height).into(),
             };
 
             let color = grid::tier_color(unit.map_or(0, |unit| unit.tier));

@@ -15,6 +15,7 @@ use iced::{widget, Color, Element, Font, Length, Padding, Point, Size, Task, The
 use tracing::{error, info, warn};
 
 use foundry::common::architecture;
+use foundry::common::ids::IdWidths;
 use foundry::common::preview::{self, Stamp};
 use foundry::domains::settings::{Faults, FrameCount, Scope, Settings, Shown, StudioSettings, Switch, Tier};
 use foundry::domains::studio as sets;
@@ -627,6 +628,7 @@ pub struct State {
     mounted: Option<String>,
     aimed: String,
     aim: sets::Aim,
+    widths: IdWidths,
     ship_armed: Slot<()>,
     popup: popup::State,
     onion_popup: popup::State,
@@ -661,6 +663,7 @@ impl Default for State {
             mounted: None,
             aimed: String::new(),
             aim: sets::Aim::Blank,
+            widths: IdWidths::default(),
             ship_armed: Slot::default(),
             popup: popup::State::default(),
             onion_popup: popup::State::default(),

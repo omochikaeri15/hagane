@@ -15,7 +15,7 @@ use foundry::domains::seedtrack::{self, Found};
 use crate::app::theme;
 
 use super::picker;
-use super::Unit;
+use super::{id_label, Unit};
 
 pub(super) const SLOTS: usize = 12;
 const COLUMNS: usize = 6;
@@ -256,7 +256,7 @@ impl State {
 
         let face: Element<'a, Message> = match shown {
             Some(id) => units.get(id).and_then(|unit| unit.icon.clone()).map_or_else(
-                || container(text(format!("{id:03}")).size(12)).center_x(width).center_y(height).into(),
+                || container(text(id_label(units, *id)).size(12)).center_x(width).center_y(height).into(),
                 |handle| iced_image(handle).width(width).height(height).content_fit(ContentFit::Fill).into(),
             ),
             None => container(theme::bold_text(PLUS).size(PLUS_SIZE).style(|theme: &Theme| text::Style { color: Some(theme::weak_text_color(theme)) }))

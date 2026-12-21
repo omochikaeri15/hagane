@@ -494,7 +494,7 @@ impl State {
     pub(super) fn view_identity<'a>(&'a self, cat: Option<&'a CatEntry>, form: usize, id: u32) -> Element<'a, Message> {
         let icon = self.ready.art.get(&(id, form)).and_then(|path| self.portrait(path));
 
-        let name = cat.map_or_else(|| format!("Unknown unit {:03}", id), |entry| entry.display_name(form));
+        let name = cat.map_or_else(|| format!("Unknown unit {:0width$}", id, width = self.ready.cat_width), |entry| entry.display_name(form));
 
         let body: Element<'a, Message> = match icon {
             Some(handle) => iced_image(handle)

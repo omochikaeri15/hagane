@@ -75,15 +75,15 @@ fn verb(aim: &sets::Aim) -> &'static str {
     }
 }
 
-fn landing<'a>(set: &'a str, aim: &'a sets::Aim) -> Element<'a, Message> {
+fn landing<'a>(set: &'a str, aim: &'a sets::Aim, widths: IdWidths) -> Element<'a, Message> {
     let faded = |held: String| {
         text(held)
             .size(LABEL)
             .style(|theme: &Theme| text::Style { color: Some(theme::weak_text_color(theme)) })
     };
 
-    let Some((name, id)) = aim.parted() else {
-        return faded(aim.caption(set)).into();
+    let Some((name, id)) = aim.parted(widths) else {
+        return faded(aim.caption(set, widths)).into();
     };
 
     row![
@@ -100,6 +100,7 @@ pub(super) fn view<'a>(
     set: &'a str,
     typed: &'a str,
     aim: &'a sets::Aim,
+    widths: IdWidths,
     armed: bool,
     shipping: Shipping,
 ) -> Element<'a, Message> {
@@ -121,7 +122,7 @@ pub(super) fn view<'a>(
         .on_press_maybe(press)
         .style(style);
 
-    let body = column![asking, field, landing(set, aim), go]
+    let body = column![asking, field, landing(set, aim, widths), go]
         .spacing(STEP)
         .align_x(Horizontal::Center);
 

@@ -167,7 +167,7 @@ fn cell_of(context: &Rc<Context>, cats: &[CatEntry], run: &Run, member: Option<&
         registered: run.registered.contains(&member.id),
         has_icon: icon.is_some(),
         icon: icon.unwrap_or_default(),
-        fallback: format!("{:03}-{}", member.id, member.form + 1).into(),
+        fallback: format!("{:0width$}-{}", member.id, member.form + 1, width = scanner::roster_width(cats)).into(),
         level: if plus > 0 { format!("Lv{level}+{plus}") } else { format!("Lv{level}") }.into(),
         ..DeckCell::default()
     }
@@ -200,7 +200,7 @@ pub fn sync_deck(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
 
     match viewed {
         Some(member) => {
-            sandbox.set_unit_title(cats.iter().find(|cat| cat.id == member.id).map_or_else(|| format!("Unit {:03}", member.id), |cat| cat.display_name(member.form)).into());
+            sandbox.set_unit_title(cats.iter().find(|cat| cat.id == member.id).map_or_else(|| format!("Unit {:0width$}", member.id, width = scanner::roster_width(&cats)), |cat| cat.display_name(member.form)).into());
             show(ui, state, context, &member, board.grants(&run, member.id), treasure(state, context, &board));
         }
         None if state.borrow().jail_viewing.is_some() => {

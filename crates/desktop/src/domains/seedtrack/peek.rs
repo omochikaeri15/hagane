@@ -11,7 +11,7 @@ use crate::app::theme;
 use crate::widget::{popup, smooth_scroll};
 
 use super::grid::{self, Peek};
-use super::{matches, row_style, Unit, ROW_PADDING};
+use super::{id_label, matches, row_style, Unit, ROW_PADDING};
 
 const POPUP: popup::Spec = popup::Spec::new(popup::Kind::SeedtrackPeek, Size::new(320.0, 560.0));
 const ICON_WIDTH: f32 = 64.0;
@@ -105,7 +105,7 @@ impl State {
 
     fn content<'a>(&'a self, peeks: &'a [Peek], units: &'a HashMap<u32, Unit>) -> Element<'a, Message> {
         let shown = |peek: &&Peek| {
-            KINDS.iter().position(|held| *held == peek.promise).is_some_and(|index| !self.hidden[index]) && (self.lowered.is_empty() || matches(units.get(&peek.unit), peek.unit, &self.lowered))
+            KINDS.iter().position(|held| *held == peek.promise).is_some_and(|index| !self.hidden[index]) && (self.lowered.is_empty() || matches(units, peek.unit, &self.lowered))
         };
         let mut list = Column::new().spacing(4).padding(12).width(Length::Fill);
 
@@ -135,7 +135,7 @@ impl State {
 
         let face: Element<'a, Message> = match unit.and_then(|unit| unit.icon.clone()) {
             Some(handle) => iced_image(handle).width(width).height(height).into(),
-            None => container(text(unit.map_or_else(|| format!("{:03}", peek.unit), |unit| unit.label.clone())).size(FALLBACK_SIZE).center()).center_x(width).center_y(height).into(),
+            None => container(text(unit.map_or_else(|| id_label(units, peek.unit), |unit| unit.label.clone())).size(FALLBACK_SIZE).center()).center_x(width).center_y(height).into(),
         };
 
         let tier = grid::tier_color(peek.tier);

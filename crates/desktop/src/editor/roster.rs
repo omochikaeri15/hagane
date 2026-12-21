@@ -64,6 +64,7 @@ pub(crate) struct Plan {
     tier: Tier,
     line: usize,
     roster: Vec<(u32, String)>,
+    width: usize,
 }
 
 pub(super) struct Seed {
@@ -75,10 +76,11 @@ pub(super) struct Seed {
     pub(super) tier: Tier,
     pub(super) line: usize,
     pub(super) roster: Vec<(u32, String)>,
+    pub(super) width: usize,
 }
 
 pub(super) fn plan(seed: Seed) -> Plan {
-    let Seed { label, file, game, target_mod, values, tier, line, mut roster } = seed;
+    let Seed { label, file, game, target_mod, values, tier, line, mut roster, width } = seed;
 
     if !tier.unique() {
         roster.clear();
@@ -86,7 +88,7 @@ pub(super) fn plan(seed: Seed) -> Plan {
 
     roster.sort_unstable_by_key(|(id, _)| *id);
 
-    Plan { label, file, game, target_mod, values, tier, line, roster }
+    Plan { label, file, game, target_mod, values, tier, line, roster, width }
 }
 
 impl Plan {
@@ -104,7 +106,11 @@ impl Plan {
 
     fn name(&self, id: u32) -> String {
         match self.tier.unique() {
-            true => self.known(id).map_or_else(|| format!("{UNKNOWN_CAT} {id:03}"), |name| format!("{name} ({id:03})")),
+            true => {
+                let width = self.width;
+
+                self.known(id).map_or_else(|| format!("{UNKNOWN_CAT} {id:0width$}"), |name| format!("{name} ({id:0width$})"))
+            }
             false => format!("{ENTRY_LABEL} {id}"),
         }
     }

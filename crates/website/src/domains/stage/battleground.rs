@@ -22,7 +22,8 @@ const LABEL_HEIGHT: f64 = 28.0;
 const LABEL_SLACK: f64 = 0.5;
 
 #[component]
-fn Label(name: Option<String>, id: u32) -> Element {
+fn Label(name: Option<String>, id: u32, width: usize) -> Element {
+    let shown = format!("{id:0width$}");
     let mut longest = use_signal(|| None::<f64>);
     let mut tall = use_signal(|| None::<f64>);
     let measured = longest().zip(tall());
@@ -34,7 +35,7 @@ fn Label(name: Option<String>, id: u32) -> Element {
                 if fits {
                     span { class: "ground-label", "{name}" }
                 } else if measured.is_some() {
-                    span { class: "ground-label", "{id:03}" }
+                    span { class: "ground-label", "{shown}" }
                 }
                 span {
                     class: "ground-probe word",
@@ -55,7 +56,7 @@ fn Label(name: Option<String>, id: u32) -> Element {
                     "{name}"
                 }
             },
-            None => rsx! { span { class: "ground-label", "{id:03}" } },
+            None => rsx! { span { class: "ground-label", "{shown}" } },
         }
     }
 }
@@ -201,6 +202,7 @@ fn score_bonus(bonus: &ScoreBonusMapEntry, ctx: &GlobalContext<'_>) -> String {
 }
 
 pub(crate) fn view(stage: &Stage, map: &Map, crown: u8, data: &StageDataState, globals: &Shared) -> Element {
+    let id_width = data.enemy_registry.values().next().map_or(0, |entry| entry.id_width);
     let pictures = images::pictures();
     let navigator = use_navigator();
     let enemy_state = enemy::state();
@@ -274,7 +276,7 @@ pub(crate) fn view(stage: &Stage, map: &Map, crown: u8, data: &StageDataState, g
                             for (index, spawn) in stage.enemies.iter().enumerate() {
                                 {
                                     let given = data.enemy_name_registry.get(spawn.enemy_id as usize).filter(|name| !name.is_empty()).cloned();
-                                    let name = given.clone().unwrap_or_else(|| format!("{:03}-E", spawn.enemy_id));
+                                    let name = given.clone().unwrap_or_else(|| format!("{:0width$}-E", spawn.enemy_id, width = id_width));
                                     let magnification = Magnification::spawned(stage, spawn, crowns);
                                     let entry = data.enemy_registry.get(&spawn.enemy_id);
                                     let icon = entry.and_then(|entry| entry.icon_path.as_ref()).and_then(|path| pictures.trimmed(path));
@@ -301,7 +303,7 @@ pub(crate) fn view(stage: &Stage, map: &Map, crown: u8, data: &StageDataState, g
                                                         },
                                                         match icon.as_ref() {
                                                             Some(sized) => rsx! { Pic { url: sized.url.clone(), class: "drop-icon", alt: name.clone() } },
-                                                            None => rsx! { Label { name: given.as_deref().map(stacked), id: enemy_id } },
+                                                            None => rsx! { Label { name: given.as_deref().map(stacked), id: enemy_id, width: id_width } },
                                                         }
                                                     }
                                                 }

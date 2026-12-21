@@ -11,6 +11,7 @@ use codex::combat::{get_talent, AttrUnit, Identity};
 use serde::{Deserialize, Serialize};
 
 use crate::common::context::GlobalContext;
+use crate::common::ids::id_width;
 use crate::domains::cat::scanner::CatEntry;
 use crate::domains::cat::waiter::unitexplanation;
 use crate::domains::sandbox::base;
@@ -170,6 +171,7 @@ pub struct Cat {
     pub plus: i32,
     pub rarity: i32,
     pub forms: i32,
+    pub id_width: usize,
 }
 
 impl Cat {
@@ -177,7 +179,7 @@ impl Cat {
         let told = |name: &&String| !name.is_empty();
         let named = self.names.get(form).and_then(Option::as_ref).filter(told).or_else(|| self.names.iter().flatten().find(told));
 
-        named.map_or_else(|| format!("Cat {:03}", self.unit), String::clone)
+        named.map_or_else(|| format!("Cat {:0width$}", self.unit, width = self.id_width), String::clone)
     }
 }
 
@@ -420,6 +422,7 @@ impl Board {
         let offered = drawn.as_ref().map(|held| (groups.charas(held), groups.buffs(held)));
         let preset = table(&entry.preset_file_name).and_then(|bytes| CertificationPreset::parse(bytes).ok()).unwrap_or_default();
         let unitbuy = ctx.vault.vds.cats.unitbuy(vfs);
+        let width = id_width(unitbuy.keys().max().copied());
 
         let names = Names { vfs, known: cats.iter().map(|entry| (entry.id, entry)).collect() };
         let texts = Texts { ctx, skills, abilities };
@@ -438,6 +441,7 @@ impl Board {
                 plus,
                 rarity: unitbuy.get(&unit).map_or(0, |row| row.rarity),
                 forms: names.forms(unit),
+                id_width: width,
             });
         };
 
@@ -494,7 +498,7 @@ impl Board {
     }
 
     pub fn name(&self, run: &Run, unit: u32) -> String {
-        self.cat(unit).map_or_else(|| format!("Cat {unit:03}"), |cat| cat.name_at(self.standing(run, unit).form))
+        self.cat(unit).map_or_else(|| format!("Cat {unit:0width$}", width = self.cats.first().map_or(0, |cat| cat.id_width)), |cat| cat.name_at(self.standing(run, unit).form))
     }
 
     pub fn title(&self, run: &Run, bonus: &Bonus) -> String {
@@ -863,7 +867,7 @@ mod tests {
     use super::*;
 
     fn cat(unit: u32, chara: Option<i32>, level: i32, forms: i32) -> Cat {
-        Cat { unit, chara, starter: chara.is_none(), names: [Some(format!("Cat {unit}")), Some(format!("Big Cat {unit}")), None, None], level, plus: 0, rarity: 2, forms }
+        Cat { unit, chara, starter: chara.is_none(), names: [Some(format!("Cat {unit}")), Some(format!("Big Cat {unit}")), None, None], level, plus: 0, rarity: 2, forms, id_width: 3 }
     }
 
     fn bonus(id: i32, limit: i32, target: Option<u32>, rule: RoguelikeBonusBuff) -> Bonus {

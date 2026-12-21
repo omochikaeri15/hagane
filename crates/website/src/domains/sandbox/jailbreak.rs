@@ -318,6 +318,7 @@ pub(crate) fn Editor(board: Held, cats: Cats, globals: Shared, ruled: Ruled, sta
         }
     };
     let enlisted = run.registered.clone();
+    let id_width = scanner::roster_width(&cats.0);
     let recruits_over = tally.as_ref().is_some_and(|tally| tally.recruits_over);
     let cell_view = |cell: Cell| -> Element {
         let (member, aimed) = shown(cell);
@@ -338,7 +339,7 @@ pub(crate) fn Editor(board: Held, cats: Cats, globals: Shared, ruled: Ruled, sta
         let hold_board = board.clone();
         let (level, plus) = member.levels(None);
         let badge = if plus > 0 { format!("Lv{level}+{plus}") } else { format!("Lv{level}") };
-        let fallback = format!("{:03}-{}", member.id, member.form + 1);
+        let fallback = format!("{:0width$}-{}", member.id, member.form + 1, width = id_width);
 
         rsx! {
             div {

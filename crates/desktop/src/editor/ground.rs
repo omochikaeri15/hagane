@@ -1375,7 +1375,7 @@ impl State {
             Some((id, name)) => iced::widget::row![
                 faded(name.clone()),
                 joint(),
-                faded(format!("{id:03}-E")),
+                faded(format!("{id:0width$}-E", width = enemies.values().next().map_or(0, |held| held.id_width))),
             ]
             .spacing(PICK_JOINT_GAP)
             .align_y(iced::alignment::Vertical::Center)
@@ -1570,7 +1570,8 @@ impl State {
 
         let named = u32::try_from(shown).ok().and_then(|id| enemies.get(&id)).map(|held| held.name.clone());
 
-        let bubble = iced::widget::container(spoken(named, shown))
+        let width = enemies.values().next().map_or(0, |held| held.id_width);
+        let bubble = iced::widget::container(spoken(named, shown, width))
             .padding(TIP_PADDING)
             .style(iced::widget::container::bordered_box);
 
@@ -1740,11 +1741,11 @@ fn joint<'a>() -> iced::widget::Text<'a> {
     })
 }
 
-fn spoken<'a>(named: Option<String>, id: i32) -> iced::Element<'a, Message> {
+fn spoken<'a>(named: Option<String>, id: i32, width: usize) -> iced::Element<'a, Message> {
     use iced::alignment::Vertical;
     use iced::widget::{text, Row};
 
-    let marked = format!("{id:03}-E");
+    let marked = format!("{id:0width$}-E");
 
     let Some(name) = named.filter(|held| !held.trim().is_empty()) else {
         return text(marked).size(PICK_LABEL).into();

@@ -47,7 +47,7 @@ impl State {
 
     fn view_foe_identity<'a>(&'a self, enemy_id: u32, entry: Option<&'a EnemyEntry>) -> Element<'a, Message> {
         let icon = self.ready.foe_art.get(&enemy_id).and_then(|path| self.thumbnail(path));
-        let name = entry.map_or_else(|| format!("Enemy {:03}", enemy_id), EnemyEntry::display_name);
+        let name = entry.map_or_else(|| format!("Enemy {:0width$}", enemy_id, width = self.ready.enemy_width), EnemyEntry::display_name);
 
         let portrait: Element<'a, Message> = match icon {
             Some(handle) => iced_image(handle)

@@ -781,6 +781,8 @@ impl State {
             foes_new,
             foes_changed,
             foes_spoken,
+            cat_width: cat_scanner::roster_width(cats),
+            enemy_width: enemy_scanner::roster_width(foes),
         }
     }
 

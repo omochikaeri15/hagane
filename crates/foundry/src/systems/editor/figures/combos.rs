@@ -57,12 +57,12 @@ pub fn named(draft: &Draft, names: &[Option<String>]) -> String {
     keyed(read(SERIES), read(COMBO_ID))
 }
 
-pub fn vacant_label(unit: i32, form: i32) -> String {
+pub fn vacant_label(unit: i32, form: i32, width: usize) -> String {
     if unit < 0 {
         return EMPTY_SLOT.to_owned();
     }
 
-    format!("{unit:03}-{}", form.max(0) + 1)
+    format!("{unit:0width$}-{}", form.max(0) + 1)
 }
 
 pub fn icon_of(cats: &[CatEntry], unit: i32, form: i32) -> Option<&Path> {
@@ -79,6 +79,7 @@ pub struct Entry {
     pub form: usize,
     pub path: PathBuf,
     pub hunted: String,
+    pub label: String,
 }
 
 pub fn seed(fields: &mut [String], schema: &Schema, anchor: Option<(i32, i32)>) {

@@ -9,7 +9,7 @@ use codex::gacha::Banner;
 use crate::app::theme;
 use crate::widget::{hover_hint, popup, smooth_scroll, uniform_grid};
 
-use super::{matches, Unit};
+use super::{id_label, matches, Unit};
 
 const POPUP: popup::Spec = popup::Spec::new(popup::Kind::SeedtrackUnit, Size::new(640.0, 520.0));
 const TIERS: [(usize, &str); 4] = [(1, "Rare"), (2, "Super"), (3, "Uber"), (4, "Legend")];
@@ -58,7 +58,7 @@ impl State {
 
         let mut seen = HashSet::new();
 
-        self.shown = banner.pools[self.tier].iter().copied().filter(|id| seen.insert(*id) && matches(units.get(id), *id, &query)).collect();
+        self.shown = banner.pools[self.tier].iter().copied().filter(|id| seen.insert(*id) && matches(units, *id, &query)).collect();
     }
 
     pub fn update(&mut self, message: Message, banner: Option<&Banner>, units: &HashMap<u32, Unit>) -> Option<u32> {
@@ -119,7 +119,7 @@ impl State {
             .map(|id| {
                 let unit = units.get(id);
                 let face: Element<'a, Message> = unit.and_then(|unit| unit.icon.clone()).map_or_else(
-                    || container(text(format!("{id:03}")).size(12)).center_x(Length::Fixed(ICON_WIDTH)).center_y(Length::Fixed(ICON_HEIGHT)).into(),
+                    || container(text(id_label(units, *id)).size(12)).center_x(Length::Fixed(ICON_WIDTH)).center_y(Length::Fixed(ICON_HEIGHT)).into(),
                     |handle| iced_image(handle).width(Length::Fixed(ICON_WIDTH)).height(Length::Fixed(ICON_HEIGHT)).into(),
                 );
 

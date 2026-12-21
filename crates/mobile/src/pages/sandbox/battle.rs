@@ -8,6 +8,7 @@ use tracing::{error, info, warn};
 
 use emulator::runtime::{VERSION, phone_activity};
 use foundry::common::dirs;
+use foundry::common::ids::IdWidths;
 use foundry::domains::sandbox::purpose::{self, Reason};
 use foundry::domains::sandbox::replay::Insets;
 use foundry::domains::sandbox::snag::{self, Snag};
@@ -49,6 +50,7 @@ pub struct Part {
     pub hint: String,
     pub diagnosing: bool,
     pub probe: Option<Diagnostics>,
+    widths: IdWidths,
     pub hold: Timer,
     pub blackout: bool,
     pub tapped: Option<Instant>,
@@ -71,6 +73,7 @@ impl Default for Part {
             hint: String::new(),
             diagnosing: false,
             probe: None,
+            widths: IdWidths::default(),
             hold: Timer::default(),
             blackout: false,
             tapped: None,
@@ -589,7 +592,11 @@ pub fn event(ui: &AppWindow, state: &Shared, context: &Rc<Context>, event: Event
             refresh(ui, state, context);
         }
         Event::Diagnostics(probe) => {
-            state.borrow_mut().battle.probe = Some(probe);
+            let widths = IdWidths::of(&context.engine.vault());
+            let mut held = state.borrow_mut();
+
+            held.battle.probe = Some(probe);
+            held.battle.widths = widths;
             refresh(ui, state, context);
         }
         Event::Cut => context.toast(ui, REPLAY_TERMINATED, true),
@@ -622,12 +629,12 @@ pub fn retune(state: &Shared) {
     }
 }
 
-fn vitals(side: &[crate::host::Vitals], base: &str, fallback: &str) -> Vec<VitalRow> {
+fn vitals(side: &[crate::host::Vitals], base: &str, fallback: &str, width: usize) -> Vec<VitalRow> {
     side.iter()
         .map(|vitals| {
             let name = match &vitals.occupant {
                 Occupant::Base => base.to_owned(),
-                Occupant::Unit { id, name } if name.is_empty() => format!("{fallback} {id:03}"),
+                Occupant::Unit { id, name } if name.is_empty() => format!("{fallback} {id:0width$}"),
                 Occupant::Unit { name, .. } => name.clone(),
             };
 
@@ -664,7 +671,7 @@ pub fn sync(ui: &AppWindow, state: &Shared) {
 
     if let Some(probe) = &battle.probe {
         sandbox.set_seed(probe.rng.to_string().into());
-        sandbox.set_vital_cats(ModelRc::new(VecModel::from(vitals(&probe.cats, "Cat Base", "Cat"))));
-        sandbox.set_vital_enemies(ModelRc::new(VecModel::from(vitals(&probe.enemies, "Enemy Base", "Enemy"))));
+        sandbox.set_vital_cats(ModelRc::new(VecModel::from(vitals(&probe.cats, "Cat Base", "Cat", battle.widths.cats))));
+        sandbox.set_vital_enemies(ModelRc::new(VecModel::from(vitals(&probe.enemies, "Enemy Base", "Enemy", battle.widths.enemies))));
     }
 }

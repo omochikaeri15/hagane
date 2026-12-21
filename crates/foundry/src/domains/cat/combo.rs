@@ -4,6 +4,7 @@ use codex::cat::unit::{ComboSlot, NyancomboData, UnitBuy};
 use tracing::trace;
 
 use crate::common::context::GlobalContext;
+use crate::common::ids::id_width;
 use crate::domains::cat::files;
 use crate::domains::cat::scanner::CatEntry;
 use crate::domains::cat::waiter::unitexplanation;
@@ -18,13 +19,14 @@ pub struct ComboMember {
     pub name: Option<String>,
     pub icon: Option<Source>,
     pub unresolved: bool,
+    pub id_width: usize,
 }
 
 impl ComboMember {
     pub fn label(&self) -> Option<String> {
         let id = self.id.filter(|_| self.unresolved)?;
 
-        Some(format!("{:03}-{}", id, self.form + 1))
+        Some(format!("{:0width$}-{}", id, self.form + 1, width = self.id_width))
     }
 }
 
@@ -102,6 +104,7 @@ fn resolve(ctx: GlobalContext<'_>, cats: &[CatEntry], wanted: impl Fn(usize, &Ny
     let empty_icon = vfs.find(files::EMPTY_ICON).map(|path| vfs.source(&path));
     let known: HashMap<u32, &CatEntry> = cats.iter().map(|entry| (entry.id, entry)).collect();
     let mut read: HashMap<u32, [Option<String>; 4]> = HashMap::new();
+    let width = id_width(unitbuy.keys().max().copied());
 
     joined
         .into_iter()
@@ -127,7 +130,7 @@ fn resolve(ctx: GlobalContext<'_>, cats: &[CatEntry], wanted: impl Fn(usize, &Ny
             };
 
             let members = row.slots().map(|slot| {
-                member(vfs, &unitbuy, &known, &mut read, slot, empty_icon.as_ref())
+                member(vfs, &unitbuy, &known, &mut read, slot, empty_icon.as_ref(), width)
             });
 
             CatCombo {
@@ -156,6 +159,7 @@ fn member(
     read: &mut HashMap<u32, [Option<String>; 4]>,
     slot: ComboSlot,
     empty_icon: Option<&Source>,
+    width: usize,
 ) -> ComboMember {
     let unit = slot.is_occupied().then(|| u32::try_from(slot.unit_id).ok()).flatten();
 
@@ -166,6 +170,7 @@ fn member(
             name: None,
             icon: empty_icon.cloned(),
             unresolved: false,
+            id_width: width,
         };
     };
 
@@ -191,6 +196,7 @@ fn member(
         name,
         icon: icon.or_else(|| empty_icon.cloned()),
         unresolved,
+        id_width: width,
     }
 }
 

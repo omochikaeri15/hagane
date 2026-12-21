@@ -25,6 +25,7 @@ use foundry::domains::sandbox::replay::{self as tape, Staged, Summary, Unit};
 use foundry::domains::settings::{ScannerConfig, Settings};
 use foundry::systems::treasure::{self, Bonus};
 use foundry::Vault;
+use codex::common::padded_id;
 use codex::files::Localizable;
 use foundry::common::gfx::open_image;
 
@@ -145,6 +146,7 @@ struct Details {
 #[derive(Default)]
 pub struct State {
     shelf: tape::Shelf,
+    id_width: usize,
     rows: Vec<shelf::Row>,
     expanded: HashSet<PathBuf>,
     widest: f32,
@@ -402,6 +404,7 @@ impl State {
     }
 
     fn adopt(&mut self, staged: Arc<Staged>, localizable: &Localizable) -> Task<Message> {
+        self.id_width = scanner::vault_width(&staged.vault);
         self.details = Some(describe(self.title(), &staged.summary));
         self.glossary = if self.names_dynamic { staged.vault.vds.names.book(&staged.vault.vfs, localizable) } else { staged.vault.vds.names.plain(&staged.vault.vfs) };
 
@@ -441,7 +444,7 @@ impl State {
             let drawn = deck.get(slot).filter(|name| !name.is_empty()).and_then(|name| staged.vault.vfs.find(name.as_str()));
             let scanned = self.inspector.cat(tile.id).and_then(|cat| scanner::deploy_icon(&staged.vault.vfs, cat, tile.form));
             let path = drawn.or(scanned).or_else(|| {
-                FORM_LETTERS.get(tile.form).and_then(|letter| staged.vault.vfs.find(format!("uni{:03}_{letter}00.png", tile.id).as_str()))
+                FORM_LETTERS.get(tile.form).and_then(|letter| staged.vault.vfs.find(format!("uni{}_{letter}00.png", padded_id(tile.id)).as_str()))
             });
 
             if let Some(icon) = path.and_then(|path| header_icon::load(&self.decoded, &staged.vault.vfs.source(&path))) {
@@ -901,7 +904,7 @@ impl State {
         let (width, height) = (Length::Fixed(metrics.cell_width), Length::Fixed(metrics.cell_height));
         let face: Element<'_, Message> = self.icons.get(&(tile.id, tile.form)).map_or_else(
             || {
-                container(text(format!("{:03}-{}", tile.id, tile.form + 1)).size(metrics.text(BADGE_SIZE)))
+                container(text(format!("{:0width$}-{}", tile.id, tile.form + 1, width = self.id_width)).size(metrics.text(BADGE_SIZE)))
                     .center_x(Length::Fill)
                     .center_y(Length::Fill)
                     .into()
