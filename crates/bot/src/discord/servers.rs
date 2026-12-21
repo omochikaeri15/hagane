@@ -1,7 +1,7 @@
 use poise::serenity_prelude as serenity;
 use tracing::{error, info, warn};
 
-use crate::people::whitelist;
+use crate::people::whitelist::{self, Listed};
 use crate::prose::{self, Line, Prose};
 
 use super::{Data, Error};
@@ -23,14 +23,14 @@ pub(super) fn personal(guild: Option<serenity::GuildId>, owners: &serenity::Auth
 
 pub(super) async fn on_event(ctx: &serenity::Context, event: &serenity::FullEvent, data: &Data) -> Result<(), Error> {
     match event {
+        serenity::FullEvent::GuildCreate { guild, .. } if !whitelist::admits(guild.id.get()) && !whitelist::settled() => {
+            error!(guild = guild.id.get(), name = guild.name, "Staying in a server that is not on the whitelist, because the whitelist could not be read");
+        }
         serenity::FullEvent::GuildCreate { guild, .. } if !whitelist::admits(guild.id.get()) => {
             warn!(guild = guild.id.get(), name = guild.name, "Leaving a server that is not on the whitelist");
-            tell_unlisted(ctx, guild).await;
-
-            if let Err(err) = guild.id.leave(ctx).await {
-                error!(guild = guild.id.get(), "Could not leave a server that is not on the whitelist: {}", err);
-            }
+            leave(ctx, guild.id, notice_spots(guild)).await;
         }
+        serenity::FullEvent::GuildCreate { guild, .. } => whitelist::rename(Listed::Server, guild.id.get(), &guild.name),
         serenity::FullEvent::ChannelDelete { channel, .. } => {
             if data.board.forget(channel.id.get()) {
                 info!(channel = channel.id.get(), server = channel.guild_id.get(), "A notice channel was deleted, forgetting it");
@@ -51,30 +51,52 @@ pub(super) async fn on_event(ctx: &serenity::Context, event: &serenity::FullEven
     Ok(())
 }
 
-async fn tell_unlisted(ctx: &serenity::Context, guild: &serenity::Guild) {
+fn notice_spots(guild: &serenity::Guild) -> Vec<serenity::ChannelId> {
     let mut text: Vec<&serenity::GuildChannel> = guild.channels.values().filter(|channel| channel.kind == serenity::ChannelType::Text).collect();
 
     text.sort_by_key(|channel| (channel.position, channel.id));
 
-    let mut tried: Vec<serenity::ChannelId> = Vec::new();
+    let mut spots: Vec<serenity::ChannelId> = Vec::new();
 
     for channel in guild.system_channel_id.into_iter().chain(text.iter().map(|channel| channel.id)) {
-        if tried.contains(&channel) {
-            continue;
-        }
-
-        if tried.len() >= NOTICE_TRIES {
+        if spots.len() >= NOTICE_TRIES {
             break;
         }
 
-        tried.push(channel);
-
-        if channel.say(ctx, prose::UNLISTED.said(Prose::Human)).await.is_ok() {
-            return;
+        if !spots.contains(&channel) {
+            spots.push(channel);
         }
     }
 
-    warn!(guild = guild.id.get(), "No channel would take the whitelist notice");
+    spots
+}
+
+async fn leave(ctx: &serenity::Context, guild: serenity::GuildId, spots: Vec<serenity::ChannelId>) {
+    let mut told = false;
+
+    for channel in spots {
+        if channel.say(ctx, prose::UNLISTED.said(Prose::Human)).await.is_ok() {
+            told = true;
+            break;
+        }
+    }
+
+    if !told {
+        warn!(guild = guild.get(), "No channel would take the whitelist notice");
+    }
+
+    if let Err(err) = guild.leave(ctx).await {
+        error!(guild = guild.get(), "Could not leave a server that is not on the whitelist: {}", err);
+    }
+}
+
+pub(super) async fn turn_away(ctx: &serenity::Context, guild: serenity::GuildId) -> bool {
+    let Some(spots) = ctx.cache.guild(guild).map(|held| notice_spots(&held)) else {
+        return false;
+    };
+
+    leave(ctx, guild, spots).await;
+    true
 }
 
 #[cfg(test)]
@@ -89,7 +111,6 @@ mod tests {
     #[test]
     fn personal_use_answers_but_only_encodes_for_listed_users() {
         let owner = serenity::UserId::new(1360862647578394704);
-        let listed = Some(serenity::GuildId::new(1456204440951455786));
         let elsewhere = Some(serenity::GuildId::new(7));
         let by_server = serenity::AuthorizingIntegrationOwners(vec![serenity::AuthorizingIntegrationOwner::GuildInstall(elsewhere), serenity::AuthorizingIntegrationOwner::UserInstall(ME)]);
         let by_user = serenity::AuthorizingIntegrationOwners(vec![serenity::AuthorizingIntegrationOwner::UserInstall(ME)]);
@@ -98,14 +119,13 @@ mod tests {
         assert!(personal(elsewhere, &by_user), "her own install in someone else's server is personal");
         assert!(!personal(elsewhere, &by_server), "a server that installed her is not");
         assert_eq!(refusal(None, true), None);
-        assert_eq!(refusal(listed, false), None);
         assert_eq!(refusal(elsewhere, false), Some(&prose::UNLISTED));
         assert_eq!(refusal(elsewhere, true), None, "the whitelist is for servers that install her");
         assert!(encodes_for(false, ME));
         assert!(encodes_for(true, owner));
         assert!(!encodes_for(true, ME));
         assert!(may_stop(7, 7), "whoever asked can terminate their own encode");
-        assert!(may_stop(7, owner.get()), "and so can a listed user, whoever asked");
+        assert!(may_stop(7, owner.get()), "and so can an admin, whoever asked");
         assert!(!may_stop(7, 8));
     }
 }

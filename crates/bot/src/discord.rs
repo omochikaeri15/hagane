@@ -1,3 +1,4 @@
+mod admin;
 mod aliases;
 mod backgrounds;
 #[allow(unreachable_code)]
@@ -85,7 +86,7 @@ pub(crate) async fn run(config: Config, cache: Cache, demand: Arc<Demand>) -> Re
     let shelf: Shelf = Arc::new(RwLock::new(None));
     let born = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs());
     let stopped = outage::stopped();
-    let commands = vec![commands::cat(), commands::enemy(), commands::stage(), commands::map(), commands::background(), commands::audio(), commands::popular(), commands::settings(), commands::feed(), commands::website(), commands::help(), commands::invite(), commands::legal(), commands::donothing(), commands::hi()];
+    let commands = vec![commands::cat(), commands::enemy(), commands::stage(), commands::map(), commands::background(), commands::audio(), commands::popular(), commands::settings(), commands::feed(), commands::website(), commands::help(), commands::invite(), commands::legal(), commands::whitelist(), commands::donothing(), commands::hi()];
     let (cache, gate) = (Arc::new(cache), Arc::new(Gate::new()));
     let data = Data {
         shelf: Arc::clone(&shelf),
@@ -145,6 +146,7 @@ pub(crate) async fn run(config: Config, cache: Cache, demand: Arc<Demand>) -> Re
                 }
 
                 tokio::spawn(notices::keep_posted(source, Arc::clone(&ctx.http), Arc::clone(&data.board), Arc::clone(&data.shelf), landed, fetch));
+                tokio::spawn(admin::keep_named(Arc::clone(&ctx.http)));
                 tokio::spawn(notices::keep_watch(Arc::clone(&ctx.http), Arc::clone(&data.board), Arc::clone(framework.shard_manager()), stopped));
 
                 Ok(data)

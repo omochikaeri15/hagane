@@ -1,7 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
-use super::whitelist;
+use super::whitelist::{self, Listed};
 
 pub(crate) const ALERT_CHANNEL: u64 = 1544357159259742398;
 const WINDOW: Duration = Duration::from_secs(30 * 60);
@@ -25,10 +25,10 @@ impl Asker {
         }
     }
 
-    pub(crate) fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> String {
         match self {
-            Asker::Server(id) => whitelist::server(id).unwrap_or(UNLISTED_SERVER),
-            Asker::User(id) => whitelist::user(id).unwrap_or(UNLISTED_USER),
+            Asker::Server(id) => whitelist::name(Listed::Server, id).unwrap_or_else(|| UNLISTED_SERVER.to_owned()),
+            Asker::User(id) => whitelist::name(Listed::User, id).map_or_else(|| UNLISTED_USER.to_owned(), |name| format!("@{name}")),
         }
     }
 }
@@ -122,14 +122,9 @@ mod tests {
         let mut ledger = Ledger::default();
         let alerts = back_to_back(&mut ledger, WIKI, Instant::now(), 20);
         let raised: Vec<(usize, &str)> = alerts.iter().enumerate().filter_map(|(at, alert)| alert.as_deref().map(|text| (at, text))).collect();
+        let (first, again) = (format!("**ABUSE ALERT:** {} (348741070990868481) has requested 5 encoding sessions within 15m!", WIKI.name()), format!("**ABUSE ALERT:** {} (348741070990868481) has requested 15 encoding sessions within 45m!", WIKI.name()));
 
-        assert_eq!(
-            raised,
-            [
-                (4, "**ABUSE ALERT:** The Battle Cats Wiki Official Discord (348741070990868481) has requested 5 encoding sessions within 15m!"),
-                (14, "**ABUSE ALERT:** The Battle Cats Wiki Official Discord (348741070990868481) has requested 15 encoding sessions within 45m!"),
-            ]
-        );
+        assert_eq!(raised, [(4, first.as_str()), (14, again.as_str())]);
     }
 
     // Plenty of short encodes spread out is ordinary use, and one server's time never counts against another.
@@ -155,7 +150,7 @@ mod tests {
         let later = back_to_back(&mut ledger, WIKI, from + Duration::from_secs(2 * 60 * 60), 5);
 
         assert!(first.last().is_some_and(Option::is_some));
-        assert_eq!(later.last().and_then(|alert| alert.as_deref()), Some("**ABUSE ALERT:** The Battle Cats Wiki Official Discord (348741070990868481) has requested 5 encoding sessions within 15m!"));
+        assert_eq!(later.last().and_then(|alert| alert.as_deref()), Some(format!("**ABUSE ALERT:** {} (348741070990868481) has requested 5 encoding sessions within 15m!", WIKI.name()).as_str()));
     }
 
     #[test]

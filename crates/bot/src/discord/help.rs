@@ -1,6 +1,7 @@
 use poise::{CreateReply, serenity_prelude as serenity};
 
 use crate::people::prefs;
+use crate::people::whitelist;
 use crate::prose::{self, Prose};
 
 use super::{Context, Error, prose_of};
@@ -18,13 +19,14 @@ pub(super) async fn explain(ctx: Context<'_>, command: Option<&str>) -> Result<(
     let lowered = asked.map(str::to_lowercase).unwrap_or_default();
     let mut words = lowered.split_whitespace();
     let named = words.next().map(|word| word.strip_prefix(prefix.to_lowercase().as_str()).or_else(|| word.strip_prefix(prefs::PREFIX)).unwrap_or(word));
-    let page = named.map_or(Some(HOME), canonical);
+    let admin = whitelist::admin(owner);
+    let page = named.map_or(Some(HOME), |named| canonical(named, admin));
 
     match page {
         Some(page) => {
             let section = section_of(page, words.next().unwrap_or_default());
 
-            send(ctx, CreateReply::default().embed(help_page(page, section, &prefix, prose_of(ctx))).components(help_rows(owner, page, section))).await?
+            send(ctx, CreateReply::default().embed(help_page(page, section, &prefix, prose_of(ctx), admin)).components(help_rows(owner, page, section))).await?
         }
         None => say(ctx, prose::NO_PAGE.filled(prose_of(ctx), &[("name", asked.unwrap_or_default()), ("prefix", &prefix)])).await?,
     };
@@ -35,6 +37,7 @@ pub(super) async fn explain(ctx: Context<'_>, command: Option<&str>) -> Result<(
 pub(super) const HOME: &str = "home";
 const PAGES: [(&str, &str); 14] = [(HOME, "Home"), ("cat", "Cat"), ("enemy", "Enemy"), ("stage", "Stage"), ("map", "Map"), ("background", "Background"), ("audio", "Audio"), ("popular", "Popular"), ("settings", "Settings"), ("feed", "Feed"), ("website", "Website"), ("invite", "Invite"), ("legal", "Legal"), ("help", "Help")];
 pub(super) const HELP: &str = "help|";
+const ADMIN_PAGE: (&str, &str) = ("whitelist", "Whitelist");
 const GENERAL: &str = "general";
 const CAT_SECTIONS: [(&str, &str); 6] = [(GENERAL, "General"), ("unit", "Unit"), ("stats", "Stats"), ("versus", "Versus"), ("animation", "Animation"), ("buttons", "Buttons")];
 const ENEMY_SECTIONS: [(&str, &str); 5] = [(GENERAL, "General"), ("unit", "Unit"), ("stats", "Stats"), ("animation", "Animation"), ("buttons", "Buttons")];
@@ -53,8 +56,15 @@ pub(super) fn section_of(page: &str, asked: &str) -> &'static str {
     held.iter().find(|(key, _)| *key == asked || key.starts_with(asked) && !asked.is_empty()).or(held.first()).map_or("", |(key, _)| key)
 }
 
-pub(super) fn canonical(asked: &str) -> Option<&'static str> {
+fn pages(admin: bool) -> Vec<(&'static str, &'static str)> {
+    let (help, rest) = PAGES.split_last().map_or((None, &PAGES[..]), |(help, rest)| (Some(*help), rest));
+
+    rest.iter().copied().chain(admin.then_some(ADMIN_PAGE)).chain(help).collect()
+}
+
+pub(super) fn canonical(asked: &str, admin: bool) -> Option<&'static str> {
     match asked {
+        "whitelist" | "wl" if admin => Some(ADMIN_PAGE.0),
         "home" | "general" => Some(HOME),
         "cat" | "c" => Some("cat"),
         "enemy" | "e" => Some("enemy"),
@@ -82,7 +92,7 @@ pub(super) fn help_rows(owner: u64, current: &str, section: &str) -> Vec<serenit
     let held = sections(current);
     let parts = (!held.is_empty()).then(|| menu(format!("{HELP}{owner}|{current}"), held, section, "Sections"));
 
-    std::iter::once(menu(format!("{HELP}{owner}|"), &PAGES, current, "Commands")).chain(parts).collect()
+    std::iter::once(menu(format!("{HELP}{owner}|"), &pages(whitelist::admin(owner)), current, "Commands")).chain(parts).collect()
 }
 
 const CLIPS: &str = "`attack` (`atk`, `a`), `idle` (`i`), `walk` (`w`), `knockback` (`kb`, `k`), `showcase` (`sh`, `sc`), `burrow` (`bur`, `b`), `surface` (`su`, `sf`, `rise`, `r`), `dig` (`d`), `spirit` (`sp`, `c`, `conjure`), `soul` (`s`, only a unique soul), `model` (`m`, a still picture). Attack if none is given";
@@ -119,7 +129,7 @@ impl<'a> Voiced<'a> {
 const NAMES: &str = "Spaces are fine and close spellings match. A unit with no English name also answers to its Battle Cats Wiki name";
 const SEARCHING: &str = "After a name: the closest matches to pick from, 24 to a page. A number after it, 1 to 100, sets how close a name must be (86 to start, lower finds more)";
 
-pub(super) fn help_page(page_name: &str, section: &str, prefix: &str, prose: Prose) -> serenity::CreateEmbed {
+pub(super) fn help_page(page_name: &str, section: &str, prefix: &str, prose: Prose, admin: bool) -> serenity::CreateEmbed {
     let voiced = match (page_name, section) {
         ("cat", "unit") => Voiced::new(prefix, "hg!cat (c) • Unit", "What goes where `<unit>` is in `hg!cat <unit> ...`")
             .field("ID", "`25-3`, `25_t` or `25_s`: an ID and a form (1-4, n t u or f c s u)\n`25` or `025`: your default form, or the next one down\nAn ID ending in `-e` is an enemy, so Evolved is `-2` or `-c`", false)
@@ -207,24 +217,33 @@ pub(super) fn help_page(page_name: &str, section: &str, prefix: &str, prose: Pro
             .field("`remove` (`r`)", "Stops a notice in a channel. Link the channels, type part of a name, or leave it empty to pick from the channels that get it. `all` after the notice stops it in every channel of the server", false)
             .field("Permissions", "You need Manage Webhooks in the channel. I need View Channel, Send Messages and Embed Links there", false)
             .field("Examples", "`hg!feed`\n`hg!f w #updates`\n`hg!f s b #updates`\n`hg!f set all`\n`hg!f s status bot-status`\n`hg!f r kr`\n`hg!f remove all all`", false),
+        ("whitelist", _) if admin => Voiced::new(prefix, "hg!whitelist (wl)", "`hg!whitelist [add | remove | list] [server | user] <ID>`")
+            .field("What it does", prose::PAGE_WHITELIST.said(prose), false)
+            .field("`add` (`a`), `remove` (`r`)", "Then `server` (`s`) or `user` (`u`) and an ID; a user can be a mention too. Names come from Discord, a server's once I'm in it and a user's right away. Removing a server I'm in makes me leave it", false)
+            .field("`list` (`l`)", "Every server and user on the whitelist, 20 lines to a page. It's also what you get with nothing after the command", false)
+            .field("Examples", "`hg!wl`\n`hg!wl add server 1456204440951455786`\n`hg!wl a u @someone`\n`hg!wl r s 1456204440951455786`", false),
         ("website", _) => Voiced::new(prefix, "hg!website (web, w)", prose::PAGE_WEBSITE.said(prose)),
         ("invite", _) => Voiced::new(prefix, "hg!invite (inv, i)", prose::PAGE_INVITE.said(prose)),
         ("legal", _) => Voiced::new(prefix, "hg!legal (license, l)", prose::PAGE_LEGAL.said(prose)),
         ("help", _) => Voiced::new(prefix, "hg!help (h)", prose::PAGE_HELP.said(prose)),
-        _ => Voiced::new(prefix, "Hagane", prose::HELP_HOME.said(prose))
-            .field("`hg!cat` (`c`)", prose::HOME_CAT.said(prose), false)
-            .field("`hg!enemy` (`e`)", prose::HOME_ENEMY.said(prose), false)
-            .field("`hg!stage` (`s`)", prose::HOME_STAGE.said(prose), false)
-            .field("`hg!map` (`m`)", prose::HOME_MAP.said(prose), false)
-            .field("`hg!background` (`bg`, `b`)", prose::HOME_BACKGROUND.said(prose), false)
-            .field("`hg!audio` (`a`)", prose::HOME_AUDIO.said(prose), false)
-            .field("`hg!popular` (`p`)", prose::HOME_POPULAR.said(prose), false)
-            .field("`hg!settings` (`set`)", prose::HOME_SETTINGS.said(prose), false)
-            .field("`hg!feed` (`f`)", prose::HOME_FEED.said(prose), false)
-            .field("`hg!website` (`web`, `w`)", prose::HOME_WEBSITE.said(prose), false)
-            .field("`hg!invite` (`inv`, `i`)", prose::HOME_INVITE.said(prose), false)
-            .field("`hg!legal` (`license`, `l`)", prose::HOME_LEGAL.said(prose), false)
-            .field("`hg!help` (`h`)", prose::HOME_HELP.said(prose), false),
+        _ => {
+            let home = Voiced::new(prefix, "Hagane", prose::HELP_HOME.said(prose))
+                .field("`hg!cat` (`c`)", prose::HOME_CAT.said(prose), false)
+                .field("`hg!enemy` (`e`)", prose::HOME_ENEMY.said(prose), false)
+                .field("`hg!stage` (`s`)", prose::HOME_STAGE.said(prose), false)
+                .field("`hg!map` (`m`)", prose::HOME_MAP.said(prose), false)
+                .field("`hg!background` (`bg`, `b`)", prose::HOME_BACKGROUND.said(prose), false)
+                .field("`hg!audio` (`a`)", prose::HOME_AUDIO.said(prose), false)
+                .field("`hg!popular` (`p`)", prose::HOME_POPULAR.said(prose), false)
+                .field("`hg!settings` (`set`)", prose::HOME_SETTINGS.said(prose), false)
+                .field("`hg!feed` (`f`)", prose::HOME_FEED.said(prose), false)
+                .field("`hg!website` (`web`, `w`)", prose::HOME_WEBSITE.said(prose), false)
+                .field("`hg!invite` (`inv`, `i`)", prose::HOME_INVITE.said(prose), false)
+                .field("`hg!legal` (`license`, `l`)", prose::HOME_LEGAL.said(prose), false);
+            let home = if admin { home.field("`hg!whitelist` (`wl`)", prose::HOME_WHITELIST.said(prose), false) } else { home };
+
+            home.field("`hg!help` (`h`)", prose::HOME_HELP.said(prose), false)
+        }
     };
 
     voiced.embed
@@ -237,10 +256,10 @@ mod tests {
     // Help speaks in the reader's own prefix, and only names hg! where it means the default.
     #[test]
     fn help_uses_the_readers_prefix() {
-        let voiced = |page: &str, section: &str, prefix: &str, prose: Prose| serde_json::to_string(&help_page(page, section, prefix, prose)).unwrap();
+        let voiced = |page: &str, section: &str, prefix: &str, prose: Prose| serde_json::to_string(&help_page(page, section, prefix, prose, true)).unwrap();
         let shown = |page: &str, prefix: &str| voiced(page, section_of(page, ""), prefix, Prose::Human);
 
-        for (page, _) in PAGES {
+        for (page, _) in pages(true) {
             for section in sections(page).iter().map(|(key, _)| *key).chain([""]) {
                 for prose in Prose::ALL {
                     assert!(!voiced(page, section, "hg!", prose).contains(DEFAULT_PREFIX), "{page} {section}");
@@ -286,9 +305,9 @@ mod tests {
         assert_eq!((section_of("cat", ""), section_of("cat", "stats"), section_of("cat", "anim"), section_of("cat", "nonsense"), section_of("enemy", "buttons"), section_of("audio", "unit")), (GENERAL, "stats", "animation", GENERAL, "buttons", ""));
         assert_eq!((section_of("cat", "versus"), section_of("cat", "v"), section_of("enemy", "versus")), ("versus", "versus", GENERAL), "enemies keep Versus on their stats page");
 
-        for (page, _) in PAGES {
+        for (page, _) in pages(true) {
             for section in sections(page).iter().map(|(key, _)| *key).chain([""]) {
-                let embed = serde_json::to_value(help_page(page, section_of(page, section), "hg!", Prose::Tsundere)).unwrap();
+                let embed = serde_json::to_value(help_page(page, section_of(page, section), "hg!", Prose::Tsundere, true)).unwrap();
                 let fields = embed["fields"].as_array().cloned().unwrap_or_default();
 
                 assert!(embed["description"].as_str().is_some_and(|text| !text.is_empty() && text.len() <= 4096), "{page} {section}");
@@ -296,5 +315,18 @@ mod tests {
                 assert!(help_rows(1, page, section).len() <= 5);
             }
         }
+    }
+
+    // The whitelist page is only there for an admin: in the list, on the home page, and when asked for by name.
+    #[test]
+    fn only_admins_see_the_whitelist_page() {
+        let owner = 1360862647578394704;
+        let listed = |asker: u64| serde_json::to_string(&help_rows(asker, HOME, "")).unwrap().contains(r#""label":"Whitelist""#);
+        let home = |admin: bool| serde_json::to_string(&help_page(HOME, "", "hg!", Prose::Human, admin)).unwrap().contains("hg!whitelist");
+
+        assert!(listed(owner) && home(true) && canonical("wl", true) == Some("whitelist"));
+        assert!(!listed(1) && !home(false) && canonical("whitelist", false).is_none());
+        assert_eq!(pages(true).last(), Some(&("help", "Help")), "Help stays last");
+        assert_eq!(serde_json::to_string(&help_page("whitelist", "", "hg!", Prose::Human, false)).unwrap(), serde_json::to_string(&help_page(HOME, "", "hg!", Prose::Human, false)).unwrap());
     }
 }

@@ -258,6 +258,15 @@ pub(crate) const NOTICES_HERE: Line = Line::new("Notices in this server:", "Here
 pub(crate) const NOTICES_NONE: Line = Line::new("No notices are set up in this server. See `{prefix}help feed`", "Nobody has set up any notices in this server! Go read `{prefix}help feed` if you want some, geez!");
 pub(crate) const HOME_FEED: Line = Line::new("Update and status notices, posted in a channel of your server", "Update and status notices, posted in a channel of your server. I-It's not like I want to keep you posted!");
 pub(crate) const PAGE_FEED: Line = Line::new("Posts in a channel when the website gets new game data, when I've loaded it too, when a new game version shows up in the store, or when I'm back after a minute or more offline. `hg!feed` on its own lists what this server gets.", "Posts in a channel when the website gets new game data, when I've loaded it too, when a new game version shows up in the store, or when I'm back after a minute or more offline. `hg!feed` on its own lists what this server gets. I-It's not like I watch the store all day for you!");
+pub(crate) const HOME_WHITELIST: Line = Line::new("Which servers and users I work for. Only my admins see this", "Which servers and users I work for. Only my admins see this, so don't go bragging!");
+pub(crate) const PAGE_WHITELIST: Line = Line::new("The servers I stay in, and the users who get new encodes in DMs and their own installs. Only my admins can use it, and only they see this page.", "The servers I stay in, and the users who get new encodes in DMs and their own installs. Only my admins can use it, and only they see this page. I-It's not like I'd let just anyone decide!");
+pub(crate) const NOT_ADMIN: Line = Line::new("Only my admins can change the whitelist", "Only my admins get to touch the whitelist! Nice try!");
+pub(crate) const ROSTER_USAGE: Line = Line::new("{reason}. It's `{prefix}whitelist add`, `remove` or `list`, then `server` or `user` and an ID", "{reason}! It's `{prefix}whitelist add`, `remove` or `list`, then `server` or `user` and an ID, geez!");
+pub(crate) const ROSTER_ADDED: Line = Line::new("Added {who} to the whitelist", "Fine, {who} is on the whitelist now. D-Don't make me regret it!");
+pub(crate) const ROSTER_HAD: Line = Line::new("{who} is already on the whitelist", "{who} is already on the whitelist, dummy!");
+pub(crate) const ROSTER_REMOVED: Line = Line::new("Removed {who} from the whitelist", "{who} is off the whitelist. Good riddance!");
+pub(crate) const ROSTER_LEFT: Line = Line::new("Removed {who} from the whitelist and left it", "{who} is off the whitelist, and I'm out of there!");
+pub(crate) const ROSTER_LACKED: Line = Line::new("{who} isn't on the whitelist", "{who} isn't even on the whitelist! What did you want me to remove?!");
 pub(crate) const DO_NOTHING: Line = Line::new("Okay! I will do nothing", "Fine! I'll do nothing! I-It's not like I wanted to do something for you anyway!");
 pub(crate) const NOT_A_TRAIT: Line = Line::new("`{name}` isn't a trait or an enemy I know. Traits are red, floating, black, metal, angel, alien, zombie, relic, aku, traitless, witch, eva, colossus, behemoth and sage, or `targets`, `traits`, `subtraits` and `all`", "`{name}` isn't a trait or an enemy, dummy! Traits are red, floating, black, metal, angel, alien, zombie, relic, aku, traitless, witch, eva, colossus, behemoth and sage, or `targets`, `traits`, `subtraits` and `all`!");
 pub(crate) const ALIAS_TITLE: Line = Line::new("Your aliases", "Your aliases, I guess");
@@ -280,7 +289,16 @@ pub(crate) const ALIAS_CLEARED: Line = Line::new("Every alias is removed", "They
 pub(crate) const ALIAS_RESET: Line = Line::new("Your aliases are back to the built-in ones", "Your aliases are back to the built-in ones. D-Don't mess them up again!");
 
 #[cfg(test)]
-pub(crate) const LINES: [&Line; 130] = [
+pub(crate) const LINES: [&Line; 139] = [
+    &HOME_WHITELIST,
+    &PAGE_WHITELIST,
+    &NOT_ADMIN,
+    &ROSTER_USAGE,
+    &ROSTER_ADDED,
+    &ROSTER_HAD,
+    &ROSTER_REMOVED,
+    &ROSTER_LEFT,
+    &ROSTER_LACKED,
     &NOTICE_SERVER,
     &NOTICE_DENIED,
     &NOTICE_FORBIDDEN,

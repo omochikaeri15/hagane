@@ -1,9 +1,11 @@
 use poise::serenity_prelude as serenity;
 
+use crate::people::whitelist;
 use crate::prose;
 use crate::request::{grammar, talents};
 
 use super::{Data, Error, open};
+use super::admin::{ROSTER, ROSTER_JUMP, on_roster, on_roster_jump};
 use super::aliases::{ALIAS_JUMP, SET_ALIAS, on_alias_add, on_alias_jump};
 use super::encodes::{HALT, on_halt};
 use super::help::{HELP, HOME, canonical, help_page, help_rows, section_of};
@@ -80,6 +82,10 @@ pub(super) async fn on_press(ctx: &serenity::Context, press: &serenity::Componen
         return on_rank(ctx, press, data, rest).await;
     }
 
+    if let Some(rest) = custom.strip_prefix(ROSTER) {
+        return on_roster(ctx, press, data, rest).await;
+    }
+
     if let Some(rest) = custom.strip_prefix(CHART) {
         return on_chart(ctx, press, data, rest).await;
     }
@@ -96,9 +102,10 @@ pub(super) async fn on_press(ctx: &serenity::Context, press: &serenity::Componen
         let serenity::ComponentInteractionDataKind::StringSelect { values } = &press.data.kind else { return Ok(()) };
         let Some(picked) = values.first().map(String::as_str) else { return Ok(()) };
         let (page, section) = if page.is_empty() { (picked, "") } else { (page, picked) };
-        let page = canonical(page).unwrap_or(HOME);
+        let admin = whitelist::admin(press.user.id.get());
+        let page = canonical(page, admin).unwrap_or(HOME);
         let section = section_of(page, section);
-        let turned = serenity::CreateInteractionResponseMessage::new().embed(help_page(page, section, &prefix_of(data, press.user.id.get()), data.book.prose(press.user.id.get()))).components(help_rows(press.user.id.get(), page, section));
+        let turned = serenity::CreateInteractionResponseMessage::new().embed(help_page(page, section, &prefix_of(data, press.user.id.get()), data.book.prose(press.user.id.get()), admin)).components(help_rows(press.user.id.get(), page, section));
 
         press.create_response(ctx, serenity::CreateInteractionResponse::UpdateMessage(turned)).await?;
         return Ok(());
@@ -205,6 +212,10 @@ pub(super) async fn on_modal(ctx: &serenity::Context, form: &serenity::ModalInte
 
     if let Some(rest) = form.data.custom_id.strip_prefix(ALIAS_JUMP) {
         return on_alias_jump(ctx, form, data, rest).await;
+    }
+
+    if let Some(shown) = form.data.custom_id.strip_prefix(ROSTER_JUMP) {
+        return on_roster_jump(ctx, form, shown).await;
     }
 
     if let Some(rest) = form.data.custom_id.strip_prefix(SEEK_JUMP) {

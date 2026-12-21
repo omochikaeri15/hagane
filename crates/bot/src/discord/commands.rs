@@ -6,6 +6,7 @@ use crate::prose::{self, greeting};
 use crate::request::grammar::Kind;
 
 use super::{Context, Data, Error, open, prose_of};
+use super::admin::manage;
 use super::feed::serve;
 use super::help::explain;
 use super::popular::rank;
@@ -27,6 +28,11 @@ const LEGAL: &str = "Not affiliated with PONOS Corp.";
 pub(super) async fn website(ctx: Context<'_>) -> Result<(), Error> {
     say(ctx, prose::WEBSITE.said(prose_of(ctx))).await?;
     Ok(())
+}
+
+#[poise::command(prefix_command, aliases("wl"))]
+pub(super) async fn whitelist(ctx: Context<'_>, #[rest] request: Option<String>) -> Result<(), Error> {
+    manage(ctx, request.as_deref().unwrap_or_default()).await
 }
 
 #[poise::command(prefix_command)]
