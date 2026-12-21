@@ -5,11 +5,11 @@ use codex::combat::orb::FIRST_FORM;
 use codex::combat::{Entity, Faction, Foe, Identity, Worn, get_talent};
 
 use crate::common::context::GlobalContext;
-use crate::common::io;
+use crate::common::{io, region};
 use crate::domains::cat::combo;
 use crate::domains::cat::game::talents as talent_logic;
 use crate::systems::combat::registry::{AbilityIcon, format_stat, Magnification, StatContext, STAT_ATK_CYCLE, STAT_ATTACK, STAT_COOLDOWN, STAT_COST, STAT_DPS, STAT_HITPOINTS, STAT_KNOCKBACKS, STAT_RANGE, STAT_RARITY, STAT_SPEED};
-use crate::systems::combat::{AbilityItem, CustomIcon, Mark, RenderContext};
+use crate::systems::combat::{AbilityItem, CustomIcon, Mark, NameBook, RenderContext};
 use crate::systems::loadout;
 use crate::systems::statblock::{ComboCard, ComboSeat, DetailsData, EvolveCost, EvolveData, EvolveItem, OrbFace, SheetHead, SpiritData, StatCell, StatblockData, TalentCard, TalentsData};
 
@@ -21,7 +21,7 @@ use super::orbs;
 use super::scanner::CatEntry;
 use super::versus;
 use crate::systems::combat::lens::{self, Lens, Pace};
-use super::waiter::unitid;
+use super::waiter::{self, unitid};
 
 pub struct Subject<'a> {
     pub cat: &'a CatEntry,
@@ -117,7 +117,7 @@ pub fn talents(subject: Subject<'_>) -> Option<TalentsData> {
         .map(|(index, group)| {
             let level = levels.get(&(index as u8)).copied().unwrap_or(0);
             let known = get_talent(group.ability_id);
-            let name = talent_name(global, group.ability_id);
+            let name = talent_name(global.names, group.ability_id);
             let (icon_id, custom_icon) = match known.map(|def| global.names.icon(def.identity)) {
                 Some(AbilityIcon::Standard(id)) => (Some(id), CustomIcon::None),
                 Some(AbilityIcon::Custom(custom)) => (None, custom),
@@ -146,9 +146,9 @@ pub fn talents(subject: Subject<'_>) -> Option<TalentsData> {
     })
 }
 
-fn talent_name(global: GlobalContext<'_>, ability_id: u8) -> String {
-    global.names.talent(ability_id).map(str::to_owned).unwrap_or_else(|| {
-        get_talent(ability_id).map_or_else(|| format!("Unknown Skill (ID: {ability_id})"), |def| global.names.ability(def.identity, Faction::Cat).to_owned())
+fn talent_name(names: &NameBook, ability_id: u8) -> String {
+    names.talent(ability_id).map(str::to_owned).unwrap_or_else(|| {
+        get_talent(ability_id).map_or_else(|| format!("Unknown Skill (ID: {ability_id})"), |def| names.ability(def.identity, Faction::Cat).to_owned())
     })
 }
 
@@ -156,22 +156,20 @@ fn talented(subject: &Subject<'_>) -> bool {
     subject.grants.is_some() || subject.form >= FIRST_FORM
 }
 
-fn orb_of(global: GlobalContext<'_>, effects: &[String], titles: &orbs::Titles, held: &Equipment, worn: &Worn) -> loadout::Orb {
-    let effect = usize::try_from(worn.content).ok().and_then(|at| effects.get(at)).filter(|name| !name.is_empty()).cloned();
+fn orb_of(names: &NameBook, titles: &orbs::Titles, held: &Equipment, worn: &Worn) -> loadout::Orb {
     let grade = usize::try_from(worn.grade).ok().and_then(|grade| orbs::GRADES.get(grade)).copied().unwrap_or("?");
-    let target = held.attribute.and_then(|row| usize::try_from(row).ok()).and_then(|row| global.names.orb_trait(row)).map(str::to_owned);
+    let target = held.attribute.and_then(|row| usize::try_from(row).ok()).and_then(|row| names.orb_trait(row)).map(str::to_owned);
 
     loadout::Orb {
-        effect: effect.unwrap_or_else(|| format!("Orb {}", worn.content)),
+        effect: titles.effect(worn.content).unwrap_or_else(|| format!("Orb {}", worn.content)),
         grade: grade.to_owned(),
         target,
-        title: titles.title(global.names, held),
+        title: titles.title(names, held),
     }
 }
 
-pub fn loadout(subject: &Subject<'_>, catalog: &[Equipment]) -> loadout::Unit {
+fn gather(subject: &Subject<'_>, catalog: &[Equipment], names: &NameBook, titles: impl FnOnce() -> orbs::Titles, name: String) -> loadout::Unit {
     let cat = subject.cat;
-    let global = subject.global;
     let (base, plus) = level::split(subject.level_input, cat.unitbuy.level_caps());
 
     let talents = match (talented(subject), cat.talent_data.as_ref(), subject.talent_levels) {
@@ -182,7 +180,7 @@ pub fn loadout(subject: &Subject<'_>, catalog: &[Equipment]) -> loadout::Unit {
             .filter_map(|(index, group)| {
                 let level = u8::try_from(index).ok().and_then(|index| levels.get(&index)).copied().filter(|level| *level > 0)?;
 
-                Some(loadout::Talent { name: talent_name(global, group.ability_id), level, max_level: group.max_level.max(1) })
+                Some(loadout::Talent { name: talent_name(names, group.ability_id), level, max_level: group.max_level.max(1) })
             })
             .collect(),
         _ => Vec::new(),
@@ -191,14 +189,31 @@ pub fn loadout(subject: &Subject<'_>, catalog: &[Equipment]) -> loadout::Unit {
     let orbs = match subject.orbs {
         [] => Vec::new(),
         worn => {
-            let effects = orbs::effect_names(&global.vault.vfs);
-            let titles = orbs::Titles::load(&global.vault.vfs);
+            let titles = titles();
 
-            worn.iter().filter_map(|worn| Some(orb_of(global, &effects, &titles, catalog.get(worn.id as usize)?, worn))).collect()
+            worn.iter().filter_map(|worn| Some(orb_of(names, &titles, catalog.get(worn.id as usize)?, worn))).collect()
         }
     };
 
-    loadout::Unit { id: cat.id_str(subject.form), name: cat.display_name(subject.form), level: loadout::level(base, plus), talents, orbs }
+    loadout::Unit { id: cat.id_str(subject.form), name, level: loadout::level(base, plus), talents, orbs }
+}
+
+pub fn loadout(subject: &Subject<'_>, catalog: &[Equipment], format: loadout::Format) -> loadout::Unit {
+    let cat = subject.cat;
+    let vfs = &subject.global.vault.vfs;
+
+    let Some(code) = format.language() else {
+        return gather(subject, catalog, subject.global.names, || orbs::Titles::load(vfs), cat.display_name(subject.form));
+    };
+
+    let names = subject.global.vault.vds.names.pinned(vfs, code);
+    let named = region::pinned(vfs, &files::explanation_file(cat.id), code)
+        .and_then(|path| waiter::explanation_at(vfs, &path))
+        .and_then(|held| held.names.get(subject.form).cloned().flatten())
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| cat.id_str(subject.form));
+
+    gather(subject, catalog, &names, || orbs::Titles::pinned(vfs, code), named)
 }
 
 pub fn build(subject: Subject<'_>) -> Option<StatblockData> {

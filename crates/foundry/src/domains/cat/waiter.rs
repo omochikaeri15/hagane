@@ -243,6 +243,12 @@ pub(crate) fn nyancombo(vfs: &Vfs, table: ComboText) -> Vec<Option<String>> {
     merged
 }
 
+pub(crate) fn explanation_at(vfs: &Vfs, path: &Path) -> Option<UnitExplanation> {
+    let bytes = vfs.read(path).ok()?;
+
+    UnitExplanation::parse(&bytes, Some(delimiter(path))).ok()
+}
+
 fn delimiter(path: &Path) -> Separator {
     let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
 

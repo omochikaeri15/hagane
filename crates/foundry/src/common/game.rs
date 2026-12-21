@@ -7,10 +7,14 @@ use tracing::warn;
 
 use crate::Vfs;
 
+use super::region;
+
+const LOCALIZABLE: &str = "localizable.tsv";
+
 pub fn localizable(vfs: &Vfs) -> Localizable {
     info!("Initializing localizable dictionary load");
 
-    let Some(file_path) = vfs.find("localizable.tsv") else {
+    let Some(file_path) = vfs.find(LOCALIZABLE) else {
         warn!("Could not find any localizable.tsv file in the given path");
         return Localizable::default();
     };
@@ -32,6 +36,13 @@ pub fn localizable(vfs: &Vfs) -> Localizable {
     info!(path = %file_path.display(), "Successfully loaded and indexed localization data");
 
     parsed_data
+}
+
+pub fn localizable_in(vfs: &Vfs, code: &str) -> Localizable {
+    region::pinned(vfs, LOCALIZABLE, code)
+        .and_then(|path| vfs.read(&path).ok())
+        .and_then(|bytes| Localizable::parse(&bytes).ok())
+        .unwrap_or_default()
 }
 
 pub fn param(vfs: &Vfs) -> Option<Param> {

@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 const LINEUP_OPEN: &str = "{{Lineup";
 const LINEUP_CLOSE: &str = "}}";
 const LEVEL_JOIN: char = '+';
+const ENGLISH: &str = "en";
 #[cfg(feature = "disk")]
 const EXPORTS: &str = "exports";
 
@@ -63,6 +64,13 @@ impl Format {
         Self::ALL.into_iter().find(|format| format.label() == label)
     }
 
+    pub fn language(self) -> Option<&'static str> {
+        match self {
+            Format::WikiText => Some(ENGLISH),
+            Format::Image | Format::Yaml => None,
+        }
+    }
+
     fn extension(self) -> Option<&'static str> {
         match self {
             Format::Image => None,
@@ -107,7 +115,7 @@ pub fn level(base: u32, plus: u32) -> String {
 }
 
 pub fn yaml(unit: &Unit) -> String {
-    let mut lines = vec![format!("Cat: [{}] {}", unit.id, unit.name), format!("Level: {}", unit.level)];
+    let mut lines = vec![format!("Cat: {} [{}]", unit.name, unit.id), format!("Level: {}", unit.level)];
 
     if !unit.talents.is_empty() {
         lines.push("Talents:".to_owned());
@@ -195,7 +203,7 @@ mod tests {
         let talent = |name: &str, level, max_level| Talent { name: name.to_owned(), level, max_level };
 
         Unit {
-            id: "312-2".to_owned(),
+            id: "312-3".to_owned(),
             name: "Li'l King Dragon Cat".to_owned(),
             level: level(50, 60),
             talents: vec![talent("Mini-Wave", 10, 10), talent("Survive", 10, 10), talent("Immune to Surge", 1, 1), talent("HP Buff", 10, 10), talent("Attack Buff", 10, 10)],
@@ -203,10 +211,11 @@ mod tests {
         }
     }
 
-    // The owner's reference, line for line.
+    // The owner's reference, line for line, with the ID moved to the end so a parser reads the
+    // line as plain text instead of the start of a list.
     #[test]
     fn yaml_matches_the_reference() {
-        let expected = "Cat: [312-2] Li'l King Dragon Cat\nLevel: 50+60\nTalents:\n- Mini-Wave [10]\n- Survive [10]\n- Immune to Surge [1]\n- HP Buff [10]\n- Attack Buff [10]\nOrbs:\n- Attack Up; S; Alien";
+        let expected = "Cat: Li'l King Dragon Cat [312-3]\nLevel: 50+60\nTalents:\n- Mini-Wave [10]\n- Survive [10]\n- Immune to Surge [1]\n- HP Buff [10]\n- Attack Buff [10]\nOrbs:\n- Attack Up; S; Alien";
 
         assert_eq!(yaml(&dragon()), expected);
     }
@@ -221,7 +230,7 @@ mod tests {
 
         assert_eq!(wikitext(&[dragon()]), expected);
         assert_eq!(wikitext(&[plain]), "{{Lineup\n|Cat|20\n}}");
-        assert_eq!(yaml(&dojo), "Cat: [000-1] Cat\nLevel: 20\nOrbs:\n- Resist Waves; D");
+        assert_eq!(yaml(&dojo), "Cat: Cat [000-1]\nLevel: 20\nOrbs:\n- Resist Waves; D");
         assert!(wikitext(&[dragon(), dojo]).ends_with("|notes =\n* Li'l King Dragon Cat: Attack Up S: Alien\n* Cat: Resist Waves D\n}}"));
     }
 }

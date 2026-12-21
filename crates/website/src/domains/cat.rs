@@ -575,7 +575,7 @@ fn text_request(cat: Rc<CatEntry>, globals: Shared, settings: Signal<Settings>, 
         let form = *state.form.peek();
         let vault = globals.0.vault();
         let catalog = vault.vds.cats.orbs(&vault.vfs);
-        let unit = subjected(&cat, &globals, settings, state, form, |subject| cat_statblock::loadout(&subject, &catalog));
+        let unit = subjected(&cat, &globals, settings, state, form, |subject| cat_statblock::loadout(&subject, &catalog, format));
 
         Some(Written { body: loadout::text(&unit, format)?, file: loadout::file_name(&unit, format)? })
     })

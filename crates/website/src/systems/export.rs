@@ -330,7 +330,7 @@ pub(crate) fn Generate(request: Callback<(), Option<Shot>>, text: Callback<Forma
         ran.set(chosen);
 
         if shape != Format::Image {
-            let Some(written) = text.call(shape) else {
+            let Some(first) = text.call(shape) else {
                 spawn(settle(platform, phase, false));
                 return;
             };
@@ -338,6 +338,13 @@ pub(crate) fn Generate(request: Callback<(), Option<Shot>>, text: Callback<Forma
             phase.set(Phase::Busy);
 
             spawn(async move {
+                let written = match library.waiting() {
+                    true => {
+                        arrived(&platform, library).await;
+                        text.call(shape).unwrap_or(first)
+                    }
+                    false => first,
+                };
                 let outcome = match chosen {
                     loadout::Action::Copy => platform.host().copy_text(written.body).await,
                     loadout::Action::Export => {

@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use codex::cat::unit::Equipment;
@@ -7,6 +8,7 @@ use codex::combat::{Entity, Foe, Switch, Worn};
 use image::{imageops, RgbaImage};
 
 use crate::common::formats::{self, SpriteSheet};
+use crate::common::region;
 use crate::systems::combat::lens::Lens;
 use crate::systems::combat::NameBook;
 use crate::Vfs;
@@ -123,17 +125,24 @@ pub fn pick(orbs: &[Equipment], wanted: Kind, grade: usize) -> Option<u32> {
         .map(|(_, orb)| *orb)
 }
 
-fn heads(vfs: &Vfs) -> Vec<String> {
-    let named = vfs.variants(EXPLANATION).into_iter().next().unwrap_or_else(|| EXPLANATION.to_owned());
-
-    vfs.find(named.as_str())
-        .and_then(|path| vfs.read(&path).ok())
+fn heads_at(vfs: &Vfs, path: Option<PathBuf>) -> Vec<String> {
+    path.and_then(|path| vfs.read(&path).ok())
         .and_then(|bytes| String::from_utf8(bytes.to_vec()).ok())
         .map_or_else(Vec::new, |content| content.lines().map(|line| line.split('\t').next().unwrap_or_default().to_owned()).collect())
 }
 
+fn heads(vfs: &Vfs) -> Vec<String> {
+    let named = vfs.variants(EXPLANATION).into_iter().next().unwrap_or_else(|| EXPLANATION.to_owned());
+
+    heads_at(vfs, vfs.find(named.as_str()))
+}
+
+fn effect_of(head: &str) -> String {
+    head.split(PLACEHOLDER).next().unwrap_or_default().trim().trim_end_matches(':').trim().to_owned()
+}
+
 pub fn effect_names(vfs: &Vfs) -> Vec<String> {
-    heads(vfs).into_iter().map(|head| head.split(PLACEHOLDER).next().unwrap_or_default().trim().trim_end_matches(':').trim().to_owned()).collect()
+    heads(vfs).iter().map(|head| effect_of(head)).collect()
 }
 
 #[derive(Clone, Debug, Default)]
@@ -144,6 +153,14 @@ pub struct Titles {
 impl Titles {
     pub fn load(vfs: &Vfs) -> Self {
         Self { heads: heads(vfs) }
+    }
+
+    pub fn pinned(vfs: &Vfs, code: &str) -> Self {
+        Self { heads: heads_at(vfs, region::pinned(vfs, EXPLANATION, code)) }
+    }
+
+    pub fn effect(&self, content: i32) -> Option<String> {
+        usize::try_from(content).ok().and_then(|at| self.heads.get(at)).map(|head| effect_of(head)).filter(|name| !name.is_empty())
     }
 
     pub fn title(&self, names: &NameBook, held: &Equipment) -> String {

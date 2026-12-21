@@ -1,6 +1,10 @@
+use std::path::{Path, PathBuf};
+
 use codex::combat::Separator;
 use serde::Deserialize;
 use serde::Serialize;
+
+use crate::Vfs;
 
 #[cfg(any(feature = "mods", feature = "seedtrack"))]
 const GAME: &str = "battlecats";
@@ -83,4 +87,12 @@ mod tests {
         assert_eq!(Region::from_package("jp.co.ponos.battlecatsenmod"), None);
         assert_eq!(Region::from_package("base"), None);
     }
+}
+
+pub fn pinned(vfs: &Vfs, base: &str, code: &str) -> Option<PathBuf> {
+    let path = Path::new(base);
+    let stem = path.file_stem()?.to_str()?;
+    let extension = path.extension()?.to_str()?;
+
+    vfs.locate(base).or_else(|| vfs.locate(&format!("{stem}_{code}.{extension}")))
 }

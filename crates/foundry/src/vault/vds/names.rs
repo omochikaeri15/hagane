@@ -5,7 +5,7 @@ use std::path::Path;
 use codex::combat::{AttributeIndex, DictionaryIndex, Glossary, TraitLabels};
 use codex::files::Localizable;
 
-use crate::common::region;
+use crate::common::{game, region};
 use crate::systems::combat::NameBook;
 use crate::Vfs;
 
@@ -53,6 +53,12 @@ impl NameStore {
         let attributes = super::cached(&self.attributes, || super::parsed(vfs, ATTRIBUTE_INDEX, AttributeIndex::parse));
 
         NameBook::plain((*cat).clone(), (*enemy).clone(), (*index).clone(), (*attributes).clone())
+    }
+
+    pub fn pinned(&self, vfs: &Vfs, code: &str) -> NameBook {
+        let traits = region::pinned(vfs, TRAIT_LABELS, code).and_then(|path| vfs.read(&path).ok()).and_then(|bytes| TraitLabels::parse(bytes).ok());
+
+        NameBook::new(None, None, traits, None, None, HashMap::new(), &game::localizable_in(vfs, code))
     }
 
     pub fn english(&self, vfs: &Vfs) -> bool {
