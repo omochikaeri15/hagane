@@ -8,6 +8,7 @@ pub mod backup;
 pub mod combat;
 #[cfg(feature = "editor")]
 pub mod editor;
+pub mod loadout;
 pub mod raster;
 pub mod statblock;
 pub mod tech;

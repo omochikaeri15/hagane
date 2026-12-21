@@ -26,6 +26,7 @@ use foundry::domains::cat::waiter::unitid;
 use foundry::domains::sandbox::jailbreak::Grants;
 use foundry::domains::settings::Settings;
 use foundry::systems::combat::lens::{self, Lens};
+use foundry::systems::loadout::{self, Format};
 use foundry::systems::treasure::Bonus;
 use foundry::Vault;
 
@@ -34,7 +35,7 @@ use crate::platform::Platform;
 use crate::systems::catalog::{self, Load};
 use crate::systems::context::{self, Shared};
 use crate::systems::dials::{BlockToggle, Dials};
-use crate::systems::export::{self, Shot, Statblock};
+use crate::systems::export::{self, Shot, Statblock, Written};
 use crate::systems::images::{self, Pictures};
 use crate::systems::library::Library;
 use crate::systems::picture::Pic;
@@ -45,6 +46,8 @@ pub(crate) use filter::FilterPopup;
 const FORM_LABELS: [&str; 4] = ["Normal", "Evolved", "True", "Ultra"];
 const LAST_CAT_KEY: &str = "last-cat";
 const BLOCK_KEY: &str = "cat-block";
+const EXPORT_ACTION_KEY: &str = "cat-export-action";
+const EXPORT_FORMAT_KEY: &str = "cat-export-format";
 const EMPTY_CAT_ICON: &str = "uni.png";
 const TALENT_HISTORY_CAP: usize = 3;
 const ULTRA_BUMP: i32 = 60;
@@ -86,6 +89,8 @@ pub(crate) struct CatState {
     pub(crate) switches: Signal<Switches>,
     pub(crate) spirit: Signal<Switches>,
     pub(crate) orbs: Signal<Vec<Option<u32>>>,
+    pub(crate) export_action: Signal<loadout::Action>,
+    pub(crate) export_format: Signal<Format>,
     ultra_active: Signal<bool>,
     saved_level: Signal<Option<(i32, String)>>,
 }
@@ -124,6 +129,8 @@ fn provided(locked: bool) -> CatState {
         switches: Signal::new(Switches::default()),
         spirit: Signal::new(Switches::default()),
         orbs: Signal::new(Vec::new()),
+        export_action: Signal::new(platform.host().recall(EXPORT_ACTION_KEY).and_then(|held| loadout::Action::named(&held)).unwrap_or_default()),
+        export_format: Signal::new(platform.host().recall(EXPORT_FORMAT_KEY).and_then(|held| Format::named(&held)).unwrap_or_default()),
         ultra_active: Signal::new(false),
         saved_level: Signal::new(None),
     })
@@ -521,6 +528,28 @@ fn Browser(selected: Option<u32>, form: Option<usize>) -> Element {
     }
 }
 
+fn subjected<R>(cat: &CatEntry, globals: &Shared, settings: Signal<Settings>, state: CatState, form: usize, act: impl FnOnce(Subject<'_>) -> R) -> R {
+    let level_input = state.level_input.peek().clone();
+    let granted = state.granted.peek().clone();
+    let treasure = state.treasure.peek().unwrap_or(globals.0.treasure);
+    let talent_levels = (granted.is_some() || form >= 2).then(|| state.levels_for(cat.id));
+    let is_conjure_expanded = state.conjure_expanded.peek().get(&cat.id).copied().unwrap_or(settings.peek().cat_data.expand_spirit_details);
+    let worn = state.worn(cat, form, globals.0.vault());
+
+    act(Subject {
+        cat,
+        form,
+        current_level: *state.level.peek(),
+        level_input: &level_input,
+        talent_levels: talent_levels.as_ref(),
+        is_conjure_expanded,
+        global: GlobalContext { treasure: &treasure, ..globals.0.context() },
+        grants: granted.as_deref(),
+        lens: sighted(cat, form, Lens { switches: *state.switches.peek(), spirit: *state.spirit.peek(), versus: *state.versus.peek(), ..*state.lens.peek() }),
+        orbs: &worn,
+    })
+}
+
 fn shot_request(cat: Rc<CatEntry>, globals: Shared, settings: Signal<Settings>, pictures: Pictures, state: CatState) -> Callback<(), Option<Shot>> {
     Callback::new(move |()| {
         let form = *state.form.peek();
@@ -531,31 +560,24 @@ fn shot_request(cat: Rc<CatEntry>, globals: Shared, settings: Signal<Settings>, 
             return Some(Shot::Details { data: cat_statblock::details(&cat, form, globals.0.context()), priority });
         }
 
-        let level_input = state.level_input.peek().clone();
-        let granted = state.granted.peek().clone();
-        let treasure = state.treasure.peek().unwrap_or(globals.0.treasure);
-        let talent_levels = (granted.is_some() || form >= 2).then(|| state.levels_for(cat.id));
-        let is_conjure_expanded = state.conjure_expanded.peek().get(&cat.id).copied().unwrap_or(settings.peek().cat_data.expand_spirit_details);
-        let worn = state.worn(&cat, form, globals.0.vault());
-        let subject = Subject {
-            cat: &cat,
-            form,
-            current_level: *state.level.peek(),
-            level_input: &level_input,
-            talent_levels: talent_levels.as_ref(),
-            is_conjure_expanded,
-            global: GlobalContext { treasure: &treasure, ..globals.0.context() },
-            grants: granted.as_deref(),
-            lens: sighted(&cat, form, Lens { switches: *state.switches.peek(), spirit: *state.spirit.peek(), versus: *state.versus.peek(), ..*state.lens.peek() }),
-            orbs: &worn,
-        };
         let sheets = icons::sheets(&pictures, &globals, icons::IMG015);
         let foe = state.versus.peek().then(|| *state.foe.peek()).unwrap_or_default();
 
-        match tab {
+        subjected(&cat, &globals, settings, state, form, |subject| match tab {
             DetailTab::Talents => Some(Shot::Talents { data: cat_statblock::talents(subject)?, sheets, coins: icons::sheets(&pictures, &globals, icons::IMG022), priority }),
             _ => Some(Shot::Stats(Box::new(Statblock { data: cat_statblock::build_against(subject, |_| foe)?, sheets, priority }))),
-        }
+        })
+    })
+}
+
+fn text_request(cat: Rc<CatEntry>, globals: Shared, settings: Signal<Settings>, state: CatState) -> Callback<Format, Option<Written>> {
+    Callback::new(move |format: Format| {
+        let form = *state.form.peek();
+        let vault = globals.0.vault();
+        let catalog = vault.vds.cats.orbs(&vault.vfs);
+        let unit = subjected(&cat, &globals, settings, state, form, |subject| cat_statblock::loadout(&subject, &catalog));
+
+        Some(Written { body: loadout::text(&unit, format)?, file: loadout::file_name(&unit, format)? })
     })
 }
 
@@ -633,6 +655,16 @@ pub(crate) fn Detail(cat: SelectedCat, globals: Shared, #[props(default)] extra:
     let name_size = header(packed);
     let more = use_signal(|| false);
     let shot = shot_request(Rc::clone(&cat), globals.clone(), settings, pictures.clone(), state);
+    let text = text_request(Rc::clone(&cat), globals.clone(), settings, state);
+    let choices = rsx! {
+        export::ExportChoices { action: state.export_action, format: state.export_format, action_key: EXPORT_ACTION_KEY, format_key: EXPORT_FORMAT_KEY }
+    };
+    let generate = rsx! {
+        export::Generate { request: shot, text, action: state.export_action, format: state.export_format }
+    };
+    let picker = rsx! {
+        div { class: "export-buttons", {choices.clone()} {generate.clone()} }
+    };
     let level_input = (state.level_input)();
     let caps = cat.unitbuy.level_caps();
     let dial_stats = cat.stats.get(form).cloned().flatten().unwrap_or_default();
@@ -697,20 +729,20 @@ pub(crate) fn Detail(cat: SelectedCat, globals: Shared, #[props(default)] extra:
                     if tab == DetailTab::Abilities && packed {
                         div { class: "vrule tall" }
                         div { class: "action-stack packed",
-                            export::ExportButtons { request: shot }
+                            {generate.clone()}
                             button { class: "btn btn-primary talent-btn", onclick: move |_| { let mut more = more; more.set(true); }, "More Actions" }
                         }
                     }
                     if (tab == DetailTab::Abilities && !packed) || tab == DetailTab::Details {
                         div { class: "vrule tall" }
-                        export::ExportButtons { request: shot }
+                        {picker.clone()}
                     }
                     if tab == DetailTab::Talents && cat.talent_data.is_some() {
                         div { class: "vrule tall" }
                         talents::Header { cat: SelectedCat(Rc::clone(&cat)), globals: globals.clone(), more: packed.then_some(more) }
                         if !packed {
                             div { class: "vrule tall even" }
-                            export::ExportButtons { request: shot }
+                            {picker.clone()}
                         }
                     }
                 }
@@ -719,6 +751,8 @@ pub(crate) fn Detail(cat: SelectedCat, globals: Shared, #[props(default)] extra:
             if packed && tab == DetailTab::Abilities {
                 Popup { title: "More Actions", open: more, width: MORE_WIDTH,
                     div { class: "dialog-body more-actions",
+                        div { class: "export-buttons", {choices} }
+                        div { class: "rule" }
                         div { class: "dials",
                             Dials { stats: dial_stats, lens: state.lens, versus: versus_on, on_mode: move |()| { let (mut switches, mut spirit) = (state.switches, state.spirit); switches.set(Switches::default()); spirit.set(Switches::default()); } }
                             {versus_button}
@@ -733,7 +767,7 @@ pub(crate) fn Detail(cat: SelectedCat, globals: Shared, #[props(default)] extra:
             if packed && tab == DetailTab::Talents && cat.talent_data.is_some() {
                 Popup { title: "More Actions", open: more, width: MORE_WIDTH,
                     div { class: "dialog-body more-actions",
-                        export::ExportButtons { request: shot }
+                        {picker}
                     }
                 }
             }

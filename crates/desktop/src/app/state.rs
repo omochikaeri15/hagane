@@ -10,6 +10,7 @@ use codex::chapter::Category;
 use foundry::common::io::json;
 use foundry::common::region::Region;
 use foundry::systems::animation::export::ExportFormat;
+use foundry::systems::loadout::{Action, Format};
 use foundry::systems::animation::Placement;
 use foundry::domains::import::ImportSubTab;
 use foundry::domains::seedtrack::{Aim, Priority, Pull, Reserve, Resource, Shortfall};
@@ -411,6 +412,8 @@ pub(crate) struct CatListState {
     pub current_level: i32,
     pub level_input: String,
     pub versus: bool,
+    pub export_action: Action,
+    pub export_format: Format,
 }
 
 impl Default for CatListState {
@@ -425,6 +428,8 @@ impl Default for CatListState {
             current_level: 1,
             level_input: String::from("1"),
             versus: false,
+            export_action: Action::default(),
+            export_format: Format::default(),
         }
     }
 }

@@ -3,12 +3,13 @@ use std::borrow::Cow;
 use arboard::{Clipboard, ImageData};
 use image::RgbaImage;
 use iced::alignment::Horizontal;
-use iced::widget::{button, column, row};
-use iced::{Background, Border, Color, Element, Length, Task, Theme};
+use iced::widget::{button, column, pick_list, row};
+use iced::{Background, Border, Color, Element, Length, Padding, Task, Theme};
 use tracing::{error, warn};
 
 use foundry::common::formats::SpriteSheet as CoreSpriteSheet;
 use foundry::domains::settings::Settings;
+use foundry::systems::loadout::{self, Action, Format};
 use foundry::systems::statblock::{self, DetailsData, StatblockData, TalentsData};
 
 use crate::app::theme;
@@ -20,15 +21,12 @@ const BUTTON_HEIGHT: f32 = 24.0;
 const BUTTON_SPACING: f32 = 6.0;
 const BUTTON_TEXT_SIZE: f32 = 12.0;
 const BUTTON_RADIUS: f32 = 4.0;
+const CARD_PADDING: Padding = Padding { top: 4.0, right: 6.0, bottom: 4.0, left: 6.0 };
+const GENERATE_LABEL: &str = "Generate";
+const FAILED_LABEL: &str = "Failed!";
 
 pub(crate) const ACTIONS_WIDTH: f32 = BUTTON_WIDTH;
 pub(crate) const ACTIONS_HEIGHT: f32 = BUTTON_HEIGHT * 2.0 + BUTTON_SPACING;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ExportAction {
-    Copy,
-    Save,
-}
 
 #[derive(Clone)]
 pub enum JobResult {
@@ -49,10 +47,14 @@ fn copy_to_clipboard(clipboard: &mut Clipboard, image: &RgbaImage) -> Result<(),
 
 #[derive(Clone)]
 pub enum Message {
-    Clicked(ExportAction),
+    Clicked(Action),
     Finished(JobResult),
     CopyFeedbackExpired,
     SaveFeedbackExpired,
+    Picked(Action),
+    Formatted(Format),
+    Generate,
+    GeneratedExpired,
 }
 
 impl std::fmt::Debug for Message {
@@ -62,6 +64,10 @@ impl std::fmt::Debug for Message {
             Self::Finished(_) => write!(f, "Finished"),
             Self::CopyFeedbackExpired => write!(f, "CopyFeedbackExpired"),
             Self::SaveFeedbackExpired => write!(f, "SaveFeedbackExpired"),
+            Self::Picked(action) => write!(f, "Picked({:?})", action),
+            Self::Formatted(format) => write!(f, "Formatted({:?})", format),
+            Self::Generate => write!(f, "Generate"),
+            Self::GeneratedExpired => write!(f, "GeneratedExpired"),
         }
     }
 }
@@ -77,6 +83,16 @@ pub(crate) struct Work {
 pub(crate) struct Request {
     ready: bool,
     work: Work,
+}
+
+pub(crate) struct Written {
+    pub(crate) body: String,
+    pub(crate) file: String,
+}
+
+pub(crate) enum Output {
+    Image(Request),
+    Text(Written),
 }
 
 fn layers(sheets: &[SpriteSheet]) -> Vec<CoreSpriteSheet> {
@@ -134,10 +150,14 @@ impl Request {
 
 pub(crate) struct State {
     kind: &'static str,
-    pending: Option<ExportAction>,
+    pending: Option<Action>,
     clipboard: Option<Clipboard>,
     copy_feedback: Slot<bool>,
     save_feedback: Slot<bool>,
+    picking: bool,
+    action: Action,
+    format: Format,
+    generated: Slot<(Action, bool)>,
 }
 
 impl State {
@@ -148,7 +168,34 @@ impl State {
             clipboard: None,
             copy_feedback: Slot::default(),
             save_feedback: Slot::default(),
+            picking: false,
+            action: Action::default(),
+            format: Format::default(),
+            generated: Slot::default(),
         }
+    }
+
+    pub(crate) fn picking(kind: &'static str) -> Self {
+        Self { picking: true, ..Self::new(kind) }
+    }
+
+    pub(crate) fn choice(&self) -> (Action, Format) {
+        (self.action, self.format)
+    }
+
+    pub(crate) fn choose(&mut self, action: Action, format: Format) {
+        self.action = action;
+        self.format = format;
+    }
+
+    pub(crate) fn update_output(&mut self, message: Message, produce: impl FnOnce(Format) -> Option<Output>) -> Task<Message> {
+        let format = self.format;
+
+        self.handle(message, |held, action| match produce(format) {
+            Some(Output::Image(request)) => held.start(action, request),
+            Some(Output::Text(written)) => held.write(action, written),
+            None => Task::none(),
+        })
     }
 
     pub(crate) fn update(&mut self, message: Message, request: impl FnOnce() -> Option<Request>) -> Task<Message> {
@@ -159,9 +206,26 @@ impl State {
         self.handle(message, |held, action| work().map_or_else(Task::none, |work| held.run(action, work)))
     }
 
-    fn handle(&mut self, message: Message, clicked: impl FnOnce(&mut Self, ExportAction) -> Task<Message>) -> Task<Message> {
+    fn handle(&mut self, message: Message, clicked: impl FnOnce(&mut Self, Action) -> Task<Message>) -> Task<Message> {
         match message {
             Message::Clicked(action) => clicked(self, action),
+            Message::Generate => {
+                let action = self.action;
+
+                clicked(self, action)
+            }
+            Message::Picked(action) => {
+                self.action = action;
+                Task::none()
+            }
+            Message::Formatted(format) => {
+                self.format = format;
+                Task::none()
+            }
+            Message::GeneratedExpired => {
+                self.generated.expire();
+                Task::none()
+            }
             Message::Finished(job) => {
                 self.pending = None;
                 self.finish(job)
@@ -177,7 +241,7 @@ impl State {
         }
     }
 
-    fn start(&mut self, action: ExportAction, request: Request) -> Task<Message> {
+    fn start(&mut self, action: Action, request: Request) -> Task<Message> {
         if self.pending.is_some() {
             return Task::none();
         }
@@ -190,7 +254,7 @@ impl State {
         self.run(action, request.work)
     }
 
-    fn run(&mut self, action: ExportAction, work: Work) -> Task<Message> {
+    fn run(&mut self, action: Action, work: Work) -> Task<Message> {
         if self.pending.is_some() {
             return Task::none();
         }
@@ -203,8 +267,8 @@ impl State {
             let build_result = (work.draw)();
 
             match action {
-                ExportAction::Copy => JobResult::Copy(build_result),
-                ExportAction::Save => {
+                Action::Copy => JobResult::Copy(build_result),
+                Action::Export => {
                     let result = build_result.and_then(|image| (work.save)(&image));
                     if let Err(err) = &result {
                         error!("{kind} image save failed: {err}");
@@ -215,11 +279,51 @@ impl State {
         }, Message::Finished)
     }
 
-    fn reject(&mut self, action: ExportAction) -> Task<Message> {
-        match action {
-            ExportAction::Copy => self.copy_feedback.set(false, Message::CopyFeedbackExpired),
-            ExportAction::Save => self.save_feedback.set(false, Message::SaveFeedbackExpired),
+    fn write(&mut self, action: Action, written: Written) -> Task<Message> {
+        if self.pending.is_some() {
+            return Task::none();
         }
+
+        let kind = self.kind;
+
+        match action {
+            Action::Copy => {
+                let result = self
+                    .ensure_clipboard()
+                    .map_or_else(|| Err("Clipboard unavailable".to_string()), |clipboard| clipboard.set_text(written.body).map_err(|err| err.to_string()));
+
+                if let Err(err) = &result {
+                    error!("{kind} text copy failed: {err}");
+                }
+
+                self.settle(Action::Copy, result.is_ok())
+            }
+            Action::Export => {
+                self.pending = Some(Action::Export);
+
+                Task::perform(
+                    smol::unblock(move || {
+                        loadout::save(&written.body, &written.file).map(|_| ()).inspect_err(|err| error!("{kind} text export failed: {err}"))
+                    }),
+                    |result| Message::Finished(JobResult::Save(result)),
+                )
+            }
+        }
+    }
+
+    fn settle(&mut self, action: Action, passed: bool) -> Task<Message> {
+        if self.picking {
+            return self.generated.set((action, passed), Message::GeneratedExpired);
+        }
+
+        match action {
+            Action::Copy => self.copy_feedback.set(passed, Message::CopyFeedbackExpired),
+            Action::Export => self.save_feedback.set(passed, Message::SaveFeedbackExpired),
+        }
+    }
+
+    fn reject(&mut self, action: Action) -> Task<Message> {
+        self.settle(action, false)
     }
 
     fn finish(&mut self, job: JobResult) -> Task<Message> {
@@ -233,15 +337,13 @@ impl State {
                 if let Err(err) = &result {
                     error!("{kind} statblock copy failed: {err}");
                 }
-                self.copy_feedback.set(result.is_ok(), Message::CopyFeedbackExpired)
+                self.settle(Action::Copy, result.is_ok())
             }
             JobResult::Copy(Err(err)) => {
                 error!("{kind} statblock export failed: {err}");
-                self.copy_feedback.set(false, Message::CopyFeedbackExpired)
+                self.settle(Action::Copy, false)
             }
-            JobResult::Save(result) => {
-                self.save_feedback.set(result.is_ok(), Message::SaveFeedbackExpired)
-            }
+            JobResult::Save(result) => self.settle(Action::Export, result.is_ok()),
         }
     }
 
@@ -267,22 +369,63 @@ impl State {
         row![copy, save].spacing(BUTTON_SPACING).into()
     }
 
+    pub(crate) fn view_picked(&self) -> Element<'_, Message> {
+        column![self.action_card(), self.format_card(), self.generate_button()].spacing(BUTTON_SPACING).align_x(Horizontal::Center).into()
+    }
+
+    pub(crate) fn view_choices(&self) -> Element<'_, Message> {
+        column![self.action_card(), self.format_card()].spacing(BUTTON_SPACING).align_x(Horizontal::Center).into()
+    }
+
+    pub(crate) fn generate_button(&self) -> Element<'_, Message> {
+        let ended = self.generated.get().copied();
+        let ran = self.pending.or(ended.map(|(action, _)| action)).unwrap_or(self.action);
+        let (busy_label, success) = match ran {
+            Action::Copy => ("Copying...", "Copied!"),
+            Action::Export => ("Exporting...", "Exported!"),
+        };
+        let busy = self.pending.is_some();
+        let feedback = ended.map(|(_, passed)| passed);
+
+        self.action_button(feedback_label(busy, feedback, GENERATE_LABEL, busy_label, success), busy, feedback, Message::Generate)
+    }
+
+    fn action_card(&self) -> Element<'_, Message> {
+        pick_list(Action::ALL, Some(self.action), Message::Picked)
+            .width(Length::Fixed(BUTTON_WIDTH))
+            .text_size(BUTTON_TEXT_SIZE)
+            .padding(CARD_PADDING)
+            .style(theme::combo_box)
+            .menu_style(theme::combo_box_menu)
+            .into()
+    }
+
+    fn format_card(&self) -> Element<'_, Message> {
+        pick_list(Format::ALL, Some(self.format), Message::Formatted)
+            .width(Length::Fixed(BUTTON_WIDTH))
+            .text_size(BUTTON_TEXT_SIZE)
+            .padding(CARD_PADDING)
+            .style(theme::combo_box)
+            .menu_style(theme::combo_box_menu)
+            .into()
+    }
+
     fn buttons(&self) -> [Element<'_, Message>; 2] {
-        let copy_busy = self.pending == Some(ExportAction::Copy);
+        let copy_busy = self.pending == Some(Action::Copy);
         let copy_feedback = self.copy_feedback.get().copied();
         let copy_label = feedback_label(copy_busy, copy_feedback, "Copy Image", "Copying...", "Copied!");
 
-        let save_busy = self.pending == Some(ExportAction::Save);
+        let save_busy = self.pending == Some(Action::Export);
         let save_feedback = self.save_feedback.get().copied();
         let save_label = feedback_label(save_busy, save_feedback, "Export Image", "Exporting...", "Exported!");
 
         [
-            self.action_button(copy_label, copy_busy, copy_feedback, ExportAction::Copy),
-            self.action_button(save_label, save_busy, save_feedback, ExportAction::Save),
+            self.action_button(copy_label, copy_busy, copy_feedback, Message::Clicked(Action::Copy)),
+            self.action_button(save_label, save_busy, save_feedback, Message::Clicked(Action::Export)),
         ]
     }
 
-    fn action_button(&self, label: String, busy: bool, feedback: Option<bool>, action: ExportAction) -> Element<'_, Message> {
+    fn action_button(&self, label: String, busy: bool, feedback: Option<bool>, pressed: Message) -> Element<'_, Message> {
         button(
             theme::centered_text(label)
                 .size(BUTTON_TEXT_SIZE)
@@ -292,7 +435,7 @@ impl State {
             .width(Length::Fixed(BUTTON_WIDTH))
             .height(Length::Fixed(BUTTON_HEIGHT))
             .padding(0)
-            .on_press_maybe(self.pending.is_none().then_some(Message::Clicked(action)))
+            .on_press_maybe(self.pending.is_none().then_some(pressed))
             .style(move |theme: &Theme, _status| button::Style {
                 background: Some(Background::Color(feedback_color(theme, busy, feedback))),
                 text_color: Color::WHITE,
@@ -308,7 +451,7 @@ fn feedback_label(busy: bool, feedback: Option<bool>, idle: &str, busy_label: &s
         return busy_label.to_string();
     }
 
-    feedback.map_or_else(|| idle.to_string(), |ok| if ok { success.to_string() } else { "Failed!".to_string() })
+    feedback.map_or_else(|| idle.to_string(), |ok| if ok { success.to_string() } else { FAILED_LABEL.to_string() })
 }
 
 fn feedback_color(theme: &Theme, busy: bool, feedback: Option<bool>) -> Color {

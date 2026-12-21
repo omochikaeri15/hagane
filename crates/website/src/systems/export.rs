@@ -8,6 +8,7 @@ use tracing::error;
 
 use foundry::Source;
 use foundry::common::formats::SpriteSheet;
+use foundry::systems::loadout::{self, Format};
 use foundry::systems::statblock::{self, DetailsData, Fonts, PageFonts, StageFonts, StageSheet, StatblockData, TalentsData};
 
 use crate::platform::{Bytes, Fault, Platform, Script};
@@ -16,11 +17,19 @@ use crate::systems::library::Library;
 const FEEDBACK_MS: u32 = 2000;
 const ARRIVAL_POLL_MS: u32 = 50;
 const ARRIVAL_LIMIT_MS: u32 = 10_000;
+const IMAGE_MIME: &str = "image/png";
+const TEXT_MIME: &str = "text/plain";
+const GENERATE_LABEL: &str = "Generate";
 
 pub(crate) struct Statblock {
     pub(crate) data: StatblockData,
     pub(crate) sheets: Rc<Vec<SpriteSheet>>,
     pub(crate) priority: Vec<String>,
+}
+
+pub(crate) struct Written {
+    pub(crate) body: String,
+    pub(crate) file: String,
 }
 
 pub(crate) enum Shot {
@@ -170,6 +179,30 @@ async fn arrived(platform: &Platform, library: Library) {
     }
 }
 
+async fn drawn(platform: &Platform, typefaces: &Typefaces, library: Library, request: Callback<(), Option<Shot>>, first: Shot) -> Result<(Bytes, String), Fault> {
+    let request = match library.waiting() {
+        true => {
+            arrived(platform, library).await;
+            request.call(()).unwrap_or(first)
+        }
+        false => first,
+    };
+    let asked = request.pictures().into_iter().filter(|picture| picture.read().is_err()).count();
+
+    if asked > 0 && library.waiting() {
+        arrived(platform, library).await;
+    }
+
+    let set = fonts(platform, typefaces).await?;
+    let extra = match request.bold() {
+        true => Some(stage_fonts(platform, typefaces).await?),
+        false => None,
+    };
+    let image = request.draw(set.fonts(), extra.as_ref().map_or(&[][..], |extra| &extra.bold)).map_err(Fault)?;
+
+    Ok((png(&image)?, request.file_name()))
+}
+
 pub(crate) async fn settle(platform: Platform, mut phase: Signal<Phase>, ok: bool) {
     phase.set(Phase::Done(ok));
     platform.host().sleep(FEEDBACK_MS).await;
@@ -205,32 +238,13 @@ pub(crate) fn ExportButtons(request: Callback<(), Option<Shot>>) -> Element {
         phase.set(Phase::Busy);
 
         spawn(async move {
-            let request = match library.waiting() {
-                true => {
-                    arrived(&platform, library).await;
-                    request.call(()).unwrap_or(first)
-                }
-                false => first,
-            };
-            let asked = request.pictures().into_iter().filter(|picture| picture.read().is_err()).count();
-
-            if asked > 0 && library.waiting() {
-                arrived(&platform, library).await;
-            }
-
             let outcome = async {
-                let set = fonts(&platform, &typefaces).await?;
-                let extra = match request.bold() {
-                    true => Some(stage_fonts(&platform, &typefaces).await?),
-                    false => None,
-                };
-                let image = request.draw(set.fonts(), extra.as_ref().map_or(&[][..], |extra| &extra.bold)).map_err(Fault)?;
-                let bytes = png(&image)?;
+                let (bytes, name) = drawn(&platform, &typefaces, library, request, first).await?;
 
                 match action {
                     Action::Copy => platform.host().copy_image(bytes).await,
                     Action::Save => {
-                        platform.host().download(&request.file_name(), "image/png", bytes);
+                        platform.host().download(&name, IMAGE_MIME, bytes);
                         Ok(())
                     }
                 }
@@ -252,6 +266,131 @@ pub(crate) fn ExportButtons(request: Callback<(), Option<Shot>>) -> Element {
             }
             button { class: class(save_phase()), disabled: busy, onclick: move |_| run.call(Action::Save), {label(save_phase(), "Export Image", "Exporting...", "Exported!")} }
         }
+    }
+}
+
+#[component]
+pub(crate) fn ExportChoices(action: Signal<loadout::Action>, format: Signal<Format>, action_key: &'static str, format_key: &'static str) -> Element {
+    let platform = use_context::<Platform>();
+    let can_copy = platform.host().can_copy();
+    let picked = action();
+    let shaped = format();
+    let remembered = platform.clone();
+
+    rsx! {
+        if can_copy {
+            select { class: "combo dial", value: "{picked}",
+                onchange: move |event| {
+                    let next = loadout::Action::named(&event.value()).unwrap_or_default();
+
+                    action.set(next);
+                    platform.host().remember(action_key, next.label());
+                },
+                for choice in loadout::Action::ALL {
+                    option { value: "{choice}", selected: choice == picked, "{choice}" }
+                }
+            }
+        } else {
+            div { class: "combo dial idle", {loadout::Action::Export.label()} }
+        }
+        select { class: "combo dial", value: "{shaped}",
+            onchange: move |event| {
+                let next = Format::named(&event.value()).unwrap_or_default();
+
+                format.set(next);
+                remembered.host().remember(format_key, next.label());
+            },
+            for choice in Format::ALL {
+                option { value: "{choice}", selected: choice == shaped, "{choice}" }
+            }
+        }
+    }
+}
+
+#[component]
+pub(crate) fn Generate(request: Callback<(), Option<Shot>>, text: Callback<Format, Option<Written>>, action: Signal<loadout::Action>, format: Signal<Format>) -> Element {
+    let platform = use_context::<Platform>();
+    let typefaces = use_context::<Typefaces>();
+    let library = use_context::<Library>();
+    let phase = use_signal(|| Phase::Idle);
+    let mut ran = use_signal(loadout::Action::default);
+    let can_copy = platform.host().can_copy();
+    let run = use_callback(move |()| {
+        let platform = platform.clone();
+        let typefaces = typefaces.clone();
+        let mut phase = phase;
+
+        if *phase.peek() == Phase::Busy {
+            return;
+        }
+
+        let chosen = if can_copy { *action.peek() } else { loadout::Action::Export };
+        let shape = *format.peek();
+
+        ran.set(chosen);
+
+        if shape != Format::Image {
+            let Some(written) = text.call(shape) else {
+                spawn(settle(platform, phase, false));
+                return;
+            };
+
+            phase.set(Phase::Busy);
+
+            spawn(async move {
+                let outcome = match chosen {
+                    loadout::Action::Copy => platform.host().copy_text(written.body).await,
+                    loadout::Action::Export => {
+                        platform.host().download(&written.file, TEXT_MIME, Bytes::from(written.body.into_bytes()));
+                        Ok(())
+                    }
+                };
+
+                if let Err(fault) = &outcome {
+                    error!("The text export failed: {fault}");
+                }
+
+                settle(platform, phase, outcome.is_ok()).await;
+            });
+
+            return;
+        }
+
+        let Some(first) = request.call(()) else {
+            spawn(settle(platform, phase, false));
+            return;
+        };
+
+        phase.set(Phase::Busy);
+
+        spawn(async move {
+            let outcome = async {
+                let (bytes, name) = drawn(&platform, &typefaces, library, request, first).await?;
+
+                match chosen {
+                    loadout::Action::Copy => platform.host().copy_image(bytes).await,
+                    loadout::Action::Export => {
+                        platform.host().download(&name, IMAGE_MIME, bytes);
+                        Ok(())
+                    }
+                }
+            }
+            .await;
+
+            if let Err(fault) = &outcome {
+                error!("The image export failed: {fault}");
+            }
+
+            settle(platform, phase, outcome.is_ok()).await;
+        });
+    });
+    let (busy, success) = match ran() {
+        loadout::Action::Copy => ("Copying...", "Copied!"),
+        loadout::Action::Export => ("Exporting...", "Exported!"),
+    };
+
+    rsx! {
+        button { class: class(phase()), disabled: phase() == Phase::Busy, onclick: move |_| run.call(()), {label(phase(), GENERATE_LABEL, busy, success)} }
     }
 }
 

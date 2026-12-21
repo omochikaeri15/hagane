@@ -75,7 +75,7 @@ const SLOT_WIDTH: f32 = 48.0;
 const SLOT_GAP: f32 = 6.0;
 const MORE_BUTTON_HEIGHT: f32 = 24.0;
 const MORE_GAP: f32 = 6.0;
-const MORE_POPUP: Size = Size::new(260.0, 240.0);
+const MORE_POPUP: Size = Size::new(260.0, 320.0);
 
 pub(crate) struct CatChanges<'a> {
     pub(crate) images: &'a HashSet<u32>,
@@ -317,7 +317,7 @@ impl Default for State {
             abilities: abilities::State::default(),
             details: details::State::default(),
             talents: talents::State::default(),
-            export: statblock_export::State::new("Cat"),
+            export: statblock_export::State::picking("Cat"),
             ultra: ultra::State::default(),
             animation: animation::State::with_popup(popup::Kind::CatAnimationExport),
         }
@@ -623,6 +623,7 @@ impl State {
         self.current_level = state.current_level;
         self.level_input = state.level_input.clone();
         self.abilities.set_versus(state.versus);
+        self.export.choose(state.export_action, state.export_format);
     }
 
     pub(crate) fn sync_state(&self, state: &mut CatListState) {
@@ -631,6 +632,7 @@ impl State {
         state.selected_form = self.selected_form;
         state.current_level = self.current_level;
         state.versus = self.abilities.is_versus();
+        (state.export_action, state.export_format) = self.export.choice();
 
         if state.search_query != self.search_query {
             state.search_query = self.search_query.clone();
@@ -1189,7 +1191,9 @@ impl State {
                     orbs: worn,
                 });
 
-                self.export.update(msg, || ctx.and_then(export::request)).map(Message::Export)
+                let catalog = self.orbs.catalog();
+
+                self.export.update_output(msg, |format| ctx.and_then(|ctx| export::output(ctx, catalog, format))).map(Message::Export)
             }
             Message::Animation(msg) => self.animation.update(msg, settings, &mut app_state.animation).map(Message::Animation),
         }
@@ -1438,7 +1442,7 @@ impl State {
                 _ if width >= trimmed => Fold::Orbs,
                 _ => Fold::Dials,
             };
-            let folded = |fold: Fold| Element::from(column![self.export.view().map(Message::Export), self.more_button(MORE_BUTTON_HEIGHT, fold)].spacing(MORE_GAP));
+            let folded = |fold: Fold| Element::from(column![self.export.generate_button().map(Message::Export), self.more_button(MORE_BUTTON_HEIGHT, fold)].spacing(MORE_GAP));
 
             if fold == Fold::Dials {
                 groups.push(Self::divided(15.0, folded(fold)));
@@ -1463,7 +1467,7 @@ impl State {
                 groups.push(Self::divided(EXPORT_BUTTON_RULE_GAP, orbs));
             }
 
-            groups.push(Self::divided(EXPORT_BUTTON_RULE_GAP, self.export.view().map(Message::Export)));
+            groups.push(Self::divided(EXPORT_BUTTON_RULE_GAP, self.export.view_picked().map(Message::Export)));
         } else if self.selected_tab == DetailTab::Talents
             && let Some(talent_data) = cat.talent_data.as_ref() {
             let header = self.talents.header_view(talent_data, self.talent_levels.get(&cat.id), &cat.talent_costs, &self.img022_sheets, crushed).map(Message::Talents);
@@ -1472,10 +1476,10 @@ impl State {
                 groups.push(Self::divided(15.0, column![header, self.more_button(talents::COMPACT_BTN_HEIGHT, Fold::Dials)].spacing(talents::COMPACT_GAP).align_x(Horizontal::Center).into()));
             } else {
                 groups.push(Self::divided(15.0, header));
-                groups.push(Self::divided(EXPORT_BUTTON_RULE_GAP, self.export.view().map(Message::Export)));
+                groups.push(Self::divided(EXPORT_BUTTON_RULE_GAP, self.export.view_picked().map(Message::Export)));
             }
         } else if self.selected_tab == DetailTab::Details {
-            groups.push(Self::divided(15.0, self.export.view().map(Message::Export)));
+            groups.push(Self::divided(15.0, self.export.view_picked().map(Message::Export)));
         } else if self.selected_tab == DetailTab::Animation {
             groups.push(Self::divided(15.0, animation::debug_toggles(settings, Message::ToggleOrigin, Message::ToggleParts, Message::ToggleWorld, Some(Message::ToggleCombat))));
         }
@@ -1535,7 +1539,7 @@ impl State {
                     Some(stats) => self.abilities.header(stats).map(Message::Abilities),
                     None => self.abilities.versus_card().map(Message::Abilities),
                 };
-                let mut stack = column![].spacing(10).align_x(Horizontal::Center);
+                let mut stack = column![self.export.view_choices().map(Message::Export), rule::horizontal(1)].spacing(10).align_x(Horizontal::Center);
 
                 if self.more_fold == Fold::Dials {
                     stack = stack.push(cards);
@@ -1551,7 +1555,7 @@ impl State {
 
                 stack.into()
             }
-            _ => self.export.view().map(Message::Export),
+            _ => self.export.view_picked().map(Message::Export),
         };
 
         container(body).padding(10).center_x(Length::Fill).into()

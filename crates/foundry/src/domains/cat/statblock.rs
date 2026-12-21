@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use codex::cat::unit::Equipment;
 use codex::combat::orb::FIRST_FORM;
 use codex::combat::{Entity, Faction, Foe, Identity, Worn, get_talent};
 
@@ -9,11 +10,13 @@ use crate::domains::cat::combo;
 use crate::domains::cat::game::talents as talent_logic;
 use crate::systems::combat::registry::{AbilityIcon, format_stat, Magnification, StatContext, STAT_ATK_CYCLE, STAT_ATTACK, STAT_COOLDOWN, STAT_COST, STAT_DPS, STAT_HITPOINTS, STAT_KNOCKBACKS, STAT_RANGE, STAT_RARITY, STAT_SPEED};
 use crate::systems::combat::{AbilityItem, CustomIcon, Mark, RenderContext};
+use crate::systems::loadout;
 use crate::systems::statblock::{ComboCard, ComboSeat, DetailsData, EvolveCost, EvolveData, EvolveItem, OrbFace, SheetHead, SpiritData, StatCell, StatblockData, TalentCard, TalentsData};
 
 use super::files;
 use super::game::stats::get_final_stats;
 use super::grants::Grants;
+use super::level;
 use super::orbs;
 use super::scanner::CatEntry;
 use super::versus;
@@ -114,9 +117,7 @@ pub fn talents(subject: Subject<'_>) -> Option<TalentsData> {
         .map(|(index, group)| {
             let level = levels.get(&(index as u8)).copied().unwrap_or(0);
             let known = get_talent(group.ability_id);
-            let name = global.names.talent(group.ability_id).map(str::to_owned).unwrap_or_else(|| {
-                known.map_or_else(|| format!("Unknown Skill (ID: {})", group.ability_id), |def| global.names.ability(def.identity, Faction::Cat).to_owned())
-            });
+            let name = talent_name(global, group.ability_id);
             let (icon_id, custom_icon) = match known.map(|def| global.names.icon(def.identity)) {
                 Some(AbilityIcon::Standard(id)) => (Some(id), CustomIcon::None),
                 Some(AbilityIcon::Custom(custom)) => (None, custom),
@@ -145,12 +146,67 @@ pub fn talents(subject: Subject<'_>) -> Option<TalentsData> {
     })
 }
 
+fn talent_name(global: GlobalContext<'_>, ability_id: u8) -> String {
+    global.names.talent(ability_id).map(str::to_owned).unwrap_or_else(|| {
+        get_talent(ability_id).map_or_else(|| format!("Unknown Skill (ID: {ability_id})"), |def| global.names.ability(def.identity, Faction::Cat).to_owned())
+    })
+}
+
+fn talented(subject: &Subject<'_>) -> bool {
+    subject.grants.is_some() || subject.form >= FIRST_FORM
+}
+
+fn orb_of(global: GlobalContext<'_>, effects: &[String], titles: &orbs::Titles, held: &Equipment, worn: &Worn) -> loadout::Orb {
+    let effect = usize::try_from(worn.content).ok().and_then(|at| effects.get(at)).filter(|name| !name.is_empty()).cloned();
+    let grade = usize::try_from(worn.grade).ok().and_then(|grade| orbs::GRADES.get(grade)).copied().unwrap_or("?");
+    let target = held.attribute.and_then(|row| usize::try_from(row).ok()).and_then(|row| global.names.orb_trait(row)).map(str::to_owned);
+
+    loadout::Orb {
+        effect: effect.unwrap_or_else(|| format!("Orb {}", worn.content)),
+        grade: grade.to_owned(),
+        target,
+        title: titles.title(global.names, held),
+    }
+}
+
+pub fn loadout(subject: &Subject<'_>, catalog: &[Equipment]) -> loadout::Unit {
+    let cat = subject.cat;
+    let global = subject.global;
+    let (base, plus) = level::split(subject.level_input, cat.unitbuy.level_caps());
+
+    let talents = match (talented(subject), cat.talent_data.as_ref(), subject.talent_levels) {
+        (true, Some(data), Some(levels)) => data
+            .groups
+            .iter()
+            .enumerate()
+            .filter_map(|(index, group)| {
+                let level = u8::try_from(index).ok().and_then(|index| levels.get(&index)).copied().filter(|level| *level > 0)?;
+
+                Some(loadout::Talent { name: talent_name(global, group.ability_id), level, max_level: group.max_level.max(1) })
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+
+    let orbs = match subject.orbs {
+        [] => Vec::new(),
+        worn => {
+            let effects = orbs::effect_names(&global.vault.vfs);
+            let titles = orbs::Titles::load(&global.vault.vfs);
+
+            worn.iter().filter_map(|worn| Some(orb_of(global, &effects, &titles, catalog.get(worn.id as usize)?, worn))).collect()
+        }
+    };
+
+    loadout::Unit { id: cat.id_str(subject.form), name: cat.display_name(subject.form), level: loadout::level(base, plus), talents, orbs }
+}
+
 pub fn build(subject: Subject<'_>) -> Option<StatblockData> {
     build_against(subject, |_| Foe::default())
 }
 
 fn resolved(subject: &Subject<'_>, base_stats: &Entity) -> Entity {
-    let form_allows_talents = subject.grants.is_some() || subject.form >= 2;
+    let form_allows_talents = talented(subject);
     let talent_data = if form_allows_talents { subject.cat.talent_data.as_ref() } else { None };
     let talent_levels = if form_allows_talents { subject.talent_levels } else { None };
     let mut final_stats = get_final_stats(base_stats, subject.cat.curve.as_ref(), subject.current_level, talent_data, talent_levels, subject.global.treasure);
@@ -199,7 +255,7 @@ pub fn build_against(subject: Subject<'_>, versus: impl FnOnce(&Entity) -> Foe) 
     let cat = subject.cat;
     let dynamic_stats = unitid(&subject.global.vault.vfs, cat.id as i32);
     let base_stats = dynamic_stats.as_ref().and_then(|forms| forms.get(subject.form))?;
-    let form_allows_talents = subject.grants.is_some() || subject.form >= 2;
+    let form_allows_talents = talented(&subject);
     let talent_data = if form_allows_talents { cat.talent_data.as_ref() } else { None };
     let talent_levels = if form_allows_talents { subject.talent_levels } else { None };
     let final_stats = resolved(&subject, base_stats);

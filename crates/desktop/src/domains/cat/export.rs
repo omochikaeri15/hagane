@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use codex::cat::unit::Equipment;
 use codex::combat::{Foe, Worn};
 use foundry::systems::combat::lens::Lens;
 use foundry::common::context::GlobalContext;
@@ -7,9 +8,10 @@ use foundry::domains::cat::grants::Grants;
 use foundry::domains::cat::scanner::CatEntry;
 use foundry::domains::cat::statblock::{self, Subject};
 use foundry::domains::settings::Settings;
+use foundry::systems::loadout::{self, Format};
 
 use crate::common::SpriteSheet;
-use crate::widget::statblock_export::Request;
+use crate::widget::statblock_export::{Output, Request, Written};
 
 use super::DetailTab;
 
@@ -31,8 +33,8 @@ pub(super) struct Ctx<'a> {
     pub(super) orbs: Vec<Worn>,
 }
 
-pub(super) fn request(ctx: Ctx<'_>) -> Option<Request> {
-    let subject = Subject {
+fn subject<'a>(ctx: &'a Ctx<'a>) -> Subject<'a> {
+    Subject {
         cat: ctx.cat,
         form: ctx.form,
         current_level: ctx.current_level,
@@ -43,7 +45,21 @@ pub(super) fn request(ctx: Ctx<'_>) -> Option<Request> {
         grants: ctx.grants,
         lens: ctx.lens,
         orbs: &ctx.orbs,
-    };
+    }
+}
+
+pub(super) fn output(ctx: Ctx<'_>, catalog: &[Equipment], format: Format) -> Option<Output> {
+    if format == Format::Image {
+        return request(ctx).map(Output::Image);
+    }
+
+    let unit = statblock::loadout(&subject(&ctx), catalog);
+
+    Some(Output::Text(Written { body: loadout::text(&unit, format)?, file: loadout::file_name(&unit, format)? }))
+}
+
+pub(super) fn request(ctx: Ctx<'_>) -> Option<Request> {
+    let subject = subject(&ctx);
 
     match ctx.tab {
         DetailTab::Abilities => Some(Request::statblock(statblock::build_against(subject, |_| ctx.foe)?, ctx.sheets, ctx.settings)),
