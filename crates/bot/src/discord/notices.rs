@@ -28,8 +28,11 @@ async fn post(http: &serenity::Http, board: &Board, notice: &str, card: impl Fn(
 
     for (channel, held) in board.everyone() {
         if !whitelist::admits(held.server) {
-            warn!(server = held.server, "A server with notices is no longer on the whitelist, forgetting its channels");
-            board.leave(held.server);
+            if whitelist::settled() {
+                warn!(server = held.server, "A server with notices is no longer on the whitelist, forgetting its channels");
+                board.leave(held.server);
+            }
+
             continue;
         }
 
@@ -143,6 +146,11 @@ pub(super) async fn keep_posted(source: Arc<str>, http: Arc<serenity::Http>, boa
     let mut uploads: Vec<Notice> = Vec::new();
 
     loop {
+        if !whitelist::settled() {
+            tokio::time::sleep(POLL).await;
+            continue;
+        }
+
         let found = read(&client, base, Feed::Discoveries, &mut unread_found).await;
         let held = read(&client, base, Feed::Uploads, &mut unread_uploads).await;
         let after = board.cursor(Cursor::Uploads);
@@ -185,7 +193,9 @@ pub(super) async fn keep_watch(http: Arc<serenity::Http>, board: Arc<Board>, man
     loop {
         let online = connected(&*manager.runners.lock().await);
 
-        if let Some(outage) = watch.tick(outage::now(), online) {
+        whitelist::retry();
+
+        if let Some(outage) = watch.tick(outage::now(), online, whitelist::settled()) {
             info!(start = outage.start, end = outage.end, cause = ?outage.cause, "Back online after an outage");
             post(&http, &board, "status", |_, wanted| wanted.status.then(|| outage.card())).await;
         }

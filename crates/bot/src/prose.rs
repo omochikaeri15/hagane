@@ -260,6 +260,12 @@ pub(crate) const HOME_FEED: Line = Line::new("Update and status notices, posted 
 pub(crate) const PAGE_FEED: Line = Line::new("Posts in a channel when the website gets new game data, when I've loaded it too, when a new game version shows up in the store, or when I'm back after a minute or more offline. `hg!feed` on its own lists what this server gets.", "Posts in a channel when the website gets new game data, when I've loaded it too, when a new game version shows up in the store, or when I'm back after a minute or more offline. `hg!feed` on its own lists what this server gets. I-It's not like I watch the store all day for you!");
 pub(crate) const HOME_WHITELIST: Line = Line::new("Which servers and users I work for. Only my admins see this", "Which servers and users I work for. Only my admins see this, so don't go bragging!");
 pub(crate) const PAGE_WHITELIST: Line = Line::new("The servers I stay in, and the users who get new encodes in DMs and their own installs. Only my admins can use it, and only they see this page.", "The servers I stay in, and the users who get new encodes in DMs and their own installs. Only my admins can use it, and only they see this page. I-It's not like I'd let just anyone decide!");
+pub(crate) const WHITELIST_DOWN: Line = Line::new("I can't read my whitelist right now, so I'm not answering in any server. Try again in a bit", "I can't read my whitelist right now, so I'm not answering anyone! Try again in a bit!");
+pub(crate) const ROSTER_BROKEN: Line = Line::new("I can't read whitelist.json ({reason}), so I won't write over it. Fix the file and I'll pick it up within a few seconds", "I can't even read whitelist.json ({reason}), so I'm not writing over it! Fix the file and I'll notice in a few seconds!");
+pub(crate) const ROSTER_PICK: Line = Line::new("Pick a {what} to remove it", "Pick the {what} you want gone already!");
+pub(crate) const ROSTER_EMPTY: Line = Line::new("There's no {what} on the whitelist", "There isn't a single {what} on the whitelist, dummy!");
+pub(crate) const ROSTER_UNNAMED: Line = Line::new("Nothing on the whitelist is called `{name}`. `{prefix}whitelist list` shows what is", "Nothing on the whitelist is called `{name}`! Check `{prefix}whitelist list`, dummy!");
+pub(crate) const ROSTER_TWINS: Line = Line::new("More than one is called `{name}`, so remove it by ID: {ids}", "More than one is called `{name}`, so use an ID already: {ids}");
 pub(crate) const NOT_ADMIN: Line = Line::new("Only my admins can change the whitelist", "Only my admins get to touch the whitelist! Nice try!");
 pub(crate) const ROSTER_USAGE: Line = Line::new("{reason}. It's `{prefix}whitelist add`, `remove` or `list`, then `server` or `user` and an ID", "{reason}! It's `{prefix}whitelist add`, `remove` or `list`, then `server` or `user` and an ID, geez!");
 pub(crate) const ROSTER_ADDED: Line = Line::new("Added {who} to the whitelist", "Fine, {who} is on the whitelist now. D-Don't make me regret it!");
@@ -289,7 +295,13 @@ pub(crate) const ALIAS_CLEARED: Line = Line::new("Every alias is removed", "They
 pub(crate) const ALIAS_RESET: Line = Line::new("Your aliases are back to the built-in ones", "Your aliases are back to the built-in ones. D-Don't mess them up again!");
 
 #[cfg(test)]
-pub(crate) const LINES: [&Line; 139] = [
+pub(crate) const LINES: [&Line; 145] = [
+    &WHITELIST_DOWN,
+    &ROSTER_BROKEN,
+    &ROSTER_PICK,
+    &ROSTER_EMPTY,
+    &ROSTER_UNNAMED,
+    &ROSTER_TWINS,
     &HOME_WHITELIST,
     &PAGE_WHITELIST,
     &NOT_ADMIN,

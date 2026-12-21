@@ -214,8 +214,8 @@ pub(super) async fn on_modal(ctx: &serenity::Context, form: &serenity::ModalInte
         return on_alias_jump(ctx, form, data, rest).await;
     }
 
-    if let Some(shown) = form.data.custom_id.strip_prefix(ROSTER_JUMP) {
-        return on_roster_jump(ctx, form, shown).await;
+    if let Some(rest) = form.data.custom_id.strip_prefix(ROSTER_JUMP) {
+        return on_roster_jump(ctx, form, data, rest).await;
     }
 
     if let Some(rest) = form.data.custom_id.strip_prefix(SEEK_JUMP) {

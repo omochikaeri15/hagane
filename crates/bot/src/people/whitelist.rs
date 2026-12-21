@@ -1,9 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::ErrorKind;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
-use tracing::error;
+use tracing::{error, info};
 
 const FILE: &str = "whitelist.json";
 const PARTIAL: &str = "whitelist.json.partial";
@@ -24,24 +25,65 @@ struct Listing {
     users: BTreeSet<u64>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum State {
+    #[default]
+    Missing,
+    Broken,
+    Read,
+}
+
 #[derive(Debug, Default)]
 struct Roster {
     listing: Listing,
     names: BTreeMap<(Listed, u64), String>,
-    read: bool,
+    state: State,
+    reason: String,
+}
+
+fn load() -> Result<Listing, (State, String)> {
+    let bytes = fs::read(FILE).map_err(|err| (if err.kind() == ErrorKind::NotFound { State::Missing } else { State::Broken }, err.to_string()))?;
+
+    serde_json::from_slice::<Listing>(&bytes).map_err(|err| (State::Broken, err.to_string()))
 }
 
 impl Roster {
     fn open() -> Self {
-        let listing = fs::read(FILE).map_err(|err| err.to_string()).and_then(|bytes| serde_json::from_slice::<Listing>(&bytes).map_err(|err| err.to_string()));
+        let mut roster = Self::default();
 
-        listing.map_or_else(
-            |reason| {
-                error!("{FILE} could not be read, so nothing is whitelisted and no server will be left until it can be: {}", reason);
-                Self::default()
-            },
-            |listing| Self { listing, read: true, ..Self::default() },
-        )
+        roster.reload();
+
+        if roster.state != State::Read {
+            error!("{FILE} could not be read, so I answer in no server and leave none until it can be: {}", roster.reason);
+        }
+
+        roster
+    }
+
+    fn reload(&mut self) {
+        match load() {
+            Ok(listing) => {
+                self.listing = listing;
+                self.state = State::Read;
+                self.reason.clear();
+            }
+            Err((state, reason)) => {
+                self.state = state;
+                self.reason = reason;
+            }
+        }
+    }
+
+    fn writable(&mut self) -> Result<(), String> {
+        if self.state == State::Broken {
+            self.reload();
+        }
+
+        self.kept()
+    }
+
+    fn kept(&self) -> Result<(), String> {
+        if self.state == State::Broken { Err(self.reason.clone()) } else { Ok(()) }
     }
 
     fn held(&self, listed: Listed) -> &BTreeSet<u64> {
@@ -84,7 +126,7 @@ impl Roster {
         let written = serde_json::to_vec_pretty(&self.listing).map_err(|err| err.to_string()).and_then(|bytes| fs::write(PARTIAL, bytes).and_then(|()| fs::rename(PARTIAL, FILE)).map_err(|err| err.to_string()));
 
         match written {
-            Ok(()) => self.read = true,
+            Ok(()) => self.state = State::Read,
             Err(reason) => error!("{FILE} could not be saved, so the change only lasts until a restart: {}", reason),
         }
     }
@@ -107,7 +149,19 @@ pub(crate) fn trusts(user: u64) -> bool {
 }
 
 pub(crate) fn settled() -> bool {
-    roster().read
+    roster().state == State::Read
+}
+
+pub(crate) fn retry() {
+    let mut roster = roster();
+
+    if roster.state != State::Read {
+        roster.reload();
+
+        if roster.state == State::Read {
+            info!("{FILE} can be read again");
+        }
+    }
 }
 
 pub(crate) fn name(listed: Listed, id: u64) -> Option<String> {
@@ -120,26 +174,32 @@ pub(crate) fn listed(listed: Listed) -> Vec<(u64, String)> {
     roster.held(listed).iter().map(|id| (*id, roster.name(listed, *id).unwrap_or_default().to_owned())).collect()
 }
 
-pub(crate) fn add(listed: Listed, id: u64, name: &str) -> bool {
+pub(crate) fn add(listed: Listed, id: u64, name: &str) -> Result<bool, String> {
     let mut roster = roster();
+
+    roster.writable()?;
+
     let added = roster.add(listed, id, name);
 
     if added {
         roster.save();
     }
 
-    added
+    Ok(added)
 }
 
-pub(crate) fn remove(listed: Listed, id: u64) -> bool {
+pub(crate) fn remove(listed: Listed, id: u64) -> Result<bool, String> {
     let mut roster = roster();
+
+    roster.writable()?;
+
     let removed = roster.remove(listed, id);
 
     if removed {
         roster.save();
     }
 
-    removed
+    Ok(removed)
 }
 
 pub(crate) fn rename(listed: Listed, id: u64, name: &str) {
@@ -154,7 +214,7 @@ mod tests {
     #[test]
     fn the_file_holds_ids_and_names_come_from_discord() {
         let listing: Listing = serde_json::from_str(r#"{"servers":[1456204440951455786],"users":[1360862647578394704]}"#).unwrap();
-        let mut roster = Roster { listing, read: true, ..Roster::default() };
+        let mut roster = Roster { listing, state: State::Read, ..Roster::default() };
 
         assert_eq!(roster.name(Listed::Server, 1456204440951455786), None);
         roster.rename(Listed::Server, 1456204440951455786, "Hagane");
@@ -165,5 +225,14 @@ mod tests {
         assert_eq!(roster.name(Listed::User, 7), None);
         assert_eq!(serde_json::to_string(&roster.listing).unwrap(), r#"{"servers":[1456204440951455786],"users":[1360862647578394704]}"#);
         assert!(admin(1360862647578394704) && !admin(7));
+    }
+
+    // A file that is there but can't be read is never written over; a missing one may be started fresh.
+    #[test]
+    fn a_broken_file_is_never_written_over() {
+        let broken = Roster { state: State::Broken, reason: "expected value at line 1".to_owned(), ..Roster::default() };
+
+        assert_eq!(broken.kept(), Err("expected value at line 1".to_owned()));
+        assert!(Roster::default().kept().is_ok());
     }
 }

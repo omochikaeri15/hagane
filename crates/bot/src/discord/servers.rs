@@ -10,7 +10,9 @@ use super::presses::{on_modal, on_press};
 const NOTICE_TRIES: usize = 5;
 
 pub(super) fn refusal(guild: Option<serenity::GuildId>, personal: bool) -> Option<&'static Line> {
-    guild.filter(|guild| !personal && !whitelist::admits(guild.get())).map(|_| &prose::UNLISTED)
+    let line = if whitelist::settled() { &prose::UNLISTED } else { &prose::WHITELIST_DOWN };
+
+    guild.filter(|guild| !personal && !whitelist::admits(guild.get())).map(|_| line)
 }
 
 pub(super) fn encodes_for(personal: bool, user: serenity::UserId) -> bool {
@@ -119,7 +121,7 @@ mod tests {
         assert!(personal(elsewhere, &by_user), "her own install in someone else's server is personal");
         assert!(!personal(elsewhere, &by_server), "a server that installed her is not");
         assert_eq!(refusal(None, true), None);
-        assert_eq!(refusal(elsewhere, false), Some(&prose::UNLISTED));
+        assert!(refusal(elsewhere, false).is_some(), "a server that isn't listed is turned away");
         assert_eq!(refusal(elsewhere, true), None, "the whitelist is for servers that install her");
         assert!(encodes_for(false, ME));
         assert!(encodes_for(true, owner));

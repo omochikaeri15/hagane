@@ -20,6 +20,7 @@ pub(crate) enum Cause {
     Lost,
     Froze,
     Restarted,
+    Unlisted,
 }
 
 impl Cause {
@@ -28,6 +29,7 @@ impl Cause {
             Cause::Lost => "I lost my connection to Discord.",
             Cause::Froze => "My server froze, so I lost my connection to Discord.",
             Cause::Restarted => "I was restarted.",
+            Cause::Unlisted => "My whitelist couldn't be read, so I turned every server away.",
         }
     }
 }
@@ -101,15 +103,15 @@ impl Watch {
         pending.back = None;
     }
 
-    pub(crate) fn tick(&mut self, now: u64, connected: bool) -> Option<Outage> {
+    pub(crate) fn tick(&mut self, now: u64, connected: bool, listed: bool) -> Option<Outage> {
         let last = std::mem::replace(&mut self.last, now);
 
         if now.saturating_sub(last) >= FROZEN {
             self.begin(last, Cause::Froze);
         }
 
-        if !connected {
-            self.begin(self.fine, Cause::Lost);
+        if let Some(cause) = [(!connected, Cause::Lost), (!listed, Cause::Unlisted)].into_iter().filter(|(down, _)| *down).map(|(_, cause)| cause).max() {
+            self.begin(self.fine, cause);
             return None;
         }
 
@@ -154,7 +156,7 @@ mod tests {
     use super::*;
 
     fn ticked(watch: &mut Watch, from: u64, to: u64, connected: bool) -> Vec<Outage> {
-        (from..=to).step_by(5).filter_map(|now| watch.tick(now, connected)).collect()
+        (from..=to).step_by(5).filter_map(|now| watch.tick(now, connected, true)).collect()
     }
 
     // The night of 2026-12-20: the server stops for 51 seconds, the connection drops a little later, and only one notice comes of it.
@@ -163,7 +165,7 @@ mod tests {
         let mut watch = Watch::new(1_000, None);
 
         assert!(ticked(&mut watch, 1_005, 1_100, true).is_empty());
-        assert_eq!(watch.tick(1_151, true), None, "the first tick after the freeze");
+        assert_eq!(watch.tick(1_151, true, true), None, "the first tick after the freeze");
         assert!(ticked(&mut watch, 1_156, 1_171, true).is_empty());
         assert!(ticked(&mut watch, 1_176, 1_256, false).is_empty());
         assert_eq!(ticked(&mut watch, 1_261, 1_400, true), [Outage { start: 1_100, end: 1_261, cause: Cause::Froze }]);
@@ -185,6 +187,16 @@ mod tests {
         let mut deployed = Watch::new(5_000, Some(4_994));
 
         assert!(ticked(&mut deployed, 5_005, 5_200, true).is_empty(), "a deploy is a few seconds");
+    }
+
+    // A whitelist that can't be read turns every server away, so the time until it can be is an outage too, even across a restart.
+    #[test]
+    fn an_unreadable_whitelist_counts_as_offline() {
+        let mut watch = Watch::new(5_000, Some(4_990));
+        let unlisted: Vec<Outage> = (5_005..=5_200).step_by(5).filter_map(|now| watch.tick(now, true, false)).collect();
+
+        assert!(unlisted.is_empty());
+        assert_eq!(ticked(&mut watch, 5_205, 5_300, true), [Outage { start: 4_990, end: 5_205, cause: Cause::Unlisted }]);
     }
 
     #[test]
