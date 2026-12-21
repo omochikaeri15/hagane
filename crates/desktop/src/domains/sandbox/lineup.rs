@@ -229,6 +229,7 @@ pub enum Message {
     UnitPopup(popup::Message),
     Drop(Cell),
     Create,
+    Duplicate,
     Delete,
     DeleteExpired,
     Load(usize),
@@ -824,6 +825,13 @@ impl State {
 
                 Task::none()
             }
+            Message::Duplicate => {
+                app_state.sandbox.roster.duplicate();
+                self.deleting.clear();
+                self.close();
+
+                Task::none()
+            }
             Message::Delete => {
                 if !self.deleting.is_set() {
                     return self.deleting.set((), Message::DeleteExpired);
@@ -1146,6 +1154,11 @@ impl State {
             .size(NAME_SIZE)
             .style(theme::rounded_input);
 
+        let duplicate = button(theme::centered_text("Duplicate").size(NAME_SIZE).width(Length::Fill))
+            .width(Length::Fill)
+            .style(theme::primary_button)
+            .on_press_maybe(roster.current().is_some().then_some(Message::Duplicate));
+
         let rename = text_input("Lineup Name", named).on_input(Message::Rename).padding(4).size(NAME_SIZE).style(theme::rounded_input);
 
         let mut listed = Column::new().spacing(4);
@@ -1177,6 +1190,7 @@ impl State {
                 actions,
                 search,
                 smooth_scroll(scrollable(listed).width(Length::Fill).height(Length::Fill)),
+                duplicate,
                 rename,
             ]
                 .spacing(8),

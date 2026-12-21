@@ -16,6 +16,7 @@ pub(super) const FIRST_TALENT_FORM: usize = 2;
 const ULTRA_FORM: usize = 3;
 const ULTRA_LEVEL: u32 = 60;
 pub(crate) const UNNAMED: &str = "New Lineup";
+const COPY_SUFFIX: &str = " (Copy)";
 const MOD_HISTORIES: usize = 3;
 const MOUNT_JOIN: &str = "+";
 
@@ -576,6 +577,18 @@ impl Roster {
         self.selected = self.lineups.len() - 1;
     }
 
+    pub fn duplicate(&mut self) {
+        let Some(original) = self.lineups.get(self.selected) else {
+            return;
+        };
+
+        let named = if original.name.trim().is_empty() { UNNAMED } else { original.name.as_str() };
+        let copy = Lineup { name: format!("{named}{COPY_SUFFIX}"), slots: original.slots.clone(), bench: original.bench.clone(), ..Lineup::default() };
+
+        self.selected += 1;
+        self.lineups.insert(self.selected, copy);
+    }
+
     pub fn delete(&mut self) {
         if self.selected < self.lineups.len() {
             self.lineups.remove(self.selected);
@@ -599,6 +612,27 @@ mod tests {
 
     fn unit(id: u32) -> Member {
         Member { id, level: "30".to_owned(), ..Member::default() }
+    }
+
+    // A copy lands right after the lineup it came from, holds the same cats in the same cells,
+    // and is its own lineup, so editing it never touches the original.
+    #[test]
+    fn a_duplicate_sits_after_its_original_and_is_picked() {
+        let mut roster = Roster::default();
+
+        roster.current_mut().slots = vec![unit(269), Member { form: 2, ..unit(10) }];
+        roster.current_mut().bench[3] = Some(unit(44));
+        roster.create();
+        roster.selected = 0;
+        roster.duplicate();
+
+        let (original, copy) = (&roster.lineups[0], &roster.lineups[1]);
+
+        assert_eq!(roster.selected, 1);
+        assert_eq!(roster.lineups.len(), 3);
+        assert_eq!((&copy.slots, &copy.bench), (&original.slots, &original.bench));
+        assert_eq!(copy.name, format!("{UNNAMED}{COPY_SUFFIX}"));
+        assert_ne!(copy.id, original.id);
     }
 
     // A form that only a mod supplied falls back once that mod is gone.
