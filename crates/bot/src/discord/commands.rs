@@ -41,13 +41,13 @@ pub(super) async fn donothing(ctx: Context<'_>) -> Result<(), Error> {
     Ok(())
 }
 
-async fn greet(ctx: Context<'_>, more: Option<&str>) -> Result<(), Error> {
+async fn greet(ctx: Context<'_>, more: Option<&str>, lines: &greeting::Lines) -> Result<(), Error> {
     if more.is_some() && unasked(ctx.prefix()) {
         debug!("Chat that only opened with a greeting was left alone");
         return Ok(());
     }
 
-    let line = greeting::said(prose_of(ctx));
+    let line = lines.said(prose_of(ctx));
     let line = if line.contains(greeting::ENEMIES) { line.replace(greeting::ENEMIES, &counting(ctx.data()).await?) } else { line.to_owned() };
 
     say(ctx, line).await?;
@@ -133,7 +133,12 @@ pub(super) async fn help(ctx: Context<'_>, #[description = "A command to explain
     explain(ctx, command.as_deref()).await
 }
 
-#[poise::command(prefix_command)]
+#[poise::command(prefix_command, aliases("hello"))]
 pub(super) async fn hi(ctx: Context<'_>, #[rest] more: Option<String>) -> Result<(), Error> {
-    greet(ctx, more.as_deref()).await
+    greet(ctx, more.as_deref(), &greeting::HELLO).await
+}
+
+#[poise::command(prefix_command)]
+pub(super) async fn bye(ctx: Context<'_>, #[rest] more: Option<String>) -> Result<(), Error> {
+    greet(ctx, more.as_deref(), &greeting::BYE).await
 }
