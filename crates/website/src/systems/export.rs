@@ -291,7 +291,7 @@ pub(crate) fn ExportChoices(action: Signal<loadout::Action>, format: Signal<Form
                 }
             }
         } else {
-            div { class: "combo dial idle", {loadout::Action::Export.label()} }
+            div { class: "combo dial idle", {loadout::Action::File.label()} }
         }
         select { class: "combo dial", value: "{shaped}",
             onchange: move |event| {
@@ -324,7 +324,7 @@ pub(crate) fn Generate(request: Callback<(), Option<Shot>>, text: Callback<Forma
             return;
         }
 
-        let chosen = if can_copy { *action.peek() } else { loadout::Action::Export };
+        let chosen = if can_copy { *action.peek() } else { loadout::Action::File };
         let shape = *format.peek();
 
         ran.set(chosen);
@@ -347,7 +347,7 @@ pub(crate) fn Generate(request: Callback<(), Option<Shot>>, text: Callback<Forma
                 };
                 let outcome = match chosen {
                     loadout::Action::Copy => platform.host().copy_text(written.body).await,
-                    loadout::Action::Export => {
+                    loadout::Action::File => {
                         platform.host().download(&written.file, TEXT_MIME, Bytes::from(written.body.into_bytes()));
                         Ok(())
                     }
@@ -376,7 +376,7 @@ pub(crate) fn Generate(request: Callback<(), Option<Shot>>, text: Callback<Forma
 
                 match chosen {
                     loadout::Action::Copy => platform.host().copy_image(bytes).await,
-                    loadout::Action::Export => {
+                    loadout::Action::File => {
                         platform.host().download(&name, IMAGE_MIME, bytes);
                         Ok(())
                     }
@@ -393,7 +393,7 @@ pub(crate) fn Generate(request: Callback<(), Option<Shot>>, text: Callback<Forma
     });
     let (busy, success) = match ran() {
         loadout::Action::Copy => ("Copying...", "Copied!"),
-        loadout::Action::Export => ("Exporting...", "Exported!"),
+        loadout::Action::File => ("Exporting...", "Exported!"),
     };
 
     rsx! {

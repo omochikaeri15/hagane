@@ -16,16 +16,16 @@ const EXPORTS: &str = "exports";
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Action {
     #[default]
-    Export,
+    File,
     Copy,
 }
 
 impl Action {
-    pub const ALL: [Action; 2] = [Action::Export, Action::Copy];
+    pub const ALL: [Action; 2] = [Action::File, Action::Copy];
 
     pub fn label(self) -> &'static str {
         match self {
-            Action::Export => "Export",
+            Action::File => "File",
             Action::Copy => "Copy",
         }
     }

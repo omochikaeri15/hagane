@@ -268,7 +268,7 @@ impl State {
 
             match action {
                 Action::Copy => JobResult::Copy(build_result),
-                Action::Export => {
+                Action::File => {
                     let result = build_result.and_then(|image| (work.save)(&image));
                     if let Err(err) = &result {
                         error!("{kind} image save failed: {err}");
@@ -298,8 +298,8 @@ impl State {
 
                 self.settle(Action::Copy, result.is_ok())
             }
-            Action::Export => {
-                self.pending = Some(Action::Export);
+            Action::File => {
+                self.pending = Some(Action::File);
 
                 Task::perform(
                     smol::unblock(move || {
@@ -318,7 +318,7 @@ impl State {
 
         match action {
             Action::Copy => self.copy_feedback.set(passed, Message::CopyFeedbackExpired),
-            Action::Export => self.save_feedback.set(passed, Message::SaveFeedbackExpired),
+            Action::File => self.save_feedback.set(passed, Message::SaveFeedbackExpired),
         }
     }
 
@@ -343,7 +343,7 @@ impl State {
                 error!("{kind} statblock export failed: {err}");
                 self.settle(Action::Copy, false)
             }
-            JobResult::Save(result) => self.settle(Action::Export, result.is_ok()),
+            JobResult::Save(result) => self.settle(Action::File, result.is_ok()),
         }
     }
 
@@ -382,7 +382,7 @@ impl State {
         let ran = self.pending.or(ended.map(|(action, _)| action)).unwrap_or(self.action);
         let (busy_label, success) = match ran {
             Action::Copy => ("Copying...", "Copied!"),
-            Action::Export => ("Exporting...", "Exported!"),
+            Action::File => ("Exporting...", "Exported!"),
         };
         let busy = self.pending.is_some();
         let feedback = ended.map(|(_, passed)| passed);
@@ -415,13 +415,13 @@ impl State {
         let copy_feedback = self.copy_feedback.get().copied();
         let copy_label = feedback_label(copy_busy, copy_feedback, "Copy Image", "Copying...", "Copied!");
 
-        let save_busy = self.pending == Some(Action::Export);
+        let save_busy = self.pending == Some(Action::File);
         let save_feedback = self.save_feedback.get().copied();
         let save_label = feedback_label(save_busy, save_feedback, "Export Image", "Exporting...", "Exported!");
 
         [
             self.action_button(copy_label, copy_busy, copy_feedback, Message::Clicked(Action::Copy)),
-            self.action_button(save_label, save_busy, save_feedback, Message::Clicked(Action::Export)),
+            self.action_button(save_label, save_busy, save_feedback, Message::Clicked(Action::File)),
         ]
     }
 
