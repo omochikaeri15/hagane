@@ -323,6 +323,7 @@ enum ActivePopup {
     SandboxJailbreakExport,
     SandboxJailbreakFilter,
     SandboxLineupMore,
+    SandboxLineupManage,
     SandboxReplayMore,
     SandboxJailbreakMore,
     SeedtrackUnit,
@@ -336,7 +337,7 @@ enum ActivePopup {
 
 impl ActivePopup {
     #[cfg(test)]
-    const ALL: [Self; 61] = [
+    const ALL: [Self; 62] = [
         Self::InitErrors,
         Self::Updater,
         Self::VersionNotice,
@@ -389,6 +390,7 @@ impl ActivePopup {
         Self::SandboxJailbreakExport,
         Self::SandboxJailbreakFilter,
         Self::SandboxLineupMore,
+        Self::SandboxLineupManage,
         Self::SandboxReplayMore,
         Self::SandboxJailbreakMore,
         Self::SeedtrackUnit,
@@ -411,6 +413,7 @@ impl ActivePopup {
             Self::CatOrb => popup::Kind::CatOrb,
             Self::CatMore => popup::Kind::CatMore,
             Self::SandboxLineupMore => popup::Kind::SandboxMore,
+            Self::SandboxLineupManage => popup::Kind::LineupManage,
             Self::SandboxReplayMore => popup::Kind::ReplayMore,
             Self::SandboxJailbreakMore => popup::Kind::JailbreakMore,
             Self::EnemyExport => popup::Kind::EnemyAnimationExport,
@@ -2642,6 +2645,7 @@ impl HaganeApp {
         self.sync_popup(ActivePopup::SandboxJailbreakExport, self.sandbox_state.jailbreak_export_open());
         self.sync_popup(ActivePopup::SandboxJailbreakFilter, self.sandbox_state.jailbreak_filter_open());
         self.sync_popup(ActivePopup::SandboxLineupMore, self.sandbox_state.lineup_more_open());
+        self.sync_popup(ActivePopup::SandboxLineupManage, self.sandbox_state.lineup_manage_open());
         self.sync_popup(ActivePopup::SandboxReplayMore, self.sandbox_state.replay_more_open());
         self.sync_popup(ActivePopup::SandboxJailbreakMore, self.sandbox_state.jailbreak_more_open());
     }
@@ -2803,6 +2807,13 @@ impl HaganeApp {
                         let global = GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.sandbox_treasure, names: &self.names };
 
                         self.sandbox_state.lineup_more_view(self.window_size, global).map(|view| view.map(Message::Sandbox))
+                    }
+                    ActivePopup::SandboxLineupManage => {
+                        if !matches!(self.current_page, Page::Sandbox) || self.app_state.sandbox.tab != crate::app::state::SandboxTab::Lineup {
+                            return None;
+                        }
+
+                        self.sandbox_state.lineup_manage_view(self.window_size, &self.app_state).map(|view| view.map(Message::Sandbox))
                     }
                     ActivePopup::SandboxReplayMore => {
                         if !matches!(self.current_page, Page::Sandbox) || self.app_state.sandbox.tab != crate::app::state::SandboxTab::Replay {

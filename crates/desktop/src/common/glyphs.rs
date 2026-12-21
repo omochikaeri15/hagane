@@ -23,6 +23,8 @@ const WIDE: [(u32, u32); 12] = [
 ];
 
 const MIDDLE_DOT: char = '\u{00b7}';
+const TRAIL: &str = "...";
+const CLIPPED_HELD: usize = 256;
 
 static MONO: OnceLock<String> = OnceLock::new();
 
@@ -54,6 +56,59 @@ pub(crate) fn shaping(label: &str) -> Shaping {
     match label.chars().all(|glyph| glyph.is_ascii() || glyph == MIDDLE_DOT) {
         true => Shaping::Basic,
         false => Shaping::Auto,
+    }
+}
+
+pub(crate) struct Clipper {
+    ruler: Ruler,
+    room: f32,
+    held: HashMap<String, String>,
+}
+
+impl Clipper {
+    pub(crate) fn new(font: Font, size: f32, room: f32) -> Self {
+        Self { ruler: Ruler::new(font, size), room, held: HashMap::new() }
+    }
+
+    pub(crate) fn clip(&mut self, content: &str) -> String {
+        if let Some(shown) = self.held.get(content) {
+            return shown.clone();
+        }
+
+        if self.held.len() >= CLIPPED_HELD {
+            self.held.clear();
+        }
+
+        let shown = self.fit(content);
+
+        self.held.insert(content.to_owned(), shown.clone());
+        shown
+    }
+
+    fn fit(&mut self, content: &str) -> String {
+        if self.ruler.width(content) <= self.room {
+            return content.to_owned();
+        }
+
+        let glyphs: Vec<char> = content.chars().collect();
+        let head = |keep: usize| {
+            let kept: String = glyphs.iter().take(keep).collect();
+
+            format!("{}{TRAIL}", kept.trim_end())
+        };
+        let (mut low, mut high) = (0, glyphs.len());
+
+        while low < high {
+            let keep = (low + high).div_ceil(2);
+
+            if self.ruler.width(&head(keep)) <= self.room {
+                low = keep;
+            } else {
+                high = keep - 1;
+            }
+        }
+
+        head(low)
     }
 }
 
@@ -114,6 +169,19 @@ pub(crate) fn columns(text: &str) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A lineup name too long for its row ends in dots and still fits, so it never runs under
+    // the count beside it. A name that fits is left exactly as typed.
+    #[test]
+    fn a_long_name_ends_in_dots_inside_its_room() {
+        let mut clipper = Clipper::new(Font::DEFAULT, 13.0, 80.0);
+        let mut ruler = Ruler::new(Font::DEFAULT, 13.0);
+        let long = clipper.clip("The Ultimate Anti Floating Cheese Lineup");
+
+        assert!(long.ends_with(TRAIL));
+        assert!(ruler.width(&long) <= 80.0);
+        assert_eq!(clipper.clip("Short"), "Short");
+    }
 
     #[test]
     fn kana_and_kanji_take_two_columns() {

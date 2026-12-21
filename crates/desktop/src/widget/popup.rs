@@ -92,6 +92,7 @@ pub enum Kind {
     Cloud,
     Exceptions,
     Backups,
+    LineupManage,
     Changelog,
     Notice,
     Updater,
@@ -273,7 +274,7 @@ pub enum Kind {
     ModRig,
 }
 
-pub(crate) const KIND_COUNT: usize = 196;
+pub(crate) const KIND_COUNT: usize = 197;
 
 const KINDS: [Kind; KIND_COUNT] = [
     Kind::CatFilter,
@@ -292,6 +293,7 @@ const KINDS: [Kind; KIND_COUNT] = [
     Kind::Cloud,
     Kind::Exceptions,
     Kind::Backups,
+    Kind::LineupManage,
     Kind::Changelog,
     Kind::Notice,
     Kind::Updater,
@@ -494,6 +496,7 @@ impl Kind {
             Self::Cloud => "cloud",
             Self::Exceptions => "exceptions",
             Self::Backups => "backups",
+            Self::LineupManage => "lineup_manage",
             Self::Changelog => "changelog",
             Self::Notice => "notice",
             Self::Updater => "updater",

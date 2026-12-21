@@ -55,6 +55,24 @@ const STYLE_RESISTS: [Identity; 7] = [
     Identity::Curse,
 ];
 
+#[derive(Clone, Copy)]
+enum Mark {
+    Plain(&'static str),
+    Effect(Identity),
+    Target(Identity),
+}
+
+const CANNON_MARKS: [Mark; 8] = [
+    Mark::Plain("Basic"),
+    Mark::Effect(Identity::Slow),
+    Mark::Plain("Wall"),
+    Mark::Effect(Identity::Freeze),
+    Mark::Target(Identity::TraitMetal),
+    Mark::Target(Identity::TraitZombie),
+    Mark::Effect(Identity::BarrierBreaker),
+    Mark::Effect(Identity::Curse),
+];
+
 const FOUNDATION_RESISTS: [Identity; 12] = [
     Identity::TraitRed,
     Identity::TraitFloating,
@@ -112,6 +130,19 @@ fn resist_label<'a>(part: i32, kind: Option<&i32>, resists: &[Identity], label: 
     kind.and_then(|kind| usize::try_from(*kind).ok())
         .and_then(|kind| resists.get(kind))
         .map_or_else(|| name(part), |resist| label(*resist).to_owned())
+}
+
+pub fn cannon_effect(part: i32, names: &NameBook) -> String {
+    match usize::try_from(part).ok().and_then(|index| CANNON_MARKS.get(index)) {
+        Some(Mark::Plain(label)) => (*label).to_owned(),
+        Some(Mark::Effect(identity)) => names.ability(*identity, Faction::Cat).to_owned(),
+        Some(Mark::Target(identity)) => names.trait_label(*identity).to_owned(),
+        None => name(part),
+    }
+}
+
+pub fn set_name(part: i32, names: &NameBook) -> String {
+    names.cannon(part).map_or_else(|| name(part), str::to_owned)
 }
 
 pub fn style_effect(kind: usize, names: &NameBook) -> Option<&str> {

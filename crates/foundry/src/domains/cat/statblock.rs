@@ -198,12 +198,12 @@ fn gather(subject: &Subject<'_>, catalog: &[Equipment], names: &NameBook, titles
     loadout::Unit { id: cat.id_str(subject.form), name, level: loadout::level(base, plus), talents, orbs }
 }
 
-pub fn loadout(subject: &Subject<'_>, catalog: &[Equipment], format: loadout::Format) -> loadout::Unit {
+pub fn loadout(subject: &Subject<'_>, catalog: &[Equipment], format: loadout::Format, spoken: &NameBook) -> loadout::Unit {
     let cat = subject.cat;
     let vfs = &subject.global.vault.vfs;
 
     let Some(code) = format.language() else {
-        return gather(subject, catalog, subject.global.names, || orbs::Titles::load(vfs), cat.display_name(subject.form));
+        return gather(subject, catalog, spoken, || orbs::Titles::load(vfs), cat.display_name(subject.form));
     };
 
     let names = subject.global.vault.vds.names.pinned(vfs, code);

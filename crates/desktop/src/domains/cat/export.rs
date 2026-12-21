@@ -53,7 +53,8 @@ pub(super) fn output(ctx: Ctx<'_>, catalog: &[Equipment], format: Format) -> Opt
         return request(ctx).map(Output::Image);
     }
 
-    let unit = statblock::loadout(&subject(&ctx), catalog, format);
+    let spoken = ctx.global.vault.vds.names.book(&ctx.global.vault.vfs, ctx.global.localizable);
+    let unit = statblock::loadout(&subject(&ctx), catalog, format, &spoken);
 
     Some(Output::Text(Written { body: loadout::text(&unit, format)?, file: loadout::file_name(&unit, format)? }))
 }

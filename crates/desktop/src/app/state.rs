@@ -195,6 +195,7 @@ pub(crate) struct SandboxState {
     pub scaling: Option<SandboxScaling>,
     pub lag: Option<Lag>,
     pub show_collision: bool,
+    pub lineup_action: Action,
 }
 
 impl Default for SandboxState {
@@ -218,6 +219,7 @@ impl Default for SandboxState {
             scaling: None,
             lag: None,
             show_collision: false,
+            lineup_action: Action::default(),
         }
     }
 }

@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use foundry::domains::sandbox::config::Gimmicks;
 use foundry::domains::sandbox::{Config, Roster};
+use foundry::systems::loadout::Action;
 
 use crate::systems::{host::Lag, turn::Orientation};
 use crate::platform::Platform;
@@ -136,6 +137,7 @@ pub(crate) struct SandboxState {
     pub(crate) lag: Lag,
     pub(crate) battle_orientation: Orientation,
     pub(crate) show_collision: bool,
+    pub(crate) lineup_action: Action,
     #[serde(skip)]
     pub(crate) replay_collision: bool,
 }
@@ -160,6 +162,7 @@ impl Default for SandboxState {
             lag: Lag::default(),
             battle_orientation: Orientation::Landscape,
             show_collision: false,
+            lineup_action: Action::default(),
             replay_collision: false,
         }
     }

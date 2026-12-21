@@ -13,16 +13,20 @@ use foundry::common::architecture::GAME;
 use foundry::domains::cat::filter::evaluation;
 use foundry::domains::cat::game::stats::{get_final_stats, seeded_level};
 use foundry::domains::cat::scanner::{self, CatEntry};
+use foundry::domains::sandbox::base::Parts;
+use foundry::domains::sandbox::loadout::{self as sheet, Sources};
 use foundry::domains::sandbox::{Arrangement, BENCH_SLOTS, Cell, Edge, LINEUP_SLOTS, Lineup, Member, Placed, Roster};
+use foundry::systems::loadout::{self, Action, Format};
 use foundry::systems::treasure::Bonus;
 
 use crate::domains::cat::{self, FilterPopup, SelectedCat};
 use crate::platform::{Picture, Platform};
 use crate::systems::context::{self, Shared};
+use crate::systems::export::{self, Written};
 use crate::systems::images::{self, Pictures};
 use crate::systems::picture::Pic;
 use crate::systems::turn;
-use crate::widget::{Drawer, RowList, Tip, drawer, popup::{self, Summons}};
+use crate::widget::{Drawer, Popup, RowList, Tip, drawer, popup::{self, Summons}};
 
 use super::orbs::{self, Book, Shelf};
 use super::state::{self, SandboxState};
@@ -52,6 +56,8 @@ pub(super) const UNIT_WIDTH: f32 = 760.0;
 const ORB_WIDTH: f32 = 310.0;
 pub(super) const CONFIRM_MS: u32 = 2000;
 const CONFIRM_LABEL: &str = "Sure?";
+const MANAGE_WIDTH: f32 = 348.0;
+const SHARED_FORMATS: [Format; 2] = [Format::Yaml, Format::WikiText];
 pub(super) const TOUCH: &str = "touch";
 
 #[derive(Clone, Copy, PartialEq)]
@@ -684,6 +690,24 @@ pub(crate) fn Editor(cats: Cats, globals: Shared, rules: Ruled, altar: Option<u3
     let create_tools = editing_tools.clone();
     let delete_tools = editing_tools.clone();
     let delete_platform = platform.clone();
+    let duplicate_tools = editing_tools.clone();
+    let mut manage_open = use_signal(|| false);
+    let lineup_action = sandbox.read().lineup_action;
+    let can_copy = platform.host().can_copy();
+    let pick_platform = platform.clone();
+    let text_cats = Rc::clone(&cats.0);
+    let text_globals = globals.clone();
+    let lineup_text = Callback::new(move |format: Format| {
+        let held = sandbox.peek();
+        let lineup = held.roster.current()?;
+        let vault = text_globals.0.vault();
+        let parts = Parts::load(&vault.vfs);
+        let treasures = vault.vds.treasures.catalog(&vault.vfs);
+        let sources = Sources { cats: &text_cats, config: &held.config, parts: &parts, treasures: &treasures, global: text_globals.0.context(), version: emulator::runtime::VERSION };
+        let written = sheet::lineup(lineup, &sources, format);
+
+        Some(Written { body: loadout::lineup_text(&written, format)?, file: loadout::lineup_file_name(&written, format)? })
+    });
 
     let unused = rules.0.deck().note();
 
@@ -819,7 +843,42 @@ pub(crate) fn Editor(cats: Cats, globals: Shared, rules: Ruled, altar: Option<u3
                         }
                     }
                 }
+                div { class: "saved-actions",
+                    button { class: "btn btn-primary saved-btn", onclick: move |_| manage_open.set(true), "Manage" }
+                    button { class: "btn btn-primary saved-btn", onclick: move |_| {
+                        duplicate_tools.roster(Roster::duplicate);
+                        deleting.set(false);
+                        editing.set(None);
+                        orb_slot.set(None);
+                    }, "Duplicate" }
+                }
                 input { class: "input saved-rename", r#type: "text", placeholder: "Lineup Name", value: "{named}", oninput: move |event| rename_tools.roster(|roster| roster.current_mut().name = event.value()) }
+            }
+        }
+        Popup { title: "Manage Lineup", open: manage_open, width: MANAGE_WIDTH,
+            div { class: "dialog-body manage-lineup",
+                div { class: "settings-subsection",
+                    span { class: "subsection-title", "Export" }
+                    if can_copy {
+                        select { class: "combo manage-pick", value: "{lineup_action}",
+                            onchange: move |event| {
+                                let next = Action::named(&event.value()).unwrap_or_default();
+
+                                state::apply(&pick_platform, sandbox, |held| held.lineup_action = next);
+                            },
+                            for choice in Action::ALL {
+                                option { value: "{choice}", selected: choice == lineup_action, "{choice}" }
+                            }
+                        }
+                    } else {
+                        div { class: "combo manage-pick idle", {Action::File.label()} }
+                    }
+                    div { class: "manage-row",
+                        for format in SHARED_FORMATS {
+                            export::TextButton { key: "{format}", format, action: lineup_action, text: lineup_text }
+                        }
+                    }
+                }
             }
         }
         FilterPopup { cats: cat::list::Entries(roster_cats), globals: globals.clone() }

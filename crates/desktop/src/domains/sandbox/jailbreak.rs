@@ -29,7 +29,9 @@ use crate::editor;
 use crate::widget::{fallback_icon, hover_hint, list_row, popup, smooth_scroll};
 
 use super::combos;
-use super::lineup::{cell_badge, cell_frame, cell_outline, deck_card, Landing, Metrics, BADGE_SIZE, CARD_GAP, DOUBLE_CLICK, GHOST_ALPHA, LEFT_WIDTH, LEVEL_SIZE, NAME_SIZE, RIGHT_WIDTH, RIPE, SLACK, TOP_PAD};
+use crate::common::glyphs::Clipper;
+
+use super::lineup::{cell_badge, cell_frame, cell_outline, deck_card, name_clipper, Landing, Metrics, BADGE_SIZE, CARD_GAP, DOUBLE_CLICK, GHOST_ALPHA, LEFT_WIDTH, LEVEL_SIZE, NAME_SIZE, PANEL_PADDING, RIGHT_WIDTH, RIPE, SAVED_GAP, SAVED_PADDING, SLACK, TOP_PAD};
 
 const GLOBAL_POPUP: popup::Spec = popup::Spec::new(popup::Kind::SandboxJailbreakGlobal, Size::new(700.0, 480.0));
 const CAT_POPUP: popup::Spec = popup::Spec::new(popup::Kind::SandboxJailbreakCat, Size::new(700.0, 480.0));
@@ -200,6 +202,7 @@ pub struct State {
     deleting: Confirm<()>,
     search: String,
     saved: Vec<Saved>,
+    clipper: Option<Clipper>,
     selected: usize,
     named: String,
     stale: bool,
@@ -247,6 +250,7 @@ impl Default for State {
             deleting: Confirm::default(),
             search: String::new(),
             saved: Vec::new(),
+            clipper: None,
             selected: 0,
             named: String::new(),
             stale: true,
@@ -409,13 +413,14 @@ impl State {
         self.named.clone_from(&self.run.name);
 
         let wanted = self.search.to_lowercase();
+        let clipper = self.clipper.get_or_insert_with(name_clipper);
 
         self.saved = runs
             .saved
             .into_iter()
             .enumerate()
             .filter(|(_, run)| wanted.is_empty() || run.name.to_lowercase().contains(&wanted))
-            .map(|(index, run)| Saved { index, count: format!("{}/{LINEUP_SLOTS}", board.fielded(&run).len()), name: run.name })
+            .map(|(index, run)| Saved { index, count: format!("{}/{LINEUP_SLOTS}", board.fielded(&run).len()), name: clipper.clip(&run.name) })
             .collect();
 
         if self.viewing.is_some_and(|unit| self.lineup.find(unit).is_none()) {
@@ -974,10 +979,10 @@ impl State {
                     text(saved.name.as_str()).size(NAME_SIZE).width(Length::Fill).wrapping(text::Wrapping::None),
                     weak(saved.count.as_str()).size(LEVEL_SIZE),
                 ]
-                    .spacing(6)
+                    .spacing(SAVED_GAP)
                     .align_y(Vertical::Center),
             )
-                .padding([6, 8])
+                .padding(SAVED_PADDING)
                 .width(Length::Fill)
                 .clip(true);
 
@@ -987,7 +992,7 @@ impl State {
         container(column![actions, search, smooth_scroll(scrollable(listed).width(Length::Fill).height(Length::Fill)), rename].spacing(8))
             .width(Length::Fixed(RIGHT_WIDTH))
             .height(Length::Fill)
-            .padding(8)
+            .padding(PANEL_PADDING)
             .style(theme::list_panel_container_right)
             .into()
     }

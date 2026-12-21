@@ -4,18 +4,22 @@ use std::time::{Duration, Instant};
 
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::image::Handle;
-use iced::widget::{button, column, container, image as iced_image, mouse_area, row, scrollable, sensor, stack, text, text_input, Column, Row, Space};
-use iced::{mouse, Border, Color, Element, Length, Padding, Point, Size, Task, Theme};
-use tracing::{debug, info};
+use arboard::Clipboard;
+use iced::widget::{button, column, container, image as iced_image, mouse_area, pick_list, row, scrollable, sensor, stack, text, text_input, Column, Row, Space};
+use iced::{mouse, Border, Color, Element, Font, Length, Padding, Point, Size, Task, Theme};
+use tracing::{debug, error, info};
 
 use foundry::common::context::GlobalContext;
 use foundry::systems::combat::NameBook;
 use foundry::domains::cat::scanner::{self, CatEntry};
 use foundry::domains::cat::game::stats::get_final_stats;
 use foundry::systems::treasure::Bonus;
+use foundry::domains::sandbox::base::Parts;
+use foundry::domains::sandbox::loadout::{self as sheet, Sources};
 use foundry::domains::sandbox::rules::Rules;
 use foundry::domains::sandbox::{mount_of, Arrangement, Cell, Edge, Lineup, Member, Placed, Roster, BENCH_SLOTS, LINEUP_SLOTS};
 use foundry::domains::settings::Settings;
+use foundry::systems::loadout::{self, Action, Format};
 use foundry::Vfs;
 use foundry::Source;
 use foundry::common::gfx::open_image;
@@ -23,11 +27,12 @@ use codex::combat::Entity;
 
 use crate::app::state::AppState;
 use crate::app::theme;
-use crate::common::feedback::{Slot as Confirm, CONFIRM_SHORT_LABEL};
+use crate::common::feedback::{Slot as Confirm, CONFIRM_SHORT_LABEL, FAILURE_LABEL};
+use crate::common::glyphs::{Clipper, Ruler};
 use crate::common::header_icon;
 use crate::domains::cat::{self, Picked};
 use crate::editor;
-use crate::widget::{list_row, popup, roster_list, scrim, smooth_scroll};
+use crate::widget::{list_row, popup, roster_list, scrim, smooth_scroll, subsection};
 
 use super::combos;
 
@@ -35,6 +40,11 @@ pub(super) const LIST_SCOPE: &str = "sandbox-cat-banner-list";
 const BENCH_NOTE: &str = "Does not affect battle";
 
 const UNIT_POPUP: popup::Spec = popup::Spec::new(popup::Kind::SandboxUnit, Size::new(760.0, 540.0));
+const MANAGE_POPUP: popup::Spec = popup::Spec::new(popup::Kind::LineupManage, Size::new(348.0, 190.0));
+const MANAGE_WIDTH: f32 = 154.0;
+const MANAGE_GAP: f32 = 8.0;
+const MANAGE_PADDING: f32 = 16.0;
+const SHARED_FORMATS: [Format; 2] = [Format::Yaml, Format::WikiText];
 pub(super) const RIPE: Duration = Duration::from_millis(160);
 pub(super) const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 pub(super) const SLACK: f32 = 6.0;
@@ -42,6 +52,10 @@ const FIRST_TALENT_FORM: usize = 2;
 
 pub(super) const LEFT_WIDTH: f32 = roster_list::LIST_WIDTH + 16.0;
 pub(super) const RIGHT_WIDTH: f32 = LEFT_WIDTH;
+pub(super) const PANEL_PADDING: f32 = 8.0;
+pub(super) const SAVED_PADDING: [f32; 2] = [6.0, 8.0];
+pub(super) const SAVED_GAP: f32 = 6.0;
+const NAME_ROOM: f32 = RIGHT_WIDTH - (PANEL_PADDING + SAVED_PADDING[1]) * 2.0 - SAVED_GAP;
 pub(super) const TOP_PAD: f32 = 10.0;
 pub(super) const CARD_GAP: f32 = 10.0;
 const COLUMNS: usize = 5;
@@ -229,12 +243,24 @@ pub enum Message {
     UnitPopup(popup::Message),
     Drop(Cell),
     Create,
+    OpenManage,
+    ManagePopup(popup::Message),
+    ManagePick(Action),
+    ManageGenerate(Format),
+    ManageWritten(Format, Result<(), String>),
+    ManageExpired,
     Duplicate,
     Delete,
     DeleteExpired,
     Load(usize),
     Rename(String),
     Search(String),
+}
+
+pub(super) fn name_clipper() -> Clipper {
+    let count = Ruler::new(Font::DEFAULT, LEVEL_SIZE).width(&format!("{LINEUP_SLOTS}/{LINEUP_SLOTS}"));
+
+    Clipper::new(Font::DEFAULT, NAME_SIZE, NAME_ROOM - count)
 }
 
 fn abandoned(event: iced::Event, _status: iced::event::Status, _window: iced::window::Id) -> Option<Message> {
@@ -349,12 +375,18 @@ pub struct State {
     unit_popup: popup::State,
     deleting: Confirm<()>,
     search: String,
-    found: Vec<usize>,
+    found: Vec<(usize, String)>,
+    clipper: Option<Clipper>,
     altar: Option<u32>,
     orphans: HashMap<u32, [Option<Entity>; 4]>,
     mount: String,
     orb_slots: Arc<HashMap<u32, usize>>,
     orb_gates: Arc<HashMap<u32, Vec<i32>>>,
+    manage: popup::State,
+    managing: bool,
+    writing: Option<Format>,
+    written: Confirm<(Format, bool)>,
+    clipboard: Option<Clipboard>,
 }
 
 impl State {
@@ -380,11 +412,17 @@ impl State {
             deleting: Confirm::default(),
             search: String::new(),
             found: Vec::new(),
+            clipper: None,
             altar: None,
             orphans: HashMap::new(),
             mount: String::new(),
             orb_slots: Arc::default(),
             orb_gates: Arc::default(),
+            manage: popup::State::default(),
+            managing: false,
+            writing: None,
+            written: Confirm::default(),
+            clipboard: None,
         }
     }
 
@@ -584,12 +622,14 @@ impl State {
 
         let wanted = self.search.to_lowercase();
 
+        let clipper = self.clipper.get_or_insert_with(name_clipper);
+
         self.found = roster
             .lineups
             .iter()
             .enumerate()
             .filter(|(_, lineup)| wanted.is_empty() || lineup.name.to_lowercase().contains(&wanted))
-            .map(|(index, _)| index)
+            .map(|(index, lineup)| (index, clipper.clip(&lineup.name)))
             .collect();
 
         self.combos.ensure(ctx, &self.inspector.data.cats, lineup);
@@ -825,6 +865,35 @@ impl State {
 
                 Task::none()
             }
+            Message::OpenManage => {
+                self.managing = true;
+                popup::raise(MANAGE_POPUP.kind());
+
+                Task::none()
+            }
+            Message::ManagePopup(msg) => {
+                if self.manage.update(msg, MANAGE_POPUP) {
+                    self.managing = false;
+                }
+
+                Task::none()
+            }
+            Message::ManagePick(action) => {
+                app_state.sandbox.lineup_action = action;
+                self.written.clear();
+
+                Task::none()
+            }
+            Message::ManageGenerate(format) => self.generate(format, app_state, ctx),
+            Message::ManageWritten(format, result) => {
+                self.writing = None;
+                self.written.set((format, result.is_ok()), Message::ManageExpired)
+            }
+            Message::ManageExpired => {
+                self.written.expire();
+
+                Task::none()
+            }
             Message::Duplicate => {
                 app_state.sandbox.roster.duplicate();
                 self.deleting.clear();
@@ -869,6 +938,88 @@ impl State {
                 Task::none()
             }
         }
+    }
+
+    fn generate(&mut self, format: Format, app_state: &AppState, ctx: GlobalContext<'_>) -> Task<Message> {
+        if self.writing.is_some() {
+            return Task::none();
+        }
+
+        let Some(lineup) = app_state.sandbox.roster.current() else {
+            return Task::none();
+        };
+
+        let parts = Parts::load(&ctx.vault.vfs);
+        let treasures = ctx.vault.vds.treasures.catalog(&ctx.vault.vfs);
+        let sources = Sources { cats: &self.inspector.data.cats, config: &app_state.sandbox.config, parts: &parts, treasures: &treasures, global: ctx, version: emulator::runtime::VERSION };
+        let written = sheet::lineup(lineup, &sources, format);
+        let (Some(body), Some(file)) = (loadout::lineup_text(&written, format), loadout::lineup_file_name(&written, format)) else {
+            return Task::none();
+        };
+
+        if app_state.sandbox.lineup_action == Action::Copy {
+            let copied = self.ensure_clipboard().map_or_else(|| Err("Clipboard unavailable".to_owned()), |clipboard| clipboard.set_text(body).map_err(|err| err.to_string()));
+
+            if let Err(err) = &copied {
+                error!("The lineup could not be copied: {err}");
+            }
+
+            return self.written.set((format, copied.is_ok()), Message::ManageExpired);
+        }
+
+        self.writing = Some(format);
+        self.written.clear();
+
+        Task::perform(
+            smol::unblock(move || loadout::save(&body, &file).map(|_| ()).inspect_err(|err| error!("The lineup could not be written to a file: {err}"))),
+            move |result| Message::ManageWritten(format, result),
+        )
+    }
+
+    fn ensure_clipboard(&mut self) -> Option<&mut Clipboard> {
+        if self.clipboard.is_none() {
+            match Clipboard::new() {
+                Ok(clipboard) => self.clipboard = Some(clipboard),
+                Err(err) => error!("Failed to open the system clipboard: {err}"),
+            }
+        }
+
+        self.clipboard.as_mut()
+    }
+
+    pub fn manage_open(&self) -> bool {
+        self.managing
+    }
+
+    pub fn manage_popup_view<'a>(&'a self, window: Size, action: Action) -> Option<Element<'a, Message>> {
+        self.managing.then(|| self.manage.view("Manage Lineup", MANAGE_POPUP, window, Message::ManagePopup, move || self.manage_body(action), None))
+    }
+
+    fn manage_body(&self, action: Action) -> Element<'_, Message> {
+        let pick = pick_list(Action::ALL, Some(action), Message::ManagePick)
+            .width(Length::Fixed(MANAGE_WIDTH * 2.0 + MANAGE_GAP))
+            .style(theme::combo_box)
+            .menu_style(theme::combo_box_menu);
+        let buttons = SHARED_FORMATS.iter().fold(Row::new().spacing(MANAGE_GAP), |held, format| held.push(self.format_button(*format, action)));
+        let body = subsection("Export", column![pick, buttons].spacing(MANAGE_GAP));
+
+        smooth_scroll(scrollable(container(body).width(Length::Fill).padding(MANAGE_PADDING)).height(Length::Fill)).into()
+    }
+
+    fn format_button(&self, format: Format, action: Action) -> Element<'_, Message> {
+        let ended = self.written.get().filter(|(held, _)| *held == format).map(|(_, passed)| *passed);
+        let (busy, done) = match action {
+            Action::Copy => ("Copying...", "Copied!"),
+            Action::File => ("Exporting...", "Exported!"),
+        };
+
+        match (self.writing == Some(format), ended) {
+            (true, _) => theme::sized_button(busy, MANAGE_WIDTH, theme::warning_status),
+            (false, Some(true)) => theme::sized_button(done, MANAGE_WIDTH, theme::success_status),
+            (false, Some(false)) => theme::sized_button(FAILURE_LABEL, MANAGE_WIDTH, theme::danger_status),
+            (false, None) => theme::sized_button(format.label(), MANAGE_WIDTH, theme::primary_button).on_press_maybe(self.writing.is_none().then_some(Message::ManageGenerate(format))),
+        }
+            .into()
     }
 
     fn fitted(&self, mut member: Member, ctx: GlobalContext<'_>) -> Member {
@@ -1154,6 +1305,11 @@ impl State {
             .size(NAME_SIZE)
             .style(theme::rounded_input);
 
+        let manage = button(theme::centered_text("Manage").size(NAME_SIZE).width(Length::Fill))
+            .width(Length::Fill)
+            .style(theme::primary_button)
+            .on_press(Message::OpenManage);
+
         let duplicate = button(theme::centered_text("Duplicate").size(NAME_SIZE).width(Length::Fill))
             .width(Length::Fill)
             .style(theme::primary_button)
@@ -1163,22 +1319,22 @@ impl State {
 
         let mut listed = Column::new().spacing(4);
 
-        for index in &self.found {
+        for (index, shown) in &self.found {
             let Some(lineup) = roster.lineups.get(*index) else {
                 continue;
             };
 
             let label = container(
                 row![
-                    text(lineup.name.as_str()).size(NAME_SIZE).width(Length::Fill).wrapping(text::Wrapping::None),
+                    text(shown.as_str()).size(NAME_SIZE).width(Length::Fill).wrapping(text::Wrapping::None),
                     text(format!("{}/{}", lineup.slots.len(), LINEUP_SLOTS))
                         .size(LEVEL_SIZE)
                         .style(|theme: &Theme| text::Style { color: Some(theme::weak_text_color(theme)) }),
                 ]
-                    .spacing(6)
+                    .spacing(SAVED_GAP)
                     .align_y(Vertical::Center),
             )
-                .padding([6, 8])
+                .padding(SAVED_PADDING)
                 .width(Length::Fill)
                 .clip(true);
 
@@ -1190,6 +1346,7 @@ impl State {
                 actions,
                 search,
                 smooth_scroll(scrollable(listed).width(Length::Fill).height(Length::Fill)),
+                manage,
                 duplicate,
                 rename,
             ]
@@ -1197,7 +1354,7 @@ impl State {
         )
             .width(Length::Fixed(RIGHT_WIDTH))
             .height(Length::Fill)
-            .padding(8)
+            .padding(PANEL_PADDING)
             .style(theme::list_panel_container_right)
             .into()
     }

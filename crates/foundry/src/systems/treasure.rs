@@ -45,6 +45,38 @@ const OUTSIDE_STORY: usize = SLOTS;
 
 pub(crate) const FRUIT_SCALED: [Identity; 5] = [Identity::Freeze, Identity::Slow, Identity::Weaken, Identity::Curse, Identity::Dodge];
 
+pub fn shortfalls(catalog: &Catalog, config: &Config) -> [Vec<(String, i32)>; 3] {
+    let treasures = &catalog.treasures;
+    let held = treasures.progress(&config.levels());
+    let full = treasures.progress(&Config::default().levels());
+
+    ARC_SLOTS.map(|slots| {
+        let mut sets: Vec<(String, i32, i32)> = Vec::new();
+
+        for (chapter, slot) in slots.iter().enumerate() {
+            for (group, set) in catalog.groups(*slot).iter().enumerate() {
+                let named = catalog.set(*slot, group).map(str::trim).filter(|name| !name.is_empty()).map_or_else(|| format!("Set {}", group + 1), str::to_owned);
+                let name = if set.is_chapter_only() { format!("{named} Ch.{}", chapter + 1) } else { named };
+                let (have, most) = (completion(&held, *slot, group), completion(&full, *slot, group));
+
+                match sets.iter_mut().find(|(listed, _, _)| *listed == name) {
+                    Some((_, total, top)) => {
+                        *total += have;
+                        *top += most;
+                    }
+                    None => sets.push((name, have, most)),
+                }
+            }
+        }
+
+        sets.into_iter().filter(|(_, total, top)| total < top).map(|(name, total, _)| (name, total)).collect()
+    })
+}
+
+fn completion(progress: &TreasureProgress, slot: usize, group: usize) -> i32 {
+    progress.get(slot).and_then(|row| row.get(group)).copied().unwrap_or(0)
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Bonus {
     pub(crate) cat_health: i32,

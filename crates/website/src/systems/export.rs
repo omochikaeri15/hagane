@@ -307,6 +307,72 @@ pub(crate) fn ExportChoices(action: Signal<loadout::Action>, format: Signal<Form
     }
 }
 
+async fn deliver(platform: &Platform, library: Library, text: Callback<Format, Option<Written>>, format: Format, first: Written, chosen: loadout::Action) -> Result<(), Fault> {
+    let written = match library.waiting() {
+        true => {
+            arrived(platform, library).await;
+            text.call(format).unwrap_or(first)
+        }
+        false => first,
+    };
+
+    match chosen {
+        loadout::Action::Copy => platform.host().copy_text(written.body).await,
+        loadout::Action::File => {
+            platform.host().download(&written.file, TEXT_MIME, Bytes::from(written.body.into_bytes()));
+            Ok(())
+        }
+    }
+}
+
+fn start_text(platform: Platform, library: Library, mut phase: Signal<Phase>, text: Callback<Format, Option<Written>>, format: Format, chosen: loadout::Action) {
+    let Some(first) = text.call(format) else {
+        spawn(settle(platform, phase, false));
+        return;
+    };
+
+    phase.set(Phase::Busy);
+
+    spawn(async move {
+        let outcome = deliver(&platform, library, text, format, first, chosen).await;
+
+        if let Err(fault) = &outcome {
+            error!("The text export failed: {fault}");
+        }
+
+        settle(platform, phase, outcome.is_ok()).await;
+    });
+}
+
+fn action_labels(action: loadout::Action) -> (&'static str, &'static str) {
+    match action {
+        loadout::Action::Copy => ("Copying...", "Copied!"),
+        loadout::Action::File => ("Exporting...", "Exported!"),
+    }
+}
+
+#[component]
+pub(crate) fn TextButton(format: Format, action: loadout::Action, text: Callback<Format, Option<Written>>) -> Element {
+    let platform = use_context::<Platform>();
+    let library = use_context::<Library>();
+    let phase = use_signal(|| Phase::Idle);
+    let mut ran = use_signal(loadout::Action::default);
+    let chosen = if platform.host().can_copy() { action } else { loadout::Action::File };
+    let run = use_callback(move |()| {
+        if *phase.peek() == Phase::Busy {
+            return;
+        }
+
+        ran.set(chosen);
+        start_text(platform.clone(), library, phase, text, format, chosen);
+    });
+    let (busy, success) = action_labels(ran());
+
+    rsx! {
+        button { class: "{class(phase())} wide", disabled: phase() == Phase::Busy, onclick: move |_| run.call(()), {label(phase(), format.label(), busy, success)} }
+    }
+}
+
 #[component]
 pub(crate) fn Generate(request: Callback<(), Option<Shot>>, text: Callback<Format, Option<Written>>, action: Signal<loadout::Action>, format: Signal<Format>) -> Element {
     let platform = use_context::<Platform>();
@@ -330,36 +396,7 @@ pub(crate) fn Generate(request: Callback<(), Option<Shot>>, text: Callback<Forma
         ran.set(chosen);
 
         if shape != Format::Image {
-            let Some(first) = text.call(shape) else {
-                spawn(settle(platform, phase, false));
-                return;
-            };
-
-            phase.set(Phase::Busy);
-
-            spawn(async move {
-                let written = match library.waiting() {
-                    true => {
-                        arrived(&platform, library).await;
-                        text.call(shape).unwrap_or(first)
-                    }
-                    false => first,
-                };
-                let outcome = match chosen {
-                    loadout::Action::Copy => platform.host().copy_text(written.body).await,
-                    loadout::Action::File => {
-                        platform.host().download(&written.file, TEXT_MIME, Bytes::from(written.body.into_bytes()));
-                        Ok(())
-                    }
-                };
-
-                if let Err(fault) = &outcome {
-                    error!("The text export failed: {fault}");
-                }
-
-                settle(platform, phase, outcome.is_ok()).await;
-            });
-
+            start_text(platform, library, phase, text, shape, chosen);
             return;
         }
 
@@ -391,10 +428,7 @@ pub(crate) fn Generate(request: Callback<(), Option<Shot>>, text: Callback<Forma
             settle(platform, phase, outcome.is_ok()).await;
         });
     });
-    let (busy, success) = match ran() {
-        loadout::Action::Copy => ("Copying...", "Copied!"),
-        loadout::Action::File => ("Exporting...", "Exported!"),
-    };
+    let (busy, success) = action_labels(ran());
 
     rsx! {
         button { class: class(phase()), disabled: phase() == Phase::Busy, onclick: move |_| run.call(()), {label(phase(), GENERATE_LABEL, busy, success)} }

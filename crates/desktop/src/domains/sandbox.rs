@@ -657,6 +657,14 @@ impl State {
         self.lineup.more_popup_view(window, ctx).map(|view| view.map(Message::Lineup))
     }
 
+    pub(crate) fn lineup_manage_open(&self) -> bool {
+        self.lineup.manage_open()
+    }
+
+    pub(crate) fn lineup_manage_view<'a>(&'a self, window: Size, app_state: &'a AppState) -> Option<Element<'a, Message>> {
+        self.lineup.manage_popup_view(window, app_state.sandbox.lineup_action).map(|view| view.map(Message::Lineup))
+    }
+
     pub(crate) fn replay_more_open(&self) -> bool {
         self.replay.more_open()
     }
