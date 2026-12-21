@@ -61,7 +61,7 @@ pub fn battle_init_win(ctx: &mut AppContext, cleared: u8) -> Result<(), Fault> {
     ctx.set_block_at::<2>(AppContext::OUTRO_VIDEO_BUTTON, [0; 2])?;
     ctx.item_possession.clear();
 
-    for item in 0..0x115 {
+    for item in 0..ctx.limits.items {
         let count = get_item_count(ctx, item)?;
 
         *ctx.item_possession.entry(item).or_insert(0) = count;
@@ -805,7 +805,7 @@ pub fn battle_init_win(ctx: &mut AppContext, cleared: u8) -> Result<(), Fault> {
         ctx.set_block_at::<1>(AppContext::EX_OFFERED, [1])?;
         ctx.set_i32_at(AppContext::NEXT_STAGE_UNLOCKED, -1)?;
 
-        if ex_map as u32 <= 0x53 {
+        if ex_map as u32 <= ctx.limits.ex_maps.wrapping_sub(1) as u32 {
             let entry = ctx.i32_at(AppContext::ENTRY_STAGE)?;
 
             if entry as u32 <= 0xb {

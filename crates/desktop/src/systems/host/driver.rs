@@ -280,12 +280,6 @@ impl Driver {
         self.missing.borrow_mut().clear();
 
         let assets = DiskAssets::new(Rc::clone(&self.files), Rc::clone(&self.sheets), Rc::clone(&self.ledger), Rc::clone(&self.stash), Rc::clone(&self.missing));
-        let wanted = assets.limits();
-        let applied = set_limits(ctx, wanted);
-
-        if applied != wanted {
-            debug!("emu: limits wanted {wanted:?}, applied {applied:?}");
-        }
 
         ctx.set_assets(Box::new(assets));
         ctx.set_platform(Box::new(InertPlatform {
@@ -308,6 +302,16 @@ impl Driver {
 
         if let Err(fault) = fill_dummy_save(ctx, &self.setup) {
             warn!("emu: dummy save could not be filled: {fault}");
+        }
+    }
+
+    fn fit_limits(&mut self) {
+        let assets = DiskAssets::new(Rc::clone(&self.files), Rc::clone(&self.sheets), Rc::clone(&self.ledger), Rc::clone(&self.stash), Rc::clone(&self.missing));
+        let wanted = assets.limits();
+        let applied = set_limits(&mut self.ctx, wanted);
+
+        if applied != wanted {
+            debug!("emu: limits wanted {wanted:?}, applied {applied:?}");
         }
     }
 
@@ -1058,6 +1062,7 @@ impl Driver {
         match step {
             Step::Tables => {
                 self.stash.borrow_mut().keep();
+                self.fit_limits();
                 plant_seeds(&mut self.ctx, self.seeds);
 
                 emulator::engine::load_misc_data_tables(&mut self.ctx).map_err(|fault| self.unbooted(format!("text tables failed to load: {fault}")))

@@ -118,7 +118,7 @@ pub fn load_misc_data_tables(ctx: &mut AppContext) -> Result<(), Fault> {
 
         let mut slot = 0i32;
 
-        while slot != 277 {
+        while slot != ctx.limits.items {
             read_stream_row(stm, b',');
             ctx.item_names.push(read_cell_stream(stm, 0).to_vec());
             ctx.item_descriptions.push([

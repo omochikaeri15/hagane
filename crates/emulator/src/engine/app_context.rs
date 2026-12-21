@@ -27,9 +27,12 @@ pub const ENEMY_ROWS: usize = 0x388;
 pub const TALENT_GROUPS: usize = 0xb;
 pub const EX_MAPS: usize = 0x54;
 pub const NEG5_MAPS: usize = 0x10;
+pub const ITEMS: usize = 0x115;
 pub const LABEL_SPARES: usize = 0xc8;
 pub const UNIT_CAPACITY: usize = if EXACT_LAYOUT { UNITS } else { 0x800 };
 pub const ENEMY_ROW_CAPACITY: usize = if EXACT_LAYOUT { ENEMY_ROWS } else { 0x800 };
+pub const ITEM_CAPACITY: usize = if EXACT_LAYOUT { ITEMS } else { 0x400 };
+pub const EX_MAP_CAPACITY: usize = if EXACT_LAYOUT { EX_MAPS } else { 0x100 };
 
 pub const ENTITY_BASE: usize = 0x8bfc0;
 pub const ENTITY_STRIDE: usize = 0x400;
@@ -42,6 +45,7 @@ pub const UNIT_BUY_STRIDE: usize = 0x100;
 pub const CAT_STATS_UNIT_STRIDE: usize = 0x7b0;
 pub const CAT_STATS_FORM_STRIDE: usize = 0x1ec;
 pub const ENEMY_STATS_STRIDE: usize = 0x1d4;
+const EX_RECORD_STRIDE: usize = 0x30;
 
 const TAIL_UNIT_BUY: usize = GAME_SIZE;
 const TAIL_CAT_STATS: usize = TAIL_UNIT_BUY + UNIT_CAPACITY * UNIT_BUY_STRIDE;
@@ -55,7 +59,9 @@ const TAIL_UNIT_BOOK_DATA: usize = TAIL_REWARD_FORMS_OWNED + UNIT_CAPACITY * 4;
 const TAIL_UNIT_LEVEL_CURVE: usize = TAIL_UNIT_BOOK_DATA + UNIT_CAPACITY * 0x20;
 const TAIL_UNIT_EXP_CURVE: usize = TAIL_UNIT_LEVEL_CURVE + UNIT_CAPACITY * 0x50;
 const TAIL_SEEN_ENEMIES: usize = TAIL_UNIT_EXP_CURVE + UNIT_CAPACITY * 0x50;
-const TAIL_END: usize = TAIL_SEEN_ENEMIES + ENEMY_ROW_CAPACITY * 4;
+const TAIL_GATYA_ITEMS: usize = TAIL_SEEN_ENEMIES + ENEMY_ROW_CAPACITY * 4;
+const TAIL_STAGE_RECORD_NEG8: usize = TAIL_GATYA_ITEMS + ITEM_CAPACITY * AppContext::ITEM_DEFINITION_STRIDE;
+const TAIL_END: usize = TAIL_STAGE_RECORD_NEG8 + EX_MAP_CAPACITY * EX_RECORD_STRIDE;
 
 pub const SIZE: usize = if EXACT_LAYOUT { GAME_SIZE } else { TAIL_END };
 
@@ -71,7 +77,7 @@ const FACTION_FLAGS: usize = 0x2770;
 const FACTION_FLAGS_STRIDE: usize = 0x1f0;
 
 const _: () = assert!(ENTITY_BASE + 2 * FACTION_STRIDE <= 0xa75c0);
-const _: () = assert!(UNITS <= UNIT_CAPACITY && ENEMY_ROWS <= ENEMY_ROW_CAPACITY);
+const _: () = assert!(UNITS <= UNIT_CAPACITY && ENEMY_ROWS <= ENEMY_ROW_CAPACITY && ITEMS <= ITEM_CAPACITY && EX_MAPS <= EX_MAP_CAPACITY);
 
 pub struct Limits {
     pub units: i32,
@@ -79,6 +85,7 @@ pub struct Limits {
     pub talent_groups: i32,
     pub ex_maps: i32,
     pub neg5_maps: i32,
+    pub items: i32,
 }
 
 impl Default for Limits {
@@ -89,6 +96,7 @@ impl Default for Limits {
             talent_groups: TALENT_GROUPS as i32,
             ex_maps: EX_MAPS as i32,
             neg5_maps: NEG5_MAPS as i32,
+            items: ITEMS as i32,
         }
     }
 }
@@ -1587,9 +1595,9 @@ impl AppContext {
     pub const MEDAL_MONEY_4: usize = 0x1af0;
     pub const DEPLOY_LIMIT_RARITY_COUNTS: usize = 0x3718e0;
     pub const DEPLOY_LIMIT_TOTAL: usize = 0x3718f8;
-    pub const GATYA_ITEM_ROWS: usize = 0x3c0ae8;
-    pub const ITEM_DEFINITIONS: usize = 0x3c0b0c;
-    pub const ITEM_REDIRECT_SCALES: usize = 0x3c0b00;
+    pub const GATYA_ITEM_ROWS: usize = moved(0x3c0ae8, TAIL_GATYA_ITEMS);
+    pub const ITEM_DEFINITIONS: usize = moved(0x3c0b0c, TAIL_GATYA_ITEMS + 0x24);
+    pub const ITEM_REDIRECT_SCALES: usize = moved(0x3c0b00, TAIL_GATYA_ITEMS + 0x18);
     pub const MISSION_CANNON_FIRED: usize = 0x3f1cb8;
     pub const ITEM_DEFINITION_STRIDE: usize = 0x40;
     pub const ITEM_5C_COUNT: usize = 0x45fde8;
@@ -1844,8 +1852,8 @@ impl AppContext {
     pub const STAGE_EX_MAP: usize = 0x4a381c;
     pub const STAGE_EX_STAGE_MIN: usize = 0x4a3820;
     pub const STAGE_EX_STAGE_MAX: usize = 0x4a3824;
-    pub const STAGE_RECORD_NEG8: usize = 0x4a3828;
-    pub const ITEM_DEFINITION_IDS: usize = 0x3c0af8;
+    pub const STAGE_RECORD_NEG8: usize = moved(0x4a3828, TAIL_STAGE_RECORD_NEG8);
+    pub const ITEM_DEFINITION_IDS: usize = moved(0x3c0af8, TAIL_GATYA_ITEMS + 0x10);
     pub const DECK_HOLD_FRAMES: usize = 0x14e0;
     pub const DECK_HOLD_SLOT: usize = 0x14e4;
     pub const DECK_HOLD_RELEASE: usize = 0x14e8;

@@ -415,15 +415,8 @@ impl Driver {
 
         let ctx = &mut self.ctx;
         let assets = Assets::new(Rc::clone(&self.equipment.files), Rc::clone(&self.sheets), Rc::clone(&self.ledger), &self.equipment.priority, Rc::clone(&self.missing));
-        let wanted = assets.limits();
-        let applied = set_limits(ctx, wanted);
 
         self.resolved = assets.resolved();
-
-        if applied != wanted {
-            trace!("emu: limits wanted {wanted:?}, applied {applied:?}");
-        }
-
         ctx.set_assets(Box::new(assets));
         ctx.set_platform(Box::new(HostPlatform { inner: InertPlatform { profile: Rc::clone(&self.profile) }, clock: Rc::clone(&self.equipment.clock) }));
         ctx.set_audio(Box::new(Pool::new(Rc::clone(&self.equipment.files), Rc::clone(&self.ledger), Rc::clone(&self.equipment.backend), Rc::clone(&self.muted))));
@@ -436,6 +429,16 @@ impl Driver {
 
         if let Err(fault) = fill_dummy_save(ctx, &self.setup) {
             warn!("emu: dummy save could not be filled: {fault}");
+        }
+    }
+
+    fn fit_limits(&mut self) {
+        let assets = Assets::new(Rc::clone(&self.equipment.files), Rc::clone(&self.sheets), Rc::clone(&self.ledger), &self.equipment.priority, Rc::clone(&self.missing));
+        let wanted = assets.limits();
+        let applied = set_limits(&mut self.ctx, wanted);
+
+        if applied != wanted {
+            trace!("emu: limits wanted {wanted:?}, applied {applied:?}");
         }
     }
 
@@ -1052,6 +1055,7 @@ impl Driver {
     fn perform(&mut self, step: Step) -> Result<(), String> {
         match step {
             Step::Tables => {
+                self.fit_limits();
                 plant_seeds(&mut self.ctx, self.seeds);
 
                 emulator::engine::load_misc_data_tables(&mut self.ctx).map_err(|fault| self.unbooted(format!("text tables failed to load: {fault}")))

@@ -1,4 +1,2 @@
 Changes:
-- Versus mode now allows the toggling of a conjures abilities.
-- Many Bot improvements, new "feed" command, and new "whitelist" command for admins.
-- Improved Website stability.
+- Units present in a future update no longer cause an out-of-date sandbox to fault.

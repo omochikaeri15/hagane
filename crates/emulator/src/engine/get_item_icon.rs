@@ -3,7 +3,7 @@ use crate::Fault;
 use super::{AppContext, ItemDefinition};
 
 pub fn get_item_icon(ctx: &AppContext, item: i32) -> Result<i32, Fault> {
-    if item as u32 > 0x114 {
+    if item as u32 > ctx.limits.items.wrapping_sub(1) as u32 {
         return Ok(-1);
     }
 

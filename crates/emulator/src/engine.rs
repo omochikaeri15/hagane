@@ -2048,7 +2048,7 @@ pub use app_context::{
     ScoreBonusMap, StageNameTable,
     AppContext, Base, CAT_STATS, CAT_STATS_FORM_STRIDE, CAT_STATS_UNIT_STRIDE, CannonShot,
     CatStats, Debris, ENEMY_STATS, ENEMY_STATS_STRIDE, ENTITY_BASE, ENTITY_STRIDE, EnemyStats,
-    ENEMY_ROW_CAPACITY, ENEMY_ROWS, EX_MAPS, Entity, FACTION_STRIDE, GatyaItem, ItemDefinition, LABEL_SPARES, Limits, NEG5_MAPS, OptionPage, PageList, Pinch, SIZE,
+    ENEMY_ROW_CAPACITY, ENEMY_ROWS, EX_MAP_CAPACITY, EX_MAPS, Entity, FACTION_STRIDE, GatyaItem, ITEM_CAPACITY, ITEMS, ItemDefinition, LABEL_SPARES, Limits, NEG5_MAPS, OptionPage, PageList, Pinch, SIZE,
     SLOTS_PER_FACTION, STAGE_ENEMY_COLUMNS, TALENT_GROUPS, UNIT_BUY, UNIT_BUY_STRIDE, UNIT_CAPACITY, UNITS, UnitBuy, VfxSlot, WaveRecord,
     WaveSprite, BaseGuardNotice, BgDrifter, BgParticle, BgSetup, BgSprite, BgStar, CatGodButton, Cells, DrawEntry, HitEntry,
     Labyrinth, FloorCell, MapStageRow, Matrix, PowerupGrant, ProcRolls, Quad, Rect, SniperCasing, StageRecordRow,

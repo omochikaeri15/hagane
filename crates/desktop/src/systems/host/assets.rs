@@ -23,6 +23,8 @@ const TALENT_TABLE: &str = "SkillAcquisition.csv";
 const TALENT_LEAD: usize = 2;
 const TALENT_GROUP: usize = 14;
 const EX_MAP_STEM: &str = "MapStageDataRE_";
+const ITEM_TABLE: &str = "Gatyaitembuy.csv";
+const ITEM_HEADER: usize = 1;
 const CUT_SUFFIX: &str = ".imgcut";
 const SHEET_SUFFIX: &str = ".png";
 const CUT_HEADER: usize = 4;
@@ -316,8 +318,9 @@ impl DiskAssets {
             .filter_map(|name| name.strip_prefix(EX_MAP_STEM)?.strip_suffix(TABLE_SUFFIX)?.parse::<usize>().ok())
             .max()
             .map_or(0, |last| last + 1);
+        let items = self.table(ITEM_TABLE).map_or(0, |bytes| bytes.split(|&byte| byte == b'\n').filter(|row| !row.is_empty()).count().saturating_sub(ITEM_HEADER));
 
-        HostLimits { units, enemy_rows, talent_groups, ex_maps, neg5_maps: 0 }
+        HostLimits { units, enemy_rows, talent_groups, ex_maps, neg5_maps: 0, items }
     }
 
     fn resolve(&self, name: &str) -> Option<Source> {
