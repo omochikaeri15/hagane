@@ -136,7 +136,7 @@ pub struct State {
 pub type Edited = Rc<dyn Fn(&AppWindow)>;
 
 fn matches(cat: &CatEntry, query: &str) -> bool {
-    cat.base_id_str().contains(query) || cat.names.iter().flatten().any(|name| name.to_lowercase().contains(query))
+    cat.matches_id(query) || cat.names.iter().flatten().any(|name| name.to_lowercase().contains(query))
 }
 
 fn tooltip(cat: &CatEntry) -> String {
@@ -1484,7 +1484,7 @@ pub fn refresh(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
 
     cats.set_name(name.as_str().into());
     cats.set_name_size(name_size(&name, NAME_WRAP));
-    cats.set_id_text(format!("ID: {:03}-{}", cat.id, form + 1).into());
+    cats.set_id_text(format!("ID: {}", cat.id_str(form)).into());
 
     let icon = cat.deploy_icon_paths.get(form).and_then(Option::as_ref).and_then(|path| images.trimmed(&vault, path)).or_else(|| vault.vfs.find(EMPTY_CAT_ICON).and_then(|path| images.trimmed(&vault, &path)));
 

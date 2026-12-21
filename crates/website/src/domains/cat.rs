@@ -628,6 +628,7 @@ pub(crate) fn Detail(cat: SelectedCat, globals: Shared, #[props(default)] extra:
     });
     let icon = icon_url(&pictures, &globals, &cat, form);
     let name = cat.display_name(form);
+    let id_text = cat.id_str(form);
     let packed = (narrow.narrow)();
     let name_size = header(packed);
     let more = use_signal(|| false);
@@ -665,7 +666,7 @@ pub(crate) fn Detail(cat: SelectedCat, globals: Shared, #[props(default)] extra:
                     }
                     div { class: "info-box",
                         NameBox { name: name.clone(), width: name_size.0, height: name_size.1, wrap_width: name_size.2 }
-                        div { class: "id-text weak", "ID: {cat.id:03}-{form + 1}" }
+                        div { class: "id-text weak", "ID: {id_text}" }
                         label { class: "level-row",
                             span { "Level:" }
                             input {

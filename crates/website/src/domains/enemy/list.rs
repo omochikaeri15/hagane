@@ -28,7 +28,7 @@ impl PartialEq for Entries {
 fn matches(enemy: &EnemyEntry, query: &str) -> bool {
     let by_id = query.chars().next().is_some_and(|glyph| glyph.is_ascii_digit());
 
-    (by_id && enemy.id_str().to_lowercase().contains(query)) || enemy.name.to_lowercase().contains(query)
+    (by_id && enemy.matches_id(query)) || enemy.name.to_lowercase().contains(query)
 }
 
 #[component]

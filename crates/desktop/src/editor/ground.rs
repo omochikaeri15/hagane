@@ -2054,6 +2054,7 @@ mod tests {
                 stats: codex::combat::Entity::default(),
                 icon_path: None,
                 atk_anim_frames: None,
+                id_width: 3,
             },
         );
 

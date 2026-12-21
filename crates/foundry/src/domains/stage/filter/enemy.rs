@@ -170,7 +170,7 @@ mod tests {
     const FLOATING: u32 = 2;
 
     fn foe(id: u32, stats: Entity) -> (u32, EnemyEntry) {
-        let entry = EnemyEntry { id, name: String::new(), description: Vec::new(), stats, icon_path: None, atk_anim_frames: None };
+        let entry = EnemyEntry { id, name: String::new(), description: Vec::new(), stats, icon_path: None, atk_anim_frames: None, id_width: 3 };
 
         (id, entry)
     }

@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use codex::common::parse_id;
 use rayon::prelude::*;
 use tracing::warn;
 
@@ -64,7 +65,7 @@ pub(crate) struct Slot {
 impl Slot {
     pub(crate) fn read(kind: Kind, folder: &Path, extension: &str) -> Option<Self> {
         let mut parts = folder.components().map(|part| part.as_os_str().to_string_lossy());
-        let id: u16 = parts.next().filter(|id| id.len() == 3 && id.bytes().all(|byte| byte.is_ascii_digit()))?.parse().ok()?;
+        let id = parts.next().and_then(|id| parse_id(&id)).and_then(|id| u16::try_from(id).ok())?;
         let rest: Vec<_> = parts.collect();
 
         let rig = rest.last().is_some_and(|part| part == "anim").then(|| match kind {

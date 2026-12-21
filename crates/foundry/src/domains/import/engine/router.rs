@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use codex::common::{padded_id, parse_id};
 use regex::Regex;
 
 use crate::common::io as global_patterns;
@@ -66,7 +67,8 @@ impl CatPatternsSet {
         if self.skill_desc.is_match(name) {
             return Some(cats_dir.join("SkillDescriptions"));
         }
-        if self.skill_name.is_match(name) {
+        if let Some(caps) = self.skill_name.captures(name)
+            && parse_id(&caps[1]).is_some() {
             return Some(cats_dir.join("Skill_name"));
         }
         if self.universal.is_match(name) {
@@ -81,44 +83,54 @@ impl CatPatternsSet {
         }
 
         if let Some(caps) = self.stats.captures(name)
-            && let Ok(id) = caps[1].parse::<u32>()
+            && let Some(id) = parse_id(&caps[1])
             && id > 0 {
-            return Some(cats_dir.join(format!("{:03}", id - 1)));
+            return Some(cats_dir.join(padded_id(id - 1)));
         }
-        if let Some(caps) = self.icon.captures(name) {
+        if let Some(caps) = self.icon.captures(name)
+            && parse_id(&caps[1]).is_some() {
             return Some(cats_dir.join(&caps[1]).join(&caps[2]));
         }
-        if let Some(caps) = self.upgrade.captures(name) {
+        if let Some(caps) = self.upgrade.captures(name)
+            && parse_id(&caps[1]).is_some() {
             return Some(cats_dir.join(&caps[1]).join(&caps[2]));
         }
-        if let Some(caps) = self.gacha.captures(name) {
+        if let Some(caps) = self.gacha.captures(name)
+            && parse_id(&caps[1]).is_some() {
             return Some(cats_dir.join(&caps[1]));
         }
-        if let Some(caps) = self.anim.captures(name) {
+        if let Some(caps) = self.anim.captures(name)
+            && parse_id(&caps[1]).is_some() {
             return Some(cats_dir.join(&caps[1]).join(&caps[2]).join("anim"));
         }
-        if let Some(caps) = self.maanim.captures(name) {
+        if let Some(caps) = self.maanim.captures(name)
+            && parse_id(&caps[1]).is_some() {
             return Some(cats_dir.join(&caps[1]).join(&caps[2]).join("anim"));
         }
         if let Some(caps) = self.explain.captures(name)
             && let Ok(id) = caps[1].parse::<u32>()
             && id > 0 {
-            return Some(cats_dir.join(format!("{:03}", id - 1)).join("lang"));
+            return Some(cats_dir.join(padded_id(id - 1)).join("lang"));
         }
 
-        if let Some(caps) = self.egg_icon.captures(name) {
+        if let Some(caps) = self.egg_icon.captures(name)
+            && parse_id(&caps[1]).is_some() {
             return Some(cats_dir.join(format!("egg_{}", &caps[1])).join(Self::map_egg(&caps[2])));
         }
-        if let Some(caps) = self.egg_upgrade.captures(name) {
+        if let Some(caps) = self.egg_upgrade.captures(name)
+            && parse_id(&caps[1]).is_some() {
             return Some(cats_dir.join(format!("egg_{}", &caps[1])).join(Self::map_egg(&caps[2])));
         }
-        if let Some(caps) = self.egg_gacha.captures(name) {
+        if let Some(caps) = self.egg_gacha.captures(name)
+            && parse_id(&caps[1]).is_some() {
             return Some(cats_dir.join(format!("egg_{}", &caps[1])));
         }
-        if let Some(caps) = self.egg_anim.captures(name) {
+        if let Some(caps) = self.egg_anim.captures(name)
+            && parse_id(&caps[1]).is_some() {
             return Some(cats_dir.join(format!("egg_{}", &caps[1])).join("anim"));
         }
-        if let Some(caps) = self.egg_maanim.captures(name) {
+        if let Some(caps) = self.egg_maanim.captures(name)
+            && parse_id(&caps[1]).is_some() {
             return Some(cats_dir.join(format!("egg_{}", &caps[1])).join("anim"));
         }
 
@@ -162,13 +174,16 @@ impl EnemyPatternsSet {
             return Some(enemy_dir.to_path_buf());
         }
 
-        if let Some(caps) = self.icon.captures(name) {
+        if let Some(caps) = self.icon.captures(name)
+            && parse_id(&caps[1]).is_some() {
             return Some(enemy_dir.join(&caps[1]));
         }
-        if let Some(caps) = self.anim_base.captures(name) {
+        if let Some(caps) = self.anim_base.captures(name)
+            && parse_id(&caps[1]).is_some() {
             return Some(enemy_dir.join(&caps[1]).join("anim"));
         }
-        if let Some(caps) = self.maanim.captures(name) {
+        if let Some(caps) = self.maanim.captures(name)
+            && parse_id(&caps[1]).is_some() {
             return Some(enemy_dir.join(&caps[1]).join("anim"));
         }
 

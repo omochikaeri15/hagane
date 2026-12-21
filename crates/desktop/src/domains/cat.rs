@@ -706,6 +706,7 @@ impl State {
             self.details.forget(*id as i32);
         }
 
+        scanner::fit_ids(&mut self.data.cats, vault);
         self.details.clear_combos();
         self.filter.refresh_combos(vault);
         self.header_icon_cache.borrow_mut().clear();
@@ -1596,7 +1597,7 @@ impl State {
     fn view_info_box<'a>(&'a self, cat: &'a CatEntry) -> Element<'a, Message> {
         let disp_name = cat.display_name(self.selected_form);
 
-        let id_text = text(format!("ID: {:03}-{}", cat.id, self.selected_form + 1))
+        let id_text = text(format!("ID: {}", cat.id_str(self.selected_form)))
             .size(11)
             .style(|theme: &Theme| text::Style { color: Some(Color { a: 0.4, ..theme.palette().text }) });
 

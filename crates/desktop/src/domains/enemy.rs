@@ -272,6 +272,7 @@ impl EnemyState {
             self.data.enemies.insert(at, entry);
         }
 
+        scanner::fit_ids(&mut self.data.enemies, vault);
         self.header_icon_cache.borrow_mut().clear();
         self.list.refresh(&self.data.enemies, &self.search_query, &self.filter.filter_state);
     }
@@ -836,7 +837,7 @@ impl EnemyState {
     fn view_info_box<'a>(&'a self, enemy: &'a EnemyEntry) -> Element<'a, Message> {
         let disp_name = enemy.display_name();
 
-        let id_text = text(format!("ID: {:03}-E", enemy.id))
+        let id_text = text(format!("ID: {}", enemy.id_str()))
             .size(11)
             .style(|theme: &Theme| text::Style { color: Some(Color { a: 0.4, ..theme.palette().text }) });
 

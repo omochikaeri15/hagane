@@ -50,7 +50,7 @@ impl Roster for CatRoster {
     }
 
     fn matches_query(entry: &CatEntry, query: &str) -> bool {
-        entry.base_id_str().contains(query)
+        entry.matches_id(query)
             || entry.names.iter().flatten().any(|name| name.to_lowercase().contains(query))
     }
 

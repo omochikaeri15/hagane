@@ -1,5 +1,7 @@
 use std::path::PathBuf;
 
+use codex::common::{padded_id, parse_id};
+
 use crate::{Source, Vfs};
 
 pub const UNIT_BUY: &str = "unitbuy.csv";
@@ -80,11 +82,11 @@ pub fn anim_base_filename(id: u32, form: usize, egg_ids: (i32, i32)) -> String {
     let form_char = match form { 0 => "f", 1 => "c", 2 => "s", _ => "u" };
 
     if form == 0 && egg_norm != -1 {
-        format!("{:03}_m", egg_norm)
+        format!("{}_m", padded_id(egg_norm))
     } else if form == 1 && egg_evol != -1 {
-        format!("{:03}_m", egg_evol)
+        format!("{}_m", padded_id(egg_evol))
     } else {
-        format!("{:03}_{}", id, form_char)
+        format!("{}_{}", padded_id(id), form_char)
     }
 }
 
@@ -94,14 +96,14 @@ pub(crate) fn image_stem(asset_type: AssetType, id: u32, form: usize, egg_ids: (
     let form_char = match form { 0 => "f", 1 => "c", 2 => "s", _ => "u" };
 
     if form == 0 && egg_norm != -1 {
-        return format!("{}{:03}_m00", prefix, egg_norm);
+        return format!("{}{}_m00", prefix, padded_id(egg_norm));
     }
     if form == 1 && egg_evol != -1 {
-        return format!("{}{:03}_m01", prefix, egg_evol);
+        return format!("{}{}_m01", prefix, padded_id(egg_evol));
     }
     match asset_type {
-        AssetType::Icon => format!("{}{:03}_{}00", prefix, id, form_char),
-        AssetType::Banner => format!("{}{:03}_{}", prefix, id, form_char),
+        AssetType::Icon => format!("{}{}_{}00", prefix, padded_id(id), form_char),
+        AssetType::Banner => format!("{}{}_{}", prefix, padded_id(id), form_char),
     }
 }
 
@@ -123,13 +125,13 @@ pub fn icon_file(id: u32, form: usize, egg_ids: (i32, i32)) -> String {
 
 pub fn gacha_file(id: u32, egg_ids: (i32, i32)) -> String {
     match egg_ids.0 {
-        -1 => format!("gatyachara_{id:03}_f.png"),
-        egg => format!("gatyachara_{egg:03}_m.png"),
+        -1 => format!("gatyachara_{}_f.png", padded_id(id)),
+        egg => format!("gatyachara_{}_m.png", padded_id(egg)),
     }
 }
 
 pub fn banner_base(id: u32) -> String {
-    format!("{}{:03}", AssetType::Banner.prefix(), id)
+    format!("{}{}", AssetType::Banner.prefix(), padded_id(id))
 }
 
 pub fn explanation_file(id: u32) -> String {
@@ -137,19 +139,11 @@ pub fn explanation_file(id: u32) -> String {
 }
 
 pub fn stats_file(id: u32) -> String {
-    format!("unit{:03}.csv", id + 1)
+    format!("unit{}.csv", padded_id(id + 1))
 }
 
-const STATS_DIGITS: usize = 3;
-
 pub fn stats_id(filename: &str) -> Option<u32> {
-    let digits = filename.strip_prefix("unit")?.strip_suffix(".csv")?;
-
-    if digits.len() != STATS_DIGITS || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-
-    digits.parse::<u32>().ok()?.checked_sub(1)
+    parse_id(filename.strip_prefix("unit")?.strip_suffix(".csv")?)?.checked_sub(1)
 }
 
 pub fn explanation_id(filename: &str) -> Option<u32> {
@@ -169,7 +163,7 @@ mod tests {
 
     #[test]
     fn stats_file_and_stats_id_are_inverses() {
-        for id in 0..900u32 {
+        for id in 0..1200u32 {
             assert_eq!(stats_id(&stats_file(id)), Some(id), "round trip for cat {id}");
         }
     }

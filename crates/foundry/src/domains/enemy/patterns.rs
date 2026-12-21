@@ -1,10 +1,10 @@
 pub(crate) const ENEMY_STATS: &str = r"^t_unit\.csv$";
 
-pub(crate) const ENEMY_ICON: &str = r"^enemy_icon_(\d{3})\.png$";
+pub(crate) const ENEMY_ICON: &str = r"^enemy_icon_(\d+)\.png$";
 
-pub(crate) const ENEMY_ANIM_BASE: &str = r"^i?(\d{3})_e\.(imgcut|mamodel|png)$";
+pub(crate) const ENEMY_ANIM_BASE: &str = r"^i?(\d+)_e\.(imgcut|mamodel|png)$";
 
-pub(crate) const ENEMY_MAANIM: &str = r"^(\d{3})_e(0[0-3]|_zombie0[0-2])\.maanim$";
+pub(crate) const ENEMY_MAANIM: &str = r"^(\d+)_e(0[0-3]|_zombie0[0-2])\.maanim$";
 
 pub(crate) const ENEMY_NAME: &str = r"^Enemyname(?:_([a-z]{2}))?\.tsv$";
 

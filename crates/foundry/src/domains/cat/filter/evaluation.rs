@@ -233,6 +233,7 @@ mod tests {
             talent_data: None,
             unitbuy: UnitBuy { rarity, ..UnitBuy::default() },
             evolve_text: UnitEvolve::default(),
+            id_width: 3,
             talent_costs: Arc::default(),
             skill_descriptions: Arc::default(),
         }

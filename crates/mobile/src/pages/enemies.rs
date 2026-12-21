@@ -84,7 +84,7 @@ pub type Shared = Rc<RefCell<State>>;
 fn matches(enemy: &EnemyEntry, query: &str) -> bool {
     let by_id = query.chars().next().is_some_and(|glyph| glyph.is_ascii_digit());
 
-    (by_id && enemy.id_str().to_lowercase().contains(query)) || enemy.name.to_lowercase().contains(query)
+    (by_id && enemy.matches_id(query)) || enemy.name.to_lowercase().contains(query)
 }
 
 pub fn identity_code(identity: Identity) -> i32 {
@@ -547,7 +547,7 @@ fn refresh(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
     enemies.set_mag_input(mag_input.as_str().into());
     enemies.set_name(name.as_str().into());
     enemies.set_name_size(name_size(&name, NAME_WRAP));
-    enemies.set_id_text(format!("ID: {:03}-E", enemy.id).into());
+    enemies.set_id_text(format!("ID: {}", enemy.id_str()).into());
 
     let icon = enemy.icon_path.as_ref().and_then(|path| images.trimmed(&vault, path)).or_else(|| vault.vfs.find(EMPTY_ICON).and_then(|path| images.trimmed(&vault, &path)));
 

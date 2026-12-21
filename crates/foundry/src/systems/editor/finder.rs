@@ -145,8 +145,8 @@ fn sheet_of(name: &str) -> Option<(u32, &str, bool)> {
 
     let (set, sheet) = stem.strip_prefix(MAP_SHEET_PREFIX)?.split_once('_')?;
 
-    match set.len() == MAP_SHEET_DIGITS && numbered_stem(set) && numbered_stem(sheet) {
-        true => Some((set.parse().ok()?, sheet, picture)),
+    match numbered_stem(sheet) {
+        true => Some((common::parse_id(set)?, sheet, picture)),
         false => None,
     }
 }
@@ -181,7 +181,7 @@ fn unit_image(name: &str) -> Option<(u32, usize, Art)> {
     };
 
     let mut parts = rest.split('_');
-    let id = parts.next().filter(|id| id.len() == UNIT_DIGITS && numbered_stem(id))?;
+    let id = parts.next().and_then(common::parse_id)?;
     let mut form = parts.next()?.chars();
     let letter = form.next()?;
     let frame = form.as_str();
@@ -197,7 +197,7 @@ fn unit_image(name: &str) -> Option<(u32, usize, Art)> {
     let slot = (0..figures::FORMS.len()).find(|slot| cat_files::form_letter(*slot) == letter)?;
 
     match plain && framed {
-        true => Some((id.parse().ok()?, slot, art)),
+        true => Some((id, slot, art)),
         false => None,
     }
 }
@@ -213,8 +213,8 @@ fn egg_image(name: &str) -> Option<u32> {
     let (id, stage) = rest.split_once('_')?;
     let frame = stage.strip_prefix(EGG_MARK)?;
 
-    match id.len() == UNIT_DIGITS && numbered_stem(id) && frame.len() == FRAME_DIGITS && numbered_stem(frame) {
-        true => id.parse().ok(),
+    match frame.len() == FRAME_DIGITS && numbered_stem(frame) {
+        true => common::parse_id(id),
         false => None,
     }
 }
@@ -242,7 +242,6 @@ const COMBO_NAME: &str = "Name";
 const UNITS: &str = "Units";
 const ICON_PREFIX: &str = "uni";
 const BANNER_PREFIX: &str = "udi";
-const UNIT_DIGITS: usize = 3;
 const FRAME_DIGITS: usize = 2;
 const LANGUAGE_LETTERS: usize = 2;
 const EGGS: &str = "Eggs";
@@ -329,7 +328,6 @@ const CASTLE_STRAYS: &str = "Other Castle Images";
 const MAP_SHEET_PREFIX: &str = "map";
 const MAP_SHEET: &str = "Sheet";
 const MAP_SHEET_SET: &str = "Sheet Set";
-const MAP_SHEET_DIGITS: usize = 3;
 const LANGUAGE_TAIL: usize = 2;
 
 const ITEM_CATALOG: &str = "Item Catalog";

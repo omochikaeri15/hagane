@@ -364,6 +364,7 @@ mod tests {
             talent_data: Some(Talent { id: 0, type_id: 0, groups: vec![group(1, 3), group(2, 1)] }),
             unitbuy: UnitBuy::default(),
             evolve_text: UnitEvolve::default(),
+            id_width: 3,
             talent_costs: Arc::default(),
             skill_descriptions: Arc::default(),
         };

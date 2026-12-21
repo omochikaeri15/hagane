@@ -243,6 +243,7 @@ fn Detail(enemy: SelectedEnemy, globals: Shared) -> Element {
     });
     let icon = icon_url(&pictures, &globals, &enemy);
     let name = enemy.display_name();
+    let id_text = enemy.id_str();
     let mag_input = (state.mag_input)();
     let shot = shot_request(Rc::clone(&enemy), globals.clone(), settings, pictures.clone(), state);
     let more = use_signal(|| false);
@@ -263,7 +264,7 @@ fn Detail(enemy: SelectedEnemy, globals: Shared) -> Element {
                     }
                     div { class: "info-box",
                         NameBox { name: name.clone(), width: name_size.0, height: name_size.1, wrap_width: name_size.2 }
-                        div { class: "id-text weak", "ID: {enemy.id:03}-E" }
+                        div { class: "id-text weak", "ID: {id_text}" }
                         label { class: "level-row",
                             span { "Magnify:" }
                             input {

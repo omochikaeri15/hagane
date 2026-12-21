@@ -50,7 +50,6 @@ const ATTACK: &str = "02";
 const ENEMY_ATTACK: &str = "e02";
 const ENEMY_ICON: &str = "enemy_icon_";
 const CAT_FORMS: [char; 5] = ['f', 'c', 's', 'u', 'm'];
-const UNIT_DIGITS: usize = 3;
 const LANGUAGE_CODE: usize = 2;
 const CATS: &str = "cats";
 const CAT_SCAN: &str = "scan-cats.bin";
@@ -795,7 +794,7 @@ fn unlocalized(stem: &str) -> &str {
 }
 
 fn numbered(id: &str) -> bool {
-    id.len() == UNIT_DIGITS && id.bytes().all(|byte| byte.is_ascii_digit())
+    codex::common::parse_id(id).is_some()
 }
 
 fn cat_attack(name: &str) -> Option<String> {

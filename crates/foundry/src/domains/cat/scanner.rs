@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use tracing::debug;
 use tracing::{trace, warn};
 
+use crate::common::ids::id_width;
 use crate::common::job::Ticker;
 use crate::common::io::cache::{self, Scan};
 use crate::domains::cat::files;
@@ -38,12 +39,13 @@ pub struct CatEntry {
     pub talent_data: Option<Talent>,
     pub unitbuy: UnitBuy,
     pub evolve_text: UnitEvolve,
+    pub id_width: usize,
     #[serde(skip)] pub talent_costs: Arc<HashMap<u8, TalentCost>>,
     #[serde(skip)] pub skill_descriptions: Arc<Vec<String>>,
 }
 
 impl CatEntry {
-    pub fn id_str(&self, form_index: usize) -> String { format!("{:03}-{}", self.id, form_index + 1) }
+    pub fn id_str(&self, form_index: usize) -> String { format!("{:0width$}-{}", self.id, form_index + 1, width = self.id_width) }
 
     pub fn display_name(&self, form_index: usize) -> String {
         self.names.get(form_index)
@@ -52,7 +54,11 @@ impl CatEntry {
             .map_or_else(|| self.id_str(form_index), str::to_string)
     }
 
-    pub fn base_id_str(&self) -> String { format!("{:03}", self.id) }
+    pub fn base_id_str(&self) -> String { format!("{:0width$}", self.id, width = self.id_width) }
+
+    pub fn matches_id(&self, query: &str) -> bool {
+        self.base_id_str().contains(query) || query.parse::<u32>().is_ok_and(|number| number == self.id)
+    }
 }
 
 const PLACEHOLDER_EDGE: u32 = 1;
@@ -318,6 +324,14 @@ fn differing<'a, V>(cats: &'a [CatEntry], table: &'a HashMap<u32, V>, same: impl
     cats.iter().filter(move |cat| !same(cat, table.get(&cat.id))).map(|cat| cat.id)
 }
 
+pub fn fit_ids(cats: &mut [CatEntry], vault: &Vault) {
+    let width = id_width(vault.vds.cats.unitbuy(&vault.vfs).keys().max().copied());
+
+    for cat in cats {
+        cat.id_width = width;
+    }
+}
+
 pub fn reshare(cats: &mut [CatEntry], vault: &Vault) {
     let vfs = &vault.vfs;
     let talent_costs = vault.vds.cats.talent_costs(vfs);
@@ -332,9 +346,11 @@ pub fn reshare(cats: &mut [CatEntry], vault: &Vault) {
 pub fn scan_single(id: u32, vault: &Vault, config: &ScannerConfig) -> Option<CatEntry> {
     let vfs = &vault.vfs;
 
+    let unit_buys = vault.vds.cats.unitbuy(vfs);
     let tables = ScanTables {
+        id_width: id_width(unit_buys.keys().max().copied()),
         level_curves: vault.vds.cats.curves(vfs),
-        unit_buys: vault.vds.cats.unitbuy(vfs),
+        unit_buys,
         talents: vault.vds.cats.talents(vfs),
         evolve_texts: vault.vds.cats.evolve(vfs),
         talent_costs: vault.vds.cats.talent_costs(vfs),
@@ -353,9 +369,11 @@ fn scan(config: ScannerConfig, vault: &Vault, progress: impl Fn(usize, usize) + 
         return Scan { data: Vec::new(), key: None };
     }
 
+    let unit_buys = vault.vds.cats.unitbuy(vfs);
     let tables = ScanTables {
+        id_width: id_width(unit_buys.keys().max().copied()),
         level_curves: vault.vds.cats.curves(vfs),
-        unit_buys: vault.vds.cats.unitbuy(vfs),
+        unit_buys,
         talents: vault.vds.cats.talents(vfs),
         evolve_texts: vault.vds.cats.evolve(vfs),
         talent_costs: vault.vds.cats.talent_costs(vfs),
@@ -387,6 +405,7 @@ fn scan(config: ScannerConfig, vault: &Vault, progress: impl Fn(usize, usize) + 
     Scan { data: parsed_cats, key }
 }
 struct ScanTables {
+    id_width: usize,
     level_curves: Arc<HashMap<u32, LevelCurve>>,
     unit_buys: Arc<HashMap<u32, UnitBuy>>,
     talents: Arc<HashMap<u32, Talent>>,
@@ -466,6 +485,7 @@ fn process_cat_entry(
         talent_data: tables.talents.get(&cat_id).cloned(),
         unitbuy: ub_row.clone(),
         evolve_text: tables.evolve_texts.get(&{ cat_id }).cloned().unwrap_or_default(),
+        id_width: tables.id_width,
         talent_costs: Arc::clone(&tables.talent_costs),
         skill_descriptions: Arc::clone(&tables.skill_descriptions),
     })

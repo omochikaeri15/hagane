@@ -49,7 +49,7 @@ impl Roster for EnemyRoster {
     fn matches_query(entry: &EnemyEntry, query: &str) -> bool {
         let is_id_search = query.chars().next().is_some_and(|c| c.is_ascii_digit());
 
-        (is_id_search && entry.id_str().to_lowercase().contains(query))
+        (is_id_search && entry.matches_id(query))
             || entry.name.to_lowercase().contains(query)
     }
 

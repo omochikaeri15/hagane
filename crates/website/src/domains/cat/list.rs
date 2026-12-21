@@ -26,7 +26,7 @@ impl PartialEq for Entries {
 }
 
 fn matches(cat: &CatEntry, query: &str) -> bool {
-    cat.base_id_str().contains(query) || cat.names.iter().flatten().any(|name| name.to_lowercase().contains(query))
+    cat.matches_id(query) || cat.names.iter().flatten().any(|name| name.to_lowercase().contains(query))
 }
 
 fn tooltip(cat: &CatEntry) -> String {

@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use tracing::debug;
 use tracing::{trace, warn};
 
+use crate::common::ids::id_width;
 use crate::common::job::Ticker;
 use crate::common::io::cache::{self, Scan};
 use crate::domains::enemy::files;
@@ -26,11 +27,15 @@ pub struct EnemyEntry {
     pub stats: Entity,
     pub icon_path: Option<PathBuf>,
     pub atk_anim_frames: Option<i32>,
+    pub id_width: usize,
 }
 
 impl EnemyEntry {
-    pub fn base_id_str(&self) -> String { format!("{:03}", self.id) }
+    pub fn base_id_str(&self) -> String { format!("{:0width$}", self.id, width = self.id_width) }
     pub fn id_str(&self) -> String { format!("{}-E", self.base_id_str()) }
+    pub fn matches_id(&self, query: &str) -> bool {
+        self.id_str().to_lowercase().contains(query) || query.parse::<u32>().is_ok_and(|number| number == self.id)
+    }
     pub fn display_name(&self) -> String {
         if self.name.is_empty() { self.id_str() } else { self.name.clone() }
     }
@@ -129,6 +134,7 @@ fn scan(config: ScannerConfig, vault: &Vault, progress: impl Fn(usize, usize) + 
     let descriptions = vault.vds.enemies.descriptions(vfs);
 
     let total_enemies = raw_enemies.len();
+    let width = highest_width(raw_enemies.len());
     let processed_count = AtomicUsize::new(0);
     let ticker = Ticker::default();
 
@@ -137,7 +143,7 @@ fn scan(config: ScannerConfig, vault: &Vault, progress: impl Fn(usize, usize) + 
         let name = names.get(id).cloned().unwrap_or_default();
         let description = descriptions.get(id).cloned().unwrap_or_default();
 
-        let enemy = process_enemy_entry(id_u32, vfs, stats.clone(), name, description, config.show_invalid_enemies);
+        let enemy = process_enemy_entry(id_u32, vfs, stats.clone(), name, description, config.show_invalid_enemies, width);
 
         let done = processed_count.fetch_add(1, Ordering::Relaxed) + 1;
 
@@ -193,15 +199,28 @@ fn differing<'a>(enemies: &'a [EnemyEntry], changed: impl Fn(&EnemyEntry) -> boo
 pub fn scan_single(id: u32, vault: &Vault, show_invalid: bool) -> Option<EnemyEntry> {
     let vfs = &vault.vfs;
 
-    let stats = vault.vds.enemies.stats(vfs).get(id as usize)?.clone();
+    let table = vault.vds.enemies.stats(vfs);
+    let stats = table.get(id as usize)?.clone();
 
     let name = vault.vds.enemies.names(vfs).get(id as usize).cloned().unwrap_or_default();
     let description = vault.vds.enemies.descriptions(vfs).get(id as usize).cloned().unwrap_or_default();
 
-    process_enemy_entry(id, vfs, stats, name, description, show_invalid)
+    process_enemy_entry(id, vfs, stats, name, description, show_invalid, highest_width(table.len()))
 }
 
-fn process_enemy_entry(id: u32, vfs: &Vfs, stats: Entity, name: String, description: Vec<String>, show_invalid: bool) -> Option<EnemyEntry> {
+pub fn fit_ids(enemies: &mut [EnemyEntry], vault: &Vault) {
+    let width = highest_width(vault.vds.enemies.stats(&vault.vfs).len());
+
+    for enemy in enemies {
+        enemy.id_width = width;
+    }
+}
+
+fn highest_width(rows: usize) -> usize {
+    id_width(rows.checked_sub(1).and_then(|last| u32::try_from(last).ok()))
+}
+
+fn process_enemy_entry(id: u32, vfs: &Vfs, stats: Entity, name: String, description: Vec<String>, show_invalid: bool, id_width: usize) -> Option<EnemyEntry> {
     let resolved_icon = resolve_icon(vfs, id, show_invalid, false);
 
     if !valid_icon(id, resolved_icon.as_ref(), show_invalid) {
@@ -214,5 +233,5 @@ fn process_enemy_entry(id: u32, vfs: &Vfs, stats: Entity, name: String, descript
         atk_anim_frames = Animation::scan_attack(&bytes, Faction::Enemy);
     }
 
-    Some(EnemyEntry { id, name, description, stats, icon_path: resolved_icon, atk_anim_frames })
+    Some(EnemyEntry { id, name, description, stats, icon_path: resolved_icon, atk_anim_frames, id_width })
 }

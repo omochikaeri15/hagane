@@ -1,3 +1,5 @@
+use codex::common::padded_id;
+
 pub const STATS: &str = "t_unit.csv";
 pub const NAMES: &str = "Enemyname.tsv";
 pub const PICTURE_BOOK: &str = "EnemyPictureBook.csv";
@@ -20,11 +22,11 @@ impl AnimType {
 }
 
 pub fn anim_base_filename(id: u32) -> String {
-    format!("{:03}_e", id)
+    format!("{}_e", padded_id(id))
 }
 
 pub(crate) fn icon_file(id: u32) -> String {
-    format!("enemy_icon_{:03}.png", id)
+    format!("enemy_icon_{}.png", padded_id(id))
 }
 
 pub fn anim_file(id: u32, file_type: AnimType) -> String {
