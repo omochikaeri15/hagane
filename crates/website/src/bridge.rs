@@ -40,7 +40,9 @@ struct Waiting {
 type Calls = Rc<RefCell<HashMap<u32, Waiting>>>;
 
 struct Link {
-    worker: Worker,
+    worker: RefCell<Worker>,
+    handlers: RefCell<Option<(Function, Function)>>,
+    restarts: Cell<u32>,
     ready: Cell<bool>,
     outbox: RefCell<Vec<ArrayBuffer>>,
     broken: RefCell<Option<String>>,
@@ -66,14 +68,14 @@ impl Link {
             return Ok(());
         }
 
-        self.worker.post_message_with_transfer(&buffer, &Array::of1(&buffer)).map_err(|err| Fault(format!("the request could not be posted: {err:?}")))
+        self.worker.borrow().post_message_with_transfer(&buffer, &Array::of1(&buffer)).map_err(|err| Fault(format!("the request could not be posted: {}", describe(err))))
     }
 
     fn flush(&self) {
         self.ready.set(true);
 
         for buffer in self.outbox.borrow_mut().drain(..) {
-            if let Err(err) = self.worker.post_message_with_transfer(&buffer, &Array::of1(&buffer)) {
+            if let Err(err) = self.worker.borrow().post_message_with_transfer(&buffer, &Array::of1(&buffer)) {
                 error!("A queued request could not be posted to the data worker: {:?}", err);
             }
         }
@@ -177,7 +179,9 @@ impl WebHost {
         match engine() {
             Ok((worker, backlog)) => {
                 let link = Rc::new(Link {
-                    worker,
+                    worker: RefCell::new(worker),
+                    handlers: RefCell::new(None),
+                    restarts: Cell::new(0),
                     ready: Cell::new(false),
                     outbox: RefCell::new(Vec::new()),
                     broken: RefCell::new(None),
@@ -207,19 +211,21 @@ impl WebHost {
                 };
 
                 let on_leave = {
-                    let worker = link.worker.clone();
+                    let link = Rc::clone(&link);
 
                     Closure::<dyn FnMut(JsValue)>::new(move |event: JsValue| {
                         let kept = Reflect::get(&event, &JsValue::from_str(PERSISTED)).ok().and_then(|value| value.as_bool()).unwrap_or(false);
 
                         if !kept {
-                            worker.terminate();
+                            link.worker.borrow().terminate();
                         }
                     })
                 };
+                let handlers: (Function, Function) = (on_message.as_ref().unchecked_ref::<Function>().clone(), on_error.as_ref().unchecked_ref::<Function>().clone());
 
-                link.worker.set_onmessage(Some(on_message.as_ref().unchecked_ref()));
-                link.worker.set_onerror(Some(on_error.as_ref().unchecked_ref()));
+                link.worker.borrow().set_onmessage(Some(&handlers.0));
+                link.worker.borrow().set_onerror(Some(&handlers.1));
+                *link.handlers.borrow_mut() = Some(handlers);
 
                 for data in &backlog {
                     received(&calls, &link, data);
@@ -266,11 +272,39 @@ impl WebHost {
     }
 }
 
+fn restart(link: &Link) -> Result<(), JsValue> {
+    let worker = start()?;
+    let handlers = link.handlers.borrow();
+    let (on_message, on_error) = handlers.as_ref().ok_or_else(|| JsValue::from_str("the data worker has no listeners to carry over"))?;
+
+    worker.set_onmessage(Some(on_message));
+    worker.set_onerror(Some(on_error));
+
+    let failed = link.worker.replace(worker);
+
+    failed.set_onmessage(None);
+    failed.set_onerror(None);
+    failed.terminate();
+    link.restarts.set(link.restarts.get() + 1);
+
+    Ok(())
+}
+
 fn failed(calls: &Calls, link: &Link, event: JsValue) {
     let reason = event.dyn_ref::<ErrorEvent>().map_or_else(
         || "the data worker failed to start".to_owned(),
         |event| format!("the data worker failed: {} ({}:{})", event.message(), event.filename(), event.lineno()),
     );
+
+    if !link.ready.get() && link.restarts.get() < RESTARTS {
+        match restart(link) {
+            Ok(()) => {
+                warn!("{reason}, starting it again");
+                return;
+            }
+            Err(err) => error!("The data worker could not be started again: {}", describe(err)),
+        }
+    }
 
     error!("{reason}");
     *link.broken.borrow_mut() = Some(reason.clone());
@@ -301,8 +335,8 @@ fn received(calls: &Calls, link: &Link, data: &JsValue) {
                     watch();
                 }
             }
-            Reply::Phase { label, done, total } => {
-                let phase = Phase { label, done, total };
+            Reply::Phase { label, done, total, note } => {
+                let phase = Phase { label, done, total, note };
 
                 if let Some(watch) = link.watch.borrow().as_ref() {
                     watch(phase.clone());
@@ -400,6 +434,8 @@ const EARLY_WORKER: &str = "worker";
 const EARLY_EVENTS: &str = "events";
 const EARLY_FAILED: &str = "failed";
 const PAGE_HIDE: &str = "pagehide";
+const RESTARTS: u32 = 2;
+const FONT_BACKOFF_MS: [i32; 3] = [500, 1_500, 4_000];
 const FULLSCREEN_CHANGE: &str = "fullscreenchange";
 const ORIENTATION_CHANGE: &str = "change";
 const LEGACY_ORIENTATION_CHANGE: &str = "orientationchange";
@@ -413,7 +449,35 @@ const WIDTH_HEADER: &str = "X-Width";
 const HEIGHT_HEADER: &str = "X-Height";
 
 fn describe(err: JsValue) -> Fault {
-    Fault(err.as_string().unwrap_or_else(|| format!("{err:?}")))
+    match err.dyn_ref::<js_sys::Error>() {
+        Some(error) => Fault(format!("{}: {}", String::from(error.name()), String::from(error.message()))),
+        None => Fault(err.as_string().unwrap_or_else(|| format!("{err:?}"))),
+    }
+}
+
+pub(crate) async fn pause(millis: i32) {
+    let promise = Promise::new(&mut |resolve: Function, _reject: Function| {
+        let scheduled = web_sys::window().map(|window| window.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, millis));
+
+        if !matches!(scheduled, Some(Ok(_))) {
+            let _ = resolve.call0(&JsValue::NULL);
+        }
+    });
+
+    let _ = JsFuture::from(promise).await;
+}
+
+async fn font_once(url: &str) -> Result<Bytes, Fault> {
+    let window = web_sys::window().ok_or_else(|| Fault("no window".to_owned()))?;
+    let response: Response = JsFuture::from(window.fetch_with_str(url)).await.map_err(describe)?.dyn_into().map_err(describe)?;
+
+    if !response.ok() {
+        return Err(Fault(format!("[{}] {url}", response.status())));
+    }
+
+    let buffer = JsFuture::from(response.array_buffer().map_err(describe)?).await.map_err(describe)?;
+
+    Ok(Arc::from(Uint8Array::new(&buffer).to_vec()))
 }
 
 fn blob(bytes: &[u8], mime: &str) -> Result<Blob, JsValue> {
@@ -658,16 +722,21 @@ impl Host for WebHost {
         .to_string();
 
         Box::pin(async move {
-            let window = web_sys::window().ok_or_else(|| Fault("no window".to_owned()))?;
-            let response: Response = JsFuture::from(window.fetch_with_str(&url)).await.map_err(describe)?.dyn_into().map_err(describe)?;
+            let mut waits = FONT_BACKOFF_MS.iter();
 
-            if !response.ok() {
-                return Err(Fault(format!("[{}] {url}", response.status())));
+            loop {
+                match font_once(&url).await {
+                    Ok(bytes) => return Ok(bytes),
+                    Err(fault) => {
+                        let Some(&wait) = waits.next() else {
+                            return Err(fault);
+                        };
+
+                        warn!("A font did not arrive, trying again in {wait} ms: {fault}");
+                        pause(wait).await;
+                    }
+                }
             }
-
-            let buffer = JsFuture::from(response.array_buffer().map_err(describe)?).await.map_err(describe)?;
-
-            Ok(Arc::from(Uint8Array::new(&buffer).to_vec()))
         })
     }
 
@@ -779,17 +848,7 @@ impl Host for WebHost {
     }
 
     fn sleep(&self, millis: u32) -> Pending<()> {
-        let promise = Promise::new(&mut |resolve: Function, _reject: Function| {
-            let scheduled = web_sys::window().map(|window| window.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, millis as i32));
-
-            if !matches!(scheduled, Some(Ok(_))) {
-                let _ = resolve.call0(&JsValue::NULL);
-            }
-        });
-
-        Box::pin(async move {
-            let _ = JsFuture::from(promise).await;
-        })
+        Box::pin(pause(i32::try_from(millis).unwrap_or(i32::MAX)))
     }
 
     fn surface(&self, canvas: &str, overlay: &str) -> Pending<Result<Rc<dyn Surface>, Fault>> {
@@ -973,6 +1032,14 @@ impl Host for WebHost {
         }
 
         *link.outdated_watch.borrow_mut() = Some(watch);
+    }
+
+    fn reload(&self) {
+        if let Some(window) = web_sys::window()
+            && let Err(err) = window.location().reload()
+        {
+            warn!("The page could not be reloaded: {:?}", err);
+        }
     }
 
     fn file_check(&self, seconds: Option<u32>) {

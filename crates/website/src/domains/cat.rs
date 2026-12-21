@@ -38,7 +38,7 @@ use crate::systems::export::{self, Shot, Statblock};
 use crate::systems::images::{self, Pictures};
 use crate::systems::library::Library;
 use crate::systems::picture::Pic;
-use crate::widget::{Drawer, Hold, NameBox, Popup, Settled, Status, drawer, header};
+use crate::widget::{Drawer, HALTED, Halted, Hold, NameBox, Popup, Settled, Status, drawer, header};
 
 pub(crate) use filter::FilterPopup;
 
@@ -467,7 +467,7 @@ fn Browser(selected: Option<u32>, form: Option<usize>) -> Element {
     let wide_class = if selected.is_some() { "browser showing-detail" } else { "browser" };
 
     if let Some(fault) = library.fault() {
-        return rsx! { Status { title: "The file host could not be reached", detail: fault.to_string() } };
+        return rsx! { Halted { title: HALTED, detail: fault.to_string() } };
     }
 
     let (cats, scanning) = match &load {
@@ -475,13 +475,13 @@ fn Browser(selected: Option<u32>, form: Option<usize>) -> Element {
         Load::Loading(progress) => (None, Some(*progress)),
         Load::Idle => (None, Some(crate::platform::Progress::default())),
         Load::Failed(fault) => {
-            return rsx! { Status { title: "Cats could not be loaded", detail: fault.to_string() } };
+            return rsx! { Halted { title: "Cats could not be loaded", detail: fault.to_string() } };
         }
     };
     let Some(globals) = globals else {
         let phase = library.phase();
 
-        return rsx! { Status { title: phase.label.to_string(), detail: Library::detail(phase.done, phase.total) } };
+        return rsx! { Status { title: phase.label.to_string(), detail: Library::described(&phase) } };
     };
     let Some(cats) = cats else {
         let detail = scanning.and_then(|progress| Library::detail(progress.done, progress.total));

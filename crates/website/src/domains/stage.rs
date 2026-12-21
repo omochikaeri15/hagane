@@ -32,7 +32,7 @@ use crate::systems::context::{self, Shared};
 use crate::systems::export;
 use crate::systems::library::Library;
 use crate::theme::SLIDE_MS;
-use crate::widget::{Drawer, Hold, Status, drawer};
+use crate::widget::{Drawer, HALTED, Halted, Hold, Status, drawer};
 
 pub(crate) use filter::FilterPopup;
 
@@ -225,7 +225,7 @@ pub(crate) fn Browser(#[props(default)] routed: bool) -> Element {
     let enemies = catalogs.enemies();
 
     if let Some(fault) = library.fault() {
-        return rsx! { Status { title: "The file host could not be reached", detail: fault.to_string() } };
+        return rsx! { Halted { title: HALTED, detail: fault.to_string() } };
     }
 
     let (bundle, scanning) = match &load {
@@ -233,13 +233,13 @@ pub(crate) fn Browser(#[props(default)] routed: bool) -> Element {
         Load::Loading(progress) => (None, Some(*progress)),
         Load::Idle => (None, Some(crate::platform::Progress::default())),
         Load::Failed(fault) => {
-            return rsx! { Status { title: "Stages could not be loaded", detail: fault.to_string() } };
+            return rsx! { Halted { title: "Stages could not be loaded", detail: fault.to_string() } };
         }
     };
     let Some(globals) = globals else {
         let phase = library.phase();
 
-        return rsx! { Status { title: phase.label.to_string(), detail: Library::detail(phase.done, phase.total) } };
+        return rsx! { Status { title: phase.label.to_string(), detail: Library::described(&phase) } };
     };
     let Some(bundle) = bundle else {
         let detail = scanning.and_then(|progress| Library::detail(progress.done, progress.total));

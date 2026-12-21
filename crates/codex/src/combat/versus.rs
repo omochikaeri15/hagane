@@ -120,6 +120,10 @@ impl Foe {
         Self(self.0 | other.0)
     }
 
+    pub fn targetable(self) -> bool {
+        TARGETED.iter().any(|label| self.has(*label))
+    }
+
     pub fn without(self, label: Identity) -> Self {
         Self::LABELS.iter().position(|held| *held == label).map_or(self, |at| Self(self.0 & !(1 << at)))
     }

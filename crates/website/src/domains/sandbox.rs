@@ -36,7 +36,7 @@ use crate::systems::catalog::{self, Load};
 use crate::systems::context::{self, Shared};
 use crate::systems::library::Library;
 use crate::theme;
-use crate::widget::{LOADING, Popup, Status, popup::Summons};
+use crate::widget::{HALTED, Halted, LOADING, Popup, Status, popup::Summons};
 
 pub(crate) use state::{SandboxState, apply, provide, state};
 
@@ -326,13 +326,13 @@ pub(crate) fn Sandbox() -> Element {
     let stages = catalogs.stages();
 
     if let Some(fault) = library.fault() {
-        return rsx! { Status { title: "The file host could not be reached", detail: fault.to_string() } };
+        return rsx! { Halted { title: HALTED, detail: fault.to_string() } };
     }
 
     let Some(globals) = globals else {
         let phase = library.phase();
 
-        return rsx! { Status { title: phase.label.to_string(), detail: Library::detail(phase.done, phase.total) } };
+        return rsx! { Status { title: phase.label.to_string(), detail: Library::described(&phase) } };
     };
 
     let cats_progress = match &cats {

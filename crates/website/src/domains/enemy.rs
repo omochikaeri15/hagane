@@ -28,7 +28,7 @@ use crate::systems::export::{self, Shot, Statblock};
 use crate::systems::images::{self, Pictures};
 use crate::systems::library::Library;
 use crate::systems::picture::Pic;
-use crate::widget::{Drawer, FitWidth, Hold, NameBox, Popup, Settled, StatFrames, StatHeader, StatValue, Status, drawer, header, span};
+use crate::widget::{Drawer, FitWidth, HALTED, Halted, Hold, NameBox, Popup, Settled, StatFrames, StatHeader, StatValue, Status, drawer, header, span};
 
 pub(crate) use filter::FilterPopup;
 
@@ -161,7 +161,7 @@ fn Browser(selected: Option<u32>) -> Element {
     let class = if selected.is_some() { "browser showing-detail" } else { "browser" };
 
     if let Some(fault) = library.fault() {
-        return rsx! { Status { title: "The file host could not be reached", detail: fault.to_string() } };
+        return rsx! { Halted { title: HALTED, detail: fault.to_string() } };
     }
 
     let (enemies, scanning) = match &load {
@@ -169,13 +169,13 @@ fn Browser(selected: Option<u32>) -> Element {
         Load::Loading(progress) => (None, Some(*progress)),
         Load::Idle => (None, Some(crate::platform::Progress::default())),
         Load::Failed(fault) => {
-            return rsx! { Status { title: "Enemies could not be loaded", detail: fault.to_string() } };
+            return rsx! { Halted { title: "Enemies could not be loaded", detail: fault.to_string() } };
         }
     };
     let Some(globals) = globals else {
         let phase = library.phase();
 
-        return rsx! { Status { title: phase.label.to_string(), detail: Library::detail(phase.done, phase.total) } };
+        return rsx! { Status { title: phase.label.to_string(), detail: Library::described(&phase) } };
     };
     let Some(enemies) = enemies else {
         let detail = scanning.and_then(|progress| Library::detail(progress.done, progress.total));

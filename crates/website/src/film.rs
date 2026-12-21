@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use futures_channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use futures_util::StreamExt;
-use js_sys::{Float32Array, Function, Object, Promise, Reflect, Uint8Array};
+use js_sys::{Float32Array, Object, Promise, Reflect, Uint8Array};
 use muxide::api::{AacProfile, AudioCodec, MuxerBuilder, VideoCodec};
 use tracing::{info, warn};
 use wasm_bindgen::closure::Closure;
@@ -16,6 +16,7 @@ use web_sys::{AudioBuffer, AudioBufferSourceNode, GainNode, OfflineAudioContext}
 use crate::platform::battle::{AudioCommand, BattleCommand, BattleEvent, Filmed, Filming, Rolled};
 
 use crate::battle::Darkroom;
+use crate::bridge::pause;
 
 const BATCH: u32 = 30;
 const KEY_EVERY: usize = 60;
@@ -207,18 +208,6 @@ pub(crate) fn supported() -> bool {
 
 fn clock() -> f64 {
     web_sys::window().and_then(|window| window.performance()).map_or(0.0, |performance| performance.now())
-}
-
-async fn pause(millis: i32) {
-    let promise = Promise::new(&mut |resolve: Function, _reject: Function| {
-        let scheduled = web_sys::window().map(|window| window.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, millis));
-
-        if !matches!(scheduled, Some(Ok(_))) {
-            let _ = resolve.call0(&JsValue::NULL);
-        }
-    });
-
-    let _ = JsFuture::from(promise).await;
 }
 
 async fn accepted(check: Promise) -> bool {

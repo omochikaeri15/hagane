@@ -284,16 +284,17 @@ fn picked<T: Copy>(lens: Lens, shortest: T, longest: T) -> (T, T) {
 }
 
 fn held_span(ctx: &FormatContext<'_>, identity: Identity) -> (i32, i32) {
-    match ctx.against {
+    match ctx.against.filter(|against| against.foe.targetable()) {
         Some(against) => {
             let held = held_frames(ctx.stats, ctx.param, against, identity, ctx.duration);
 
             (held, held)
         }
         None => {
+            let resist = ctx.against.map_or(0, |against| sage_resist(ctx.param, against, identity));
             let (shortest, longest) = ctx.treasure.fruit_frames(ctx.stats, ctx.duration, ctx.stats.effect_up(identity));
 
-            picked(ctx.lens, shortest, longest)
+            picked(ctx.lens, resisted(shortest, resist), resisted(longest, resist))
         }
     }
 }
@@ -325,13 +326,14 @@ fn knockback_distance(ctx: &FormatContext<'_>) -> String {
     let raise = ctx.stats.effect_up(Identity::Knockback);
     let shown = |fruit: i32, resist: i32| trimmed(f64::from(knockback_reach(fruit, raise, resist)));
 
-    match ctx.against {
+    match ctx.against.filter(|against| against.foe.targetable()) {
         Some(against) => shown(against.push, sage_resist(ctx.param, against, Identity::Knockback)),
         None => {
+            let resist = ctx.against.map_or(0, |against| sage_resist(ctx.param, against, Identity::Knockback));
             let (near, far) = ctx.treasure.push_span(ctx.stats);
             let (near, far) = picked(ctx.lens, near, far);
 
-            if near == far { shown(near, 0) } else { format!("{}~{}", shown(near, 0), shown(far, 0)) }
+            if near == far { shown(near, resist) } else { format!("{}~{}", shown(near, resist), shown(far, resist)) }
         }
     }
 }
@@ -1809,7 +1811,7 @@ pub fn format_stat(definition: &StatsDef, ctx: &StatContext<'_>) -> String {
 #[cfg(test)]
 mod control_tests {
     use codex::chapter::treasure::{TraitBonus, TreasureData, TreasureEffect, TreasureGroup, Treasures, SLOTS, STAGES};
-    use codex::combat::{AttrValue, Entity, Identity, Mode};
+    use codex::combat::{AttrValue, Entity, Foe, Identity, Mode};
     use codex::files::Param;
 
     use super::{get_display_def, Against, FormatContext, Magnification, Rhythm};
@@ -1885,16 +1887,35 @@ mod control_tests {
 
         assert!(said(Identity::Knockback, &cat, None).ends_with("Red\n165 Range for 0.40s^12f"), "laid out like Warp");
         assert!(said(Identity::Knockback, &cat, Some(sage)).ends_with("Red\n82.5 Range for 0.40s^12f"));
-        assert!(said(Identity::Knockback, &cat, Some(Against { push: 300, ..sage })).contains("106.5 Range"));
+        assert!(said(Identity::Knockback, &cat, Some(Against { push: 300, foe: Foe::default().with(Identity::TraitRed), ..sage })).contains("106.5 Range"));
     }
 
     // Against one enemy a status lasts exactly one time: its fruit, then the Sage's cut.
     #[test]
     fn a_status_against_one_enemy_lasts_one_time() {
         let cat = Entity { freeze_chance: 100, freeze_duration: 90, ..Entity::default() };
+        let red = Against { fruit: TraitBonus(300), foe: Foe::default().with(Identity::TraitRed), ..Against::default() };
 
-        assert!(said(Identity::Freeze, &cat, Some(Against { fruit: TraitBonus(300), ..Against::default() })).ends_with("Red\nfor 3.60s^108f"), "the time takes the second line, as Weaken's does");
-        assert!(said(Identity::Freeze, &cat, Some(Against { fruit: TraitBonus(300), sage: true, ..Against::default() })).ends_with("for 1.80s^54f"));
+        assert!(said(Identity::Freeze, &cat, Some(red)).ends_with("Red\nfor 3.60s^108f"), "the time takes the second line, as Weaken's does");
+        assert!(said(Identity::Freeze, &cat, Some(Against { sage: true, ..red })).ends_with("for 1.80s^54f"));
+    }
+
+    // A Sage with no color of its own leaves its treasure unknown, so the time keeps the treasure range,
+    // cut by the Sage, and Versus still picks an end by its mode.
+    #[test]
+    fn a_lone_sage_keeps_the_treasure_range() {
+        let cat = Entity { freeze_chance: 100, knockback_chance: 100, freeze_duration: 90, trait_red: 1, trait_traitless: 1, ..Entity::default() };
+        let treasure = red_fruit();
+        let sage = Foe::default().with(Identity::TraitSage);
+        let alone = Against { sage: true, foe: sage, ..Against::default() };
+        let red = Against { fruit: treasure.fruit_against(&cat, sage.with(Identity::TraitRed)), foe: sage.with(Identity::TraitRed), ..alone };
+        let versus = |mode: Mode| Lens { mode, versus: true, ..Lens::info() };
+
+        assert!(told(Identity::Freeze, &cat, Some(alone), None, &treasure, versus(Mode::Average)).ends_with("for 1.50s^45f~1.60s^48f"));
+        assert!(told(Identity::Freeze, &cat, Some(alone), None, &treasure, versus(Mode::Base)).ends_with("for 1.50s^45f"));
+        assert!(told(Identity::Freeze, &cat, Some(alone), None, &treasure, versus(Mode::Maximum)).ends_with("for 1.60s^48f"));
+        assert!(told(Identity::Freeze, &cat, Some(red), None, &treasure, versus(Mode::Average)).ends_with("for 1.60s^48f"), "a Red Sage's treasure is known");
+        assert!(told(Identity::Knockback, &cat, Some(alone), None, &treasure, versus(Mode::Average)).ends_with("82.5~90 Range for 0.40s^12f"));
     }
 
     // Uptime follows the time on its line, with or without a picked foe, once there is a cycle to

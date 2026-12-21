@@ -97,6 +97,7 @@ pub struct Phase {
     pub label: Box<str>,
     pub done: usize,
     pub total: usize,
+    pub note: Option<Box<str>>,
 }
 
 #[derive(Clone)]
@@ -166,6 +167,7 @@ pub trait Host {
     fn set_fullscreen(&self, on: bool) -> Result<(), Fault>;
     fn fullscreen_watch(&self, watch: Box<dyn Fn(bool)>);
     fn outdated_watch(&self, watch: Box<dyn Fn()>);
+    fn reload(&self);
     fn file_check(&self, seconds: Option<u32>);
     fn mods(&self, command: mods::ModCommand, report: Report) -> Pending<Result<mods::ModState, Fault>>;
     fn sleep(&self, millis: u32) -> Pending<()>;

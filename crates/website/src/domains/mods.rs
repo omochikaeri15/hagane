@@ -13,7 +13,7 @@ use crate::systems::catalog::{self, Catalogs};
 use crate::systems::context;
 use crate::systems::images::{self, Pictures};
 use crate::systems::library::Library;
-use crate::widget::{LOADING, Status};
+use crate::widget::{HALTED, Halted, LOADING, Status};
 
 const MOD_LIMIT: u64 = 256 * 1024 * 1024;
 const BCM_ACCEPT: &str = ".bcm";
@@ -183,13 +183,13 @@ pub(crate) fn Mods() -> Element {
     }));
 
     if let Some(fault) = library.fault() {
-        return rsx! { Status { title: "The file host could not be reached", detail: fault.to_string() } };
+        return rsx! { Halted { title: HALTED, detail: fault.to_string() } };
     }
 
     if !ready {
         let phase = library.phase();
 
-        return rsx! { Status { title: phase.label.to_string(), detail: Library::detail(phase.done, phase.total) } };
+        return rsx! { Status { title: phase.label.to_string(), detail: Library::described(&phase) } };
     }
 
     let held = (state.held)();

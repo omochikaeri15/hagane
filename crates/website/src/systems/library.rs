@@ -76,7 +76,7 @@ impl Library {
             fault: Signal::new(None),
             busy: Signal::new(false),
             data: Signal::new(0),
-            phase: Signal::new(Phase { label: Box::from(STARTING), done: 0, total: 0 }),
+            phase: Signal::new(Phase { label: Box::from(STARTING), done: 0, total: 0, note: None }),
             payload: Signal::new(None),
             modded: Signal::new(false),
             fetching: Signal::new(Progress::default()),
@@ -104,7 +104,7 @@ impl Library {
         {
             Ok(listing) => listing,
             Err(fault) => {
-                warn!("The file host could not be reached: {}", fault);
+                warn!("The data engine stopped before the file names arrived: {}", fault);
                 self.fault.set(Some(fault));
                 return;
             }
@@ -292,6 +292,10 @@ impl Library {
 
     pub(crate) fn detail(done: usize, total: usize) -> Option<String> {
         (total > 0).then(|| format!("{}% / 100%", done * 100 / total))
+    }
+
+    pub(crate) fn described(phase: &Phase) -> Option<String> {
+        phase.note.as_deref().map(str::to_owned).or_else(|| Self::detail(phase.done, phase.total))
     }
 
     pub(crate) fn generation(&self) -> u64 {

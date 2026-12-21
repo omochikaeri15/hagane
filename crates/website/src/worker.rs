@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Read};
 use std::rc::Rc;
@@ -80,6 +80,15 @@ const EARLY_ROOT: &str = "root";
 const EARLY_INDEX: &str = "index";
 const EARLY_MANIFEST: &str = "manifest";
 const FORESEE_MS: i32 = 2_000;
+const BACKOFF_MS: [i32; 3] = [500, 1_500, 4_000];
+const RETRY_MS: [i32; 6] = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000];
+const CONFIRM_MS: [i32; 5] = [2_000, 5_000, 10_000, 20_000, 30_000];
+const PATIENCE_MS: f64 = 4_000.0;
+const SECOND_MS: i32 = 1_000;
+const XHR_ATTEMPTS: usize = 3;
+const UNREACHED: &str = "Can't reach the file host";
+const OFFLINE: &str = "You're offline, waiting for a connection";
+const RETRYING: &str = "Trying the file host again...";
 const FORESEEN: [(&str, &str, Option<&str>); 2] = [(CATS, CAT_SCAN, Some(STATS_POOL)), (ENEMIES, ENEMY_SCAN, None)];
 
 type Listener = Closure<dyn FnMut(MessageEvent)>;
@@ -173,6 +182,17 @@ pub(crate) struct ChunkLoader {
     layer: RwLock<Arc<Layer>>,
 }
 
+enum Miss {
+    Passing(String),
+    Final(String),
+}
+
+struct Started {
+    snapshot: Snapshot,
+    fresh: bool,
+    verified: bool,
+}
+
 #[derive(Default)]
 struct Early {
     head: Option<JsFuture>,
@@ -217,9 +237,10 @@ thread_local! {
     static ONMESSAGE: RefCell<Option<Listener>> = const { RefCell::new(None) };
     static PENDING: RefCell<HashMap<usize, Vec<oneshot::Sender<()>>>> = RefCell::new(HashMap::new());
     static SIDE_PENDING: RefCell<HashMap<Box<str>, Vec<oneshot::Sender<()>>>> = RefCell::new(HashMap::new());
-    static FOREGROUND: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static SUSPECT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static RECHECK: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(Some(RECHECK_SECONDS)) };
+    static FOREGROUND: Cell<usize> = const { Cell::new(0) };
+    static SUSPECT: Cell<bool> = const { Cell::new(false) };
+    static MISSES: Cell<u64> = const { Cell::new(0) };
+    static RECHECK: Cell<Option<u32>> = const { Cell::new(Some(RECHECK_SECONDS)) };
     static IDLE: RefCell<Vec<oneshot::Sender<()>>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -248,7 +269,23 @@ fn fail(reason: String) {
 }
 
 fn phase(label: &str, done: usize, total: usize) {
-    post(Answer { id: HELLO, reply: Reply::Phase { label: Box::from(label), done, total } });
+    post(Answer { id: HELLO, reply: Reply::Phase { label: Box::from(label), done, total, note: None } });
+}
+
+fn noted(label: &str, note: &str) {
+    post(Answer { id: HELLO, reply: Reply::Phase { label: Box::from(label), done: 0, total: 0, note: Some(Box::from(note)) } });
+}
+
+fn online(scope: &DedicatedWorkerGlobalScope) -> bool {
+    scope.navigator().on_line()
+}
+
+fn missed() {
+    MISSES.with(|count| count.set(count.get() + 1));
+}
+
+fn misses() -> u64 {
+    MISSES.with(Cell::get)
 }
 
 fn grouped(count: usize) -> String {
@@ -342,6 +379,89 @@ async fn download_index(scope: &DedicatedWorkerGlobalScope, url: &str, known: Op
     snapshot_of(&manifest, etag)
 }
 
+async fn fetch_index(scope: &DedicatedWorkerGlobalScope, url: &str, known: Option<Box<str>>, early: Option<JsFuture>) -> Snapshot {
+    let mut early = early;
+    let mut round = 0;
+
+    loop {
+        match download_index(scope, url, known.clone(), early.take()).await {
+            Ok(snapshot) => return snapshot,
+            Err(reason) => {
+                warn!(attempt = round + 1, "The file index could not be downloaded: {reason}");
+                linger(scope, round, &reason).await;
+                round += 1;
+            }
+        }
+    }
+}
+
+async fn linger(scope: &DedicatedWorkerGlobalScope, round: usize, reason: &str) {
+    let mut left = RETRY_MS[round.min(RETRY_MS.len() - 1)];
+    let offline = !online(scope);
+
+    while left > 0 {
+        let label = if online(scope) { format!("{UNREACHED}, trying again in {}s", (left + SECOND_MS - 1) / SECOND_MS) } else { OFFLINE.to_owned() };
+        let step = left.min(SECOND_MS);
+
+        noted(&label, reason);
+        pause(scope, step).await;
+        left -= step;
+
+        if offline && online(scope) {
+            break;
+        }
+    }
+
+    noted(RETRYING, reason);
+}
+
+async fn revisit(scope: &DedicatedWorkerGlobalScope, url: &str, snapshot: Snapshot, probe: Option<JsFuture>, early: Option<JsFuture>) -> Started {
+    let started = now();
+    let mut answer = finish_head(probe).await;
+    let mut waits = BACKOFF_MS.iter();
+
+    while answer.is_none()
+        && online(scope)
+        && now() - started < PATIENCE_MS
+        && let Some(&wait) = waits.next()
+    {
+        pause(scope, wait).await;
+        answer = finish_head(begin_head(scope, url)).await;
+    }
+
+    let Some(etag) = answer else {
+        warn!("The file host did not answer, this visit starts from the stored file index until it does");
+
+        return Started { snapshot, fresh: false, verified: false };
+    };
+
+    if *etag == *snapshot.etag {
+        info!(ms = (now() - started) as u32, "File index reused from browser storage");
+
+        return Started { snapshot, fresh: false, verified: true };
+    }
+
+    let mut early = early;
+    let mut waits = BACKOFF_MS.iter();
+
+    loop {
+        match download_index(scope, url, Some(etag.clone()), early.take()).await {
+            Ok(newer) => return Started { snapshot: newer, fresh: true, verified: true },
+            Err(reason) => {
+                let Some(&wait) = waits.next() else {
+                    warn!("A newer file index could not be downloaded, this visit starts from the stored one: {reason}");
+                    post(Answer { id: HELLO, reply: Reply::Outdated });
+
+                    return Started { snapshot, fresh: false, verified: true };
+                };
+
+                warn!("A newer file index could not be downloaded, trying again in {wait} ms: {reason}");
+                pause(scope, wait).await;
+            }
+        }
+    }
+}
+
 async fn boot(scope: DedicatedWorkerGlobalScope) {
     let started = now();
     let url = format!("{HOST}/{MANIFEST}");
@@ -358,22 +478,9 @@ async fn boot(scope: DedicatedWorkerGlobalScope) {
         (None, None) => None,
     };
     let kept = saved.and_then(|bytes| protocol::decode::<Snapshot>(&bytes));
-    let outcome = match kept {
-        Some(snapshot) => {
-            let etag = finish_head(probe).await;
-
-            if etag.as_deref() == Some(&*snapshot.etag) {
-                info!(ms = (now() - started) as u32, "File index reused from browser storage");
-                Ok((snapshot, false))
-            } else {
-                download_index(&scope, &url, etag, early.manifest).await.map(|snapshot| (snapshot, true))
-            }
-        }
-        None => download_index(&scope, &url, None, early.manifest).await.map(|snapshot| (snapshot, true)),
-    };
-    let (snapshot, fresh) = match outcome {
-        Ok(held) => held,
-        Err(reason) => return fail(format!("The file host manifest could not be loaded: {reason}")),
+    let Started { snapshot, fresh, verified } = match kept {
+        Some(snapshot) => revisit(&scope, &url, snapshot, probe, early.manifest).await,
+        None => Started { snapshot: fetch_index(&scope, &url, None, early.manifest).await, fresh: true, verified: true },
     };
     let stored = fresh.then(|| protocol::encode(&snapshot)).flatten();
     let held = snapshot.etag.clone();
@@ -428,7 +535,7 @@ async fn boot(scope: DedicatedWorkerGlobalScope) {
     drain();
     spawn_local(warm_tables(Rc::clone(&engine)));
     spawn_local(foresee(scope.clone(), Rc::clone(&engine)));
-    spawn_local(watch_index(scope.clone(), url, held));
+    spawn_local(watch_index(scope.clone(), url, held, verified));
 
     if let (Some(root), Some(bytes)) = (&root, stored)
         && let Err(err) = write_root(root, INDEX_FILE, &bytes).await
@@ -561,11 +668,12 @@ async fn serve(call: Call) {
         return;
     }
 
+    let missing = misses();
     let needs = needs(&engine, &call.request);
     let afterwards = afterwards(&engine.loader, &call.request);
     let reported = matches!(call.request, Request::Cats(_) | Request::Enemies(_) | Request::Stages(_) | Request::Fetch(_));
     let total = if reported { outstanding(&engine, &needs) } else { 0 };
-    let done = std::cell::Cell::new(0u64);
+    let done = Cell::new(0u64);
     let id = call.id;
     let advance = |bytes: u64| {
         if total > 0 {
@@ -581,7 +689,7 @@ async fn serve(call: Call) {
     let sides = async {
         for kind in &needs.sides {
             let loaded = engine.loader.sides.lock().unwrap_or_else(PoisonError::into_inner).contains_key(*kind);
-            let streamed = std::cell::Cell::new(0u64);
+            let streamed = Cell::new(0u64);
 
             ensure_side(&engine, kind, &|bytes| {
                 streamed.set(streamed.get() + bytes);
@@ -607,7 +715,11 @@ async fn serve(call: Call) {
     if let Some((name, key)) = kept
         && let Some(bytes) = payload(&answered.reply, key)
     {
-        spawn_local(keep_scan(name, bytes));
+        if misses() == missing {
+            spawn_local(keep_scan(name, bytes));
+        } else {
+            warn!(name, "A scan ran while some files could not be fetched, so it is not kept");
+        }
     }
 
     if !afterwards.is_empty() {
@@ -828,7 +940,7 @@ pub(crate) async fn warm_frames(engine: &Rc<Engine>, frames: Vec<usize>, backgro
     let started = now();
     let count = fresh.len();
     let total = count + waits.len();
-    let done = std::cell::Cell::new(0usize);
+    let done = Cell::new(0usize);
     let fetching = stream::iter(fresh)
         .map(|frame| async move {
             engine.loader.acquire(frame, background).await;
@@ -877,8 +989,32 @@ async fn pause(scope: &DedicatedWorkerGlobalScope, millis: i32) {
     let _ = JsFuture::from(promise).await;
 }
 
-async fn watch_index(scope: DedicatedWorkerGlobalScope, url: String, held: Box<str>) {
-    if held.is_empty() {
+async fn confirm(scope: &DedicatedWorkerGlobalScope, url: &str, held: &str) -> bool {
+    let mut round = 0;
+
+    loop {
+        pause(scope, CONFIRM_MS[round.min(CONFIRM_MS.len() - 1)]).await;
+        round += 1;
+
+        let Some(etag) = finish_head(begin_head(scope, url)).await else {
+            continue;
+        };
+
+        if *etag != *held {
+            info!("The file host answered again and holds a newer payload than this visit started from");
+            post(Answer { id: HELLO, reply: Reply::Outdated });
+
+            return false;
+        }
+
+        info!("The file host answered again and holds the payload this visit started from");
+
+        return true;
+    }
+}
+
+async fn watch_index(scope: DedicatedWorkerGlobalScope, url: String, held: Box<str>, verified: bool) {
+    if held.is_empty() || (!verified && !confirm(&scope, &url, &held).await) {
         return;
     }
 
@@ -888,7 +1024,7 @@ async fn watch_index(scope: DedicatedWorkerGlobalScope, url: String, held: Box<s
         pause(&scope, SUSPECT_MS).await;
 
         let suspected = SUSPECT.with(|flag| flag.replace(false));
-        let Some(seconds) = RECHECK.with(std::cell::Cell::get) else {
+        let Some(seconds) = RECHECK.with(Cell::get) else {
             waited = 0;
 
             continue;
@@ -1327,18 +1463,28 @@ impl ChunkLoader {
         let located = *self.frames.get(frame)?;
         let chunk = self.catalog.chunks.get(located.chunk)?;
         let started = now();
-        let (bytes, fresh) = match stored(frame) {
-            Some(bytes) => (bytes, false),
-            None => match xhr_range(&format!("{HOST}/{}", chunk.address), located.offset, located.size) {
-                Ok(bytes) => (bytes, true),
-                Err(reason) => {
-                    error!("{} could not be fetched at {}: {}", chunk.name, located.offset, reason);
-                    return None;
-                }
-            },
+
+        if let Some(bytes) = stored(frame) {
+            if let Some(raw) = self.unpack(frame, bytes, false, started) {
+                return Some(raw);
+            }
+
+            unstore(frame);
+        }
+
+        let raw = match xhr_range(&format!("{HOST}/{}", chunk.address), located.offset, located.size) {
+            Ok(bytes) => self.unpack(frame, bytes, true, started),
+            Err(reason) => {
+                error!("{} could not be fetched at {}: {}", chunk.name, located.offset, reason);
+                None
+            }
         };
 
-        self.unpack(frame, bytes, fresh, started)
+        if raw.is_none() {
+            missed();
+        }
+
+        raw
     }
 
     async fn acquire(&self, frame: usize, background: bool) -> Option<Arc<[u8]>> {
@@ -1352,36 +1498,46 @@ impl ChunkLoader {
 
         reopen(frame, located.size).await;
 
-        let (bytes, fresh) = match stored(frame) {
-            Some(bytes) => (bytes, false),
-            None => {
-                let scope = SCOPE.with(|slot| slot.borrow().clone())?;
+        if let Some(bytes) = stored(frame) {
+            breathe().await;
 
-                if background {
-                    yield_to_foreground().await;
-                } else {
-                    FOREGROUND.with(|count| count.set(count.get() + 1));
-                }
+            if let Some(raw) = self.unpack(frame, bytes, false, started) {
+                return Some(raw);
+            }
 
-                let fetched = fetch_bytes(&scope, &format!("{HOST}/{}", chunk.address), Some((located.offset, located.size)), false).await;
+            unstore(frame);
+        }
 
-                if !background {
-                    foreground_done();
-                }
+        let scope = SCOPE.with(|slot| slot.borrow().clone())?;
 
-                match fetched {
-                    Ok(bytes) => (bytes, true),
-                    Err(reason) => {
-                        error!("{} could not be fetched at {}: {}", chunk.name, located.offset, reason);
-                        return None;
-                    }
-                }
+        if background {
+            yield_to_foreground().await;
+        } else {
+            FOREGROUND.with(|count| count.set(count.get() + 1));
+        }
+
+        let fetched = fetch_bytes(&scope, &format!("{HOST}/{}", chunk.address), Some((located.offset, located.size)), false).await;
+
+        if !background {
+            foreground_done();
+        }
+
+        let raw = match fetched {
+            Ok(bytes) => {
+                breathe().await;
+                self.unpack(frame, bytes, true, started)
+            }
+            Err(reason) => {
+                error!("{} could not be fetched at {}: {}", chunk.name, located.offset, reason);
+                None
             }
         };
 
-        breathe().await;
+        if raw.is_none() {
+            missed();
+        }
 
-        self.unpack(frame, bytes, fresh, started)
+        raw
     }
 
     fn unpack(&self, frame: usize, bytes: Vec<u8>, fresh: bool, started: f64) -> Option<Arc<[u8]>> {
@@ -1496,6 +1652,16 @@ async fn reopen(frame: usize, size: u64) {
     }
 }
 
+fn unstore(frame: usize) {
+    warn!(frame, "A cached frame could not be read back, it will be fetched again");
+
+    if let Some(handle) = HANDLES.with(|handles| handles.borrow_mut().remove(&frame)) {
+        handle.close();
+    }
+
+    CACHED.with(|cached| cached.borrow_mut().remove(&frame));
+}
+
 fn stored(at: usize) -> Option<Vec<u8>> {
     HANDLES.with(|handles| {
         let handles = handles.borrow();
@@ -1557,76 +1723,152 @@ fn strong(etag: &str) -> Box<str> {
     Box::from(etag.strip_prefix("W/").unwrap_or(etag))
 }
 
-async fn fetch_streamed(scope: &DedicatedWorkerGlobalScope, url: &str, expected: u64, advance: &dyn Fn(u64)) -> Result<Vec<u8>, String> {
-    let response = fetch_response(scope, "GET", url, None, None).await?;
+fn passing(status: u16) -> bool {
+    matches!(status, 0 | 408 | 425 | 429) || status >= 500
+}
 
-    if response.status() != 200 {
-        return Err(format!("[{}] {url}", response.status()));
+fn refused(status: u16, url: &str) -> Miss {
+    let reason = format!("[{status}] {url}");
+
+    if passing(status) {
+        return Miss::Passing(reason);
     }
 
-    let Some(stream) = response.body() else {
-        return body(&response, url).await;
-    };
-    let reader: ReadableStreamDefaultReader = stream.get_reader().dyn_into().map_err(|_| format!("{url} could not be read as a stream"))?;
-    let mut bytes = Vec::with_capacity(usize::try_from(expected).unwrap_or(0));
+    SUSPECT.with(|flag| flag.set(true));
+    Miss::Final(reason)
+}
+
+async fn insist<T, Fut>(scope: &DedicatedWorkerGlobalScope, url: &str, mut attempt: impl FnMut() -> Fut) -> Result<T, String>
+where
+    Fut: Future<Output = Result<T, Miss>>,
+{
+    let mut waits = BACKOFF_MS.iter();
 
     loop {
-        let chunk = JsFuture::from(reader.read()).await.map_err(|err| format!("{url} body could not be read: {}", describe(err)))?;
+        match attempt().await {
+            Ok(value) => return Ok(value),
+            Err(Miss::Final(reason)) => return Err(reason),
+            Err(Miss::Passing(reason)) => {
+                let Some(&wait) = waits.next() else {
+                    return Err(reason);
+                };
 
-        if Reflect::get(&chunk, &JsValue::from_str(DONE)).map_err(describe)?.is_truthy() {
-            return Ok(bytes);
+                warn!("{url} did not arrive, trying again in {wait} ms: {reason}");
+                pause(scope, wait).await;
+            }
         }
-
-        let value = Uint8Array::new(&Reflect::get(&chunk, &JsValue::from_str(VALUE)).map_err(describe)?);
-        let start = bytes.len();
-
-        bytes.resize(start + value.length() as usize, 0);
-        value.copy_to(&mut bytes[start..]);
-        advance(u64::from(value.length()));
     }
 }
 
-pub(crate) async fn fetch_bytes(scope: &DedicatedWorkerGlobalScope, url: &str, range: Option<(u64, u64)>, revalidate: bool) -> Result<Vec<u8>, String> {
-    let response = fetch_response(scope, "GET", url, range, revalidate.then_some(RequestCache::NoCache)).await?;
-    let status = response.status();
-    let bytes = body(&response, url).await?;
+fn exact(bytes: Vec<u8>, size: u64, url: &str) -> Result<Vec<u8>, Miss> {
+    if bytes.len() as u64 == size {
+        return Ok(bytes);
+    }
 
-    match (range, status) {
-        (None, 200) | (Some(_), 206) => Ok(bytes),
-        (Some((offset, size)), 200) => bytes.get(offset as usize..(offset + size) as usize).map(<[u8]>::to_vec).ok_or_else(|| format!("{url} ignored the range and is too short")),
-        (_, other) => {
-            SUSPECT.with(|flag| flag.set(true));
+    Err(Miss::Passing(format!("{url} arrived as {} bytes instead of {size}", bytes.len())))
+}
 
-            Err(format!("[{other}] {url}"))
+async fn fetch_streamed(scope: &DedicatedWorkerGlobalScope, url: &str, expected: u64, advance: &dyn Fn(u64)) -> Result<Vec<u8>, String> {
+    let credited = &Cell::new(0u64);
+
+    insist(scope, url, || async move {
+        let response = fetch_response(scope, "GET", url, None, None).await.map_err(Miss::Passing)?;
+
+        if response.status() != 200 {
+            return Err(refused(response.status(), url));
         }
+
+        let Some(stream) = response.body() else {
+            return exact(body(&response, url).await.map_err(Miss::Passing)?, expected, url);
+        };
+        let reader: ReadableStreamDefaultReader = stream.get_reader().dyn_into().map_err(|_| Miss::Final(format!("{url} could not be read as a stream")))?;
+        let mut bytes = Vec::with_capacity(usize::try_from(expected).unwrap_or(0));
+
+        loop {
+            let chunk = JsFuture::from(reader.read()).await.map_err(|err| Miss::Passing(format!("{url} body could not be read: {}", describe(err))))?;
+
+            if Reflect::get(&chunk, &JsValue::from_str(DONE)).map_err(|err| Miss::Final(describe(err)))?.is_truthy() {
+                return exact(bytes, expected, url);
+            }
+
+            let value = Uint8Array::new(&Reflect::get(&chunk, &JsValue::from_str(VALUE)).map_err(|err| Miss::Final(describe(err)))?);
+            let start = bytes.len();
+
+            bytes.resize(start + value.length() as usize, 0);
+            value.copy_to(&mut bytes[start..]);
+
+            let reached = bytes.len() as u64;
+
+            if reached > credited.get() {
+                advance(reached - credited.get());
+                credited.set(reached);
+            }
+        }
+    })
+    .await
+}
+
+pub(crate) async fn fetch_bytes(scope: &DedicatedWorkerGlobalScope, url: &str, range: Option<(u64, u64)>, revalidate: bool) -> Result<Vec<u8>, String> {
+    insist(scope, url, || async move {
+        let response = fetch_response(scope, "GET", url, range, revalidate.then_some(RequestCache::NoCache)).await.map_err(Miss::Passing)?;
+        let status = response.status();
+
+        if !matches!((range, status), (None, 200) | (Some(_), 200 | 206)) {
+            return Err(refused(status, url));
+        }
+
+        let bytes = body(&response, url).await.map_err(Miss::Passing)?;
+
+        match (range, status) {
+            (Some((_, size)), 206) => exact(bytes, size, url),
+            (Some((offset, size)), _) => bytes.get(offset as usize..(offset + size) as usize).map(<[u8]>::to_vec).ok_or_else(|| Miss::Final(format!("{url} ignored the range and is too short"))),
+            (None, _) => Ok(bytes),
+        }
+    })
+    .await
+}
+
+fn xhr_once(url: &str, offset: u64, size: u64) -> Result<Vec<u8>, Miss> {
+    let request = XmlHttpRequest::new().map_err(|err| Miss::Final(describe(err)))?;
+
+    request.open_with_async("GET", url, false).map_err(|err| Miss::Final(describe(err)))?;
+    request.set_request_header("Range", &format!("bytes={}-{}", offset, offset + size.max(1) - 1)).map_err(|err| Miss::Final(describe(err)))?;
+    request.set_response_type(XmlHttpRequestResponseType::Arraybuffer);
+    request.send().map_err(|err| Miss::Passing(describe(err)))?;
+
+    let status = request.status().map_err(|err| Miss::Passing(describe(err)))?;
+    let response = request.response().map_err(|err| Miss::Passing(describe(err)))?;
+    let bytes = Uint8Array::new(&response).to_vec();
+
+    match status {
+        206 => exact(bytes, size, url),
+        200 => bytes.get(offset as usize..(offset + size) as usize).map(<[u8]>::to_vec).ok_or_else(|| Miss::Final(format!("{url} ignored the range and is too short"))),
+        other => Err(refused(other, url)),
     }
 }
 
 fn xhr_range(url: &str, offset: u64, size: u64) -> Result<Vec<u8>, String> {
-    let request = XmlHttpRequest::new().map_err(describe)?;
+    let mut reason = String::new();
 
-    request.open_with_async("GET", url, false).map_err(describe)?;
-    request.set_request_header("Range", &format!("bytes={}-{}", offset, offset + size.max(1) - 1)).map_err(describe)?;
-    request.set_response_type(XmlHttpRequestResponseType::Arraybuffer);
-    request.send().map_err(describe)?;
-
-    let status = request.status().map_err(describe)?;
-    let response = request.response().map_err(describe)?;
-    let bytes = Uint8Array::new(&response).to_vec();
-
-    match status {
-        206 => Ok(bytes),
-        200 => bytes.get(offset as usize..(offset + size) as usize).map(<[u8]>::to_vec).ok_or_else(|| format!("{url} ignored the range and is too short")),
-        other => {
-            SUSPECT.with(|flag| flag.set(true));
-
-            Err(format!("[{other}] {url}"))
+    for _ in 0..XHR_ATTEMPTS {
+        match xhr_once(url, offset, size) {
+            Ok(bytes) => return Ok(bytes),
+            Err(Miss::Final(failed)) => return Err(failed),
+            Err(Miss::Passing(failed)) => {
+                warn!("{url} did not arrive, trying again at once: {failed}");
+                reason = failed;
+            }
         }
     }
+
+    Err(reason)
 }
 
 fn describe(err: JsValue) -> String {
-    err.as_string().unwrap_or_else(|| format!("{err:?}"))
+    match err.dyn_ref::<js_sys::Error>() {
+        Some(error) => format!("{}: {}", String::from(error.name()), String::from(error.message())),
+        None => err.as_string().unwrap_or_else(|| format!("{err:?}")),
+    }
 }
 
 async fn prepare(root: Option<&FileSystemDirectoryHandle>, catalog: &Catalog, frames: &[Located]) -> Result<(FileSystemDirectoryHandle, Vec<String>), JsValue> {
@@ -1818,9 +2060,14 @@ async fn store(dir: &FileSystemDirectoryHandle, at: usize, name: &str, bytes: &[
     let file: FileSystemFileHandle = JsFuture::from(dir.get_file_handle_with_options(name, &options)).await?.dyn_into()?;
     let handle: FileSystemSyncAccessHandle = JsFuture::from(file.create_sync_access_handle()).await?.dyn_into()?;
 
-    handle.truncate_with_u32(0)?;
-    handle.write_with_u8_array(bytes)?;
-    handle.flush()?;
+    let written = handle.truncate_with_u32(0).and_then(|_| handle.write_with_u8_array(bytes)).and_then(|_| handle.flush());
+
+    if let Err(err) = written {
+        handle.close();
+
+        return Err(err);
+    }
+
     HANDLES.with(|handles| handles.borrow_mut().insert(at, handle));
 
     Ok(())

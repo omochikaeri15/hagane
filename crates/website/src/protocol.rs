@@ -85,7 +85,7 @@ pub(crate) enum Reply {
     Stages(Box<StageBundle>),
     Mods(ModState),
     Progress { done: usize, total: usize, scanning: bool },
-    Phase { label: Box<str>, done: usize, total: usize },
+    Phase { label: Box<str>, done: usize, total: usize, note: Option<Box<str>> },
     Battle(BattleEvent),
     Outdated,
     Failed(String),
