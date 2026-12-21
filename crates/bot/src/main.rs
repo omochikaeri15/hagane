@@ -1,6 +1,7 @@
 mod config;
 mod discord;
 mod export;
+mod feed;
 mod library;
 mod people;
 mod prose;

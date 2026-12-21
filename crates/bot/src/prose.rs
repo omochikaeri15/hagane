@@ -241,6 +241,23 @@ pub(crate) const PAGE_INVITE: Line = Line::new("How to get me into another serve
 pub(crate) const PAGE_LEGAL: Line = Line::new("The licenses for everything I'm built from, and who I'm not affiliated with.", "The licenses for everything I'm built from, and who I'm not affiliated with. D-Don't go reading all of it!");
 pub(crate) const PAGE_HELP: Line = Line::new("`hg!help` lists every command. `hg!help <command>` opens one, aliases included, like `hg!help c`. The list below switches between them.", "`hg!help` lists every command. `hg!help <command>` opens one, aliases included, like `hg!help c`. The list below switches between them, since you clearly need the help!");
 pub(crate) const PICK_LAPSED: Line = Line::new("Nothing was picked for {minutes} minutes, so I've dropped that request", "{minutes} whole minutes and you still couldn't pick?! Fine, I've dropped it... n-not that I was waiting on you or anything!");
+pub(crate) const NOTICE_SERVER: Line = Line::new("Notices are set up from inside a server I'm a member of", "Notices only work in a server I'm actually in, dummy! Ask me there!");
+pub(crate) const NOTICE_DENIED: Line = Line::new("There's no channel here that I can see and that you have Manage Webhooks in", "There's no channel here that I can see and that you have Manage Webhooks in! Who do you think you are?!");
+pub(crate) const NOTICE_FORBIDDEN: Line = Line::new("You need Manage Webhooks in {channel} to change its notices", "You don't even have Manage Webhooks in {channel}! Hands off its notices!");
+pub(crate) const NOTICE_UNSEEN: Line = Line::new("{channel} isn't a text channel in this server", "{channel} isn't even a text channel in this server! Look before you point, dummy!");
+pub(crate) const NOTICE_MUTED: Line = Line::new("I can't post in {channel}. I need View Channel, Send Messages and Embed Links there", "I can't even post in {channel}! Give me View Channel, Send Messages and Embed Links there first, geez!");
+pub(crate) const NOTICE_SET: Line = Line::new("{channel} will get {what} notices from now on", "Fine, {channel} gets {what} notices from now on. I-It's not like I'll enjoy telling you!");
+pub(crate) const NOTICE_HAD: Line = Line::new("{channel} already gets {what} notices", "{channel} already gets {what} notices, dummy! Pay attention!");
+pub(crate) const NOTICE_GONE: Line = Line::new("{channel} won't get {what} notices anymore", "Fine, no more {what} notices for {channel}! S-See if I care!");
+pub(crate) const NOTICE_LACKED: Line = Line::new("{channel} wasn't getting {what} notices", "{channel} wasn't even getting {what} notices! What did you want me to stop?!");
+pub(crate) const NOTICE_NOWHERE: Line = Line::new("No channel in this server gets {what} notices", "No channel in this server even gets {what} notices! There's nothing to remove, dummy!");
+pub(crate) const NOTICE_WHERE: Line = Line::new("Pick a channel for {what} notices:", "Where do you want your {what} notices?! Pick a channel already!");
+pub(crate) const NOTICE_WHICH: Line = Line::new("Pick a channel to stop {what} notices in:", "Which channel is done with {what} notices?! Pick one already!");
+pub(crate) const NO_CHANNEL: Line = Line::new("I couldn't find a channel like `{name}` for that", "There's no channel like `{name}` for that, dummy! Check its name!");
+pub(crate) const NOTICES_HERE: Line = Line::new("Notices in this server:", "Here's every notice I send in this server. D-Don't say I never tell you anything!");
+pub(crate) const NOTICES_NONE: Line = Line::new("No notices are set up in this server. See `{prefix}help feed`", "Nobody has set up any notices in this server! Go read `{prefix}help feed` if you want some, geez!");
+pub(crate) const HOME_FEED: Line = Line::new("Update and status notices, posted in a channel of your server", "Update and status notices, posted in a channel of your server. I-It's not like I want to keep you posted!");
+pub(crate) const PAGE_FEED: Line = Line::new("Posts in a channel when the website gets new game data, when I've loaded it too, when a new game version shows up in the store, or when I'm back after a minute or more offline. `hg!feed` on its own lists what this server gets.", "Posts in a channel when the website gets new game data, when I've loaded it too, when a new game version shows up in the store, or when I'm back after a minute or more offline. `hg!feed` on its own lists what this server gets. I-It's not like I watch the store all day for you!");
 pub(crate) const DO_NOTHING: Line = Line::new("Okay! I will do nothing", "Fine! I'll do nothing! I-It's not like I wanted to do something for you anyway!");
 pub(crate) const NOT_A_TRAIT: Line = Line::new("`{name}` isn't a trait or an enemy I know. Traits are red, floating, black, metal, angel, alien, zombie, relic, aku, traitless, witch, eva, colossus, behemoth and sage, or `targets`, `traits`, `subtraits` and `all`", "`{name}` isn't a trait or an enemy, dummy! Traits are red, floating, black, metal, angel, alien, zombie, relic, aku, traitless, witch, eva, colossus, behemoth and sage, or `targets`, `traits`, `subtraits` and `all`!");
 pub(crate) const ALIAS_TITLE: Line = Line::new("Your aliases", "Your aliases, I guess");
@@ -263,7 +280,24 @@ pub(crate) const ALIAS_CLEARED: Line = Line::new("Every alias is removed", "They
 pub(crate) const ALIAS_RESET: Line = Line::new("Your aliases are back to the built-in ones", "Your aliases are back to the built-in ones. D-Don't mess them up again!");
 
 #[cfg(test)]
-pub(crate) const LINES: [&Line; 113] = [
+pub(crate) const LINES: [&Line; 130] = [
+    &NOTICE_SERVER,
+    &NOTICE_DENIED,
+    &NOTICE_FORBIDDEN,
+    &NOTICE_UNSEEN,
+    &NOTICE_MUTED,
+    &NOTICE_SET,
+    &NOTICE_HAD,
+    &NOTICE_GONE,
+    &NOTICE_LACKED,
+    &NOTICE_NOWHERE,
+    &NOTICE_WHERE,
+    &NOTICE_WHICH,
+    &NO_CHANNEL,
+    &NOTICES_HERE,
+    &NOTICES_NONE,
+    &HOME_FEED,
+    &PAGE_FEED,
     &NOT_RANKED,
     &NOT_POPULAR,
     &HOME_POPULAR,

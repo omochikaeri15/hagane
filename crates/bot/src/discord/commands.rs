@@ -6,6 +6,7 @@ use crate::prose::{self, greeting};
 use crate::request::grammar::Kind;
 
 use super::{Context, Data, Error, open, prose_of};
+use super::feed::serve;
 use super::help::explain;
 use super::popular::rank;
 use super::prefix::unasked;
@@ -114,6 +115,11 @@ pub(super) async fn audio(ctx: Context<'_>, #[description = "A track's ID like 5
 #[poise::command(slash_command, prefix_command, install_context = "Guild|User", interaction_context = "Guild|BotDm|PrivateChannel", aliases("p"))]
 pub(super) async fn popular(ctx: Context<'_>, #[description = "A name for its rank, or cat, enemy, stage or audio for a list"] #[rest] request: Option<String>) -> Result<(), Error> {
     rank(ctx, request.as_deref()).await
+}
+
+#[poise::command(slash_command, prefix_command, install_context = "Guild|User", interaction_context = "Guild|BotDm|PrivateChannel", aliases("f"))]
+pub(super) async fn feed(ctx: Context<'_>, #[description = "set or remove, then website, bot, status, all, en, jp, kr or tw, then a channel"] #[rest] request: Option<String>) -> Result<(), Error> {
+    serve(Voice::Command(ctx), request.as_deref().unwrap_or_default()).await
 }
 
 #[poise::command(slash_command, prefix_command, install_context = "Guild|User", interaction_context = "Guild|BotDm|PrivateChannel", aliases("h"))]

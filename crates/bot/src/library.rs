@@ -39,13 +39,21 @@ const GRAFT_MARK: char = 'i';
 
 pub(crate) struct Catalog {
     pub(crate) stamp: Stamp,
+    pub(crate) arrivals: Option<Arrivals>,
     wiki: Arc<Wiki>,
     books: Mutex<HashMap<String, Arc<Library>>>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Arrivals {
+    pub(crate) cats: usize,
+    pub(crate) enemies: usize,
+    pub(crate) stages: usize,
+}
+
 impl Catalog {
     pub(crate) fn new(stamp: Stamp, wiki: Arc<Wiki>) -> Self {
-        Self { stamp, wiki, books: Mutex::new(HashMap::new()) }
+        Self { stamp, arrivals: None, wiki, books: Mutex::new(HashMap::new()) }
     }
 
     pub(crate) fn book(&self, language: &str) -> Arc<Library> {
@@ -103,6 +111,22 @@ impl Library {
 
     pub(crate) fn cat(&self, id: u32) -> Option<&CatEntry> {
         self.cats.iter().find(|cat| cat.id == id)
+    }
+
+    fn listed(&self) -> impl Iterator<Item = &GlobalStageId> {
+        self.stages.registry.stages.keys().filter(|id| !self.hidden.contains(*id) && !navigate::is_invasion(&self.stages.registry, id))
+    }
+
+    pub(crate) fn arrivals(&self, older: &Library) -> Arrivals {
+        let cats: HashSet<u32> = older.cats.iter().map(|cat| cat.id).collect();
+        let enemies: HashSet<u32> = older.enemies.iter().map(|enemy| enemy.id).collect();
+        let stages: HashSet<&GlobalStageId> = older.listed().collect();
+
+        Arrivals {
+            cats: self.cats.iter().filter(|cat| !cats.contains(&cat.id)).count(),
+            enemies: self.enemies.iter().filter(|enemy| !enemies.contains(&enemy.id)).count(),
+            stages: self.listed().filter(|id| !stages.contains(id)).count(),
+        }
     }
 
     pub(crate) fn enemy(&self, id: u32) -> Option<&EnemyEntry> {

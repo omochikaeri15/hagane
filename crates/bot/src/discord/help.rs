@@ -33,7 +33,7 @@ pub(super) async fn explain(ctx: Context<'_>, command: Option<&str>) -> Result<(
 }
 
 pub(super) const HOME: &str = "home";
-const PAGES: [(&str, &str); 13] = [(HOME, "Home"), ("cat", "Cat"), ("enemy", "Enemy"), ("stage", "Stage"), ("map", "Map"), ("background", "Background"), ("audio", "Audio"), ("popular", "Popular"), ("settings", "Settings"), ("website", "Website"), ("invite", "Invite"), ("legal", "Legal"), ("help", "Help")];
+const PAGES: [(&str, &str); 14] = [(HOME, "Home"), ("cat", "Cat"), ("enemy", "Enemy"), ("stage", "Stage"), ("map", "Map"), ("background", "Background"), ("audio", "Audio"), ("popular", "Popular"), ("settings", "Settings"), ("feed", "Feed"), ("website", "Website"), ("invite", "Invite"), ("legal", "Legal"), ("help", "Help")];
 pub(super) const HELP: &str = "help|";
 const GENERAL: &str = "general";
 const CAT_SECTIONS: [(&str, &str); 6] = [(GENERAL, "General"), ("unit", "Unit"), ("stats", "Stats"), ("versus", "Versus"), ("animation", "Animation"), ("buttons", "Buttons")];
@@ -64,6 +64,7 @@ pub(super) fn canonical(asked: &str) -> Option<&'static str> {
         "audio" | "a" => Some("audio"),
         "popular" | "p" => Some("popular"),
         "settings" | "set" => Some("settings"),
+        "feed" | "f" => Some("feed"),
         "website" | "web" | "w" => Some("website"),
         "invite" | "i" | "inv" => Some("invite"),
         "legal" | "l" | "license" => Some("legal"),
@@ -199,6 +200,13 @@ pub(super) fn help_page(page_name: &str, section: &str, prefix: &str, prose: Pro
         ("popular", _) => Voiced::new(prefix, "hg!popular (p)", prose::PAGE_POPULAR.said(prose))
             .field("One list", "`hg!popular enemy`, `stage` or `audio`, or short: `hg!p e`, `s` or `a`. Cats if none is given", false)
             .field("One rank", "`hg!popular Bahamut`, or short: `hg!p Bahamut`. Put the kind first to be sure: `hg!p c Bahamut`, `hg!p e Doge`, `hg!p a 5`. A map (`m`) lists its stages to pick from. IDs, aliases and `--search` (`-s`) work too, and a name that fits more than one thing asks which. `#?` means nobody asked for it yet", false),
+        ("feed", _) => Voiced::new(prefix, "hg!feed (f)", "`hg!feed [set | remove] <notice> [channel]`")
+            .field("What you get", prose::PAGE_FEED.said(prose), false)
+            .field("Notice", "`website` (`web`, `w`): new game data on the website\n`bot` (`b`): the same data once I've loaded it, with what's new in me\n`status` (`st`): I'm back after a minute or more offline, and for how long\n`all` (`a`): a new game version in any region\n`en` (`global`, `english`, `e`, `g`), `jp` (`japanese`, `ja`, `j`), `kr` (`korean`, `ko`, `k`), `tw` (`taiwan`, `t`): a new game version in that region", false)
+            .field("`set` (`s`)", "Starts a notice in a channel, and is what happens when you leave the word out. Link the channel, or type part of its name to pick from the ones that match. With nothing after the notice, you pick from every channel I can see", false)
+            .field("`remove` (`r`)", "Stops a notice in a channel. Link the channels, type part of a name, or leave it empty to pick from the channels that get it. `all` after the notice stops it in every channel of the server", false)
+            .field("Permissions", "You need Manage Webhooks in the channel. I need View Channel, Send Messages and Embed Links there", false)
+            .field("Examples", "`hg!feed`\n`hg!f w #updates`\n`hg!f s b #updates`\n`hg!f set all`\n`hg!f s status bot-status`\n`hg!f r kr`\n`hg!f remove all all`", false),
         ("website", _) => Voiced::new(prefix, "hg!website (web, w)", prose::PAGE_WEBSITE.said(prose)),
         ("invite", _) => Voiced::new(prefix, "hg!invite (inv, i)", prose::PAGE_INVITE.said(prose)),
         ("legal", _) => Voiced::new(prefix, "hg!legal (license, l)", prose::PAGE_LEGAL.said(prose)),
@@ -212,6 +220,7 @@ pub(super) fn help_page(page_name: &str, section: &str, prefix: &str, prose: Pro
             .field("`hg!audio` (`a`)", prose::HOME_AUDIO.said(prose), false)
             .field("`hg!popular` (`p`)", prose::HOME_POPULAR.said(prose), false)
             .field("`hg!settings` (`set`)", prose::HOME_SETTINGS.said(prose), false)
+            .field("`hg!feed` (`f`)", prose::HOME_FEED.said(prose), false)
             .field("`hg!website` (`web`, `w`)", prose::HOME_WEBSITE.said(prose), false)
             .field("`hg!invite` (`inv`, `i`)", prose::HOME_INVITE.said(prose), false)
             .field("`hg!legal` (`license`, `l`)", prose::HOME_LEGAL.said(prose), false)
@@ -265,7 +274,7 @@ mod tests {
                 })
                 .collect()
         };
-        let commands = ["Home", "Cat", "Enemy", "Stage", "Map", "Background", "Audio", "Popular", "Settings", "Website", "Invite", "Legal", "Help"].map(str::to_owned).to_vec();
+        let commands = ["Home", "Cat", "Enemy", "Stage", "Map", "Background", "Audio", "Popular", "Settings", "Feed", "Website", "Invite", "Legal", "Help"].map(str::to_owned).to_vec();
 
         assert_eq!(lists(HOME, ""), [("help|1|".to_owned(), commands.clone(), vec!["Home".to_owned()])]);
         assert_eq!(lists("audio", ""), [("help|1|".to_owned(), commands.clone(), vec!["Audio".to_owned()])]);

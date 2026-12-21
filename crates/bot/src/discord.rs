@@ -3,8 +3,10 @@ mod backgrounds;
 #[allow(unreachable_code)]
 mod commands;
 mod encodes;
+mod feed;
 mod help;
 mod lists;
+mod notices;
 mod panels;
 mod popular;
 mod prefix;
@@ -27,13 +29,15 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use poise::{FrameworkError, serenity_prelude as serenity};
 use tokio::task;
-use tokio::sync::{OwnedRwLockReadGuard, RwLock, Semaphore};
+use tokio::sync::{Notify, OwnedRwLockReadGuard, RwLock, Semaphore};
 use tracing::{debug, error, info, warn};
 
 use foundry::common::architecture;
 use foundry::domains::settings::Stamp;
 
 use crate::config::Config;
+use crate::feed::board::Board;
+use crate::feed::outage;
 use crate::library::{self, Catalog, Library, Remote};
 use crate::library::wiki::Wiki;
 use crate::people::prefs::{self, Book};
@@ -73,13 +77,15 @@ pub(crate) struct Data {
     panels: Mutex<Panels>,
     usage: Mutex<Ledger>,
     waits: Waits,
+    board: Arc<Board>,
     commands: Vec<String>,
 }
 
 pub(crate) async fn run(config: Config, cache: Cache, demand: Arc<Demand>) -> Result<(), Error> {
     let shelf: Shelf = Arc::new(RwLock::new(None));
     let born = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs());
-    let commands = vec![commands::cat(), commands::enemy(), commands::stage(), commands::map(), commands::background(), commands::audio(), commands::popular(), commands::settings(), commands::website(), commands::help(), commands::invite(), commands::legal(), commands::donothing(), commands::hi()];
+    let stopped = outage::stopped();
+    let commands = vec![commands::cat(), commands::enemy(), commands::stage(), commands::map(), commands::background(), commands::audio(), commands::popular(), commands::settings(), commands::feed(), commands::website(), commands::help(), commands::invite(), commands::legal(), commands::donothing(), commands::hi()];
     let (cache, gate) = (Arc::new(cache), Arc::new(Gate::new()));
     let data = Data {
         shelf: Arc::clone(&shelf),
@@ -94,14 +100,17 @@ pub(crate) async fn run(config: Config, cache: Cache, demand: Arc<Demand>) -> Re
         panels: Mutex::new(Panels::default()),
         usage: Mutex::new(Ledger::default()),
         waits: Arc::new(Mutex::new(HashMap::new())),
+        board: Arc::new(Board::open(born)),
         commands: commands.iter().flat_map(|command| std::iter::once(command.name.to_string()).chain(command.aliases.iter().map(|word| word.to_string()))).collect(),
     };
 
     let wiki = Arc::new(Wiki::open());
+    let source: Arc<str> = Arc::from(config.source);
+    let (fetch, landed) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
 
     tokio::spawn(keep_translated(Arc::clone(&wiki)));
     tokio::spawn(idle::keep_warm(Arc::clone(&shelf), cache, demand, gate));
-    tokio::spawn(keep_fresh(config.source, shelf, wiki));
+    tokio::spawn(keep_fresh(Arc::clone(&source), shelf, wiki, Arc::clone(&fetch), Arc::clone(&landed)));
 
     let options = poise::FrameworkOptions {
         commands,
@@ -128,12 +137,15 @@ pub(crate) async fn run(config: Config, cache: Cache, demand: Arc<Demand>) -> Re
     };
     let framework = poise::Framework::builder()
         .options(options)
-        .setup(|ctx, ready, framework| {
+        .setup(move |ctx, ready, framework| {
             Box::pin(async move {
                 info!(user = ready.user.name, guilds = ready.guilds.len(), "Connected to Discord");
                 if let Err(err) = poise::builtins::register_globally(ctx, &framework.options().commands).await {
                     error!("The slash commands could not be registered, the ones Discord already has stay in place: {}", err);
                 }
+
+                tokio::spawn(notices::keep_posted(source, Arc::clone(&ctx.http), Arc::clone(&data.board), Arc::clone(&data.shelf), landed, fetch));
+                tokio::spawn(notices::keep_watch(Arc::clone(&ctx.http), Arc::clone(&data.board), Arc::clone(framework.shard_manager()), stopped));
 
                 Ok(data)
             })
@@ -214,10 +226,10 @@ async fn keep_translated(wiki: Arc<Wiki>) {
     }
 }
 
-async fn keep_fresh(source: String, shelf: Shelf, wiki: Arc<Wiki>) {
+async fn keep_fresh(source: Arc<str>, shelf: Shelf, wiki: Arc<Wiki>, fetch: Arc<Notify>, landed: Arc<Notify>) {
     loop {
         let held = shelf.read().await.as_ref().map(|catalog| catalog.stamp.clone());
-        let link = source.clone();
+        let link = Arc::clone(&source);
         let checked = task::spawn_blocking(move || library::check(&link, held.as_ref())).await;
 
         match checked {
@@ -225,20 +237,25 @@ async fn keep_fresh(source: String, shelf: Shelf, wiki: Arc<Wiki>) {
             Ok(Ok(Remote::Changed(payload))) => {
                 info!(payload, "Game data changed, updating");
                 let mut slot = shelf.write().await;
-                let link = source.clone();
+                let link = Arc::clone(&source);
                 let names = Arc::clone(&wiki);
+                let older = slot.as_ref().filter(|older| !older.stamp.id.is_empty()).map(Arc::clone);
                 let loaded = task::spawn_blocking(move || {
                     library::download(&link).map(|stamp| {
-                        let catalog = Catalog::new(stamp, names);
+                        let mut catalog = Catalog::new(stamp, names);
+                        let fresh = catalog.book(prefs::ENGLISH);
 
-                        catalog.book(prefs::ENGLISH);
+                        catalog.arrivals = older.map(|older| fresh.arrivals(&older.book(prefs::ENGLISH)));
                         catalog
                     })
                 })
                 .await;
 
                 match loaded {
-                    Ok(Ok(catalog)) => *slot = Some(Arc::new(catalog)),
+                    Ok(Ok(catalog)) => {
+                        *slot = Some(Arc::new(catalog));
+                        landed.notify_one();
+                    }
                     Ok(Err(reason)) => error!("The game data could not be updated: {}", reason),
                     Err(err) => error!("The game data update stopped: {}", err),
                 }
@@ -253,7 +270,10 @@ async fn keep_fresh(source: String, shelf: Shelf, wiki: Arc<Wiki>) {
             Err(err) => error!("The game data check stopped: {}", err),
         }
 
-        tokio::time::sleep(REFRESH).await;
+        tokio::select! {
+            () = tokio::time::sleep(REFRESH) => {}
+            () = fetch.notified() => info!("The website has new game data, checking for it now"),
+        }
     }
 }
 

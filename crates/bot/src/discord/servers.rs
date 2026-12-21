@@ -1,5 +1,5 @@
 use poise::serenity_prelude as serenity;
-use tracing::{error, warn};
+use tracing::{error, info, warn};
 
 use crate::people::whitelist;
 use crate::prose::{self, Line, Prose};
@@ -29,6 +29,18 @@ pub(super) async fn on_event(ctx: &serenity::Context, event: &serenity::FullEven
 
             if let Err(err) = guild.id.leave(ctx).await {
                 error!(guild = guild.id.get(), "Could not leave a server that is not on the whitelist: {}", err);
+            }
+        }
+        serenity::FullEvent::ChannelDelete { channel, .. } => {
+            if data.board.forget(channel.id.get()) {
+                info!(channel = channel.id.get(), server = channel.guild_id.get(), "A notice channel was deleted, forgetting it");
+            }
+        }
+        serenity::FullEvent::GuildDelete { incomplete, .. } if !incomplete.unavailable => {
+            let dropped = data.board.leave(incomplete.id.get());
+
+            if dropped > 0 {
+                info!(server = incomplete.id.get(), channels = dropped, "Left a server that had notices, forgetting its channels");
             }
         }
         serenity::FullEvent::InteractionCreate { interaction: serenity::Interaction::Component(press) } => on_press(ctx, press, data).await?,

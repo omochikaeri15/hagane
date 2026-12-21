@@ -11,6 +11,7 @@ use crate::request::lookup::{self, Found};
 
 use super::{Data, Error, counted, open};
 use super::backgrounds::{BACKDROP, backed, serve_background};
+use super::feed::{self, REMOVE, SET};
 use super::lists::{ABORT, Choice, VALUE_LIMIT, clipped, offer, offer_as, offer_choices};
 use super::popular::{RANKED, on_ranked};
 use super::prefix::prefix_of;
@@ -243,6 +244,7 @@ pub(super) async fn on_found(ctx: &serenity::Context, press: &serenity::Componen
         (Some(Some((scope, text))), ..) => answer(voice, scope, &text).await,
         (Some(None), ..) => voice.say(prose::ALIAS_GONE.said(voice.prose())).await,
         (None, _, Some(route), _) => charted(voice, data, owner, unit, route, tail).await,
+        (None, SET | REMOVE, ..) => feed::picked(voice, tag == SET, unit, tail).await,
         (None, THEME, ..) => themed(voice, data, owner, unit, tail == BOSS).await.map(|served| counted(voice, served)),
         (None, BACKDROP, ..) => backed(voice, data, owner, unit, tail).await,
         (None, _, _, Some((kind, Ok(request)))) => serve(voice, kind, request).await,

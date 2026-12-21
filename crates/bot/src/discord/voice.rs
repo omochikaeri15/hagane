@@ -198,7 +198,7 @@ impl<'a> Voice<'a> {
         }
     }
 
-    fn guild(self) -> Option<serenity::GuildId> {
+    pub(super) fn guild(self) -> Option<serenity::GuildId> {
         match self {
             Voice::Command(ctx) => ctx.guild_id(),
             Voice::Press(_, press, _) => press.guild_id,
