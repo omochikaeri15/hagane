@@ -47,7 +47,7 @@ fn running(data: &Data) -> MutexGuard<'_, Option<Running>> {
 }
 
 pub(super) fn may_stop(owner: u64, presser: u64) -> bool {
-    owner == presser || whitelist::trusts(presser)
+    owner == presser || whitelist::admin(presser)
 }
 
 fn halt_row(token: u64) -> Vec<serenity::CreateActionRow> {
