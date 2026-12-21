@@ -164,6 +164,10 @@ pub(crate) fn retry() {
     }
 }
 
+pub(crate) fn holds(listed: Listed, id: u64) -> bool {
+    roster().held(listed).contains(&id)
+}
+
 pub(crate) fn name(listed: Listed, id: u64) -> Option<String> {
     roster().name(listed, id).map(str::to_owned)
 }

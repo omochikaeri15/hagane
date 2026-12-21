@@ -217,11 +217,13 @@ pub(super) fn help_page(page_name: &str, section: &str, prefix: &str, prose: Pro
             .field("`remove` (`r`)", "Stops a notice in a channel. Link the channels, type part of a name, or leave it empty to pick from the channels that get it. `all` after the notice stops it in every channel of the server", false)
             .field("Permissions", "You need Manage Webhooks in the channel. I need View Channel, Send Messages and Embed Links there", false)
             .field("Examples", "`hg!feed`\n`hg!f w #updates`\n`hg!f s b #updates`\n`hg!f set all`\n`hg!f s status bot-status`\n`hg!f r kr`\n`hg!f remove all all`", false),
-        ("whitelist", _) if admin => Voiced::new(prefix, "hg!whitelist (wl)", "`hg!whitelist [add | remove | list] [server | user] <ID>`")
+        ("whitelist", _) if admin => Voiced::new(prefix, "hg!whitelist (wl)", "`hg!whitelist [add | remove | list] [server | user] <ID, mention or name>`")
             .field("What it does", prose::PAGE_WHITELIST.said(prose), false)
-            .field("`add` (`a`), `remove` (`r`)", "Then `server` (`s`) or `user` (`u`) and an ID or a mention. `remove` also takes a name as `list` shows it, and with nothing after it you pick from a list. Names come from Discord, a server's once I'm in it and a user's right away. Removing a server I'm in makes me leave it", false)
+            .field("Order", "`add` (`a`), `remove` (`r`) and `server` (`s`), `user` (`u`) go in either order. Leave the verb out and it's `add`; leave the kind out and I work it out: a mention is a user, an ID is a server I'm in or a user Discord knows, and removing looks in both lists", false)
+            .field("`add`", "Takes an ID or a mention. A server I'm not in yet needs `server` said, since I can't look it up", false)
+            .field("`remove`", "Takes an ID, a mention or a name as `list` shows it. With only `server` or `user` after it you pick from a list. Removing a server I'm in makes me leave it", false)
             .field("`list` (`l`)", "Every server and user on the whitelist, 20 lines to a page. It's also what you get with nothing after the command", false)
-            .field("Examples", "`hg!wl`\n`hg!wl add server 1456204440951455786`\n`hg!wl a u @someone`\n`hg!wl r s 1456204440951455786`\n`hg!wl r s Hagane`\n`hg!wl r u`", false),
+            .field("Examples", "`hg!wl`\n`hg!wl @someone`\n`hg!wl a 1456204440951455786`\n`hg!wl server add 1456204440951455786`\n`hg!wl r Hagane`\n`hg!wl r u`", false),
         ("website", _) => Voiced::new(prefix, "hg!website (web, w)", prose::PAGE_WEBSITE.said(prose)),
         ("invite", _) => Voiced::new(prefix, "hg!invite (inv, i)", prose::PAGE_INVITE.said(prose)),
         ("legal", _) => Voiced::new(prefix, "hg!legal (license, l)", prose::PAGE_LEGAL.said(prose)),

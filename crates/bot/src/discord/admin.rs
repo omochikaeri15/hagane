@@ -25,6 +25,8 @@ const ID_DIGITS: RangeInclusive<usize> = 17..=20;
 
 #[derive(Debug, PartialEq, Eq)]
 enum Target {
+    Nothing,
+    Mention(u64),
     Id(u64),
     Name(String),
 }
@@ -32,9 +34,15 @@ enum Target {
 #[derive(Debug, PartialEq, Eq)]
 enum Order {
     List,
-    Add(Listed, u64),
-    Remove(Listed, Target),
-    Pick(Listed),
+    Add(Option<Listed>, Target),
+    Remove(Option<Listed>, Target),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Verb {
+    Add,
+    Remove,
+    List,
 }
 
 fn code(listed: Listed) -> &'static str {
@@ -51,34 +59,59 @@ fn noun(listed: Listed) -> &'static str {
     }
 }
 
-fn id_of(typed: &str) -> Option<u64> {
-    let digits = typed.strip_prefix("<@").and_then(|rest| rest.strip_suffix('>')).map_or(typed, |rest| rest.trim_start_matches('!'));
-
-    Some(digits).filter(|digits| ID_DIGITS.contains(&digits.len())).and_then(|digits| digits.parse::<u64>().ok()).filter(|id| *id != 0)
+fn verb_of(word: &str) -> Option<Verb> {
+    match word {
+        "add" | "a" => Some(Verb::Add),
+        "remove" | "r" => Some(Verb::Remove),
+        "list" | "l" => Some(Verb::List),
+        _ => None,
+    }
 }
 
-fn order(text: &str) -> Result<Order, String> {
-    let words: Vec<&str> = text.split_whitespace().collect();
-    let adding = match words.first().map(|word| word.to_lowercase()).as_deref() {
-        None | Some("list" | "l") => return Ok(Order::List),
-        Some("add" | "a") => true,
-        Some("remove" | "r") => false,
-        Some(other) => return Err(format!("`{other}` isn't something I do to the whitelist")),
-    };
-    let listed = match words.get(1).map(|word| word.to_lowercase()).as_deref() {
-        Some("server" | "s") => Listed::Server,
-        Some("user" | "u") => Listed::User,
-        _ => return Err("Say `server` or `user` next".to_owned()),
-    };
-    let rest = words.get(2..).map_or_else(String::new, |rest| rest.join(" "));
-    let id = words.get(2).copied().and_then(id_of);
+fn kind_of(word: &str) -> Option<Listed> {
+    match word {
+        "server" | "s" => Some(Listed::Server),
+        "user" | "u" => Some(Listed::User),
+        _ => None,
+    }
+}
 
-    match (adding, id, rest.is_empty()) {
-        (true, Some(id), _) => Ok(Order::Add(listed, id)),
-        (true, None, _) => Err(format!("`{rest}` isn't an ID or a mention")),
-        (false, Some(id), _) => Ok(Order::Remove(listed, Target::Id(id))),
-        (false, None, true) => Ok(Order::Pick(listed)),
-        (false, None, false) => Ok(Order::Remove(listed, Target::Name(rest))),
+fn bare(word: &str) -> Option<u64> {
+    Some(word).filter(|digits| ID_DIGITS.contains(&digits.len())).and_then(|digits| digits.parse::<u64>().ok()).filter(|id| *id != 0)
+}
+
+fn target(words: &[&str]) -> Target {
+    let Some(first) = words.first() else {
+        return Target::Nothing;
+    };
+    let mentioned = first.strip_prefix("<@").and_then(|rest| rest.strip_suffix('>')).map(|rest| rest.trim_start_matches('!'));
+
+    match (mentioned.and_then(bare), bare(first)) {
+        (Some(id), _) => Target::Mention(id),
+        (None, Some(id)) => Target::Id(id),
+        (None, None) => Target::Name(words.join(" ")),
+    }
+}
+
+fn order(text: &str) -> Order {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let (mut verb, mut kind, mut used) = (None, None, 0);
+
+    for word in words.iter().take(2).map(|word| word.to_lowercase()) {
+        match (verb_of(&word), kind_of(&word)) {
+            (Some(read), _) if verb.is_none() => verb = Some(read),
+            (_, Some(read)) if kind.is_none() => kind = Some(read),
+            _ => break,
+        }
+
+        used += 1;
+    }
+
+    match verb {
+        _ if words.is_empty() => Order::List,
+        Some(Verb::List) => Order::List,
+        Some(Verb::Remove) => Order::Remove(kind, target(&words[used..])),
+        Some(Verb::Add) | None => Order::Add(kind, target(&words[used..])),
     }
 }
 
@@ -130,6 +163,15 @@ async fn named(ctx: Context<'_>, listed: Listed, id: u64) -> String {
     }
 }
 
+async fn known(ctx: Context<'_>, id: u64) -> Option<(Listed, String)> {
+    let joined = ctx.cache().guild(serenity::GuildId::new(id)).map(|guild| guild.name.clone());
+
+    match joined {
+        Some(name) => Some((Listed::Server, name)),
+        None => ctx.http().get_user(serenity::UserId::new(id)).await.ok().map(|user| (Listed::User, user.name)),
+    }
+}
+
 async fn removed(ctx: &serenity::Context, listed: Listed, id: u64, prose: Prose) -> String {
     let who = shown(listed, id, &whitelist::name(listed, id).unwrap_or_default());
 
@@ -138,6 +180,48 @@ async fn removed(ctx: &serenity::Context, listed: Listed, id: u64, prose: Prose)
         Ok(false) => prose::ROSTER_LACKED.filled(prose, &[("who", &who)]),
         Ok(true) if listed == Listed::Server && turn_away(ctx, serenity::GuildId::new(id)).await => prose::ROSTER_LEFT.filled(prose, &[("who", &who)]),
         Ok(true) => prose::ROSTER_REMOVED.filled(prose, &[("who", &who)]),
+    }
+}
+
+fn kinds(listed: Option<Listed>) -> Vec<Listed> {
+    listed.map_or_else(|| vec![Listed::Server, Listed::User], |listed| vec![listed])
+}
+
+async fn adding(ctx: Context<'_>, listed: Option<Listed>, target: Target, prose: Prose, prefix: &str) -> String {
+    let usage = |reason: String| prose::ROSTER_USAGE.filled(prose, &[("reason", &reason), ("prefix", prefix)]);
+    let (listed, id, name) = match (listed, target) {
+        (_, Target::Mention(id)) => (Listed::User, id, named(ctx, Listed::User, id).await),
+        (Some(listed), Target::Id(id)) => (listed, id, named(ctx, listed, id).await),
+        (None, Target::Id(id)) => match known(ctx, id).await {
+            Some((listed, name)) => (listed, id, name),
+            None => return prose::ROSTER_UNKNOWN.filled(prose, &[("id", &id.to_string())]),
+        },
+        (_, Target::Name(typed)) => return usage(format!("`{typed}` isn't an ID or a mention")),
+        (_, Target::Nothing) => return usage("Give an ID or a mention".to_owned()),
+    };
+
+    match whitelist::add(listed, id, &name) {
+        Err(reason) => prose::ROSTER_BROKEN.filled(prose, &[("reason", &reason)]),
+        Ok(added) => if added { &prose::ROSTER_ADDED } else { &prose::ROSTER_HAD }.filled(prose, &[("who", &shown(listed, id, &name))]),
+    }
+}
+
+async fn removing(ctx: Context<'_>, listed: Option<Listed>, target: Target, prose: Prose, prefix: &str) -> String {
+    let (found, missing): (Vec<(Listed, u64)>, String) = match target {
+        Target::Mention(id) => (vec![(Listed::User, id)], String::new()),
+        Target::Id(id) => {
+            let held: Vec<(Listed, u64)> = kinds(listed).into_iter().filter(|kind| whitelist::holds(*kind, id)).map(|kind| (kind, id)).collect();
+
+            (if held.is_empty() { vec![(listed.unwrap_or(Listed::Server), id)] } else { held }, String::new())
+        }
+        Target::Name(name) => (kinds(listed).into_iter().flat_map(|kind| called(&entries(kind), &name).into_iter().map(move |id| (kind, id))).collect(), name),
+        Target::Nothing => return prose::ROSTER_USAGE.filled(prose, &[("reason", "Say `server` or `user`, or who to remove"), ("prefix", prefix)]),
+    };
+
+    match found.as_slice() {
+        [] => prose::ROSTER_UNNAMED.filled(prose, &[("name", &missing), ("prefix", prefix)]),
+        [(listed, id)] => removed(ctx.serenity_context(), *listed, *id, prose).await,
+        many => prose::ROSTER_TWINS.filled(prose, &[("name", &missing), ("ids", &many.iter().map(|(_, id)| format!("`{id}`")).collect::<Vec<String>>().join(", "))]),
     }
 }
 
@@ -150,40 +234,21 @@ pub(super) async fn manage(ctx: Context<'_>, text: &str) -> Result<(), Error> {
         return Ok(());
     }
 
-    let order = match order(text) {
-        Ok(order) => order,
-        Err(reason) => {
-            say(ctx, prose::ROSTER_USAGE.filled(prose, &[("reason", &reason), ("prefix", &prefix)])).await?;
-            return Ok(());
-        }
-    };
-    let said = match order {
+    let said = match order(text) {
         Order::List => {
             let (embed, rows) = roster_view(owner, 0);
 
             send(ctx, CreateReply::default().embed(embed).components(rows)).await?;
             return Ok(());
         }
-        Order::Pick(listed) => {
+        Order::Remove(Some(listed), Target::Nothing) => {
             let (text, rows) = removal(owner, listed, 0, None, prose);
 
             send(ctx, CreateReply::default().content(text).components(rows)).await?;
             return Ok(());
         }
-        Order::Add(listed, id) => {
-            let name = named(ctx, listed, id).await;
-
-            match whitelist::add(listed, id, &name) {
-                Err(reason) => prose::ROSTER_BROKEN.filled(prose, &[("reason", &reason)]),
-                Ok(added) => if added { &prose::ROSTER_ADDED } else { &prose::ROSTER_HAD }.filled(prose, &[("who", &shown(listed, id, &name))]),
-            }
-        }
-        Order::Remove(listed, Target::Id(id)) => removed(ctx.serenity_context(), listed, id, prose).await,
-        Order::Remove(listed, Target::Name(name)) => match called(&entries(listed), &name).as_slice() {
-            [] => prose::ROSTER_UNNAMED.filled(prose, &[("name", &name), ("prefix", &prefix)]),
-            [id] => removed(ctx.serenity_context(), listed, *id, prose).await,
-            ids => prose::ROSTER_TWINS.filled(prose, &[("name", &name), ("ids", &ids.iter().map(|id| format!("`{id}`")).collect::<Vec<String>>().join(", "))]),
-        },
+        Order::Add(listed, target) => adding(ctx, listed, target, prose, &prefix).await,
+        Order::Remove(listed, target) => removing(ctx, listed, target, prose, &prefix).await,
     };
 
     say(ctx, said).await?;
@@ -323,17 +388,24 @@ mod tests {
 
     use super::*;
 
-    // An ID or a mention names one exactly, a removal also takes a name, and a removal with nothing after it asks which.
+    // The verb and the kind come in either order and either may be left out: no verb is add, and no kind is worked out from who it is.
     #[test]
-    fn orders_read_a_verb_a_kind_and_who() {
-        assert_eq!(order(""), Ok(Order::List));
-        assert_eq!(order("l"), Ok(Order::List));
-        assert_eq!(order("add server 1456204440951455786"), Ok(Order::Add(Listed::Server, 1456204440951455786)));
-        assert_eq!(order("A U <@!1360862647578394704> extra words"), Ok(Order::Add(Listed::User, 1360862647578394704)));
-        assert_eq!(order("r user <@1360862647578394704>"), Ok(Order::Remove(Listed::User, Target::Id(1360862647578394704))));
-        assert_eq!(order("r s The Battle Cats Wiki"), Ok(Order::Remove(Listed::Server, Target::Name("The Battle Cats Wiki".to_owned()))));
-        assert_eq!((order("remove server"), order("r u")), (Ok(Order::Pick(Listed::Server)), Ok(Order::Pick(Listed::User))));
-        assert!(order("update server 1456204440951455786").is_err() && order("add 1456204440951455786").is_err() && order("add server").is_err() && order("add server Hagane").is_err());
+    fn orders_are_read_forgivingly() {
+        let (wiki, owner) = (348741070990868481, 1360862647578394704);
+
+        assert_eq!((order(""), order("l"), order("list users")), (Order::List, Order::List, Order::List));
+        assert_eq!(order("add server 348741070990868481"), Order::Add(Some(Listed::Server), Target::Id(wiki)));
+        assert_eq!(order("server add 348741070990868481"), Order::Add(Some(Listed::Server), Target::Id(wiki)));
+        assert_eq!(order("S 348741070990868481"), Order::Add(Some(Listed::Server), Target::Id(wiki)), "a kind alone means add");
+        assert_eq!(order("a 348741070990868481"), Order::Add(None, Target::Id(wiki)), "add alone works the kind out");
+        assert_eq!(order("348741070990868481"), Order::Add(None, Target::Id(wiki)));
+        assert_eq!(order("A U <@!1360862647578394704> extra words"), Order::Add(Some(Listed::User), Target::Mention(owner)));
+        assert_eq!(order("user remove <@1360862647578394704>"), Order::Remove(Some(Listed::User), Target::Mention(owner)));
+        assert_eq!(order("r s The Battle Cats Wiki"), Order::Remove(Some(Listed::Server), Target::Name("The Battle Cats Wiki".to_owned())));
+        assert_eq!(order("remove Hagane"), Order::Remove(None, Target::Name("Hagane".to_owned())));
+        assert_eq!((order("remove server"), order("u r")), (Order::Remove(Some(Listed::Server), Target::Nothing), Order::Remove(Some(Listed::User), Target::Nothing)));
+        assert_eq!(order("server"), Order::Add(Some(Listed::Server), Target::Nothing));
+        assert_eq!(order("add server 12"), Order::Add(Some(Listed::Server), Target::Name("12".to_owned())), "too short for an ID");
     }
 
     #[test]
