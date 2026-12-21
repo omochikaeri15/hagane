@@ -24,6 +24,7 @@ pub enum Target {
 #[derive(Debug, Clone)]
 pub enum Message {
     OpenRoot,
+    OpenBackups,
     RequestDelete(Target),
     Refresh,
     SizesLoaded(Sizes),
@@ -145,6 +146,7 @@ impl State {
 
                 Task::none()
             }
+            Message::OpenBackups => Task::none(),
             Message::RequestDelete(target) => {
                 if !self.confirm.take(&target) {
                     return self.confirm.set(target, Message::ConfirmExpired);
@@ -315,6 +317,7 @@ impl State {
 
         column![
             theme::sized_button("Open Root Folder", theme::ACTION_BUTTON_WIDTH, theme::primary_button).on_press(Message::OpenRoot),
+            theme::sized_button("Manage Backups", theme::ACTION_BUTTON_WIDTH, theme::primary_button).on_press(Message::OpenBackups),
             self.clean_button(),
             self.disk_button("game", self.game.phase, Target::Game, game_exists, self.sizes.map(|held| held.game)),
             self.cache_button(self.cache.phase, cache_present),

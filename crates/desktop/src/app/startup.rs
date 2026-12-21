@@ -22,6 +22,7 @@ use foundry::domains::mods;
 use foundry::domains::settings::{lang, nightly, AutoGraphics, ExceptionList, GraphicsBackend, ScannerConfig, Settings, UpdateMode, WindowSettings};
 #[cfg(target_os = "linux")]
 use foundry::domains::settings::desktop;
+use foundry::systems::backup;
 use foundry::{ContentStore, Vault};
 
 use crate::domains::{home, settings::{self as gui_settings, source}};
@@ -118,6 +119,13 @@ impl HaganeApp {
         }
 
         architecture::work_cleanup();
+
+        if let Err(err) = thread::Builder::new().name("backup_migrate".to_owned()).spawn(|| {
+            backup::tidy();
+            backup::migrate();
+        }) {
+            error!("Failed to start moving old mod backups: {}", err);
+        }
 
         info!(settings_ms, "Starting initialization sequence...");
         app.boot = Some(boot);

@@ -10,16 +10,17 @@ use iced::{widget, Background, Color, Element, Font, Length, Padding, Size, Task
 use iced::widget::text::Shaping;
 
 use foundry::common::architecture;
-use foundry::domains::mods::backup;
 use foundry::domains::mods::bcu::Seat;
 use foundry::domains::mods::update::{self, Audit, Entry, Mark, Picks, Shown, Summary, Survey, Tally};
 use foundry::domains::stage::StageRegistry;
+use foundry::systems::backup;
 use foundry::Vault;
 
 use crate::app::theme;
 use crate::common::feedback::{Slot, CONFIRM_SHORT_LABEL, FAILURE_LABEL};
 use crate::common::glyphs;
 use crate::common::row_window::{self, RowWindow};
+use crate::common::watcher;
 use crate::domains::studio::Muster;
 use crate::widget::{hover_hint, popup, smooth_scroll, subsection};
 
@@ -50,8 +51,8 @@ const SCROLLBAR_MARGIN: f32 = 2.0;
 const TINT_IDLE: f32 = 0.08;
 const TINT_QUEUED: f32 = 0.24;
 
-const BACKUP_HINT: &str = "Copies the whole mod into a .backup folder inside it\nReplaces the last backup";
-const RESTORE_HINT: &str = "Deletes every file in the mod and brings the backup back\nThe backup is used up";
+const BACKUP_HINT: &str = "Saves the whole mod as a backup\nReplaces the last backup\nManage backups under Settings > Files > Disk";
+const RESTORE_HINT: &str = "Deletes every file in the mod and brings the backup back\nThe backup is kept";
 const RESTORE_EMPTY_HINT: &str = "This mod has no backup yet";
 const AUDIT_HINT: &str = "Compares every table in the mod to the game's\nShows each file's changes so you can pick what to take\nStages you changed are left alone";
 const APPEND_HINT: &str = "Adds every row and column the game has that the mod doesn't\nNever changes what's already in the mod\nStages you changed are left alone";
@@ -516,8 +517,17 @@ impl State {
         let vault = Arc::clone(vault);
 
         let job: Box<dyn FnOnce() -> Outcome + Send> = match action {
-            Action::Backup => Box::new(move || Outcome::BackedUp(backup::save(&name))),
-            Action::Restore => Box::new(move || Outcome::Restored(backup::restore(&name))),
+            Action::Backup => Box::new(move || Outcome::BackedUp(backup::create(&name, |_| {}))),
+            Action::Restore => {
+                watcher::suspend();
+
+                Box::new(move || {
+                    let restored = backup::restore(&name, |_| {});
+
+                    watcher::resume();
+                    Outcome::Restored(restored)
+                })
+            }
             Action::Audit => Box::new(move || Outcome::Surveyed(update::survey(&vault.vfs, &name, &spared))),
             Action::Append => Box::new(move || Outcome::Appended(update::append(&vault.vfs, &name, &spared))),
             Action::Bcm => return self.launch(action, merge::State::begin().map(Message::Merge)),
@@ -550,7 +560,7 @@ impl State {
             Outcome::BackedUp(result) => {
                 let passed = result.is_ok();
 
-                self.note = result.map_or_else(|reason| reason, |files| format!("Saved {} to .backup", plural(files, "file")));
+                self.note = result.map_or_else(|reason| reason, |files| format!("Saved {} to its backup", plural(files, "file")));
                 self.landed(Action::Backup, passed)
             }
             Outcome::Restored(result) => {

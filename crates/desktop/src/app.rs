@@ -32,6 +32,7 @@ use foundry::domains::settings::{GraphicsBackend, Settings, UpdateMode};
 use foundry::domains::stage::lottery::Lottery;
 use foundry::domains::stage::scanner::{self as stage_scanner, Touch};
 use foundry::domains::stage::{navigate::{invaded_stage, is_invader, is_invasion, map_screen_slot}, GlobalMapId, GlobalStageId};
+use foundry::systems::backup;
 use foundry::systems::treasure::{Bonus, Catalog};
 use foundry::{ContentStore, Evicted, StageStore, Vault};
 
@@ -291,6 +292,7 @@ enum ActivePopup {
     ModsRig,
     SettingsKeys,
     SettingsExceptions,
+    SettingsBackups,
     SettingsPem,
     SettingsCloud,
     SettingsSource,
@@ -334,7 +336,7 @@ enum ActivePopup {
 
 impl ActivePopup {
     #[cfg(test)]
-    const ALL: [Self; 60] = [
+    const ALL: [Self; 61] = [
         Self::InitErrors,
         Self::Updater,
         Self::VersionNotice,
@@ -356,6 +358,7 @@ impl ActivePopup {
         Self::ModsRig,
         Self::SettingsKeys,
         Self::SettingsExceptions,
+        Self::SettingsBackups,
         Self::SettingsPem,
         Self::SettingsCloud,
         Self::SettingsSource,
@@ -423,6 +426,7 @@ impl ActivePopup {
             Self::ModsRig => popup::Kind::ModRig,
             Self::SettingsKeys => popup::Kind::Keys,
             Self::SettingsExceptions => popup::Kind::Exceptions,
+            Self::SettingsBackups => popup::Kind::Backups,
             Self::SettingsPem => popup::Kind::Pem,
             Self::SettingsCloud => popup::Kind::Cloud,
             Self::SettingsSource => popup::Kind::Source,
@@ -2335,6 +2339,7 @@ impl HaganeApp {
                     .then(|| self.navigate(Page::Home));
                 self.sync_popup(ActivePopup::SettingsKeys, self.settings_state.keys_popup_open());
                 self.sync_popup(ActivePopup::SettingsExceptions, self.settings_state.exceptions_popup_open());
+                self.sync_popup(ActivePopup::SettingsBackups, self.settings_state.backups_popup_open());
                 self.sync_popup(ActivePopup::SettingsPem, self.settings_state.pem_popup_open());
                 self.sync_popup(ActivePopup::SettingsCloud, self.settings_state.cloud_popup_open());
                 self.sync_popup(ActivePopup::SettingsSource, self.settings_state.source_popup_open());
@@ -2346,7 +2351,9 @@ impl HaganeApp {
                     self.reload_game_data()
                 });
 
-                Task::batch(iter::once(task).chain(relocalize).chain(rescan).chain(left_nightly).chain(reloaded))
+                let restored = self.settings_state.take_restored().map(|name| self.restored_backup(&name));
+
+                Task::batch(iter::once(task).chain(relocalize).chain(rescan).chain(left_nightly).chain(reloaded).chain(restored))
             }
         }
     }
@@ -2645,6 +2652,19 @@ impl HaganeApp {
         self.sandbox_state.adopt_cats(&self.cat_state.data.cats, &mut self.app_state, global_ctx).map(Message::Sandbox)
     }
 
+    fn restored_backup(&mut self, name: &str) -> Task<Message> {
+        if backup::is_game(name) {
+            info!("Game data was restored from a backup, reloading everything");
+            self.settings.files.source_stamp = None;
+
+            return self.reload_game_data();
+        }
+
+        info!(mod_name = name, "A mod was restored from a backup");
+
+        self.mods_state.restored(name, &self.vault).map(Message::Mod)
+    }
+
     fn reload_game_data(&mut self) -> Task<Message> {
         let packs = self.files_state.reload_packs().map(Message::Files);
         let scope = mining::Scope {
@@ -2900,6 +2920,13 @@ impl HaganeApp {
                         }
 
                         self.settings_state.exceptions_popup_view(self.window_size).map(|view| view.map(Message::Settings))
+                    }
+                    ActivePopup::SettingsBackups => {
+                        if !matches!(self.current_page, Page::Settings) {
+                            return None;
+                        }
+
+                        self.settings_state.backups_popup_view(self.window_size).map(|view| view.map(Message::Settings))
                     }
                     ActivePopup::SettingsAccount => {
                         if !matches!(self.current_page, Page::Settings) {

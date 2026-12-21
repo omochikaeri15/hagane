@@ -12,14 +12,15 @@ use crate::common::dialog;
 use crate::common::feedback::Slot;
 use crate::widget::{popup, smooth_scroll, toggle_label};
 
-use super::hover_hint;
-
 const POPUP: popup::Spec = popup::Spec::new(popup::Kind::Exceptions, Size::new(750.0, 520.0));
 const STEM_WIDTH: f32 = 265.0;
 const EXTENSION_WIDTH: f32 = 135.0;
 const HANDLING_WIDTH: f32 = 90.0;
 const LANGUAGES_WIDTH: f32 = 100.0;
-const DELETE_WIDTH: f32 = 44.0;
+const DELETE_WIDTH: f32 = 18.0;
+const DELETE_SIZE: f32 = 12.0;
+const CLOSE_LABEL: &str = "\u{00d7}";
+const CONFIRM_MARK: &str = "?";
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -27,6 +28,7 @@ pub enum Message {
     Open,
     AddRule,
     DeleteRule(usize),
+    DeleteExpired,
     PatternChanged(usize, String),
     ExtensionChanged(usize, String),
     HandlingSelected(usize, RuleHandling),
@@ -50,6 +52,7 @@ pub struct State {
     import_feedback: Slot<bool>,
     export_feedback: Slot<bool>,
     confirm_reset: Slot<()>,
+    confirm_delete: Slot<usize>,
     open_lang_dropdown: Option<usize>,
 }
 
@@ -62,6 +65,7 @@ impl Default for State {
             import_feedback: Slot::default(),
             export_feedback: Slot::default(),
             confirm_reset: Slot::default(),
+            confirm_delete: Slot::default(),
             open_lang_dropdown: None,
         }
     }
@@ -85,20 +89,32 @@ impl State {
                 if self.popup.update(msg, POPUP) {
                     self.is_open = false;
                     self.confirm_reset.clear();
+                    self.confirm_delete.clear();
                     self.open_lang_dropdown = None;
                 }
                 Task::none()
             }
             Message::AddRule => {
+                self.confirm_delete.clear();
                 self.rules.push(ExceptionRule::default());
                 self.save();
                 Task::none()
             }
             Message::DeleteRule(index) => {
-                if index < self.rules.len() {
-                    self.rules.remove(index);
-                    self.save();
+                if index >= self.rules.len() {
+                    return Task::none();
                 }
+
+                if !self.confirm_delete.take(&index) {
+                    return self.confirm_delete.set(index, Message::DeleteExpired);
+                }
+
+                self.rules.remove(index);
+                self.save();
+                Task::none()
+            }
+            Message::DeleteExpired => {
+                self.confirm_delete.expire();
                 Task::none()
             }
             Message::PatternChanged(index, value) => {
@@ -213,7 +229,7 @@ impl State {
                 theme::table_cell_text("Extension", Length::Fixed(EXTENSION_WIDTH)).size(13),
                 theme::table_cell_text("Handling", Length::Fixed(HANDLING_WIDTH)).size(13),
                 theme::table_cell_text("Languages", Length::Fixed(LANGUAGES_WIDTH)).size(13),
-                theme::table_cell_text("", Length::Fixed(DELETE_WIDTH)).size(13),
+                theme::centered_text(CLOSE_LABEL).size(DELETE_SIZE).width(Length::Fixed(DELETE_WIDTH)),
             ].spacing(10).width(Length::Fill)
         )
         .style(theme::zebra_table_header)
@@ -253,12 +269,12 @@ impl State {
                 .style(move |theme: &Theme, status| theme::toggle_button(theme, status, Some(index) == self.open_lang_dropdown))
                 .on_press(Message::ToggleLangDropdown(index));
 
-            let delete_btn = hover_hint(
-                button(text("🗑").size(14))
-                    .on_press(Message::DeleteRule(index))
-                    .style(button::danger),
-                "Delete Rule",
-            );
+            let mark = if self.confirm_delete.armed_for(&index) { CONFIRM_MARK } else { CLOSE_LABEL };
+            let delete_btn = button(theme::centered_text(mark).size(DELETE_SIZE))
+                .width(Length::Fixed(DELETE_WIDTH))
+                .padding(0)
+                .on_press(Message::DeleteRule(index))
+                .style(theme::danger_button);
 
             rows = rows.push(
                 container(

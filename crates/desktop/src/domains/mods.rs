@@ -326,6 +326,24 @@ impl State {
         Task::batch([task, self.remount_managed(vault)])
     }
 
+    pub(crate) fn restored(&mut self, name: &str, vault: &Arc<Vault>) -> Task<Message> {
+        self.data.refresh_mods();
+
+        if self.data.selected_mod.as_deref() == Some(name) {
+            self.reload_metadata();
+        } else {
+            self.list.invalidate(&HashSet::from([name.to_owned()]), &self.data.loaded_mods);
+        }
+
+        self.list.refresh(&self.data.loaded_mods, &self.data.search_query);
+
+        if self.mounting || !self.data.loaded_mods.iter().any(|entry| entry.folder_name == name && entry.enabled) {
+            return Task::none();
+        }
+
+        self.spawn_mount(vault, Some(name.to_owned()), Some(name.to_owned()), name.to_owned())
+    }
+
     fn remount_managed(&mut self, vault: &Arc<Vault>) -> Task<Message> {
         let Some(folder) = self.manage.take_remount() else {
             return Task::none();

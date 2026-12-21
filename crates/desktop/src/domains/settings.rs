@@ -1,5 +1,6 @@
 pub(crate) mod account;
 mod addons;
+mod backups;
 mod cloud;
 mod disk;
 mod snapshot;
@@ -101,6 +102,7 @@ pub enum Message {
     OpenAccount,
     Exceptions(exceptions::Message),
     Disk(disk::Message),
+    Backups(backups::Message),
     Snapshot(snapshot::Message),
     Pem(pem::Message),
     Cloud(cloud::Message),
@@ -145,6 +147,7 @@ pub struct State {
     cloud: cloud::State,
     addons: addons::State,
     disk: disk::State,
+    backups: backups::State,
     snapshot: snapshot::State,
     source: source::State,
 }
@@ -199,6 +202,7 @@ impl Default for State {
             cloud: cloud::State::default(),
             addons: addons::State::default(),
             disk: disk::State::default(),
+            backups: backups::State::default(),
             snapshot: snapshot::State::default(),
             source: source::State::default(),
         }
@@ -380,6 +384,8 @@ impl State {
             Message::Account(msg) => self.account.update(msg).map(Message::Account),
             Message::OpenAccount => Task::none(),
             Message::Exceptions(msg) => self.exceptions.update(msg).map(Message::Exceptions),
+            Message::Disk(disk::Message::OpenBackups) => self.backups.update(backups::Message::Open).map(Message::Backups),
+            Message::Backups(msg) => self.backups.update(msg).map(Message::Backups),
             Message::Disk(msg) => {
                 if matches!(msg, disk::Message::DeleteFinished(disk::Target::Game)) {
                     core_settings.files.source_stamp = None;
@@ -501,6 +507,18 @@ impl State {
 
     pub fn exceptions_popup_open(&self) -> bool {
         self.exceptions.is_open
+    }
+
+    pub fn backups_popup_open(&self) -> bool {
+        self.backups.is_open
+    }
+
+    pub fn backups_popup_view(&self, window: Size) -> Option<Element<'_, Message>> {
+        self.backups.is_open.then(|| self.backups.view(window).map(Message::Backups))
+    }
+
+    pub fn take_restored(&mut self) -> Option<String> {
+        self.backups.take_restored()
     }
 
     pub fn pem_popup_open(&self) -> bool {
