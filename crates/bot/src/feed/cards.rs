@@ -1,10 +1,14 @@
+use std::collections::BTreeSet;
+
 use serde::Deserialize;
 
 use crate::library::Arrivals;
 
-use super::board::{Cursor, Region, Wanted};
+use super::board::{Region, Wanted};
 
 pub(crate) const ACCENT: u32 = 2_058_496;
+const PARTNERS: [Region; 3] = [Region::En, Region::Ko, Region::Tw];
+const FOLD: u64 = 60;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Feed {
@@ -13,26 +17,10 @@ pub(crate) enum Feed {
 }
 
 impl Feed {
-    pub(crate) const ALL: [Feed; 2] = [Feed::Discoveries, Feed::Uploads];
-
     pub(crate) fn file(self) -> &'static str {
         match self {
             Feed::Discoveries => "state/discoveries.json",
             Feed::Uploads => "state/uploads.json",
-        }
-    }
-
-    pub(crate) fn cursor(self) -> Cursor {
-        match self {
-            Feed::Discoveries => Cursor::Discoveries,
-            Feed::Uploads => Cursor::Uploads,
-        }
-    }
-
-    pub(crate) fn what(self) -> &'static str {
-        match self {
-            Feed::Discoveries => "game",
-            Feed::Uploads => "website",
         }
     }
 }
@@ -132,6 +120,29 @@ pub(crate) fn day(unix: u64) -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
+pub(crate) fn due(found: &[&Notice], wanted: &BTreeSet<Region>, posted: &BTreeSet<Region>, now: u64, flush: bool) -> BTreeSet<Region> {
+    let present: BTreeSet<Region> = found.iter().flat_map(|notice| notice.regions.iter().filter_map(Share::region)).collect();
+    let pending: BTreeSet<Region> = present.iter().filter(|region| wanted.contains(region) && !posted.contains(region)).copied().collect();
+    let partnered = pending.iter().any(|region| PARTNERS.contains(region));
+    let missing = PARTNERS.iter().any(|region| wanted.contains(region) && !present.contains(region));
+    let started = found.iter().filter(|notice| notice.carries(wanted)).map(|notice| notice.at).min();
+    let holding = !flush && partnered && missing && started.is_some_and(|started| now.saturating_sub(started) < FOLD);
+
+    if holding { BTreeSet::new() } else { pending }
+}
+
+pub(crate) fn found(found: &[&Notice], regions: &BTreeSet<Region>) -> Option<Card> {
+    let picked: Vec<(&Notice, &Share)> = regions
+        .iter()
+        .filter_map(|region| found.iter().flat_map(|notice| notice.regions.iter().filter(|share| share.region() == Some(*region)).map(move |share| (*notice, share))).max_by_key(|(notice, share)| (ordered(&share.version), notice.at)))
+        .collect();
+    let latest = picked.iter().map(|(notice, _)| *notice).max_by_key(|notice| notice.at)?;
+    let shares: Vec<&Share> = picked.iter().map(|(_, share)| *share).collect();
+    let lines = shares.iter().map(|share| format!("- Discovered new game update **{} v{}**.", share.label(), share.version)).collect();
+
+    latest.headed("Game", true, &shares, section("Updates", lines).unwrap_or_default(), format!("Discovery Date: {}", latest.date))
+}
+
 pub(crate) struct Card {
     pub(crate) description: String,
     pub(crate) footer: String,
@@ -153,23 +164,17 @@ impl Notice {
         Some(Card { description: format!("{header}\n**{named}**\n\n{body}"), footer })
     }
 
-    pub(crate) fn card(&self, feed: Feed, wanted: &Wanted) -> Option<Card> {
-        match feed {
-            Feed::Uploads => {
-                let shares = self.shares(|share| wanted.web && share.brought());
-                let additions = section("Additions", shares.iter().filter_map(|share| moved("Uploaded", share.uploaded, "new", share)).collect());
-                let replacements = section("Replacements", shares.iter().filter_map(|share| moved("Replaced", share.replaced, "existing", share)).collect());
-                let body = [additions, replacements].into_iter().flatten().collect::<Vec<String>>().join("\n\n");
+    pub(crate) fn website(&self, wanted: &Wanted) -> Option<Card> {
+        let shares = self.shares(|share| wanted.web && share.brought());
+        let additions = section("Additions", shares.iter().filter_map(|share| moved("Uploaded", share.uploaded, "new", share)).collect());
+        let replacements = section("Replacements", shares.iter().filter_map(|share| moved("Replaced", share.replaced, "existing", share)).collect());
+        let body = [additions, replacements].into_iter().flatten().collect::<Vec<String>>().join("\n\n");
 
-                self.headed("Cloud", true, &shares, body, format!("Upload Date: {}", self.date))
-            }
-            Feed::Discoveries => {
-                let shares = self.shares(|share| share.region().is_some_and(|region| wanted.game.contains(&region)));
-                let lines = shares.iter().map(|share| format!("- Discovered new game update **{} v{}**.", share.label(), share.version)).collect();
+        self.headed("Cloud", true, &shares, body, format!("Upload Date: {}", self.date))
+    }
 
-                self.headed("Game", true, &shares, section("Updates", lines).unwrap_or_default(), format!("Discovery Date: {}", self.date))
-            }
-        }
+    fn carries(&self, wanted: &BTreeSet<Region>) -> bool {
+        self.regions.iter().filter_map(Share::region).any(|region| PARTNERS.contains(&region) && wanted.contains(&region))
     }
 
     pub(crate) fn bot_card(&self, arrivals: Option<&Arrivals>, now: u64) -> Option<Card> {
@@ -218,8 +223,8 @@ mod tests {
     #[test]
     fn website_and_game_notices_read_like_the_old_posts() {
         let uploads = read(UPLOADS.as_bytes()).unwrap();
-        let found = read(DISCOVERIES.as_bytes()).unwrap();
-        let card = uploads[1].card(Feed::Uploads, &wanting(&[Topic::Web])).unwrap();
+        let discovered = read(DISCOVERIES.as_bytes()).unwrap();
+        let card = uploads[1].website(&wanting(&[Topic::Web])).unwrap();
         let expected = [
             "## [Cloud v16.1.0](https://hagane.app)",
             "**EN | JP | TW**",
@@ -236,13 +241,31 @@ mod tests {
 
         assert_eq!(uploads.iter().map(|notice| notice.at).collect::<Vec<u64>>(), [10, 20], "oldest first");
         assert_eq!((card.description.as_str(), card.footer.as_str()), (expected.join("\n").as_str(), "Upload Date: 2026-11-17"));
-        assert!(uploads[1].card(Feed::Uploads, &wanting(&[Topic::Region(Region::En)])).is_none(), "game notices alone get no website post");
+        assert!(uploads[1].website(&wanting(&[Topic::Region(Region::En)])).is_none(), "game notices alone get no website post");
 
-        let two = found[0].card(Feed::Discoveries, &wanting(&[Topic::Region(Region::Ko), Topic::Region(Region::En), Topic::Web])).unwrap();
+        let two = found(&discovered.iter().collect::<Vec<&Notice>>(), &BTreeSet::from([Region::Ko, Region::En])).unwrap();
 
         assert_eq!(two.description, "## [Game v15.7.1](https://discord.example/channel)\n**EN | KR**\n\nUpdates:\n- Discovered new game update **EN v15.7.1**.\n- Discovered new game update **KR v15.7.1**.");
         assert_eq!(two.footer, "Discovery Date: 2026-11-24");
-        assert!(found[0].card(Feed::Discoveries, &wanting(&[Topic::Web])).is_none());
+    }
+
+    // A channel gets each region the moment it is listed, unless it also wants a partner of it that hasn't shown up yet; then it waits a minute at most.
+    #[test]
+    fn each_channel_waits_only_for_the_partners_it_wants() {
+        let listed = |at: u64, code: &str| Notice { at, date: "2026-12-21".to_owned(), regions: vec![Share { code: code.to_owned(), version: "16.1.0".to_owned(), ..Share::default() }], ..Notice::default() };
+        let (en, kr, jp) = (listed(100, "en"), listed(130, "ko"), listed(100, "ja"));
+        let wants = |regions: &[Region]| regions.iter().copied().collect::<BTreeSet<Region>>();
+        let none = BTreeSet::new();
+        let three = wants(&[Region::En, Region::Ko, Region::Tw]);
+
+        assert_eq!(due(&[&en], &wants(&[Region::En]), &none, 100, false), wants(&[Region::En]), "EN alone goes out at once");
+        assert_eq!(due(&[&jp], &wants(&[Region::Ja, Region::En]), &none, 100, false), wants(&[Region::Ja]), "and so does Japan");
+        assert!(due(&[&en], &three, &none, 100, false).is_empty(), "the three wait for each other");
+        assert!(due(&[&en, &kr], &three, &none, 159, false).is_empty());
+        assert_eq!(due(&[&en, &kr], &three, &none, 160, false), wants(&[Region::En, Region::Ko]), "a minute after the first, what is listed goes");
+        assert_eq!(due(&[&en, &kr], &three, &none, 130, true), wants(&[Region::En, Region::Ko]), "an upload notice never goes out ahead of its game notice");
+        assert!(due(&[&en, &kr], &three, &wants(&[Region::En, Region::Ko]), 300, false).is_empty(), "nothing goes out twice");
+        assert!(due(&[&en], &wants(&[Region::Tw]), &none, 100, false).is_empty());
     }
 
     // The bot's own notice names what it can show now, and leaves out the counts when it has nothing to compare with.

@@ -234,6 +234,7 @@ struct Held {
     uploads: Option<u64>,
     discoveries: Option<u64>,
     bot: Option<u64>,
+    posted: BTreeMap<u64, BTreeSet<Region>>,
 }
 
 impl Held {
@@ -345,6 +346,24 @@ impl Board {
 
     pub(crate) fn advance(&self, cursor: Cursor, at: u64) {
         self.change(|held| *held.cursor(cursor) = Some(at));
+    }
+
+    pub(crate) fn posted<T>(&self, channel: u64, read: impl FnOnce(&BTreeSet<Region>) -> T) -> T {
+        let held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        let none = BTreeSet::new();
+
+        read(held.posted.get(&channel).unwrap_or(&none))
+    }
+
+    pub(crate) fn mark(&self, channel: u64, regions: &BTreeSet<Region>) {
+        self.change(|held| held.posted.entry(channel).or_default().extend(regions));
+    }
+
+    pub(crate) fn close(&self, at: u64) {
+        self.change(|held| {
+            held.discoveries = Some(at);
+            held.posted.clear();
+        });
     }
 }
 

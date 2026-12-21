@@ -23,7 +23,7 @@ fn gone(err: &serenity::Error) -> bool {
     matches!(err, serenity::Error::Http(serenity::HttpError::UnsuccessfulRequest(response)) if response.error.code == UNKNOWN_CHANNEL)
 }
 
-async fn post(http: &serenity::Http, board: &Board, notice: &str, card: impl Fn(&Wanted) -> Option<Card>) {
+async fn post(http: &serenity::Http, board: &Board, notice: &str, card: impl Fn(u64, &Wanted) -> Option<Card>) {
     let (mut wanted, mut posted) = (0, 0);
 
     for (channel, held) in board.everyone() {
@@ -33,7 +33,7 @@ async fn post(http: &serenity::Http, board: &Board, notice: &str, card: impl Fn(
             continue;
         }
 
-        let Some(card) = card(&held).filter(|_| channel != 0) else {
+        let Some(card) = Some(channel).filter(|channel| *channel != 0).and_then(|channel| card(channel, &held)) else {
             continue;
         };
         let embed = serenity::CreateEmbed::new().description(card.description).color(ACCENT).footer(serenity::CreateEmbedFooter::new(card.footer));
@@ -50,7 +50,9 @@ async fn post(http: &serenity::Http, board: &Board, notice: &str, card: impl Fn(
         }
     }
 
-    info!(notice, wanted, posted, "A notice went out");
+    if wanted > 0 {
+        info!(notice, wanted, posted, "A notice went out");
+    }
 }
 
 async fn pull(client: &Client, base: &str, feed: Feed) -> Result<Vec<Notice>, String> {
@@ -76,8 +78,56 @@ async fn landing(http: &serenity::Http, board: &Board, shelf: &Shelf, uploads: &
     };
     let now = outage::now();
 
-    post(http, board, "bot", |wanted| wanted.bot.then(|| notice.bot_card(catalog.arrivals.as_ref(), now)).flatten()).await;
+    post(http, board, "bot", |_, wanted| wanted.bot.then(|| notice.bot_card(catalog.arrivals.as_ref(), now)).flatten()).await;
     board.advance(Cursor::Bot, notice.at);
+}
+
+async fn read(client: &Client, base: &str, feed: Feed, failing: &mut bool) -> Option<Vec<Notice>> {
+    match pull(client, base, feed).await {
+        Ok(held) => {
+            if *failing {
+                info!(feed = feed.file(), "The notice feed can be read again");
+            }
+
+            *failing = false;
+            Some(held)
+        }
+        Err(reason) => {
+            if !*failing {
+                warn!(feed = feed.file(), "The notice feed could not be read: {}", reason);
+            }
+
+            *failing = true;
+            None
+        }
+    }
+}
+
+async fn discoveries(http: &serenity::Http, board: &Board, held: &[Notice], flush: bool) {
+    let after = board.cursor(Cursor::Discoveries);
+    let found: Vec<&Notice> = held.iter().filter(|notice| notice.at > after).collect();
+    let Some(last) = found.iter().map(|notice| notice.at).max() else {
+        return;
+    };
+    let now = outage::now();
+
+    post(http, board, "game", |channel, wanted| {
+        let regions = board.posted(channel, |posted| cards::due(&found, &wanted.game, posted, now, flush));
+
+        if regions.is_empty() {
+            return None;
+        }
+
+        board.mark(channel, &regions);
+        cards::found(&found, &regions)
+    })
+    .await;
+
+    let waiting = board.everyone().iter().any(|(channel, wanted)| board.posted(*channel, |posted| !cards::due(&found, &wanted.game, posted, now, true).is_empty()));
+
+    if !waiting {
+        board.close(last);
+    }
 }
 
 pub(super) async fn keep_posted(source: Arc<str>, http: Arc<serenity::Http>, board: Arc<Board>, shelf: Shelf, landed: Arc<Notify>, fetch: Arc<Notify>) {
@@ -89,43 +139,30 @@ pub(super) async fn keep_posted(source: Arc<str>, http: Arc<serenity::Http>, boa
         }
     };
     let base = source.trim_end_matches('/');
-    let mut failing = [false; Feed::ALL.len()];
+    let (mut unread_found, mut unread_uploads) = (false, false);
     let mut uploads: Vec<Notice> = Vec::new();
 
     loop {
-        for (slot, feed) in Feed::ALL.into_iter().enumerate() {
-            match pull(&client, base, feed).await {
-                Ok(held) => {
-                    if failing[slot] {
-                        info!(feed = feed.file(), "The notice feed can be read again");
-                    }
+        let found = read(&client, base, Feed::Discoveries, &mut unread_found).await;
+        let held = read(&client, base, Feed::Uploads, &mut unread_uploads).await;
+        let after = board.cursor(Cursor::Uploads);
+        let fresh: Vec<&Notice> = held.as_deref().map_or_else(Vec::new, |held| held.iter().filter(|notice| notice.at > after).collect());
 
-                    failing[slot] = false;
+        if let Some(found) = &found {
+            discoveries(&http, &board, found, !fresh.is_empty()).await;
+        }
 
-                    let after = board.cursor(feed.cursor());
-                    let fresh: Vec<&Notice> = held.iter().filter(|notice| notice.at > after).collect();
+        for notice in &fresh {
+            post(&http, &board, "website", |_, wanted| notice.website(wanted)).await;
+            board.advance(Cursor::Uploads, notice.at);
+        }
 
-                    for notice in &fresh {
-                        post(&http, &board, feed.what(), |wanted| notice.card(feed, wanted)).await;
-                        board.advance(feed.cursor(), notice.at);
-                    }
+        if !fresh.is_empty() {
+            fetch.notify_one();
+        }
 
-                    if feed == Feed::Uploads {
-                        if !fresh.is_empty() {
-                            fetch.notify_one();
-                        }
-
-                        uploads = held;
-                    }
-                }
-                Err(reason) => {
-                    if !failing[slot] {
-                        warn!(feed = feed.file(), "The notice feed could not be read: {}", reason);
-                    }
-
-                    failing[slot] = true;
-                }
-            }
+        if let Some(held) = held {
+            uploads = held;
         }
 
         landing(&http, &board, &shelf, &uploads).await;
@@ -150,7 +187,7 @@ pub(super) async fn keep_watch(http: Arc<serenity::Http>, board: Arc<Board>, man
 
         if let Some(outage) = watch.tick(outage::now(), online) {
             info!(start = outage.start, end = outage.end, cause = ?outage.cause, "Back online after an outage");
-            post(&http, &board, "status", |wanted| wanted.status.then(|| outage.card())).await;
+            post(&http, &board, "status", |_, wanted| wanted.status.then(|| outage.card())).await;
         }
 
         match outage::remember(watch.fine()) {
