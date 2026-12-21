@@ -82,7 +82,7 @@ pub fn collect_ability_data_against(ctx: &RenderContext<'_>, against: Option<Aga
                 .or_else(|| run_border(ctx, pure_def.identity)),
             mark: Mark::None,
             dimmed: lens.versus && (idle || switched.is_some_and(|switch| !lens.switches.lit(switch, lens.mode))),
-            switchable: lens.versus && switched.is_some() && !ctx.is_conjure_unit,
+            switchable: lens.versus && switched.is_some(),
         });
     }
 

@@ -84,6 +84,7 @@ pub(crate) struct CatState {
     pub(crate) foe: Signal<Foe>,
     pub(crate) lens: Signal<Lens>,
     pub(crate) switches: Signal<Switches>,
+    pub(crate) spirit: Signal<Switches>,
     pub(crate) orbs: Signal<Vec<Option<u32>>>,
     ultra_active: Signal<bool>,
     saved_level: Signal<Option<(i32, String)>>,
@@ -121,6 +122,7 @@ fn provided(locked: bool) -> CatState {
         foe: Signal::new(Foe::default()),
         lens: Signal::new(Lens::default()),
         switches: Signal::new(Switches::default()),
+        spirit: Signal::new(Switches::default()),
         orbs: Signal::new(Vec::new()),
         ultra_active: Signal::new(false),
         saved_level: Signal::new(None),
@@ -216,7 +218,7 @@ impl CatState {
     pub(crate) fn sight(&self, cat: &CatEntry, form: usize) -> (Lens, Option<Foe>) {
         let on = *self.versus.read();
 
-        (sighted(cat, form, Lens { switches: *self.switches.read(), versus: on, ..*self.lens.read() }), on.then(|| *self.foe.read()))
+        (sighted(cat, form, Lens { switches: *self.switches.read(), spirit: *self.spirit.read(), versus: on, ..*self.lens.read() }), on.then(|| *self.foe.read()))
     }
 
     pub(crate) fn talented(&self, form: usize) -> bool {
@@ -544,7 +546,7 @@ fn shot_request(cat: Rc<CatEntry>, globals: Shared, settings: Signal<Settings>, 
             is_conjure_expanded,
             global: GlobalContext { treasure: &treasure, ..globals.0.context() },
             grants: granted.as_deref(),
-            lens: sighted(&cat, form, Lens { switches: *state.switches.peek(), versus: *state.versus.peek(), ..*state.lens.peek() }),
+            lens: sighted(&cat, form, Lens { switches: *state.switches.peek(), spirit: *state.spirit.peek(), versus: *state.versus.peek(), ..*state.lens.peek() }),
             orbs: &worn,
         };
         let sheets = icons::sheets(&pictures, &globals, icons::IMG015);
@@ -683,7 +685,7 @@ pub(crate) fn Detail(cat: SelectedCat, globals: Shared, #[props(default)] extra:
                     if tab == DetailTab::Abilities && !packed {
                         div { class: "vrule tall" }
                         div { class: "dials",
-                            Dials { stats: dial_stats.clone(), lens: state.lens, versus: versus_on, on_mode: move |()| { let mut switches = state.switches; switches.set(Switches::default()); } }
+                            Dials { stats: dial_stats.clone(), lens: state.lens, versus: versus_on, on_mode: move |()| { let (mut switches, mut spirit) = (state.switches, state.spirit); switches.set(Switches::default()); spirit.set(Switches::default()); } }
                             {versus_button.clone()}
                         }
                         if let Some(extra) = extra.clone() {
@@ -717,7 +719,7 @@ pub(crate) fn Detail(cat: SelectedCat, globals: Shared, #[props(default)] extra:
                 Popup { title: "More Actions", open: more, width: MORE_WIDTH,
                     div { class: "dialog-body more-actions",
                         div { class: "dials",
-                            Dials { stats: dial_stats, lens: state.lens, versus: versus_on, on_mode: move |()| { let mut switches = state.switches; switches.set(Switches::default()); } }
+                            Dials { stats: dial_stats, lens: state.lens, versus: versus_on, on_mode: move |()| { let (mut switches, mut spirit) = (state.switches, state.spirit); switches.set(Switches::default()); spirit.set(Switches::default()); } }
                             {versus_button}
                         }
                         if let Some(extra) = extra.clone() {

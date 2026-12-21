@@ -1649,6 +1649,7 @@ impl State {
         let pace = Pace::of(&StatContext::cat(&final_stats, cat.atk_anim_frames[self.selected_form], Some(&cat.unitbuy), global_ctx.treasure));
         let spirit = abilities::SpiritContext {
             cat_id: cat.id,
+            pick: abilities::Message::Pick,
             global: global_ctx,
             level_curve: cat.curve.as_ref(),
             current_level: self.current_level,
@@ -1658,7 +1659,7 @@ impl State {
 
         editor::target(
             column![
-                self.view_stats(cat, &cat_ctx, self.selected_form),
+                self.view_stats(cat, &cat_ctx, self.selected_form, self.abilities.is_conjure_expanded(cat.id, settings)),
                 Space::new().height(Length::Fixed(8.0)),
                 self.abilities.view(&cat_ctx, pace, spirit, &self.img015_sheets, &self.custom_assets, settings).map(Message::Abilities)
             ]
@@ -1668,10 +1669,10 @@ impl State {
         )
     }
 
-    fn view_stats(&self, cat: &CatEntry, ctx: &RenderContext<'_>, form: usize) -> Element<'_, Message> {
+    fn view_stats(&self, cat: &CatEntry, ctx: &RenderContext<'_>, form: usize, spirited: bool) -> Element<'_, Message> {
         let stat_ctx = StatContext::cat(ctx.final_stats, cat.atk_anim_frames[form], Some(&cat.unitbuy), ctx.global.treasure);
         let cycle = (STAT_ATK_CYCLE.get_value)(&stat_ctx);
-        let felt = versus::felt(ctx, &stat_ctx, self.abilities.versus().unwrap_or_default(), self.abilities.lens(ctx.final_stats));
+        let felt = versus::felt(ctx, &stat_ctx, self.abilities.versus().unwrap_or_default(), self.abilities.lens(ctx.final_stats), spirited);
         let shown = |held: &Option<(String, Mark)>, plain: String| held.as_ref().map_or(plain, |(text, _)| text.clone());
         let tone = |held: &Option<(String, Mark)>| held.as_ref().and_then(|(_, mark)| mark.tones()).map(|(upper, _)| Color::from_rgba8(upper[0], upper[1], upper[2], f32::from(upper[3]) / 255.0));
 

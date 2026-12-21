@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use codex::combat::{Switch, Switches};
+use codex::combat::Switches;
 use foundry::domains::cat::{animation as cat_animation, level, orbs as foundry_orbs};
 use foundry::domains::enemy::animation as enemy_animation;
 use foundry::systems::combat::lens::{self as combat_lens, Lens};
@@ -10,13 +10,13 @@ use crate::library::Library;
 use crate::people::prefs::{Block, Buttons, FORMS, Prefs};
 use crate::prose::{self, Trouble};
 use crate::request::{lookup, orbs, talents};
-use crate::request::grammar::{self, Kind, Matchup, Motion, Page, Request, Stance, Toggle, Unit, Versus, Want};
+use crate::request::grammar::{self, Kind, Matchup, Motion, Page, Request, Stance, Switched, Toggle, Unit, Versus, Want};
 use crate::store::demand::Subject;
 
 use super::{Error, open};
 use super::encodes::animate;
 use super::lists::offer;
-use super::panels::{Dialed, dialed_stats};
+use super::panels::{Dialed, dialed_spirit, dialed_stats};
 use super::search::{Scope, alias_choices};
 use super::statblocks::{Card, Sheet, send_card, send_sheet, talented};
 use super::versus::{ask_versus, foes};
@@ -45,26 +45,31 @@ pub(super) fn interactive(buttons: Option<Toggle>, prefs: &Prefs) -> bool {
 }
 
 fn matched(matchup: &Matchup) -> Lens {
-    Lens { mode: matchup.gauge.unwrap_or_default(), hits: matchup.hits.unwrap_or_default(), switches: Switches::default(), versus: true }
+    Lens { mode: matchup.gauge.unwrap_or_default(), hits: matchup.hits.unwrap_or_default(), switches: Switches::default(), spirit: Switches::default(), versus: true }
 }
 
-fn switched(library: &Library, dialed: Dialed, asked: &[Switch]) -> Dialed {
-    if asked.is_empty() {
+fn switched(library: &Library, dialed: Dialed, asked: &Switched) -> Dialed {
+    if asked.own.is_empty() && asked.spirit.is_empty() {
         return dialed;
     }
 
     let Some(stats) = dialed_stats(library, &dialed) else { return dialed };
     let held = dialed.lens();
-    let offered = combat_lens::held_switches(&stats, dialed.versus().against(&stats));
+    let foe = dialed.versus().against(&stats);
+    let offered = combat_lens::held_switches(&stats, foe);
     let toggles = foundry_orbs::toggles(&stats.orbs);
-    let switches = asked.iter().fold(held.switches, |switches, switch| {
+    let switches = asked.own.iter().fold(held.switches, |switches, switch| {
         let worn = toggles.iter().find(|(toggle, _)| toggle == switch).map(|(_, worn)| worn.toggled(Switches::default(), held.mode));
         let lit = worn.or_else(|| offered.iter().any(|(offer, _)| offer == switch).then(|| switch.by_default(held.mode)));
 
         if lit == Some(false) { switches.set(*switch, true) } else { switches }
     });
+    let lent = dialed_spirit(library, &dialed).map_or_else(Vec::new, |spirit| combat_lens::held_switches(&spirit, foe));
+    let spirit = asked.spirit.iter().filter(|switch| lent.iter().any(|(offer, _)| offer == *switch)).fold(held.spirit, |spirit, switch| {
+        if switch.by_default(held.mode) { spirit } else { spirit.set(*switch, true) }
+    });
 
-    dialed.with(Lens { switches, ..held })
+    dialed.with(Lens { switches, spirit, ..held })
 }
 
 pub(super) async fn serve_cat(voice: Voice<'_>, request: Request) -> Result<(), Error> {
@@ -104,7 +109,7 @@ pub(super) async fn serve_cat(voice: Voice<'_>, request: Request) -> Result<(), 
             let buttoned = interactive(stats.buttons, &prefs);
             let stance = grammar::stance(stats.versus, prefs.block == Block::Versus);
             let (versus, switches, lens, asking) = match stance {
-                Stance::Info => (Versus::default(), Vec::new(), Lens::default(), false),
+                Stance::Info => (Versus::default(), Switched::default(), Lens::default(), false),
                 Stance::Versus(matchup) => {
                     let words: Vec<&str> = matchup.words.iter().map(String::as_str).collect();
                     let (versus, switches) = match grammar::versus_of(&words, &foes(&library, &prefs.aliases)) {
@@ -202,8 +207,8 @@ pub(super) async fn serve_enemy(voice: Voice<'_>, request: Request) -> Result<()
         Want::Stats(stats) => {
             let buttoned = interactive(stats.buttons, &prefs);
             let (switches, lens, asking) = match grammar::stance(stats.versus, prefs.block == Block::Versus) {
-                Stance::Info => (Vec::new(), Lens::default(), false),
-                Stance::Versus(matchup) => (grammar::switches_of(&matchup.words).unwrap_or_default(), matched(&matchup), matchup.ask),
+                Stance::Info => (Switched::default(), Lens::default(), false),
+                Stance::Versus(matchup) => (Switched { own: grammar::switches_of(&matchup.words).unwrap_or_default(), spirit: Vec::new() }, matched(&matchup), matchup.ask),
             };
             let card = Card { owner: voice.user().get(), id: enemy.id, page: stats.page, magnification: stats.magnification, lens };
             let dialed = switched(&library, Dialed::Card(card), &switches);

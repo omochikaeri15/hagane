@@ -189,6 +189,12 @@ pub fn final_stats(subject: &Subject<'_>) -> Option<Entity> {
     dynamic_stats.get(subject.form).map(|base_stats| resolved(subject, base_stats))
 }
 
+pub fn spirit_stats(subject: &Subject<'_>) -> Option<Entity> {
+    let conjure_id = unitid(&subject.global.vault.vfs, subject.cat.id as i32)?.get(subject.form)?.conjure_unit_id;
+
+    versus::spirit_of(&subject.global, conjure_id, subject.cat.curve.as_ref(), subject.current_level).map(|(_, stats)| stats)
+}
+
 pub fn build_against(subject: Subject<'_>, versus: impl FnOnce(&Entity) -> Foe) -> Option<StatblockData> {
     let cat = subject.cat;
     let dynamic_stats = unitid(&subject.global.vault.vfs, cat.id as i32);
@@ -230,7 +236,7 @@ fn assemble(
     let stat_ctx = StatContext::cat(ctx.final_stats, anim_frames, Some(&cat_entry.unitbuy), ctx.global.treasure);
     let cycle = (STAT_ATK_CYCLE.get_value)(&stat_ctx);
 
-    let spirit = if is_conjure_expanded { build_spirit_data(ctx, lens.versus.then_some(foe)) } else { None };
+    let spirit = if is_conjure_expanded { build_spirit_data(ctx, lens.versus.then_some(foe), lens) } else { None };
     let (traits, h1, h2, b1, b2, footer) = versus::abilities(ctx, foe, spirit.as_ref().is_some_and(|(_, controls)| *controls), Pace::of(&stat_ctx), lens);
     let spirit_data = spirit.map(|(data, _)| data);
 
@@ -242,7 +248,7 @@ fn assemble(
         STAT_RARITY.display_name.to_string(),
     ];
 
-    let felt = versus::felt(ctx, &stat_ctx, foe, lens);
+    let felt = versus::felt(ctx, &stat_ctx, foe, lens, is_conjure_expanded);
     let shown = |held: &Option<(String, Mark)>, plain: String| held.as_ref().map_or(plain, |(text, _)| text.clone());
     let marked = |held: &Option<(String, Mark)>| held.as_ref().map_or(Mark::None, |(_, mark)| *mark);
 
@@ -293,23 +299,16 @@ fn assemble(
     }
 }
 
-fn build_spirit_data(ctx: &RenderContext<'_>, foe: Option<Foe>) -> Option<(SpiritData, bool)> {
+fn build_spirit_data(ctx: &RenderContext<'_>, foe: Option<Foe>, lens: Lens) -> Option<(SpiritData, bool)> {
     let (base, stats) = versus::spirit(ctx)?;
-    let spirit_ctx = RenderContext {
-        base_stats: &base,
-        final_stats: &stats,
-        talent_data: None,
-        talent_levels: None,
-        is_conjure_unit: true,
-        ..*ctx
-    };
-    let (traits, h1, h2, b1, b2, footer) = versus::spirit_abilities(&spirit_ctx, foe);
+    let spirit_ctx = versus::spirit_context(ctx, &base, &stats);
+    let (traits, h1, h2, b1, b2, footer) = versus::spirit_abilities(&spirit_ctx, foe, lens);
     let area_icon = match ctx.global.names.icon(Identity::AreaAttack) {
         AbilityIcon::Standard(cut) => Some(cut),
         AbilityIcon::Custom(_) | AbilityIcon::None => None,
     };
     let data = SpiritData {
-        dmg_text: format!("Damage {}\nRange {}", stats.attack_1_damage, stats.standing_range),
+        dmg_text: versus::spirit_damage(&spirit_ctx, foe, lens),
         area_icon,
         traits,
         h1,

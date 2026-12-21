@@ -69,6 +69,10 @@ pub(crate) fn cat_stats(library: &Library, shown: Shown<'_>) -> Option<Entity> {
     cat_statblock::final_stats(&shown.subject(library))
 }
 
+pub(crate) fn spirit_stats(library: &Library, shown: Shown<'_>) -> Option<Entity> {
+    cat_statblock::spirit_stats(&shown.subject(library))
+}
+
 pub(crate) fn cat(library: &Library, cache: &Cache, shown: Shown<'_>, versus: Versus, lens: Lens) -> Result<Vec<u8>, Trouble> {
     let data = cat_statblock::build_against(CatSubject { lens, ..shown.subject(library) }, |stats| versus.against(stats)).ok_or_else(|| Trouble::NoStats(shown.cat.display_name(shown.form)))?;
 

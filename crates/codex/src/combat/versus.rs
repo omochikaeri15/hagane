@@ -331,13 +331,14 @@ impl Entity {
         damage.max(0)
     }
 
-    pub fn taken(&self, foe: Foe, terms: Terms, weakened: bool) -> f64 {
+    pub fn taken(&self, foe: Foe, terms: Terms, weakeners: &[&Entity]) -> f64 {
         let fruit = f64::from(terms.fruit);
         let eased = |identity: Identity, orb: i32| f64::from(100 - (orb + self.effect_up(identity))) / 100.0;
+        let weakened = weakeners.iter().filter(|weakener| weakener.weakens(foe)).map(|weakener| weakener.weaken_to).min();
         let mut share = 1.0;
 
-        if weakened && self.weakens(foe) {
-            share *= f64::from(self.weaken_to) / 100.0;
+        if let Some(percent) = weakened {
+            share *= f64::from(percent) / 100.0;
         }
 
         if self.targets(foe) {
@@ -458,7 +459,7 @@ mod tests {
 
         assert_eq!(land(&unit, red), 1900 + 500, "Attack Up S adds five times the level 1 attack");
         assert_eq!(land(&unit, foe(&[Identity::TraitAngel])), 1000);
-        assert!((unit.taken(foe(&[Identity::TraitFloating]), TERMS, false) - 0.7).abs() < 1e-9);
+        assert!((unit.taken(foe(&[Identity::TraitFloating]), TERMS, &[]) - 0.7).abs() < 1e-9);
     }
 
     // Attack Up adds the whole level 1 hit to every carrier: a mini-surge, a mini-wave or an explosion ring
@@ -516,8 +517,8 @@ mod tests {
         assert_eq!(unit.landing(foe(&[Identity::TraitColossus]), TERMS, 1000, Carrier::Direct, Roll { critical: false, savage: false, ..Roll::default() }), 1600);
         assert_eq!(unit.landing(foe(&[Identity::TraitBehemoth]), TERMS, 1000, Carrier::Direct, Roll { critical: false, savage: false, ..Roll::default() }), 2500);
         assert_eq!(unit.landing(foe(&[Identity::TraitSage]), TERMS, 1000, Carrier::Direct, Roll { critical: false, savage: false, ..Roll::default() }), 1200);
-        assert_eq!(unit.taken(foe(&[Identity::TraitWitch]), TERMS, false), 0.1);
-        assert_eq!(unit.taken(foe(&[Identity::TraitColossus]), TERMS, false), 0.7);
+        assert_eq!(unit.taken(foe(&[Identity::TraitWitch]), TERMS, &[]), 0.1);
+        assert_eq!(unit.taken(foe(&[Identity::TraitColossus]), TERMS, &[]), 0.7);
         assert_eq!(unit.touched(foe(&[Identity::TraitWitch])), [(Identity::WitchKiller, Bearing::Full)]);
         assert!(unit.answers(Identity::TraitColossus) && unit.answers(Identity::TraitWitch));
         assert!(!unit.answers(Identity::TraitRed) && !unit.answers(Identity::TraitEva));
@@ -584,9 +585,9 @@ mod tests {
     fn damage_taken_follows_the_shared_trait() {
         let unit = Entity { trait_red: 1, resist: 1, ..Entity::default() };
 
-        assert_eq!(unit.taken(foe(&[Identity::TraitRed]), TERMS, false), 0.2);
-        assert_eq!(unit.taken(foe(&[Identity::TraitAngel]), TERMS, false), 1.0);
-        assert!((Entity { insanely_tough: 1, resist: 0, ..unit }.taken(foe(&[Identity::TraitRed]), Terms::default(), false) - 1.0 / 6.0).abs() < 1e-12);
+        assert_eq!(unit.taken(foe(&[Identity::TraitRed]), TERMS, &[]), 0.2);
+        assert_eq!(unit.taken(foe(&[Identity::TraitAngel]), TERMS, &[]), 1.0);
+        assert!((Entity { insanely_tough: 1, resist: 0, ..unit }.taken(foe(&[Identity::TraitRed]), Terms::default(), &[]) - 1.0 / 6.0).abs() < 1e-12);
     }
 
     // A weakened foe hits for its Weaken percent, but only a foe the cat targets can be weakened,
@@ -598,15 +599,34 @@ mod tests {
 
         let unit = Entity { trait_red: 1, resist: 1, weaken_chance: 20, weaken_duration: 60, weaken_to: 50, time_until_attack_1: 10, attack_1_abilities: 1, attack_count_total: -1, ..Entity::default() };
 
-        assert_eq!(unit.taken(foe(&[Identity::TraitRed]), TERMS, true), 0.1);
-        assert_eq!(unit.taken(foe(&[Identity::TraitAngel]), TERMS, true), 1.0);
-        assert_eq!(Entity { weaken_chance: 0, ..unit.clone() }.taken(foe(&[Identity::TraitRed]), TERMS, true), 0.2);
-        assert_eq!(Entity { weaken_to: 0, ..unit.clone() }.taken(foe(&[Identity::TraitRed]), TERMS, true), 0.0, "a mod can weaken a foe to nothing");
+        assert_eq!(unit.taken(foe(&[Identity::TraitRed]), TERMS, &[&unit]), 0.1);
+        assert_eq!(unit.taken(foe(&[Identity::TraitAngel]), TERMS, &[&unit]), 1.0);
+
+        let dull = Entity { weaken_chance: 0, ..unit.clone() };
+        let drained = Entity { weaken_to: 0, ..unit.clone() };
+
+        assert_eq!(dull.taken(foe(&[Identity::TraitRed]), TERMS, &[&dull]), 0.2);
+        assert_eq!(drained.taken(foe(&[Identity::TraitRed]), TERMS, &[&drained]), 0.0, "a mod can weaken a foe to nothing");
         assert!(unit.weakens(foe(&[Identity::TraitRed])) && !unit.weakens(foe(&[Identity::TraitAngel])));
         assert!(unit.weakens(Foe::default()));
-        assert_eq!(unit.taken(Foe::default(), TERMS, true), 0.5);
-        assert_eq!(unit.taken(Foe::default(), TERMS, false), 1.0);
+        assert_eq!(unit.taken(Foe::default(), TERMS, &[&unit]), 0.5);
+        assert_eq!(unit.taken(Foe::default(), TERMS, &[]), 1.0);
         assert!(!Entity { trait_red: 0, ..unit.clone() }.weakens(Foe::default()), "a cat with no target never weakens anything");
         assert_eq!([Mode::Base, Mode::Average, Mode::Maximum].map(|mode| Switch::Weaken.by_default(mode)), [false, false, true]);
+    }
+
+    // A foe only ever holds one weaken, the newest replaces the old one, so a conjurer and its spirit
+    // never stack theirs. The strongest one that lands is what counts.
+    #[test]
+    fn two_weakens_never_stack() {
+        let conjurer = Entity { trait_red: 1, weaken_chance: 20, weaken_duration: 60, weaken_to: 80, time_until_attack_1: 10, attack_1_abilities: 1, attack_count_total: -1, ..Entity::default() };
+        let spirit = Entity { weaken_to: 50, ..conjurer.clone() };
+        let blind = Entity { trait_red: 0, trait_angel: 1, ..spirit.clone() };
+        let red = foe(&[Identity::TraitRed]);
+
+        assert_eq!(conjurer.taken(red, TERMS, &[&conjurer, &spirit]), 0.5);
+        assert_eq!(conjurer.taken(red, TERMS, &[&spirit, &conjurer]), 0.5);
+        assert_eq!(conjurer.taken(red, TERMS, &[&spirit]), 0.5, "the spirit's weaken counts for the conjurer on its own");
+        assert_eq!(conjurer.taken(red, TERMS, &[&conjurer, &blind]), 0.8, "a spirit that doesn't target the foe never weakens it");
     }
 }

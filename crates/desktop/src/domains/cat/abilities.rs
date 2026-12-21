@@ -23,6 +23,7 @@ pub enum Message {
     ToggleConjureExpand(u32),
     ToggleVersus,
     Pick(Identity),
+    PickSpirit(Identity),
     Flip(Switch),
     Dials(dials::Message),
 }
@@ -30,6 +31,7 @@ pub enum Message {
 #[derive(Clone, Copy)]
 pub(super) struct SpiritContext<'a> {
     pub(super) cat_id: u32,
+    pub(super) pick: fn(Identity) -> Message,
     pub(super) global: GlobalContext<'a>,
     pub(super) level_curve: Option<&'a LevelCurve>,
     pub(super) current_level: i32,
@@ -45,6 +47,7 @@ pub struct State {
     foe: Foe,
     dials: dials::State,
     switches: Switches,
+    spirit: Switches,
 }
 
 
@@ -65,9 +68,11 @@ impl State {
                 Some(switch) => self.switches = self.switches.flipped(switch, self.dials.mode()),
                 None => self.foe = if self.foe.has(picked) { self.foe.without(picked) } else { self.foe.with(picked) },
             },
+            Message::PickSpirit(picked) => self.spirit = lens::switch_of(picked).map_or(self.spirit, |switch| self.spirit.flipped(switch, self.dials.mode())),
             Message::Dials(message) => {
                 if matches!(message, dials::Message::Mode(_)) {
                     self.switches = Switches::default();
+                    self.spirit = Switches::default();
                 }
 
                 self.dials.update(message);
@@ -76,7 +81,7 @@ impl State {
     }
 
     pub(super) fn lens(&self, stats: &Entity) -> Lens {
-        lens::fitted(stats, Lens { switches: self.switches, versus: self.versus, ..self.dials.lens(stats) })
+        lens::fitted(stats, Lens { switches: self.switches, spirit: self.spirit, versus: self.versus, ..self.dials.lens(stats) })
     }
 
     pub(super) fn header(&self, stats: &Entity) -> Element<'_, Message> {
@@ -145,7 +150,7 @@ impl State {
             } else {
                 let row = self.shared.ability_row(item, sheets, assets, layout, Faction::Cat);
 
-                if item.switchable { button(row).padding(0).style(button::text).on_press(Message::Pick(item.identity)).into() } else { row }
+                if item.switchable { button(row).padding(0).style(button::text).on_press((spirit.pick)(item.identity)).into() } else { row }
             };
 
             col = col.push(item_row);

@@ -55,7 +55,7 @@ impl State {
         settings: &'a Settings,
         per_row: usize,
     ) -> Element<'a, Message> {
-        let spirit = SpiritContext { cat_id: 0, ..spirit };
+        let spirit = SpiritContext { cat_id: 0, pick: Message::PickSpirit, ..spirit };
 
         let Some(conjure_stats_vec) = unitid(&spirit.global.vault.vfs, spirit.conjure_unit_id) else {
             return container(text("Spirit data not found")).padding(8).into();
@@ -79,12 +79,13 @@ impl State {
             is_conjure_unit: true,
         };
 
+        let lens = self.lens(&conjure_final);
         let dmg_row = row![
             self.shared.raw_icon(spirit.global.names.icon(Identity::AreaAttack), get_display_def(Identity::AreaAttack).fallback, sheets),
-            text(format!("Damage {}\nRange {}", conjure_final.attack_1_damage, conjure_final.standing_range)).size(DESCRIPTION_TEXT_SIZE)
+            text(versus::spirit_damage(&spirit_ctx, spirit.foe, lens)).size(DESCRIPTION_TEXT_SIZE)
         ].spacing(ICON_TEXT_GAP).align_y(Alignment::Center);
 
-        let (s_traits, s_h1, s_h2, s_b1, s_b2, s_footer) = versus::spirit_abilities(&spirit_ctx, spirit.foe);
+        let (s_traits, s_h1, s_h2, s_b1, s_b2, s_footer) = versus::spirit_abilities(&spirit_ctx, spirit.foe, lens);
 
         let mut col = column![dmg_row].spacing(0).width(Length::Shrink);
         let mut prev = false;

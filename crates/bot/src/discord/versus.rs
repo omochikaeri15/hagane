@@ -16,7 +16,7 @@ use crate::request::grammar::{self, Kind, Lookup, Versus};
 use crate::store::demand::Topic;
 
 use super::{Data, Error, blocking, counted, open};
-use super::panels::{Board, DIAL, Dialed, Opened, Seat, dialed_stats, panels, public, redial};
+use super::panels::{Board, DIAL, Dialed, Opened, Seat, dialed_spirit, dialed_stats, panels, public, redial};
 use super::presses::typed;
 use super::settings::BLANK;
 use super::statblocks::{card_png, card_rows, sheet_png, sheet_rows};
@@ -24,6 +24,7 @@ use super::voice::{Post, Voice, expiring, touched, waits};
 
 pub(super) const ENEMY_HINT: &str = "teacher bear, 12-e or an alias";
 const PANEL_PICKS: usize = 25;
+const SPIRIT_LABEL: &str = "Conjure: ";
 pub(super) const ENEMY_LIMIT: u16 = 100;
 
 pub(super) fn orb_names(library: &Library) -> impl Fn(&Worn) -> String + '_ {
@@ -33,7 +34,7 @@ pub(super) fn orb_names(library: &Library) -> impl Fn(&Worn) -> String + '_ {
     move |worn: &Worn| list.get(worn.id as usize).map_or_else(|| format!("Orb {}", worn.slot + 1), |orb| titles.title(library.context().names, orb))
 }
 
-pub(super) fn versus_rows(key: u64, dialed: &Dialed, stats: &Entity, named: &dyn Fn(&Worn) -> String, seat: Seat, found: &[&EnemyEntry]) -> Vec<serenity::CreateActionRow> {
+pub(super) fn versus_rows(key: u64, dialed: &Dialed, stats: &Entity, spirit: Option<&Entity>, named: &dyn Fn(&Worn) -> String, seat: Seat, found: &[&EnemyEntry]) -> Vec<serenity::CreateActionRow> {
     let custom = |part: &str| format!("{DIAL}{key:x}|{part}");
     let lens = dialed.lens();
     let versus = dialed.versus();
@@ -84,14 +85,17 @@ pub(super) fn versus_rows(key: u64, dialed: &Dialed, stats: &Entity, named: &dyn
     rows.push(serenity::CreateActionRow::SelectMenu(serenity::CreateSelectMenu::new(custom("h"), serenity::CreateSelectMenuKind::String { options: hits }).disabled(!combat_lens::picks_hits(stats))));
     rows.push(serenity::CreateActionRow::SelectMenu(serenity::CreateSelectMenu::new(custom("m"), serenity::CreateSelectMenuKind::String { options: modes })));
 
-    let held = combat_lens::held_switches(stats, versus.against(stats));
+    let foe = versus.against(stats);
+    let held = combat_lens::held_switches(stats, foe);
     let toggles = foundry_orbs::toggles(&stats.orbs);
+    let lent = spirit.map_or_else(Vec::new, |spirit| combat_lens::held_switches(spirit, foe));
 
-    if !held.is_empty() || !toggles.is_empty() {
+    if !held.is_empty() || !toggles.is_empty() || !lent.is_empty() {
         let options: Vec<serenity::CreateSelectMenuOption> = held
             .iter()
             .map(|(switch, identity)| serenity::CreateSelectMenuOption::new(get_display_def(*identity).name, grammar::switch_word(*switch)).default_selection(lens.switches.lit(*switch, lens.mode)))
             .chain(toggles.iter().map(|(switch, worn)| serenity::CreateSelectMenuOption::new(named(worn), grammar::switch_word(*switch)).default_selection(worn.toggled(lens.switches, lens.mode))))
+            .chain(lent.iter().map(|(switch, identity)| serenity::CreateSelectMenuOption::new(format!("{SPIRIT_LABEL}{}", get_display_def(*identity).name), grammar::spirit_word(*switch)).default_selection(lens.spirit.lit(*switch, lens.mode))))
             .collect();
         let most = u8::try_from(options.len()).unwrap_or(u8::MAX);
 
@@ -203,7 +207,7 @@ pub(super) async fn on_search(ctx: &serenity::Context, form: &serenity::ModalInt
     };
     let shown = picked.as_ref().unwrap_or(&dialed);
     let Some(stats) = dialed_stats(&library, shown) else { return Ok(()) };
-    let turned = serenity::CreateInteractionResponseMessage::new().content(Board::Versus.said(prefs.prose, seat, Some(&note))).components(versus_rows(key, shown, &stats, &orb_names(&library), seat, &picks));
+    let turned = serenity::CreateInteractionResponseMessage::new().content(Board::Versus.said(prefs.prose, seat, Some(&note))).components(versus_rows(key, shown, &stats, dialed_spirit(&library, shown).as_ref(), &orb_names(&library), seat, &picks));
 
     drop(guard);
     form.create_response(ctx, serenity::CreateInteractionResponse::UpdateMessage(turned)).await?;
@@ -279,7 +283,7 @@ mod tests {
         let every = Versus { foe: Foe::from_bits(u16::MAX), aimed: true };
         let sheet = Sheet { owner: 1, id: 25, form: 2, level: None, talents: None, page: Page::Stats, versus: every, lens: Lens::default(), orbs: Vec::new() };
         let striker = Entity { time_until_attack_1: 10, critical_chance: 10, attack_1_damage: 100, attack_1_abilities: 1, attack_count_total: -1, ..Entity::default() };
-        let rows = serde_json::to_value(versus_rows(7, &Dialed::Sheet(sheet.clone()), &striker, &|_| String::new(), Seat::Private, &[])).unwrap();
+        let rows = serde_json::to_value(versus_rows(7, &Dialed::Sheet(sheet.clone()), &striker, None, &|_| String::new(), Seat::Private, &[])).unwrap();
         let picks = rows[1]["components"][0]["options"].as_array().unwrap();
         let values: Vec<String> = picks.iter().map(|pick| pick["value"].as_str().unwrap().to_owned()).collect();
 
@@ -300,8 +304,8 @@ mod tests {
     fn the_public_menu_ends_with_done() {
         let sheet = Sheet { owner: 1, id: 25, form: 2, level: None, talents: None, page: Page::Stats, versus: Versus::default(), lens: Lens::default(), orbs: Vec::new() };
         let card = Card { owner: 1, id: 2, page: Page::Stats, magnification: None, lens: Lens::default() };
-        let asked = ids(&serde_json::to_value(versus_rows(7, &Dialed::Sheet(sheet), &Entity::default(), &|_| String::new(), Seat::Public(false), &[])).unwrap());
-        let enemy = ids(&serde_json::to_value(versus_rows(7, &Dialed::Card(card), &Entity::default(), &|_| String::new(), Seat::Public(true), &[])).unwrap());
+        let asked = ids(&serde_json::to_value(versus_rows(7, &Dialed::Sheet(sheet), &Entity::default(), None, &|_| String::new(), Seat::Public(false), &[])).unwrap());
+        let enemy = ids(&serde_json::to_value(versus_rows(7, &Dialed::Card(card), &Entity::default(), None, &|_| String::new(), Seat::Public(true), &[])).unwrap());
         let parts = |ids: &[String]| ids.iter().map(|id| id.rsplit('|').next().unwrap().to_owned()).collect::<Vec<_>>();
 
         assert_eq!(parts(&asked), ["e", "-", "d", "v", "h", "m"]);

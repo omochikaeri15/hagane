@@ -129,6 +129,7 @@ pub struct State {
     foe: Foe,
     lens: Lens,
     switches: Switches,
+    spirit: Switches,
     slots: Vec<Option<u32>>,
 }
 
@@ -562,6 +563,7 @@ impl State {
             foe: Foe::default(),
             lens: Lens::default(),
             switches: Switches::default(),
+            spirit: Switches::default(),
             slots: Vec::new(),
             edited: None,
             locked: false,
@@ -595,7 +597,7 @@ impl State {
     }
 
     fn held_lens(&self) -> Lens {
-        Lens { switches: self.switches, versus: self.versus, ..self.lens }
+        Lens { switches: self.switches, spirit: self.spirit, versus: self.versus, ..self.lens }
     }
 
     fn talented(&self, form: usize) -> bool {
@@ -936,6 +938,23 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
     });
 
     let (held, ctx, weak) = on(&state, context, window);
+    cats.on_spirit_switched(move |key| {
+        let Some(switch) = usize::try_from(key).ok().and_then(|key| Switch::ALL.get(key).copied()) else {
+            return;
+        };
+
+        {
+            let mut state = held.borrow_mut();
+
+            state.spirit = state.spirit.flipped(switch, state.lens.mode);
+        }
+
+        if let Some(ui) = weak.upgrade() {
+            refresh(&ui, &held, &ctx);
+        }
+    });
+
+    let (held, ctx, weak) = on(&state, context, window);
     cats.on_mode_picked(move |index| {
         let Some(mode) = usize::try_from(index).ok().and_then(|index| MODES.get(index).copied()) else {
             return;
@@ -946,6 +965,7 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
 
             state.lens.mode = mode;
             state.switches = Switches::default();
+            state.spirit = Switches::default();
         }
 
         if let Some(ui) = weak.upgrade() {
@@ -1539,7 +1559,9 @@ fn refresh_abilities(ui: &AppWindow, state: &Shared, context: &Rc<Context>, glob
         Some(foe) => versus::palette(&ctx, foe, versus::spirit_controls(&ctx), Pace::of(&stat_ctx), lens),
         None => lens::plain(&ctx, Pace::of(&stat_ctx), lens),
     };
-    let felt = versus::felt(&ctx, &stat_ctx, picked.unwrap_or_default(), lens);
+    let conjure_open = state.borrow().conjure_expanded.get(&cat.id).copied().unwrap_or(context.state.settings().cat_data.expand_spirit_details);
+    let conjures = body_1.iter().chain(body_2.iter()).any(|item| item.identity == Identity::Conjure);
+    let felt = versus::felt(&ctx, &stat_ctx, picked.unwrap_or_default(), lens, conjure_open && conjures);
 
     show_dials(&cats, &final_stats, lens);
     let felt_cell = |def: &StatsDef, held: &Option<(String, Mark)>| held.as_ref().map_or_else(|| value_cell(def, &stat_ctx), |(text, _)| text_cell(def.display_name, text));
@@ -1571,10 +1593,6 @@ fn refresh_abilities(ui: &AppWindow, state: &Shared, context: &Rc<Context>, glob
     cats.set_body_1(ability_rows(images, vault, &body_1));
     cats.set_body_2(ability_rows(images, vault, &body_2));
     cats.set_footer(icon_row(images, vault, &footer));
-
-    let conjure_open = state.borrow().conjure_expanded.get(&cat.id).copied().unwrap_or(context.state.settings().cat_data.expand_spirit_details);
-    let conjures = body_1.iter().chain(body_2.iter()).any(|item| item.identity == Identity::Conjure);
-
     cats.set_conjure_open(conjure_open && conjures);
     cats.set_has_spirit(false);
 
@@ -1594,10 +1612,10 @@ fn refresh_abilities(ui: &AppWindow, state: &Shared, context: &Rc<Context>, glob
                 talent_levels: None,
                 is_conjure_unit: true,
             };
-            let (traits, headline_1, headline_2, body_1, body_2, footer) = versus::spirit_abilities(&ctx, picked);
+            let (traits, headline_1, headline_2, body_1, body_2, footer) = versus::spirit_abilities(&ctx, picked, lens);
             cats.set_has_spirit(true);
             cats.set_spirit_icon(icon_of(images, vault, globals.names.icon(Identity::AreaAttack), "AoE", "Area Attack"));
-            cats.set_spirit_damage(detail::lines(&format!("Damage {}\nRange {}", final_spirit.attack_1_damage, final_spirit.standing_range)));
+            cats.set_spirit_damage(detail::lines(&versus::spirit_damage(&ctx, picked, lens)));
             cats.set_spirit_traits(icon_row(images, vault, &traits));
             cats.set_spirit_headline_1(icon_row(images, vault, &headline_1));
             cats.set_spirit_headline_2(icon_row(images, vault, &headline_2));

@@ -41,6 +41,12 @@ pub(crate) enum Lookup<'a> {
     Numbered(u32),
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Switched {
+    pub(crate) own: Vec<Switch>,
+    pub(crate) spirit: Vec<Switch>,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Versus {
     pub(crate) foe: Foe,
@@ -71,6 +77,9 @@ const SUBTLE: [&str; 2] = ["subtraits", "subtrait"];
 const SUBTRAITS: [Identity; 5] = [Identity::TraitWitch, Identity::TraitEva, Identity::TraitColossus, Identity::TraitBehemoth, Identity::TraitSage];
 const AIMED: u32 = 1 << 16;
 const NO_TRAITS: &str = "none";
+const SPIRIT_PREFIXES: [&str; 2] = ["conjure:", "c:"];
+const SPIRIT_WORD: &str = "c:";
+const SPIRIT_TAG: char = '~';
 
 const TRAITS: [(Identity, &[&str]); 15] = [
     (Identity::TraitRed, &["red"]),
@@ -122,10 +131,18 @@ pub(crate) fn switch_of(word: &str) -> Option<Switch> {
     }
 }
 
-fn switch_at(words: &[String], at: usize) -> Option<(Switch, usize)> {
-    let joined = words.get(at..at + 2).map(|pair| pair.concat()).and_then(|pair| switch_of(&pair)).map(|switch| (switch, 2));
+fn conjured(word: &str) -> Option<&str> {
+    SPIRIT_PREFIXES.iter().find_map(|prefix| word.strip_prefix(prefix))
+}
 
-    joined.or_else(|| words.get(at).and_then(|word| switch_of(word)).map(|switch| (switch, 1)))
+fn toggle_of(word: &str) -> Option<(Switch, bool)> {
+    conjured(word).map_or_else(|| switch_of(word).map(|switch| (switch, false)), |rest| switch_of(rest).map(|switch| (switch, true)))
+}
+
+fn switch_at(words: &[String], at: usize) -> Option<(Switch, bool, usize)> {
+    let joined = words.get(at..at + 2).map(|pair| pair.concat()).and_then(|pair| toggle_of(&pair)).map(|(switch, spirit)| (switch, spirit, 2));
+
+    joined.or_else(|| words.get(at).and_then(|word| toggle_of(word)).map(|(switch, spirit)| (switch, spirit, 1)))
 }
 
 pub(crate) fn switches_of(words: &[String]) -> Result<Vec<Switch>, String> {
@@ -134,7 +151,7 @@ pub(crate) fn switches_of(words: &[String]) -> Result<Vec<Switch>, String> {
     let mut at = 0;
 
     while at < words.len() {
-        let (switch, step) = switch_at(&words, at).ok_or(ENEMY_VERSUS_HINT)?;
+        let (switch, step) = switch_at(&words, at).filter(|(_, spirit, _)| !spirit).map(|(switch, _, step)| (switch, step)).ok_or(ENEMY_VERSUS_HINT)?;
 
         switches.push(switch);
         at += step;
@@ -205,6 +222,10 @@ pub(crate) fn switch_word(switch: Switch) -> &'static str {
     SWITCH_WORDS.iter().find(|(held, _)| *held == switch).map_or("", |(_, word)| word)
 }
 
+pub(crate) fn spirit_word(switch: Switch) -> String {
+    format!("{SPIRIT_WORD}{}", switch_word(switch))
+}
+
 pub(crate) fn hits_word(hits: Hits) -> &'static str {
     match hits {
         Hits::Only(0) => "1",
@@ -238,10 +259,23 @@ pub(crate) fn lens_tag(lens: Lens) -> String {
         Hits::All => 'l',
     };
 
-    match lens.switches.bits() {
-        (0, 0) => format!("{block}{gauge}{hits}"),
-        (on, off) => format!("{block}{gauge}{hits}{on:x}.{off:x}"),
+    let held = |switches: Switches| match switches.bits() {
+        (0, 0) => String::new(),
+        (on, off) => format!("{on:x}.{off:x}"),
+    };
+    let spirit = if lens.spirit.is_empty() { String::new() } else { format!("{SPIRIT_TAG}{}", held(lens.spirit)) };
+
+    format!("{block}{gauge}{hits}{}{spirit}", held(lens.switches))
+}
+
+fn switches_tagged(tag: &str) -> Option<Switches> {
+    if tag.is_empty() {
+        return Some(Switches::default());
     }
+
+    let (on, off) = tag.split_once('.')?;
+
+    Some(Switches::from_bits(u16::from_str_radix(on, 16).ok()?, u16::from_str_radix(off, 16).ok()?))
 }
 
 pub(crate) fn lens_tagged(tag: &str) -> Option<Lens> {
@@ -265,16 +299,9 @@ pub(crate) fn lens_tagged(tag: &str) -> Option<Lens> {
         'l' => Hits::All,
         _ => return None,
     };
-    let rest = chars.as_str();
-    let switches = if rest.is_empty() {
-        Switches::default()
-    } else {
-        let (on, off) = rest.split_once('.')?;
+    let (own, spirit) = chars.as_str().split_once(SPIRIT_TAG).unwrap_or((chars.as_str(), ""));
 
-        Switches::from_bits(u16::from_str_radix(on, 16).ok()?, u16::from_str_radix(off, 16).ok()?)
-    };
-
-    Some(Lens { mode, hits, switches, versus })
+    Some(Lens { mode, hits, switches: switches_tagged(own)?, spirit: switches_tagged(spirit)?, versus })
 }
 
 pub(crate) fn trait_of(word: &str) -> Option<Identity> {
@@ -318,10 +345,10 @@ fn settled(versus: Versus, pending: &mut Vec<&str>, enemy: &dyn Fn(Lookup<'_>) -
     enemy(Lookup::Close(&name)).map(|foe| Versus { foe: versus.foe.union(foe), ..versus }).ok_or(name)
 }
 
-pub(crate) fn versus_of(tokens: &[&str], enemy: &dyn Fn(Lookup<'_>) -> Option<Foe>) -> Result<(Versus, Vec<Switch>), String> {
+pub(crate) fn versus_of(tokens: &[&str], enemy: &dyn Fn(Lookup<'_>) -> Option<Foe>) -> Result<(Versus, Switched), String> {
     let words: Vec<String> = tokens.iter().flat_map(|token| token.split(',')).map(lower).filter(|word| !word.is_empty()).collect();
     let mut versus = Versus::default();
-    let mut switches = Vec::new();
+    let mut asked = Switched::default();
     let mut pending: Vec<&str> = Vec::new();
     let mut at = 0;
 
@@ -329,10 +356,10 @@ pub(crate) fn versus_of(tokens: &[&str], enemy: &dyn Fn(Lookup<'_>) -> Option<Fo
         let spanned = (at + 2..=words.len()).rev().find_map(|end| enemy(Lookup::Named(&words[at..end].join(" "))).map(|foe| (Some(foe), end - at)));
 
         if spanned.is_none()
-            && let Some((switch, step)) = switch_at(&words, at)
+            && let Some((switch, spirit, step)) = switch_at(&words, at)
         {
             versus = settled(versus, &mut pending, enemy)?;
-            switches.push(switch);
+            if spirit { asked.spirit.push(switch) } else { asked.own.push(switch) }
             at += step;
             continue;
         }
@@ -359,7 +386,7 @@ pub(crate) fn versus_of(tokens: &[&str], enemy: &dyn Fn(Lookup<'_>) -> Option<Fo
         at += step;
     }
 
-    Ok((settled(versus, &mut pending, enemy)?, switches))
+    Ok((settled(versus, &mut pending, enemy)?, asked))
 }
 
 pub(crate) fn trait_word(label: Identity) -> &'static str {

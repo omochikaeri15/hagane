@@ -110,7 +110,7 @@ impl Board {
 
     pub(super) fn rows(self, key: u64, dialed: &Dialed, stats: &Entity, library: &Library, seat: Seat) -> Vec<serenity::CreateActionRow> {
         match (self, dialed) {
-            (Board::Versus, _) => versus_rows(key, dialed, stats, &orb_names(library), seat, &[]),
+            (Board::Versus, _) => versus_rows(key, dialed, stats, dialed_spirit(library, dialed).as_ref(), &orb_names(library), seat, &[]),
             (Board::Talents(page), Dialed::Sheet(sheet)) => talents_rows(key, library, sheet, page),
             (Board::Talents(_), Dialed::Card(_)) => Vec::new(),
         }
@@ -186,18 +186,26 @@ pub(super) fn panels(data: &Data) -> MutexGuard<'_, Panels> {
 pub(super) fn dialed_stats(library: &Library, dialed: &Dialed) -> Option<Entity> {
     match dialed {
         Dialed::Card(card) => library.enemy(card.id).map(|enemy| enemy.stats.clone()),
-        Dialed::Sheet(sheet) => {
-            let cat = library.cat(sheet.id)?;
-            let caps = cat.unitbuy.level_caps();
-            let levels = sheet.talents.as_deref().and_then(talents::decoded);
-            let shown = sheet.level.as_deref().map_or_else(|| library.level_for(cat, sheet.form, levels.as_ref()), |level| level::capped(level, caps));
-            let total = level::total(&shown, caps);
-            let worn = statblock::worn(library, cat, sheet.form, total, &sheet.orbs);
-            let asked = statblock::Shown { cat, form: sheet.form, level: total, level_input: &shown, talents: levels.as_ref(), orbs: &worn };
-
-            statblock::cat_stats(library, asked)
-        }
+        Dialed::Sheet(sheet) => sheet_stats(library, sheet, statblock::cat_stats),
     }
+}
+
+pub(super) fn dialed_spirit(library: &Library, dialed: &Dialed) -> Option<Entity> {
+    match dialed {
+        Dialed::Card(_) => None,
+        Dialed::Sheet(sheet) => sheet_stats(library, sheet, statblock::spirit_stats),
+    }
+}
+
+fn sheet_stats(library: &Library, sheet: &Sheet, read: fn(&Library, statblock::Shown<'_>) -> Option<Entity>) -> Option<Entity> {
+    let cat = library.cat(sheet.id)?;
+    let caps = cat.unitbuy.level_caps();
+    let levels = sheet.talents.as_deref().and_then(talents::decoded);
+    let shown = sheet.level.as_deref().map_or_else(|| library.level_for(cat, sheet.form, levels.as_ref()), |level| level::capped(level, caps));
+    let total = level::total(&shown, caps);
+    let worn = statblock::worn(library, cat, sheet.form, total, &sheet.orbs);
+
+    read(library, statblock::Shown { cat, form: sheet.form, level: total, level_input: &shown, talents: levels.as_ref(), orbs: &worn })
 }
 
 pub(super) async fn open_panel(ctx: &serenity::Context, press: &serenity::ComponentInteraction, data: &Data, dialed: Dialed, board: Board) -> Result<(), Error> {
@@ -290,12 +298,19 @@ pub(super) async fn on_dial(ctx: &serenity::Context, press: &serenity::Component
     let (dialed, note) = match part {
         "b" => (dialed.with(Lens { versus: !held.versus, ..held }), None),
         "h" => (dialed.with(on(Lens { hits: grammar::hits_of(picked).unwrap_or(held.hits), ..held })), None),
-        "m" => (dialed.with(on(Lens { mode: grammar::gauge_of(picked).unwrap_or(held.mode), switches: Switches::default(), ..held })), None),
+        "m" => (dialed.with(on(Lens { mode: grammar::gauge_of(picked).unwrap_or(held.mode), switches: Switches::default(), spirit: Switches::default(), ..held })), None),
         "s" => {
-            let switches = combat_lens::held_switches(&stats, dialed.versus().against(&stats)).into_iter().fold(held.switches, |switches, (switch, _)| {
+            let foe = dialed.versus().against(&stats);
+            let switches = combat_lens::held_switches(&stats, foe).into_iter().fold(held.switches, |switches, (switch, _)| {
                 let lit = values.iter().any(|value| value == grammar::switch_word(switch));
 
                 if lit == switch.by_default(held.mode) { switches.cleared(switch) } else { switches.set(switch, lit) }
+            });
+            let lent = dialed_spirit(&library, &dialed).map_or_else(Vec::new, |spirit| combat_lens::held_switches(&spirit, foe));
+            let spirit = lent.into_iter().fold(held.spirit, |spirit, (switch, _)| {
+                let lit = values.iter().any(|value| *value == grammar::spirit_word(switch));
+
+                if lit == switch.by_default(held.mode) { spirit.cleared(switch) } else { spirit.set(switch, lit) }
             });
             let switches = foundry_orbs::toggles(&stats.orbs).into_iter().fold(switches, |switches, (switch, worn)| {
                 let lit = values.iter().any(|value| value == grammar::switch_word(switch));
@@ -303,7 +318,7 @@ pub(super) async fn on_dial(ctx: &serenity::Context, press: &serenity::Component
                 if lit == worn.toggled(Switches::default(), held.mode) { switches.cleared(switch) } else { switches.set(switch, lit) }
             });
 
-            (dialed.with(on(Lens { switches, ..held })), None)
+            (dialed.with(on(Lens { switches, spirit, ..held })), None)
         }
         "v" => (dialed.against(grammar::versus_picked(&values)).with(on(held)), None),
         "p" => {

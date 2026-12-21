@@ -18,12 +18,13 @@ pub struct Lens {
     pub mode: Mode,
     pub hits: Hits,
     pub switches: Switches,
+    pub spirit: Switches,
     pub versus: bool,
 }
 
 impl Lens {
     pub fn info() -> Self {
-        Self { mode: Mode::Base, hits: Hits::All, switches: Switches::default(), versus: false }
+        Self { mode: Mode::Base, hits: Hits::All, switches: Switches::default(), spirit: Switches::default(), versus: false }
     }
 
     pub fn shown(self) -> Self {
@@ -211,7 +212,7 @@ mod tests {
     #[test]
     fn an_info_block_shows_base_stats_and_every_hit() {
         let triple = Entity { time_until_attack_1: 10, time_until_attack_2: 20, time_until_attack_3: 30, ..Entity::default() };
-        let picked = Lens { mode: Mode::Maximum, hits: Hits::Only(1), switches: Switches::default().set(Switch::Strengthen, true), versus: false };
+        let picked = Lens { mode: Mode::Maximum, hits: Hits::Only(1), switches: Switches::default().set(Switch::Strengthen, true), spirit: Switches::default().set(Switch::Weaken, true), versus: false };
 
         assert_eq!(fitted(&triple, picked), Lens::info());
         assert_eq!(fitted(&Entity { time_until_attack_1: 10, ..Entity::default() }, picked).hits, Hits::Only(0));

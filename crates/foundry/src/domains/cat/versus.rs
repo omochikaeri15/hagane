@@ -1,5 +1,7 @@
-use codex::combat::{Bearing, Entity, Foe, Identity, Switch, Terms};
+use codex::cat::unit::LevelCurve;
+use codex::combat::{Bearing, Entity, Foe, Hits, Identity, Switch, Switches, Terms};
 
+use crate::common::context::GlobalContext;
 use crate::systems::combat::abilities::collect_ability_data_against;
 use crate::systems::combat::lens::{self, Lens, Pace};
 use crate::systems::combat::registry::{held_frames, AbilityIcon, Against, StatContext};
@@ -43,7 +45,7 @@ fn endured(hitpoints: i32, share: f64) -> String {
     if share > 0.0 { ((f64::from(hitpoints) / share).round() as i64).to_string() } else { BOUNDLESS.to_owned() }
 }
 
-pub fn felt(ctx: &RenderContext<'_>, stats: &StatContext<'_>, foe: Foe, lens: Lens) -> Felt {
+pub fn felt(ctx: &RenderContext<'_>, stats: &StatContext<'_>, foe: Foe, lens: Lens, spirited: bool) -> Felt {
     let unit = ctx.final_stats;
     let rules = lens::rules(&ctx.global);
     let terms = terms(ctx, foe);
@@ -58,7 +60,11 @@ pub fn felt(ctx: &RenderContext<'_>, stats: &StatContext<'_>, foe: Foe, lens: Le
             if (measured.attack - plain.attack).abs() > UNCHANGED { Mark::Hit } else { Mark::None }
         }
     };
-    let share = unit.taken(foe, terms, weakened(ctx, foe, lens));
+    let summoned = (spirited && lens.versus).then(|| spirit(ctx)).flatten();
+    let conjured = summoned.as_ref().map(|(base, held)| spirit_context(ctx, base, held));
+    let lent = conjured.as_ref().filter(|held| weakened(held, foe, spirit_lens(held.final_stats, lens))).map(|held| held.final_stats);
+    let weakeners: Vec<&Entity> = weakened(ctx, foe, lens).then_some(unit).into_iter().chain(lent).collect();
+    let share = unit.taken(foe, terms, &weakeners);
     let tougher = (share - 1.0).abs() > UNCHANGED;
 
     Felt {
@@ -182,31 +188,123 @@ pub fn palette(ctx: &RenderContext<'_>, foe: Foe, spirit: bool, pace: Pace, lens
 }
 
 pub fn spirit(ctx: &RenderContext<'_>) -> Option<(Entity, Entity)> {
-    if ctx.base_stats.conjure_unit_id <= 0 {
+    spirit_of(&ctx.global, ctx.base_stats.conjure_unit_id, ctx.level_curve, ctx.current_level)
+}
+
+pub fn spirit_of(global: &GlobalContext<'_>, conjure_id: i32, curve: Option<&LevelCurve>, level: i32) -> Option<(Entity, Entity)> {
+    if conjure_id <= 0 {
         return None;
     }
 
-    let base = unitid(&ctx.global.vault.vfs, ctx.base_stats.conjure_unit_id)?.into_iter().next()?;
-    let stats = get_final_stats(&base, ctx.level_curve, ctx.current_level, None, None, ctx.global.treasure);
+    let base = unitid(&global.vault.vfs, conjure_id)?.into_iter().next()?;
+    let stats = get_final_stats(&base, curve, level, None, None, global.treasure);
 
     Some((base, stats))
+}
+
+pub fn spirit_context<'a>(ctx: &RenderContext<'a>, base: &'a Entity, stats: &'a Entity) -> RenderContext<'a> {
+    RenderContext { base_stats: base, final_stats: stats, talent_data: None, talent_levels: None, is_conjure_unit: true, ..*ctx }
+}
+
+pub fn spirit_lens(stats: &Entity, lens: Lens) -> Lens {
+    lens::fitted(stats, Lens { hits: Hits::All, switches: lens.spirit, spirit: Switches::default(), ..lens })
+}
+
+pub fn spirit_damage(ctx: &RenderContext<'_>, foe: Option<Foe>, lens: Lens) -> String {
+    let stats = ctx.final_stats;
+    let damage = foe.map_or_else(
+        || stats.attack_1_damage.to_string(),
+        |foe| {
+            let shown = spirit_lens(stats, Lens { versus: true, ..lens });
+            let measured = lens::measure(&StatContext::cat(stats, None, None, ctx.global.treasure), &lens::rules(&ctx.global), foe, terms(ctx, foe), shown);
+
+            lens::rate(measured.attack)
+        },
+    );
+
+    format!("Damage {damage}\nRange {}", stats.standing_range)
 }
 
 pub fn spirit_controls(ctx: &RenderContext<'_>) -> bool {
     spirit(ctx).is_some_and(|(_, stats)| stats.controls())
 }
 
-pub fn spirit_abilities(ctx: &RenderContext<'_>, foe: Option<Foe>) -> AbilityGroups {
-    let lens = foe.map_or_else(Lens::info, |_| Lens { versus: true, ..Lens::default() });
+pub fn spirit_abilities(ctx: &RenderContext<'_>, foe: Option<Foe>, lens: Lens) -> AbilityGroups {
+    let lens = foe.map_or_else(Lens::info, |_| spirit_lens(ctx.final_stats, Lens { versus: true, ..lens }));
 
     gathered(ctx, foe.unwrap_or_default(), false, Pace::default(), lens).0
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use codex::combat::orb::{ATTACK_UP, DEFENSE_UP, Worn};
+    use codex::combat::Mode;
+    use codex::files::{Localizable, Param};
+
+    use crate::domains::cat::files;
+    use crate::systems::combat::registry::Magnification;
+    use crate::systems::combat::NameBook;
+    use crate::systems::treasure::Bonus;
+    use crate::{Memory, Vault};
 
     use super::*;
+
+    fn unit_row(cells: &[(usize, i32)]) -> String {
+        let mut row = vec![0; 123];
+
+        for (at, value) in cells {
+            row[*at] = *value;
+        }
+
+        row.iter().map(i32::to_string).collect::<Vec<_>>().join(",")
+    }
+
+    // A spirit's Weaken eases what its conjurer takes, but only while its card is open and its Weaken counts.
+    // Strengthen stays with the spirit and shows up in the spirit's own damage line.
+    #[test]
+    fn an_open_spirit_weakens_for_its_conjurer() {
+        let held = |body: String| -> Arc<[u8]> { body.as_bytes().into() };
+        let striker = [(3, 100), (5, 100), (10, 1), (13, 10), (55, -1), (63, 1)];
+        let conjurer = unit_row(&[striker.as_slice(), &[(0, 1000), (110, 1)]].concat());
+        let spirit = unit_row(&[striker.as_slice(), &[(0, 1), (37, 100), (38, 60), (39, 50), (40, 50), (41, 100), (110, -1)]].concat());
+        let vault = Vault::with_priority(&[]);
+
+        vault.vfs.create(Memory { key: "game", files: vec![(files::stats_file(0).into(), held(conjurer)), (files::stats_file(1).into(), held(spirit))] }).unwrap();
+
+        let (param, localizable, treasure, names) = (Param::default(), Localizable::default(), Bonus::default(), NameBook::default());
+        let global = GlobalContext { param: &param, localizable: &localizable, vault: &vault, treasure: &treasure, names: &names };
+        let base = unitid(&vault.vfs, 0).unwrap().remove(0);
+        let stats = get_final_stats(&base, None, 1, None, None, &treasure);
+        let ctx = RenderContext { global, base_stats: &base, final_stats: &stats, magnification: Magnification::default(), current_level: 1, level_curve: None, talent_data: None, talent_levels: None, is_conjure_unit: false };
+        let stat_ctx = StatContext::cat(&stats, None, None, &treasure);
+        let red = Foe::default().with(Identity::TraitRed);
+        let versus = Lens { versus: true, ..Lens::default() };
+        let weakening = Lens { spirit: Switches::default().set(Switch::Weaken, true), ..versus };
+        let endured = Some(((stats.hitpoints * 2).to_string(), Mark::Hit));
+
+        assert_eq!(felt(&ctx, &stat_ctx, red, weakening, true).hitpoints, endured);
+        assert_eq!(felt(&ctx, &stat_ctx, red, weakening, false).hitpoints, None, "a closed card counts nothing");
+        assert_eq!(felt(&ctx, &stat_ctx, red, versus, true).hitpoints, None, "Avg Stats leaves Weaken off");
+        assert_eq!(felt(&ctx, &stat_ctx, red, Lens { mode: Mode::Maximum, ..versus }, true).hitpoints, endured);
+        assert_eq!(felt(&ctx, &stat_ctx, red, Lens { switches: Switches::default().set(Switch::Weaken, true), ..versus }, true).hitpoints, None, "the conjurer's own switch is not the spirit's");
+
+        let (spirit_base, spirit_stats) = super::spirit(&ctx).unwrap();
+        let spirit_ctx = spirit_context(&ctx, &spirit_base, &spirit_stats);
+        let weaken = |lens: Lens| {
+            let (_, _, _, body_1, body_2, _) = spirit_abilities(&spirit_ctx, Some(red), lens);
+
+            body_1.into_iter().chain(body_2).find(|item| item.identity == Identity::Weaken).map(|item| (item.switchable, item.dimmed))
+        };
+        let strengthened = Lens { spirit: Switches::default().set(Switch::Strengthen, true), ..versus };
+        let hit = spirit_stats.attack_1_damage;
+
+        assert_eq!((weaken(versus), weaken(weakening)), (Some((true, true)), Some((true, false))));
+        assert_eq!(spirit_damage(&spirit_ctx, Some(red), versus), format!("Damage {hit}\nRange 100"));
+        assert_eq!(spirit_damage(&spirit_ctx, Some(red), strengthened), format!("Damage {}\nRange 100", hit * 2));
+        assert_eq!(spirit_damage(&spirit_ctx, None, strengthened), format!("Damage {hit}\nRange 100"), "an Info Block shows the plain hit");
+    }
 
     // The color of a picked trait says what it means for this cat: a crit gets through Metal, though only a cat that
     // targets it is fully green, and without one Metal holds the cat back, only half so when something still works on it.

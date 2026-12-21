@@ -6,7 +6,7 @@ use foundry::domains::cat::game::stats::get_final_stats;
 use foundry::domains::cat::orbs as orb;
 use foundry::domains::cat::versus::{self, Felt};
 use foundry::domains::cat::waiter::unitid;
-use foundry::systems::combat::lens::{self, Pace};
+use foundry::systems::combat::lens::{self, Lens, Pace};
 use foundry::systems::combat::registry::{
     AbilityIcon, Magnification, STAT_ATK_CYCLE, STAT_ATTACK, STAT_COOLDOWN, STAT_COST, STAT_DPS, STAT_HITPOINTS, STAT_KNOCKBACKS, STAT_RANGE, STAT_RARITY, STAT_SPEED,
     StatContext, format_stat,
@@ -64,9 +64,9 @@ pub(crate) fn Abilities(selected: Picked, globals: Shared) -> Element {
         Some(foe) => versus::palette(&ctx, foe, versus::spirit_controls(&ctx), Pace::of(&stat_ctx), lens),
         None => lens::plain(&ctx, Pace::of(&stat_ctx), lens),
     };
-    let felt = versus::felt(&ctx, &stat_ctx, versus.unwrap_or_default(), lens);
     let conjure_id = base.conjure_unit_id;
     let conjure_open = state.conjure_expanded.read().get(&cat.id).copied().unwrap_or(settings.read().cat_data.expand_spirit_details);
+    let felt = versus::felt(&ctx, &stat_ctx, versus.unwrap_or_default(), lens, conjure_open);
     let cat_id = cat.id;
 
     rsx! {
@@ -103,7 +103,7 @@ pub(crate) fn Abilities(selected: Picked, globals: Shared) -> Element {
                                         }
                                     }
                                     if conjure_open {
-                                        {spirit_card(&pictures, &globals, Spirited { treasure: &treasure, conjure_id, curve: cat.curve.as_ref(), level, foe: versus })}
+                                        {spirit_card(&pictures, &globals, Spirited { treasure: &treasure, conjure_id, curve: cat.curve.as_ref(), level, foe: versus, lens, switches: state.spirit })}
                                     }
                                 } else if item.switchable {
                                     {switch_row(&pictures, item, state.switches, lens.mode)}
@@ -266,10 +266,12 @@ struct Spirited<'a> {
     curve: Option<&'a codex::cat::unit::LevelCurve>,
     level: i32,
     foe: Option<Foe>,
+    lens: Lens,
+    switches: Signal<Switches>,
 }
 
 fn spirit_card(pictures: &Pictures, globals: &Shared, spirited: Spirited<'_>) -> Element {
-    let Spirited { treasure, conjure_id, curve, level, foe } = spirited;
+    let Spirited { treasure, conjure_id, curve, level, foe, lens, switches } = spirited;
     let vfs = &globals.0.vault().vfs;
     let Some(stats) = unitid(vfs, conjure_id).and_then(|forms| forms.into_iter().next()) else {
         return rsx! { div { class: "note", "Spirit data not found" } };
@@ -286,12 +288,12 @@ fn spirit_card(pictures: &Pictures, globals: &Shared, spirited: Spirited<'_>) ->
         talent_levels: None,
         is_conjure_unit: true,
     };
-    let (traits, headline_1, headline_2, body_1, body_2, footer) = versus::spirit_abilities(&ctx, foe);
+    let (traits, headline_1, headline_2, body_1, body_2, footer) = versus::spirit_abilities(&ctx, foe, lens);
     let area = match globals.0.names.icon(Identity::AreaAttack) {
         AbilityIcon::Standard(cut) => icons::sheet_url(pictures, IMG015, cut),
         AbilityIcon::Custom(_) | AbilityIcon::None => None,
     };
-    let damage = format!("Damage {}\nRange {}", final_stats.attack_1_damage, final_stats.standing_range);
+    let damage = versus::spirit_damage(&ctx, foe, lens);
 
     rsx! {
         div { class: "card spirit-card",
@@ -312,7 +314,11 @@ fn spirit_card(pictures: &Pictures, globals: &Shared, spirited: Spirited<'_>) ->
                 if !items.is_empty() {
                     div { class: "ability-list",
                         for item in items.iter() {
-                            {ability_row(pictures, item)}
+                            if item.switchable {
+                                {switch_row(pictures, item, switches, lens.mode)}
+                            } else {
+                                {ability_row(pictures, item)}
+                            }
                         }
                     }
                 }

@@ -32,9 +32,12 @@ fn orbs_ride_along_with_the_talents() {
 // The block, the switches, the hits and the mode all ride in a button, and a lens with none switched keeps the short tag.
 #[test]
 fn the_lens_travels_in_a_button() {
-    let lens = Lens { mode: Gauge::Maximum, hits: Hits::All, switches: Switches::default().set(Switch::Strengthen, true).set(Switch::Surge, false), versus: true };
+    let lens = Lens { mode: Gauge::Maximum, hits: Hits::All, switches: Switches::default().set(Switch::Strengthen, true).set(Switch::Surge, false), spirit: Switches::default(), versus: true };
+    let spirited = Lens { spirit: Switches::default().set(Switch::Weaken, true).set(Switch::Surge, false), ..lens };
+    let lent = Lens { switches: Switches::default(), ..spirited };
 
     assert_eq!(lens_tagged(&lens_tag(lens)), Some(lens));
+    assert_eq!((lens_tagged(&lens_tag(spirited)), lens_tagged(&lens_tag(lent))), (Some(spirited), Some(lent)), "the spirit's switches ride along, with or without the cat's own");
     assert_eq!((lens_tag(Lens::default()).as_str(), lens_tagged("ias")), ("ias", Some(Lens::default())));
     assert_eq!(lens_tagged("as"), None, "an id without its block is refused");
     assert_eq!(SWITCH_WORDS.iter().map(|(switch, word)| switch_of(word) == Some(*switch)).collect::<Vec<_>>(), [true; 11], "every word reads back as its switch");
@@ -414,9 +417,18 @@ fn the_versus_flags_follow_the_setting() {
 fn versus_reads_abilities_beside_traits() {
     let read = versus_of(&["red", "strengthen", "mini", "wave", "orb", "2", "teacher", "bear"], &known);
 
-    assert_eq!(read.map(|(versus, switches)| (versus.foe.labels().collect::<Vec<_>>(), switches)), Ok((vec![Identity::TraitRed, Identity::TraitWitch], vec![Switch::Strengthen, Switch::Wave, Switch::Orb2])));
+    assert_eq!(read.map(|(versus, asked)| (versus.foe.labels().collect::<Vec<_>>(), asked.own)), Ok((vec![Identity::TraitRed, Identity::TraitWitch], vec![Switch::Strengthen, Switch::Wave, Switch::Orb2])));
     assert_eq!(switches_of(&words("savage blow crits o")), Ok(vec![Switch::Savage, Switch::Critical, Switch::Orb1]));
     assert_eq!(["one", "two", "three", "average"].map(hits_of), [Some(Hits::Only(0)), Some(Hits::Only(1)), Some(Hits::Only(2)), Some(Hits::Standing)]);
+}
+
+// A conjure: or c: in front points a switch at the spirit, spaced or not, two-word names too. Enemies have no spirit.
+#[test]
+fn conjure_words_switch_the_spirit() {
+    let read = versus_of(&["red", "c:weaken", "crit", "conjure:savage", "blow", "c:", "surge"], &known).map(|(_, asked)| asked);
+
+    assert_eq!(read, Ok(Switched { own: vec![Switch::Critical], spirit: vec![Switch::Weaken, Switch::Savage, Switch::Surge] }));
+    assert_eq!(switches_of(&words("c:weaken")), Err(ENEMY_VERSUS_HINT.to_owned()));
 }
 
 #[test]

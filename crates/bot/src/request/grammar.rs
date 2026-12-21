@@ -13,7 +13,7 @@ use versus::breaks;
 pub(crate) use motion::{Looping, Motion, Overlays};
 pub(crate) use places::{Backing, Scenery, Tune, place, scenery, tune};
 pub(crate) use stats::{OrbAsk, Stats, Talent, level_of, magnification_of, talents_of};
-pub(crate) use versus::{Lookup, Matchup, Stance, TARGETS, Versus, gauge_of, gauge_word, hits_of, hits_word, lens_tag, lens_tagged, stance, switch_word, switches_of, trait_of, trait_word, versus_of, versus_picked};
+pub(crate) use versus::{Lookup, Matchup, Stance, Switched, TARGETS, Versus, gauge_of, gauge_word, hits_of, hits_word, lens_tag, lens_tagged, spirit_word, stance, switch_word, switches_of, trait_of, trait_word, versus_of, versus_picked};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
