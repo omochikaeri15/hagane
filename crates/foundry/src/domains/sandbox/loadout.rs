@@ -1,3 +1,4 @@
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap};
 
 use tracing::warn;
@@ -11,7 +12,7 @@ use crate::domains::cat::game::stats::seeded_level;
 use crate::domains::cat::scanner::{self, CatEntry};
 use crate::domains::cat::statblock::{self, Subject};
 use crate::domains::cat::{files, level, orbs, waiter};
-use crate::domains::settings::Settings;
+use crate::domains::settings::{lang, Settings};
 use crate::systems::combat::NameBook;
 use crate::systems::combat::lens::Lens;
 use crate::systems::loadout::{self, folded, Format, ENGLISH};
@@ -211,9 +212,54 @@ struct Reader<'a> {
     shown: HashMap<String, (u32, usize)>,
     pinned: Option<HashMap<String, (u32, usize)>>,
     titled: Option<HashMap<String, u32>>,
+    abroad: Option<HashMap<String, u32>>,
+    tongues: OnceCell<Vec<Tongue>>,
+}
+
+struct Tongue {
+    names: NameBook,
+    titles: orbs::Titles,
+    sets: treasure::Sets,
 }
 
 impl Reader<'_> {
+    fn tongues(&self) -> &[Tongue] {
+        self.tongues.get_or_init(|| {
+            let vault = self.sources.global.vault;
+
+            lang::choices().map(|(code, _)| Tongue { names: vault.vds.names.native(&vault.vfs, code), titles: orbs::Titles::pinned(&vault.vfs, code), sets: vault.vds.treasures.sets(&vault.vfs, code) }).collect()
+        })
+    }
+
+    fn books(&self) -> impl Iterator<Item = &NameBook> {
+        [&self.spoken, &self.english].into_iter().chain(std::iter::once_with(|| self.tongues()).flatten().map(|tongue| &tongue.names))
+    }
+
+    fn titled_by(&self, books: &[(&orbs::Titles, &NameBook)]) -> HashMap<String, u32> {
+        let vault = self.sources.global.vault;
+        let mut held = HashMap::new();
+
+        for (index, orb) in vault.vds.cats.orbs(&vault.vfs).iter().enumerate() {
+            for (titles, names) in books {
+                if let Ok(index) = u32::try_from(index) {
+                    held.entry(folded(&titles.title(names, orb))).or_insert(index);
+                }
+            }
+        }
+
+        held
+    }
+
+    fn treasure(&self, arc: usize, name: &str) -> String {
+        let catalog = self.sources.treasures;
+
+        if treasure::known(catalog, arc, name) {
+            return name.to_owned();
+        }
+
+        self.tongues().iter().find_map(|tongue| treasure::translated(catalog, arc, name, &tongue.sets)).unwrap_or_else(|| name.to_owned())
+    }
+
     fn named(&mut self, name: &str) -> Option<(u32, usize)> {
         let wanted = folded(name);
 
@@ -243,24 +289,27 @@ impl Reader<'_> {
     }
 
     fn orb(&mut self, title: &str) -> Option<u32> {
-        let (sources, spoken, english) = (self.sources, &self.spoken, &self.english);
-        let titled = self.titled.get_or_insert_with(|| {
-            let vault = sources.global.vault;
-            let books = [(orbs::Titles::load(&vault.vfs), spoken), (orbs::Titles::pinned(&vault.vfs, ENGLISH), english)];
-            let mut held = HashMap::new();
+        let wanted = folded(title);
 
-            for (index, orb) in vault.vds.cats.orbs(&vault.vfs).iter().enumerate() {
-                for (titles, names) in &books {
-                    if let Ok(index) = u32::try_from(index) {
-                        held.entry(folded(&titles.title(names, orb))).or_insert(index);
-                    }
-                }
-            }
+        if self.titled.is_none() {
+            let vfs = &self.sources.global.vault.vfs;
+            let held = self.titled_by(&[(&orbs::Titles::load(vfs), &self.spoken), (&orbs::Titles::pinned(vfs, ENGLISH), &self.english)]);
 
-            held
-        });
+            self.titled = Some(held);
+        }
 
-        titled.get(&folded(title)).copied()
+        if let Some(found) = self.titled.as_ref().and_then(|held| held.get(&wanted)) {
+            return Some(*found);
+        }
+
+        if self.abroad.is_none() {
+            let books: Vec<(&orbs::Titles, &NameBook)> = self.tongues().iter().map(|tongue| (&tongue.titles, &tongue.names)).collect();
+            let held = self.titled_by(&books);
+
+            self.abroad = Some(held);
+        }
+
+        self.abroad.as_ref().and_then(|held| held.get(&wanted)).copied()
     }
 
     fn seat(&mut self, unit: &loadout::Unit) -> Option<Member> {
@@ -283,11 +332,12 @@ impl Reader<'_> {
 
         for talent in &unit.talents {
             let wanted = folded(&talent.name);
-            let found = cat.talent_data.iter().flat_map(|data| data.groups.iter().enumerate()).find_map(|(index, group)| {
-                let index = u8::try_from(index).ok().filter(|index| !talents.contains_key(index))?;
-                let called = [&self.spoken, &self.english].into_iter().any(|names| folded(&statblock::talent_name(names, group.ability_id)) == wanted);
+            let found = self.books().find_map(|names| {
+                cat.talent_data.iter().flat_map(|data| data.groups.iter().enumerate()).find_map(|(index, group)| {
+                    let index = u8::try_from(index).ok().filter(|index| !talents.contains_key(index))?;
 
-                called.then_some((index, group.max_level.max(1)))
+                    (folded(&statblock::talent_name(names, group.ability_id)) == wanted).then_some((index, group.max_level.max(1)))
+                })
             });
 
             match found {
@@ -317,7 +367,7 @@ impl Reader<'_> {
         Some(Member { id, form, level, talents, orbs: worn }.ultra_floor())
     }
 
-    fn fit(&self, part: Option<&loadout::Part>, table: &BTreeMap<i32, i32>, label: impl Fn(i32) -> String) -> (Option<i32>, String) {
+    fn fit(&self, part: Option<&loadout::Part>, table: &BTreeMap<i32, i32>, label: impl Fn(i32, &NameBook) -> String) -> (Option<i32>, String) {
         let Some(part) = part else {
             return (None, String::new());
         };
@@ -327,7 +377,11 @@ impl Reader<'_> {
         let called = |id: &i32| [base::set_name(*id, &self.spoken), base::set_name(*id, &self.english), base::name(*id)].iter().any(|held| folded(held) == name);
         let found = match part.plain {
             true => Some(BARE),
-            false => ids().find(called).or_else(|| ids().find(|id| !effect.is_empty() && folded(&label(*id)) == effect)),
+            false => ids()
+                .find(called)
+                .or_else(|| ids().find(|id| !effect.is_empty() && folded(&label(*id, &self.spoken)) == effect))
+                .or_else(|| self.tongues().iter().find_map(|tongue| ids().find(|id| folded(&base::set_name(*id, &tongue.names)) == name)))
+                .or_else(|| self.tongues().iter().filter(|_| !effect.is_empty()).find_map(|tongue| ids().find(|id| folded(&label(*id, &tongue.names)) == effect))),
         };
 
         let Some(id) = found else {
@@ -346,9 +400,9 @@ impl Reader<'_> {
         let parts = sources.parts;
         let mut config = sources.config.clone();
 
-        (config.cannon, config.cannon_level) = self.fit(held.cannon.as_ref(), &parts.cannons, |id| base::cannon_effect(id, &self.spoken));
-        (config.foundation, config.foundation_level) = self.fit(held.foundation.as_ref(), &parts.foundations, |id| parts.foundation_label(id, &self.spoken));
-        (config.style, config.style_level) = self.fit(held.style.as_ref(), &parts.styles, |id| parts.style_label(id, &self.spoken));
+        (config.cannon, config.cannon_level) = self.fit(held.cannon.as_ref(), &parts.cannons, base::cannon_effect);
+        (config.foundation, config.foundation_level) = self.fit(held.foundation.as_ref(), &parts.foundations, |id, names| parts.foundation_label(id, names));
+        (config.style, config.style_level) = self.fit(held.style.as_ref(), &parts.styles, |id, names| parts.style_label(id, names));
 
         for (item, off) in ITEMS.iter().zip(&mut config.items_off) {
             *off = !held.powerups.iter().any(|named| folded(named) == folded(item));
@@ -371,7 +425,9 @@ impl Reader<'_> {
             }
         }
 
-        treasure::restore(sources.treasures, &mut config.treasure, &held.treasures);
+        let short: [Vec<(String, i32)>; 3] = std::array::from_fn(|arc| held.treasures.get(arc).into_iter().flatten().map(|(name, value)| (self.treasure(arc, name), *value)).collect());
+
+        treasure::restore(sources.treasures, &mut config.treasure, &short);
 
         config
     }
@@ -399,6 +455,8 @@ pub fn import(text: &str, sources: &Sources<'_>, settings: &Settings) -> Option<
         shown,
         pinned: None,
         titled: None,
+        abroad: None,
+        tongues: OnceCell::new(),
     };
     let name = sheet.name.as_deref().map(str::trim).filter(|name| !name.is_empty()).unwrap_or(UNNAMED);
     let mut lineup = Lineup { name: name.to_owned(), ..Lineup::default() };

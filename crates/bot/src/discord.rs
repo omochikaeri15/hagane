@@ -6,6 +6,7 @@ mod commands;
 mod encodes;
 mod feed;
 mod help;
+mod lineups;
 mod lists;
 mod notices;
 mod panels;
@@ -86,7 +87,7 @@ pub(crate) async fn run(config: Config, cache: Cache, demand: Arc<Demand>) -> Re
     let shelf: Shelf = Arc::new(RwLock::new(None));
     let born = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs());
     let stopped = outage::stopped();
-    let commands = vec![commands::cat(), commands::enemy(), commands::stage(), commands::map(), commands::background(), commands::audio(), commands::popular(), commands::settings(), commands::feed(), commands::website(), commands::help(), commands::invite(), commands::legal(), commands::whitelist(), commands::donothing(), commands::hi(), commands::bye()];
+    let commands = vec![commands::cat(), commands::enemy(), commands::stage(), commands::map(), commands::background(), commands::audio(), commands::transmute(), commands::popular(), commands::settings(), commands::feed(), commands::website(), commands::help(), commands::invite(), commands::legal(), commands::whitelist(), commands::donothing(), commands::hi(), commands::bye()];
     let (cache, gate) = (Arc::new(cache), Arc::new(Gate::new()));
     let data = Data {
         shelf: Arc::clone(&shelf),

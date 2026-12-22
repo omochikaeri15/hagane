@@ -142,7 +142,7 @@ fn lower(token: &str) -> String {
     token.to_lowercase()
 }
 
-fn spelled(text: &str) -> Cow<'_, str> {
+pub(super) fn spelled(text: &str) -> Cow<'_, str> {
     if !text.contains(DASHES) {
         return Cow::Borrowed(text);
     }

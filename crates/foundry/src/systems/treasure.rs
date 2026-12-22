@@ -4,7 +4,7 @@ mod config;
 use codex::chapter::stage::CertificationPreset;
 use tracing::warn;
 
-use codex::chapter::treasure::{enemy_money, unit_recharge, TraitBonus, TreasureEffect, TreasureGroup, TreasureLevels, TreasureProgress, ARC_SLOTS, GROUP_STAGES, SLOTS, STAGES};
+use codex::chapter::treasure::{enemy_money, unit_recharge, TraitBonus, TreasureEffect, TreasureGroup, TreasureLevels, TreasureProgress, TreasureText, ARC_SLOTS, GROUP_STAGES, SLOTS, STAGES};
 use codex::chapter::Category;
 use codex::combat::{crowned, Entity, Faction, Foe, Identity};
 
@@ -13,6 +13,8 @@ use super::tech::{TechCaps, ACCOUNTING, RESEARCH};
 
 pub use catalog::Catalog;
 pub use config::{Config, ARCS, FULL_PERCENT};
+
+pub type Sets = [Option<TreasureText>; SLOTS];
 
 const FRUIT_PERCENT: i32 = 100;
 const CHAPTER_COMPLETION: i32 = 100;
@@ -128,14 +130,50 @@ fn poured(chapters: &[(i32, i32)]) -> Vec<i32> {
         .collect()
 }
 
+fn marked<'a>(held: impl Fn(usize) -> Option<&'a str>, count: usize, group: usize) -> String {
+    let stated = |group: usize| held(group).map(str::trim).filter(|name| !name.is_empty());
+    let Some(named) = stated(group) else {
+        return format!("Set {}", group + 1);
+    };
+    let twins: Vec<usize> = (0..count.max(group + 1)).filter(|other| stated(*other) == Some(named)).collect();
+
+    match twins.iter().position(|twin| *twin == group).filter(|_| twins.len() > 1) {
+        Some(place) => format!("{named} ({})", place + 1),
+        None => named.to_owned(),
+    }
+}
+
 fn titled(catalog: &Catalog, slot: usize, group: usize) -> String {
-    catalog.set(slot, group).map(str::trim).filter(|name| !name.is_empty()).map_or_else(|| format!("Set {}", group + 1), str::to_owned)
+    marked(|group| catalog.set(slot, group), catalog.groups(slot).len(), group)
+}
+
+fn chaptered(named: &str, set: &TreasureGroup, chapter: usize) -> String {
+    if set.is_chapter_only() { format!("{named} Ch.{}", chapter + 1) } else { named.to_owned() }
 }
 
 fn listed(catalog: &Catalog, slot: usize, group: usize, set: &TreasureGroup, chapter: usize) -> String {
-    let named = titled(catalog, slot, group);
+    chaptered(&titled(catalog, slot, group), set, chapter)
+}
 
-    if set.is_chapter_only() { format!("{named} Ch.{}", chapter + 1) } else { named }
+fn sets_of(catalog: &Catalog, arc: usize) -> impl Iterator<Item = (usize, usize, usize, &TreasureGroup)> {
+    ARC_SLOTS.get(arc).into_iter().flat_map(|slots| slots.iter().enumerate()).flat_map(move |(chapter, slot)| catalog.groups(*slot).iter().enumerate().map(move |(group, set)| (chapter, *slot, group, set)))
+}
+
+pub fn known(catalog: &Catalog, arc: usize, name: &str) -> bool {
+    let wanted = folded(name);
+
+    sets_of(catalog, arc).any(|(chapter, slot, group, set)| folded(&listed(catalog, slot, group, set, chapter)) == wanted)
+}
+
+pub fn translated(catalog: &Catalog, arc: usize, name: &str, abroad: &Sets) -> Option<String> {
+    let wanted = folded(name);
+
+    sets_of(catalog, arc).find_map(|(chapter, slot, group, set)| {
+        let held = abroad.get(slot)?.as_ref()?;
+        let named = held.name(group).map(|_| marked(|group| held.name(group), catalog.groups(slot).len(), group))?;
+
+        (folded(&chaptered(&named, set, chapter)) == wanted).then(|| listed(catalog, slot, group, set, chapter))
+    })
 }
 
 fn grade(config: &mut Config, slot: usize, set: &TreasureGroup, share: i32) {
@@ -355,4 +393,19 @@ pub fn chapter(category: &Category, map_id: u32) -> Option<usize> {
     let map = usize::try_from(map_id).ok()?;
 
     ARC_SLOTS[arc].contains(&map).then_some(map)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Two sets that share a name in one language are numbered in list order, and no other name is touched.
+    #[test]
+    fn only_shared_names_are_numbered() {
+        let spanish = ["Fruta del vacío", "Fruta de sangre", " Fruta del vacío ", "", "? ? ?", "? ? ?"];
+        let named = |group: usize| marked(|group| spanish.get(group).copied(), 4, group);
+
+        assert_eq!([named(0), named(1), named(2), named(3)], ["Fruta del vacío (1)", "Fruta de sangre", "Fruta del vacío (2)", "Set 4"]);
+        assert_eq!(marked(|group| ["Void Fruit", "Sky Fruit"].get(group).copied(), 2, 1), "Sky Fruit");
+    }
 }

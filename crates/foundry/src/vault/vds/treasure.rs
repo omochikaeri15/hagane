@@ -4,7 +4,7 @@ use codex::chapter::treasure::{data_file, label_file, name_file, set_file, Treas
 
 use crate::common::region;
 use crate::systems::tech::{self, TechCaps};
-use crate::systems::treasure::Catalog;
+use crate::systems::treasure::{Catalog, Sets};
 use crate::Vfs;
 
 use super::Slot;
@@ -31,6 +31,15 @@ impl TreasureStore {
                 text_slots(vfs, set_file),
                 text(vfs, &unsuffixed(&label_file(""))),
             )
+        })
+    }
+
+    pub fn sets(&self, vfs: &Vfs, code: &str) -> Sets {
+        std::array::from_fn(|slot| {
+            let name = set_file(slot, code)?;
+            let bytes = vfs.locate(&name).and_then(|path| vfs.read(&path).ok())?;
+
+            TreasureText::parse(bytes, Some(region::text_separator(&name))).ok()
         })
     }
 

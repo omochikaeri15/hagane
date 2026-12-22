@@ -9,6 +9,7 @@ use super::{Context, Data, Error, open, prose_of};
 use super::admin::manage;
 use super::feed::serve;
 use super::help::explain;
+use super::lineups::transmuted;
 use super::popular::rank;
 use super::prefix::unasked;
 use super::search::{Scope, asked};
@@ -116,6 +117,11 @@ pub(super) async fn background(ctx: Context<'_>, #[description = "ID or stage na
 #[poise::command(slash_command, prefix_command, install_context = "Guild|User", interaction_context = "Guild|BotDm|PrivateChannel", aliases("a"))]
 pub(super) async fn audio(ctx: Context<'_>, #[description = "A track's ID like 5, or a stage's name, then --boss"] #[rest] id: Option<String>) -> Result<(), Error> {
     asked(Voice::Command(ctx), Scope::Theme, id.as_deref().unwrap_or_default()).await
+}
+
+#[poise::command(slash_command, prefix_command, install_context = "Guild|User", interaction_context = "Guild|BotDm|PrivateChannel", aliases("t"))]
+pub(super) async fn transmute(ctx: Context<'_>, #[description = "A lineup's PNG, YAML or WikiText file"] file: Option<serenity::Attachment>, #[description = "png, yaml or wikitext, then --text to get it as a message"] #[rest] request: Option<String>) -> Result<(), Error> {
+    transmuted(ctx, file.as_ref(), request.as_deref().unwrap_or_default()).await
 }
 
 #[poise::command(slash_command, prefix_command, install_context = "Guild|User", interaction_context = "Guild|BotDm|PrivateChannel", aliases("p"))]

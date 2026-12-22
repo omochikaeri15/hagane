@@ -61,6 +61,21 @@ impl NameStore {
         NameBook::new(None, None, traits, None, None, HashMap::new(), &game::localizable_in(vfs, code))
     }
 
+    pub fn native(&self, vfs: &Vfs, code: &str) -> NameBook {
+        let read = |file: &str| region::pinned(vfs, file, code).and_then(|path| Some((path.file_name()?.to_string_lossy().into_owned(), vfs.read(&path).ok()?)));
+        let glossary = |file: &str| read(file).and_then(|(name, bytes)| Glossary::parse(bytes, Some(region::text_separator(&name))).ok());
+        let traits = read(TRAIT_LABELS).and_then(|(_, bytes)| TraitLabels::parse(bytes).ok());
+        let index = super::cached(&self.index, || super::parsed(vfs, DICTIONARY_INDEX, DictionaryIndex::parse));
+        let attributes = super::cached(&self.attributes, || super::parsed(vfs, ATTRIBUTE_INDEX, AttributeIndex::parse));
+        let mut cannons = HashMap::new();
+
+        if let Some((name, bytes)) = read(CANNON_NAMES) {
+            cannons_from(&mut cannons, &name, &bytes);
+        }
+
+        NameBook::new(glossary(CAT_GLOSSARY), glossary(ENEMY_GLOSSARY), traits, (*index).clone(), (*attributes).clone(), cannons, &game::localizable_in(vfs, code))
+    }
+
     pub fn english(&self, vfs: &Vfs) -> bool {
         vfs.list(CAT_GLOSSARY).first().is_none_or(|path| language(path).is_none_or(|code| code == ENGLISH))
     }
@@ -93,23 +108,27 @@ fn cannon_names(vfs: &Vfs) -> HashMap<i32, String> {
     let mut names: HashMap<i32, String> = HashMap::new();
 
     for (name, bytes) in super::named(vfs, CANNON_NAMES) {
-        let delimiter = region::text_separator(&name).char();
-        let content = String::from_utf8_lossy(&bytes);
-
-        for line in content.lines() {
-            let mut cells = line.split(delimiter).map(str::trim);
-            let Some(part) = cells.next().and_then(|cell| cell.parse::<i32>().ok()).filter(|part| *part != BASE_ROW) else {
-                continue;
-            };
-            let Some(label) = cells.next().filter(|cell| !cell.is_empty()) else {
-                continue;
-            };
-
-            names.entry(part).or_insert_with(|| label.to_owned());
-        }
+        cannons_from(&mut names, &name, &bytes);
     }
 
     names
+}
+
+fn cannons_from(names: &mut HashMap<i32, String>, name: &str, bytes: &[u8]) {
+    let delimiter = region::text_separator(name).char();
+    let content = String::from_utf8_lossy(bytes);
+
+    for line in content.lines() {
+        let mut cells = line.split(delimiter).map(str::trim);
+        let Some(part) = cells.next().and_then(|cell| cell.parse::<i32>().ok()).filter(|part| *part != BASE_ROW) else {
+            continue;
+        };
+        let Some(label) = cells.next().filter(|cell| !cell.is_empty()) else {
+            continue;
+        };
+
+        names.entry(part).or_insert_with(|| label.to_owned());
+    }
 }
 
 fn glossary(vfs: &Vfs, filename: &str) -> Option<Glossary> {
@@ -163,6 +182,12 @@ mod tests {
         assert_eq!(names.get(&0), None);
         assert_eq!(names.get(&1).map(String::as_str), Some("Slow Beam"));
         assert_eq!(names.get(&2).map(String::as_str), Some("鉄壁砲"));
+
+        // One language's own book never borrows from another, whatever the order is.
+        let store = NameStore::default();
+
+        assert_eq!(store.native(&vfs, "ja").cannon(1), Some("スロウ砲"));
+        assert_eq!(store.native(&vfs, "en").cannon(2), None);
 
         let _ = fs::remove_dir_all(&root);
     }

@@ -99,6 +99,8 @@ pub(crate) enum Trouble {
     OrbSlots(String, usize),
     OrbLocked(String),
     NoOrbLike(String, String),
+    BarePicture,
+    NoLineup,
     Other(String),
 }
 
@@ -136,6 +138,8 @@ impl Trouble {
             Trouble::OrbSlots(unit, count) => ORB_SLOTS.filled(prose, &[("unit", unit), ("count", &count.to_string())]),
             Trouble::OrbLocked(unit) => ORB_LOCKED.filled(prose, &[("unit", unit)]),
             Trouble::NoOrbLike(unit, name) => NO_ORB_LIKE.filled(prose, &[("unit", unit), ("name", name)]),
+            Trouble::BarePicture => LINEUP_BARE.said(prose).to_owned(),
+            Trouble::NoLineup => LINEUP_UNREAD.said(prose).to_owned(),
             Trouble::Other(reason) => COULD_NOT.filled(prose, &[("reason", reason)]),
         }
     }
@@ -274,6 +278,14 @@ pub(crate) const ROSTER_HAD: Line = Line::new("{who} is already on the whitelist
 pub(crate) const ROSTER_REMOVED: Line = Line::new("Removed {who} from the whitelist", "{who} is off the whitelist. Good riddance!");
 pub(crate) const ROSTER_LEFT: Line = Line::new("Removed {who} from the whitelist and left it", "{who} is off the whitelist, and I'm out of there!");
 pub(crate) const ROSTER_LACKED: Line = Line::new("{who} isn't on the whitelist", "{who} isn't even on the whitelist! What did you want me to remove?!");
+pub(crate) const HOME_TRANSMUTE: Line = Line::new("A lineup file turned into a PNG, YAML or WikiText", "A lineup file turned into a PNG, YAML or WikiText. I-It's not like I enjoy alchemy or anything!");
+pub(crate) const PAGE_TRANSMUTE: Line = Line::new("A lineup file from Hagane, sent back as a PNG, YAML or WikiText file.", "A lineup file from Hagane, sent back as a PNG, YAML or WikiText file. D-Don't expect gold out of it!");
+pub(crate) const LINEUP_NO_FILE: Line = Line::new("Attach a lineup file, or reply to a message that has one. See `{prefix}help transmute`", "There's no file here, dummy! Attach a lineup file, or reply to a message that has one. Go read `{prefix}help transmute`!");
+pub(crate) const LINEUP_TOO_BIG: Line = Line::new("That file is over {limit} MB, too big to be a lineup", "That file is over {limit} MB! No lineup is that big, dummy!");
+pub(crate) const LINEUP_BARE: Line = Line::new("That picture carries no lineup. Only the PNG file Hagane exported does, not a screenshot", "That picture carries no lineup, dummy! Only the PNG file Hagane exported does, not a screenshot!");
+pub(crate) const LINEUP_UNREAD: Line = Line::new("I couldn't find a lineup in that file", "There's no lineup in that file! What did you expect me to read?!");
+pub(crate) const LINEUP_NOT_TEXT: Line = Line::new("`--text` only goes with `yaml` or `wikitext`", "`--text` only goes with `yaml` or `wikitext`, dummy! A PNG isn't text!");
+pub(crate) const LINEUP_LONG: Line = Line::new("Too long for a message, so here's the file", "That's way too long for a message, so take the file and be grateful!");
 pub(crate) const DO_NOTHING: Line = Line::new("Okay! I will do nothing", "Fine! I'll do nothing! I-It's not like I wanted to do something for you anyway!");
 pub(crate) const NOT_A_TRAIT: Line = Line::new("`{name}` isn't a trait or an enemy I know. Traits are red, floating, black, metal, angel, alien, zombie, relic, aku, traitless, witch, eva, colossus, behemoth and sage, or `targets`, `traits`, `subtraits` and `all`", "`{name}` isn't a trait or an enemy, dummy! Traits are red, floating, black, metal, angel, alien, zombie, relic, aku, traitless, witch, eva, colossus, behemoth and sage, or `targets`, `traits`, `subtraits` and `all`!");
 pub(crate) const ALIAS_TITLE: Line = Line::new("Your aliases", "Your aliases, I guess");
@@ -296,7 +308,15 @@ pub(crate) const ALIAS_CLEARED: Line = Line::new("Every alias is removed", "They
 pub(crate) const ALIAS_RESET: Line = Line::new("Your aliases are back to the built-in ones", "Your aliases are back to the built-in ones. D-Don't mess them up again!");
 
 #[cfg(test)]
-pub(crate) const LINES: [&Line; 146] = [
+pub(crate) const LINES: [&Line; 154] = [
+    &HOME_TRANSMUTE,
+    &PAGE_TRANSMUTE,
+    &LINEUP_NO_FILE,
+    &LINEUP_TOO_BIG,
+    &LINEUP_BARE,
+    &LINEUP_UNREAD,
+    &LINEUP_NOT_TEXT,
+    &LINEUP_LONG,
     &ROSTER_UNKNOWN,
     &WHITELIST_DOWN,
     &ROSTER_BROKEN,

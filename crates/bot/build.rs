@@ -100,6 +100,9 @@ const NOT_DRAWING: [&str; 7] = [
     "../foundry/src/common/formats/json.rs",
 ];
 
+const EMULATOR: &str = "../emulator/Cargo.toml";
+const VERSION_OPEN: &str = "version = \"";
+
 const EMBEDS: [&str; 2] = ["include_bytes!(\"", "include_str!(\""];
 
 const FNV_OFFSET: u64 = 0xcbf29ce484222325;
@@ -110,7 +113,18 @@ fn main() -> Result<(), Box<dyn Error>> {
     stamp("HAGANE_AUDIO_STAMP", &AUDIO)?;
     stamp("HAGANE_BACKDROP_STAMP", &BACKDROP)?;
     stamp("HAGANE_STAGE_STAMP", &STAGE)?;
-    stamp("HAGANE_STATBLOCK_STAMP", &STATBLOCK)
+    stamp("HAGANE_STATBLOCK_STAMP", &STATBLOCK)?;
+    game_version()
+}
+
+fn game_version() -> Result<(), Box<dyn Error>> {
+    let manifest = fs::read_to_string(EMULATOR)?;
+    let version = manifest.lines().find_map(|line| line.strip_prefix(VERSION_OPEN)?.strip_suffix('"')).ok_or_else(|| format!("{EMULATOR} states no version for the bot to stamp lineups with"))?;
+
+    println!("cargo::rerun-if-changed={EMULATOR}");
+    println!("cargo::rustc-env=HAGANE_GAME_VERSION={version}");
+
+    Ok(())
 }
 
 fn stamp(name: &str, listed: &[&str]) -> Result<(), Box<dyn Error>> {

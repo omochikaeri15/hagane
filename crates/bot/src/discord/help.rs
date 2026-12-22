@@ -35,7 +35,7 @@ pub(super) async fn explain(ctx: Context<'_>, command: Option<&str>) -> Result<(
 }
 
 pub(super) const HOME: &str = "home";
-const PAGES: [(&str, &str); 14] = [(HOME, "Home"), ("cat", "Cat"), ("enemy", "Enemy"), ("stage", "Stage"), ("map", "Map"), ("background", "Background"), ("audio", "Audio"), ("popular", "Popular"), ("settings", "Settings"), ("feed", "Feed"), ("website", "Website"), ("invite", "Invite"), ("legal", "Legal"), ("help", "Help")];
+const PAGES: [(&str, &str); 15] = [(HOME, "Home"), ("cat", "Cat"), ("enemy", "Enemy"), ("stage", "Stage"), ("map", "Map"), ("background", "Background"), ("audio", "Audio"), ("transmute", "Transmute"), ("popular", "Popular"), ("settings", "Settings"), ("feed", "Feed"), ("website", "Website"), ("invite", "Invite"), ("legal", "Legal"), ("help", "Help")];
 pub(super) const HELP: &str = "help|";
 const ADMIN_PAGE: (&str, &str) = ("whitelist", "Whitelist");
 const GENERAL: &str = "general";
@@ -72,6 +72,7 @@ pub(super) fn canonical(asked: &str, admin: bool) -> Option<&'static str> {
         "map" | "m" => Some("map"),
         "background" | "bg" | "b" => Some("background"),
         "audio" | "a" => Some("audio"),
+        "transmute" | "t" => Some("transmute"),
         "popular" | "p" => Some("popular"),
         "settings" | "set" => Some("settings"),
         "feed" | "f" => Some("feed"),
@@ -197,6 +198,13 @@ pub(super) fn help_page(page_name: &str, section: &str, prefix: &str, prose: Pro
             .field("Stage or map", "A stage's name or ID (`N 0 7`) sends the music it starts with; a map's lists its stages first. `--search` (`-s`) works here too", false)
             .field("`--boss` (`-b`)", "The boss theme instead. A stage with both gets Standard and Boss buttons", false)
             .field("Examples", "`hg!audio 5`\n`hg!a 7`\n`hg!a earthshaker`\n`hg!a earthshaker -b`\n`hg!a the legend begins`", false),
+        ("transmute", _) => Voiced::new(prefix, "hg!transmute (t)", "`hg!transmute [png | yaml | wikitext] ...`")
+            .field("What you get", prose::PAGE_TRANSMUTE.said(prose), false)
+            .field("File", "Attach a lineup's PNG, YAML or WikiText, or reply to a message that has one. A PNG must be the file Hagane exported, not a screenshot", false)
+            .field("Format", "`png` (`image`, `img`, `p`), `yaml` (`yml`, `y`) or `wikitext` (`wiki`, `wt`, `w`). Without one, a PNG becomes YAML and text becomes a PNG", false)
+            .field("`--text` (`-t`)", "YAML or WikiText as a message instead of a file; a long one still comes as a file", false)
+            .field("WikiText", "Keeps no tech, treasures, Cat Base level or Aku Altar Seal", false)
+            .field("Examples", "`hg!transmute yaml`\n`hg!t wikitext -t`\n`hg!t`", false),
         ("settings", _) => Voiced::new(prefix, "hg!settings (set)", prose::PAGE_SETTINGS.said(prose))
             .field("Language", "Every language the game data has; it also sets which names searches match", false)
             .field("Format", "AVIF (to start, and smallest), WebP or GIF, for animations", false)
@@ -236,6 +244,7 @@ pub(super) fn help_page(page_name: &str, section: &str, prefix: &str, prose: Pro
                 .field("`hg!map` (`m`)", prose::HOME_MAP.said(prose), false)
                 .field("`hg!background` (`bg`, `b`)", prose::HOME_BACKGROUND.said(prose), false)
                 .field("`hg!audio` (`a`)", prose::HOME_AUDIO.said(prose), false)
+                .field("`hg!transmute` (`t`)", prose::HOME_TRANSMUTE.said(prose), false)
                 .field("`hg!popular` (`p`)", prose::HOME_POPULAR.said(prose), false)
                 .field("`hg!settings` (`set`)", prose::HOME_SETTINGS.said(prose), false)
                 .field("`hg!feed` (`f`)", prose::HOME_FEED.said(prose), false)
@@ -295,7 +304,7 @@ mod tests {
                 })
                 .collect()
         };
-        let commands = ["Home", "Cat", "Enemy", "Stage", "Map", "Background", "Audio", "Popular", "Settings", "Feed", "Website", "Invite", "Legal", "Help"].map(str::to_owned).to_vec();
+        let commands = ["Home", "Cat", "Enemy", "Stage", "Map", "Background", "Audio", "Transmute", "Popular", "Settings", "Feed", "Website", "Invite", "Legal", "Help"].map(str::to_owned).to_vec();
 
         assert_eq!(lists(HOME, ""), [("help|1|".to_owned(), commands.clone(), vec!["Home".to_owned()])]);
         assert_eq!(lists("audio", ""), [("help|1|".to_owned(), commands.clone(), vec!["Audio".to_owned()])]);
