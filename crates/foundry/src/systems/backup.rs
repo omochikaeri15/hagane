@@ -23,10 +23,8 @@ const FOLDER: &str = "backups";
 const PART: &str = "part";
 const RESTORING: &str = ".restoring";
 const RETIRED: &str = ".retired";
-const LEGACY: &str = ".backup";
-const LEGACY_STAGING: &str = ".backup.part";
 const GAME_KEPT: [&str; 2] = [RESTORING, RETIRED];
-const MOD_KEPT: [&str; 5] = [RESTORING, RETIRED, LEGACY, LEGACY_STAGING, mods::CACHE];
+const MOD_KEPT: [&str; 3] = [RESTORING, RETIRED, mods::CACHE];
 const DATE_FORMAT: &str = "%Y-%m-%d %H:%M";
 const LEVEL: i32 = 9;
 const BATCH_BYTES: u64 = 32 << 20;
@@ -161,50 +159,6 @@ pub fn tidy() {
         match fs::remove_file(&path) {
             Ok(()) => info!(path = %path.display(), "Removed a backup that was never finished"),
             Err(err) => warn!(path = %path.display(), "A backup that was never finished could not be removed: {}", err),
-        }
-    }
-}
-
-pub fn migrate() {
-    let Ok(entries) = fs::read_dir(architecture::MODS) else {
-        return;
-    };
-
-    for entry in entries.flatten() {
-        let root = entry.path();
-        let legacy = root.join(LEGACY);
-        let unfinished = root.join(LEGACY_STAGING);
-
-        if let Err(err) = clear(&unfinished) {
-            warn!(path = %unfinished.display(), "An unfinished old backup could not be removed: {}", err);
-        }
-
-        if !legacy.is_dir() {
-            continue;
-        }
-
-        let Some(name) = entry.file_name().to_str().map(str::to_owned).filter(|name| plain(name)) else {
-            continue;
-        };
-
-        let Some(folder) = folder() else {
-            return;
-        };
-
-        if archive(&folder, &name).is_file() {
-            info!(name, "The mod already has a backup, dropping its old .backup folder");
-        } else if architecture::has_content(&legacy) {
-            match pack(&legacy, &[], &folder, &name, &|_| {}) {
-                Ok(files) => info!(name, files, "Moved the old .backup folder of a mod into its backup"),
-                Err(reason) => {
-                    error!(name, "Failed to move the old .backup folder of a mod into a backup, leaving it in place: {}", reason);
-                    continue;
-                }
-            }
-        }
-
-        if let Err(err) = clear(&legacy) {
-            warn!(name, "The old .backup folder could not be removed: {}", err);
         }
     }
 }

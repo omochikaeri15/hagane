@@ -120,11 +120,8 @@ impl HaganeApp {
 
         architecture::work_cleanup();
 
-        if let Err(err) = thread::Builder::new().name("backup_migrate".to_owned()).spawn(|| {
-            backup::tidy();
-            backup::migrate();
-        }) {
-            error!("Failed to start moving old mod backups: {}", err);
+        if let Err(err) = thread::Builder::new().name("backup_tidy".to_owned()).spawn(backup::tidy) {
+            error!("Failed to start clearing unfinished backups: {}", err);
         }
 
         info!(settings_ms, "Starting initialization sequence...");
