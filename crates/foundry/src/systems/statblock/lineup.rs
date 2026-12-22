@@ -18,7 +18,7 @@ const COLOR_GOLD: Rgba<u8> = Rgba([240, 196, 60, 255]);
 const COLOR_SHORT: Rgba<u8> = Rgba([241, 98, 1, 255]);
 const COLOR_BLACK: Rgba<u8> = Rgba([0, 0, 0, 255]);
 
-const CANVAS_ROWS: f32 = 1200.0;
+const CANVAS_ROWS: f32 = 1600.0;
 const COLUMNS: usize = 5;
 const CARD: f32 = 130.0;
 const CARD_TALL: f32 = 100.0;
@@ -82,6 +82,10 @@ const EXTRA_TALL: f32 = 18.0;
 const EXTRA_PAD: f32 = 6.0;
 const EXTRA_GAP: f32 = 6.0;
 const EXTRA_ROW: f32 = 24.0;
+const EXTRA_JOIN: f32 = 4.0;
+
+const ARC_BASE: f32 = 7.5;
+const ARC_TALL: f32 = 13.0;
 
 struct Pen<'a, 'f> {
     faces: &'a Faces<'f>,
@@ -224,12 +228,14 @@ fn part(board: &mut Board, pen: &Pen<'_, '_>, held: &LineupPart, at: (f32, f32),
     board.rest(&pen.kind(&note), (words, top + PART_NOTE_BASE), Weight::Regular, PART_NOTE, COLOR_SUPERSCRIPT, &note);
 }
 
-fn extras(board: &mut Board, pen: &Pen<'_, '_>, held: &[String], top: f32) -> f32 {
+fn pills(board: &mut Board, pen: &Pen<'_, '_>, held: &[(&str, Option<String>)], top: f32) -> f32 {
     let (left, room) = (CONTENT_PADDING, board.span());
     let (mut at, mut down) = (left, top);
 
-    for extra in held {
-        let wide = pen.kind(extra).width(Weight::Bold, EXTRA_SIZE, extra) + EXTRA_PAD * 2.0;
+    for (name, short) in held {
+        let named = pen.kind(name).width(Weight::Bold, EXTRA_SIZE, name);
+        let trail = short.as_deref().map_or(0.0, |short| EXTRA_JOIN + pen.kind(short).width(Weight::Bold, EXTRA_SIZE, short));
+        let wide = named + trail + EXTRA_PAD * 2.0;
 
         if at + wide > left + room && at > left {
             at = left;
@@ -237,7 +243,12 @@ fn extras(board: &mut Board, pen: &Pen<'_, '_>, held: &[String], top: f32) -> f3
         }
 
         board.outline((at, down, wide, EXTRA_TALL), RADIUS_SM, BORDER_WIDTH, COLOR_INPUT, COLOR_INPUT_BORDER);
-        board.middle(&pen.kind(extra), (at + EXTRA_PAD, down, EXTRA_TALL), Weight::Bold, EXTRA_SIZE, COLOR_SUPERSCRIPT, extra);
+        board.middle(&pen.kind(name), (at + EXTRA_PAD, down, EXTRA_TALL), Weight::Bold, EXTRA_SIZE, COLOR_SUPERSCRIPT, name);
+
+        if let Some(short) = short.as_deref() {
+            board.middle(&pen.kind(short), (at + EXTRA_PAD + named + EXTRA_JOIN, down, EXTRA_TALL), Weight::Bold, EXTRA_SIZE, COLOR_SHORT, short);
+        }
+
         at += wide + EXTRA_GAP;
     }
 
@@ -306,8 +317,21 @@ pub fn build_lineup_image(
         }
     }
 
-    let more = extras(&mut board, &pen, &data.extras, top + BASE_TALL);
-    let bottom = if data.extras.is_empty() { top + TILE } else { top + BASE_TALL + more - (EXTRA_ROW - EXTRA_TALL) };
+    let tags: Vec<(&str, Option<String>)> = data.extras.iter().map(|extra| (extra.as_str(), None)).collect();
+    let mut down = top + BASE_TALL;
+
+    down += pills(&mut board, &pen, &tags, down);
+
+    for arc in &data.treasures {
+        let head = arc.head.to_uppercase();
+        let sets: Vec<(&str, Option<String>)> = arc.sets.iter().map(|(name, held)| (name.as_str(), Some(format!("{held}%")))).collect();
+
+        board.rest(&pen.kind(&head), (CONTENT_PADDING, down + ARC_BASE), Weight::Bold, PART_LABEL, COLOR_TEXT_WEAK, &head);
+        down += ARC_TALL;
+        down += pills(&mut board, &pen, &sets, down);
+    }
+
+    let bottom = if data.extras.is_empty() && data.treasures.is_empty() { top + TILE } else { down - (EXTRA_ROW - EXTRA_TALL) };
 
     board.advance(bottom - board.top());
 

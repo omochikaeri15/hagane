@@ -206,6 +206,12 @@ pub struct LineupPart {
 }
 
 #[derive(Clone, Debug)]
+pub struct LineupTreasures {
+    pub head: String,
+    pub sets: Vec<(String, i32)>,
+}
+
+#[derive(Clone, Debug)]
 pub struct LineupSheet {
     pub name: String,
     pub version: String,
@@ -213,6 +219,7 @@ pub struct LineupSheet {
     pub parts: Vec<LineupPart>,
     pub powerups: Vec<bool>,
     pub extras: Vec<String>,
+    pub treasures: Vec<LineupTreasures>,
     pub text: String,
 }
 
