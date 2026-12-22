@@ -12,7 +12,7 @@ use crate::systems::loadout;
 use super::board::*;
 use super::draw::{custom_icons, get_icon_image, safe_resize};
 use super::render::PageFonts;
-use super::{LineupPart, LineupSeat, LineupSheet, LineupTalent};
+use super::{LineupPart, LineupSeat, LineupSheet, LineupTalent, LineupTreasure};
 
 const COLOR_GOLD: Rgba<u8> = Rgba([240, 196, 60, 255]);
 const COLOR_SHORT: Rgba<u8> = Rgba([241, 98, 1, 255]);
@@ -82,10 +82,16 @@ const EXTRA_TALL: f32 = 18.0;
 const EXTRA_PAD: f32 = 6.0;
 const EXTRA_GAP: f32 = 6.0;
 const EXTRA_ROW: f32 = 24.0;
-const EXTRA_JOIN: f32 = 4.0;
 
 const ARC_BASE: f32 = 7.5;
 const ARC_TALL: f32 = 13.0;
+
+const PIP: f32 = 7.0;
+const PIP_GAP: f32 = 2.0;
+const PIP_RADIUS: f32 = 2.0;
+const PIP_LEAD: f32 = 7.0;
+const PIP_TRAIL: f32 = 6.0;
+const PIP_WORTH: i32 = 100;
 
 struct Pen<'a, 'f> {
     faces: &'a Faces<'f>,
@@ -228,14 +234,12 @@ fn part(board: &mut Board, pen: &Pen<'_, '_>, held: &LineupPart, at: (f32, f32),
     board.rest(&pen.kind(&note), (words, top + PART_NOTE_BASE), Weight::Regular, PART_NOTE, COLOR_SUPERSCRIPT, &note);
 }
 
-fn pills(board: &mut Board, pen: &Pen<'_, '_>, held: &[(&str, Option<String>)], top: f32) -> f32 {
+fn pills<T>(board: &mut Board, held: &[T], top: f32, wide: impl Fn(&T) -> f32, draw: impl Fn(&mut Board, &T, (f32, f32))) -> f32 {
     let (left, room) = (CONTENT_PADDING, board.span());
     let (mut at, mut down) = (left, top);
 
-    for (name, short) in held {
-        let named = pen.kind(name).width(Weight::Bold, EXTRA_SIZE, name);
-        let trail = short.as_deref().map_or(0.0, |short| EXTRA_JOIN + pen.kind(short).width(Weight::Bold, EXTRA_SIZE, short));
-        let wide = named + trail + EXTRA_PAD * 2.0;
+    for pill in held {
+        let wide = wide(pill) + EXTRA_PAD * 2.0;
 
         if at + wide > left + room && at > left {
             at = left;
@@ -243,16 +247,46 @@ fn pills(board: &mut Board, pen: &Pen<'_, '_>, held: &[(&str, Option<String>)], 
         }
 
         board.outline((at, down, wide, EXTRA_TALL), RADIUS_SM, BORDER_WIDTH, COLOR_INPUT, COLOR_INPUT_BORDER);
-        board.middle(&pen.kind(name), (at + EXTRA_PAD, down, EXTRA_TALL), Weight::Bold, EXTRA_SIZE, COLOR_SUPERSCRIPT, name);
-
-        if let Some(short) = short.as_deref() {
-            board.middle(&pen.kind(short), (at + EXTRA_PAD + named + EXTRA_JOIN, down, EXTRA_TALL), Weight::Bold, EXTRA_SIZE, COLOR_SHORT, short);
-        }
-
+        draw(board, pill, (at + EXTRA_PAD, down));
         at += wide + EXTRA_GAP;
     }
 
     if held.is_empty() { 0.0 } else { down - top + EXTRA_ROW }
+}
+
+fn strip(held: &LineupTreasure) -> f32 {
+    held.pips.len().max(1) as f32 * (PIP + PIP_GAP) - PIP_GAP
+}
+
+fn partial(held: &LineupTreasure) -> Option<String> {
+    held.pips.iter().any(|pip| pip % PIP_WORTH != 0).then(|| format!("{}%", held.pips.iter().sum::<i32>()))
+}
+
+fn treasure(board: &mut Board, pen: &Pen<'_, '_>, held: &LineupTreasure, at: (f32, f32)) {
+    let first = at.0 + pen.kind(&held.name).width(Weight::Bold, EXTRA_SIZE, &held.name) + PIP_LEAD;
+    let top = at.1 + (EXTRA_TALL - PIP) / 2.0;
+
+    board.middle(&pen.kind(&held.name), (at.0, at.1, EXTRA_TALL), Weight::Bold, EXTRA_SIZE, COLOR_SUPERSCRIPT, &held.name);
+
+    for (index, pip) in held.pips.iter().enumerate() {
+        let left = first + index as f32 * (PIP + PIP_GAP);
+
+        board.fill((left, top, PIP, PIP), PIP_RADIUS, COLOR_RULE);
+
+        match (*pip).clamp(0, PIP_WORTH) {
+            0 => {}
+            PIP_WORTH => board.fill((left, top, PIP, PIP), PIP_RADIUS, COLOR_GOLD),
+            part => {
+                let tall = PIP * part as f32 / PIP_WORTH as f32;
+
+                board.fill((left, top + PIP - tall, PIP, tall), (tall / 2.0).min(PIP_RADIUS / 2.0), COLOR_SHORT);
+            }
+        }
+    }
+
+    if let Some(short) = partial(held) {
+        board.middle(&pen.kind(&short), (first + strip(held) + PIP_TRAIL, at.1, EXTRA_TALL), Weight::Bold, EXTRA_SIZE, COLOR_SHORT, &short);
+    }
 }
 
 pub fn build_lineup_image(
@@ -317,21 +351,33 @@ pub fn build_lineup_image(
         }
     }
 
-    let tags: Vec<(&str, Option<String>)> = data.extras.iter().map(|extra| (extra.as_str(), None)).collect();
-    let mut down = top + BASE_TALL;
+    let named = |extra: &String| pen.kind(extra).width(Weight::Bold, EXTRA_SIZE, extra);
+    let more = pills(&mut board, &data.extras, top + BASE_TALL, named, |board, extra, at| {
+        board.middle(&pen.kind(extra), (at.0, at.1, EXTRA_TALL), Weight::Bold, EXTRA_SIZE, COLOR_SUPERSCRIPT, extra);
+    });
+    let mut bottom = if data.extras.is_empty() { top + TILE } else { top + BASE_TALL + more - (EXTRA_ROW - EXTRA_TALL) };
 
-    down += pills(&mut board, &pen, &tags, down);
+    if !data.treasures.is_empty() {
+        let mut down = bottom + ROW_GAP;
 
-    for arc in &data.treasures {
-        let head = arc.head.to_uppercase();
-        let sets: Vec<(&str, Option<String>)> = arc.sets.iter().map(|(name, held)| (name.as_str(), Some(format!("{held}%")))).collect();
+        board.fill((CONTENT_PADDING, down, span, RULE_THICKNESS), 0.0, COLOR_RULE);
+        down += RULE_THICKNESS + BASE_TOP;
 
-        board.rest(&pen.kind(&head), (CONTENT_PADDING, down + ARC_BASE), Weight::Bold, PART_LABEL, COLOR_TEXT_WEAK, &head);
-        down += ARC_TALL;
-        down += pills(&mut board, &pen, &sets, down);
+        for arc in &data.treasures {
+            let head = arc.head.to_uppercase();
+            let wide = |held: &LineupTreasure| {
+                let short = partial(held).map_or(0.0, |short| PIP_TRAIL + pen.kind(&short).width(Weight::Bold, EXTRA_SIZE, &short));
+
+                pen.kind(&held.name).width(Weight::Bold, EXTRA_SIZE, &held.name) + PIP_LEAD + strip(held) + short
+            };
+
+            board.rest(&pen.kind(&head), (CONTENT_PADDING, down + ARC_BASE), Weight::Bold, PART_LABEL, COLOR_TEXT_WEAK, &head);
+            down += ARC_TALL;
+            down += pills(&mut board, &arc.sets, down, wide, |board, held, at| treasure(board, &pen, held, at));
+        }
+
+        bottom = down - (EXTRA_ROW - EXTRA_TALL);
     }
-
-    let bottom = if data.extras.is_empty() && data.treasures.is_empty() { top + TILE } else { down - (EXTRA_ROW - EXTRA_TALL) };
 
     board.advance(bottom - board.top());
 

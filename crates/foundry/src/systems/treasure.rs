@@ -49,6 +49,11 @@ const OUTSIDE_STORY: usize = SLOTS;
 
 pub(crate) const FRUIT_SCALED: [Identity; 5] = [Identity::Freeze, Identity::Slow, Identity::Weaken, Identity::Curse, Identity::Dodge];
 
+pub struct Shortfall {
+    pub name: String,
+    pub chapters: Vec<i32>,
+}
+
 pub fn shortfalls(catalog: &Catalog, config: &Config) -> [Vec<(String, i32)>; 3] {
     let treasures = &catalog.treasures;
     let held = treasures.progress(&config.levels());
@@ -76,8 +81,59 @@ pub fn shortfalls(catalog: &Catalog, config: &Config) -> [Vec<(String, i32)>; 3]
     })
 }
 
+struct Tally {
+    name: String,
+    apart: bool,
+    chapters: Vec<(i32, i32)>,
+}
+
+pub fn gaps(catalog: &Catalog, config: &Config) -> [Vec<Shortfall>; 3] {
+    let treasures = &catalog.treasures;
+    let held = treasures.progress(&config.levels());
+    let full = treasures.progress(&Config::default().levels());
+
+    ARC_SLOTS.map(|slots| {
+        let mut sets: Vec<Tally> = Vec::new();
+
+        for slot in slots {
+            for (group, set) in catalog.groups(slot).iter().enumerate() {
+                let name = titled(catalog, slot, group);
+                let pair = (completion(&held, slot, group), completion(&full, slot, group));
+
+                match sets.iter_mut().find(|held| held.name == name) {
+                    Some(held) => held.chapters.push(pair),
+                    None => sets.push(Tally { name, apart: set.is_chapter_only(), chapters: vec![pair] }),
+                }
+            }
+        }
+
+        sets.into_iter()
+            .filter(|held| held.chapters.iter().any(|(have, most)| have < most))
+            .map(|held| Shortfall { chapters: if held.apart { held.chapters.iter().map(|(have, _)| *have).collect() } else { poured(&held.chapters) }, name: held.name })
+            .collect()
+    })
+}
+
+fn poured(chapters: &[(i32, i32)]) -> Vec<i32> {
+    let mut left: i32 = chapters.iter().map(|(have, _)| have).sum();
+
+    chapters
+        .iter()
+        .map(|(_, most)| {
+            let share = left.min(*most);
+
+            left -= share;
+            share
+        })
+        .collect()
+}
+
+fn titled(catalog: &Catalog, slot: usize, group: usize) -> String {
+    catalog.set(slot, group).map(str::trim).filter(|name| !name.is_empty()).map_or_else(|| format!("Set {}", group + 1), str::to_owned)
+}
+
 fn listed(catalog: &Catalog, slot: usize, group: usize, set: &TreasureGroup, chapter: usize) -> String {
-    let named = catalog.set(slot, group).map(str::trim).filter(|name| !name.is_empty()).map_or_else(|| format!("Set {}", group + 1), str::to_owned);
+    let named = titled(catalog, slot, group);
 
     if set.is_chapter_only() { format!("{named} Ch.{}", chapter + 1) } else { named }
 }

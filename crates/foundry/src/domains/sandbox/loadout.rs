@@ -15,7 +15,7 @@ use crate::domains::settings::Settings;
 use crate::systems::combat::NameBook;
 use crate::systems::combat::lens::Lens;
 use crate::systems::loadout::{self, folded, Format, ENGLISH};
-use crate::systems::statblock::{LineupPart, LineupSeat, LineupSheet, LineupTalent, LineupTreasures, OrbFace};
+use crate::systems::statblock::{LineupPart, LineupSeat, LineupSheet, LineupTalent, LineupTreasure, LineupTreasures, OrbFace};
 use crate::systems::tech::TECHS;
 use crate::systems::treasure;
 
@@ -183,7 +183,12 @@ pub fn picture(lineup: &Lineup, sources: &Sources<'_>) -> LineupSheet {
         parts: parts.into_iter().flatten().collect(),
         powerups: config.items_off.iter().map(|off| !off).collect(),
         extras,
-        treasures: treasure::ARCS.iter().zip(&base.treasures).filter(|(_, sets)| !sets.is_empty()).map(|(arc, sets)| LineupTreasures { head: format!("{arc} Treasures"), sets: sets.clone() }).collect(),
+        treasures: treasure::ARCS
+            .iter()
+            .zip(treasure::gaps(sources.treasures, &config.treasure))
+            .filter(|(_, sets)| !sets.is_empty())
+            .map(|(arc, sets)| LineupTreasures { head: format!("{arc} Treasures"), sets: sets.into_iter().map(|set| LineupTreasure { name: set.name, pips: set.chapters }).collect() })
+            .collect(),
         text: loadout::lineup_yaml(&written),
         name: written.name,
         version: written.version,
