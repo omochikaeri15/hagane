@@ -164,6 +164,47 @@ pub fn open_url(url: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub fn clipboard_text() -> Result<Option<String>, String> {
+    let app = APP.get().ok_or("the Android app handle is not set")?;
+    let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) }.map_err(|err| err.to_string())?;
+    let mut env = vm.attach_current_thread().map_err(|err| err.to_string())?;
+    let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
+    let service = jni(&mut env, "the clipboard service name could not be created", |env| env.new_string("clipboard"))?;
+    let manager = jni(&mut env, "the clipboard could not be reached", |env| {
+        env.call_method(&activity, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", &[JValue::Object(&service)]).and_then(|value| value.l())
+    })?;
+
+    if manager.is_null() {
+        return Ok(None);
+    }
+
+    let clip = jni(&mut env, "the clipboard could not be read", |env| env.call_method(&manager, "getPrimaryClip", "()Landroid/content/ClipData;", &[]).and_then(|value| value.l()))?;
+
+    if clip.is_null() {
+        return Ok(None);
+    }
+
+    let count = jni(&mut env, "the clipboard could not be counted", |env| env.call_method(&clip, "getItemCount", "()I", &[]).and_then(|value| value.i()))?;
+
+    if count < 1 {
+        return Ok(None);
+    }
+
+    let item = jni(&mut env, "the clipboard entry could not be read", |env| env.call_method(&clip, "getItemAt", "(I)Landroid/content/ClipData$Item;", &[JValue::Int(0)]).and_then(|value| value.l()))?;
+    let text = jni(&mut env, "the clipboard entry is not text", |env| {
+        env.call_method(&item, "coerceToText", "(Landroid/content/Context;)Ljava/lang/CharSequence;", &[JValue::Object(&activity)]).and_then(|value| value.l())
+    })?;
+
+    if text.is_null() {
+        return Ok(None);
+    }
+
+    let shown = jni(&mut env, "the clipboard text could not be read", |env| env.call_method(&text, "toString", "()Ljava/lang/String;", &[]).and_then(|value| value.l()))?;
+    let held: String = env.get_string(&JString::from(shown)).map_err(|err| err.to_string())?.into();
+
+    Ok(Some(held))
+}
+
 pub fn installed(package: &str) -> Result<Option<Installed>, String> {
     let app = APP.get().ok_or("the Android app handle is not set")?;
     let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) }.map_err(|err| err.to_string())?;

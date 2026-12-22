@@ -67,7 +67,9 @@ export global Cats {
     in property <[AbilityLine]> spirit-body-2;
     in property <[AbilityIcon]> spirit-footer;
     in property <bool> stats-missing;
-    in property <string> export-label: "Export Image";
+    in property <string> export-label: "Generate";
+    in-out property <int> export-format;
+    in property <[string]> export-formats: ["Image", "YAML", "WikiText"];
     in property <Tone> export-tone: Tone.primary;
 
     in property <bool> has-talents;
@@ -127,6 +129,7 @@ export global Cats {
     callback mode-picked(int);
     callback trait-picked(int);
     callback export-image();
+    callback export-format-set(int);
     callback toggle-talents(bool);
     callback orb-tapped(int);
     callback orb-toggled(int);
@@ -581,6 +584,18 @@ export component MoreDialog inherits Dialog {
                     }
                     Btn { width: 48px; height: 24px; text-size: 11px; tone: Tone.toggle; active: orb.toggle && orb.lit; enabled: orb.toggle; label: orb.toggle ? Cats.toggle-label : Cats.no-toggle; pad-x: 0px; pad-y: 0px; clicked => { Cats.orb-toggled(index); } }
                 }
+            }
+        }
+        if Cats.tab == 0: Rule { }
+        VerticalLayout {
+            spacing: 6px;
+            HorizontalLayout {
+                alignment: center;
+                Combo { width: 130px; height: 32px; text-size: 13px; enabled: false; options: ["File"]; current: 0; }
+            }
+            HorizontalLayout {
+                alignment: center;
+                Combo { width: 130px; height: 32px; text-size: 13px; options: Cats.export-formats; current <=> Cats.export-format; selected(index) => { Cats.export-format-set(index); } }
             }
         }
         if Cats.tab == 1: HorizontalLayout {

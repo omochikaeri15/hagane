@@ -1,5 +1,6 @@
 mod finder;
 mod form;
+mod manage;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -467,6 +468,7 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
         }
     });
 
+    manage::wire(window, &state, context);
     refresh(window, &state, context);
 
     if state.borrow().data.selected_mod.is_none() {

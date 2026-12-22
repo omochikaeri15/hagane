@@ -14,6 +14,7 @@ export struct ComboSample { name: string, effect: string, note: string }
 export struct ComboRow { line: int, name: string, effect: string, note: string, active: bool, banned: bool, icons: [image], has: [bool] }
 export struct JailBonus { id: int, title: string, detail: string, icon: image, has-icon: bool, fallback: string, level: int, limit: int, permanent: bool }
 export struct SavedRow { index: int, name: string, count: string, selected: bool }
+export struct ManageFace { label: string, tone: Tone }
 export struct ConfigEntry { label: string, hint: string, value: string }
 export struct ItemRow { label: string, on: bool, allowed: bool }
 export struct VitalRow { name: string, hp: string }
@@ -47,6 +48,11 @@ export global Sandbox {
     in property <[string]> combo-strengths;
     in property <int> combo-strength;
     in-out property <bool> lineups-open;
+    in-out property <bool> manage-open;
+    in property <[ManageFace]> manage-exports;
+    in property <ManageFace> manage-file: { label: "File", tone: Tone.primary };
+    in property <ManageFace> manage-paste: { label: "Paste", tone: Tone.primary };
+    in property <bool> can-paste;
     in property <[SavedRow]> saved;
     in-out property <string> saved-search;
     in property <string> delete-label: "Delete";
@@ -222,6 +228,10 @@ export global Sandbox {
     callback lineup-delete();
     callback lineup-pick(int);
     callback lineup-renamed(string);
+    callback lineup-duplicate();
+    callback manage-export(int);
+    callback manage-import();
+    callback manage-pasted();
     callback saved-search-changed(string);
     callback unit-closed();
     callback orb-type-set(int);
@@ -1147,7 +1157,7 @@ component LineupsDialog inherits Dialog {
     kind: DialogKind.lineups;
     title: "Lineups";
     panel-width: 340px;
-    body-height: 420px;
+    body-height: Sandbox.jail-ready ? 420px : 460px;
     VerticalLayout {
         padding: 16px;
         spacing: 10px;
@@ -1174,7 +1184,38 @@ component LineupsDialog inherits Dialog {
                 press := Tap { enabled: !Shell.swiping; tapped => { Sandbox.lineup-pick(row.index); } }
             }
         }
+        if !Sandbox.jail-ready: HorizontalLayout {
+            spacing: 10px;
+            Btn { label: "Manage"; height: 30px; text-size: 13px; horizontal-stretch: 1; clicked => { Sandbox.manage-open = true; Shell.summon(DialogKind.lineup-manage); } }
+            Btn { label: "Duplicate"; height: 30px; text-size: 13px; horizontal-stretch: 1; clicked => { Sandbox.lineup-duplicate(); } }
+        }
         Input { text: Sandbox.lineup-name; placeholder: "Lineup Name"; height: 30px; text-size: 13px; edited(value) => { Sandbox.lineup-renamed(value); } }
+    }
+}
+
+component ManageDialog inherits Dialog {
+    open <=> Sandbox.manage-open;
+    kind: DialogKind.lineup-manage;
+    title: "Manage Lineup";
+    panel-width: 340px;
+    VerticalLayout {
+        padding: 16px;
+        spacing: 16px;
+        VerticalLayout {
+            spacing: 6px;
+            Label { text: "Export"; font-size: 14px; bold: true; }
+            Combo { height: 32px; text-size: 14px; options: ["File"]; current: 0; enabled: false; }
+            HorizontalLayout {
+                spacing: 8px;
+                for held[index] in Sandbox.manage-exports: Btn { label: held.label; tone: held.tone; height: 32px; text-size: 13px; horizontal-stretch: 1; clicked => { Sandbox.manage-export(index); } }
+            }
+        }
+        VerticalLayout {
+            spacing: 6px;
+            Label { text: "Import"; font-size: 14px; bold: true; }
+            Btn { label: Sandbox.manage-file.label; tone: Sandbox.manage-file.tone; height: 32px; text-size: 14px; clicked => { Sandbox.manage-import(); } }
+            if Sandbox.can-paste: Btn { label: Sandbox.manage-paste.label; tone: Sandbox.manage-paste.tone; height: 32px; text-size: 14px; clicked => { Sandbox.manage-pasted(); } }
+        }
     }
 }
 
@@ -1364,6 +1405,7 @@ export component SandboxPage inherits Rectangle {
         }
     }
     LineupsDialog { }
+    ManageDialog { }
     FilterDialog { open <=> Sandbox.filter-open; kind: DialogKind.sandbox-filter; }
     JailBonusDialog { }
     UnitDialog { }

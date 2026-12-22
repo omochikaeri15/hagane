@@ -86,6 +86,18 @@ pub fn installed(package: &str) -> Result<Option<Installed>, String> {
 
 pub const DEVICE_IMPORT: bool = cfg!(target_os = "android");
 
+pub const PASTE: bool = cfg!(target_os = "android");
+
+#[cfg(target_os = "android")]
+pub fn clipboard_text() -> Result<Option<String>, String> {
+    crate::android::clipboard_text()
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn clipboard_text() -> Result<Option<String>, String> {
+    Err("The clipboard can only be read on Android".to_owned())
+}
+
 #[cfg(target_os = "android")]
 pub fn publish(path: &Path, folder: &str, mime: &str) -> Result<String, String> {
     crate::android::publish(path, folder, mime)

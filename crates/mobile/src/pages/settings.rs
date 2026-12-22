@@ -1,3 +1,4 @@
+mod backups;
 mod source;
 
 use std::cell::RefCell;
@@ -1135,6 +1136,7 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
     refresh(window, &state, context);
 
     source::wire(window, context);
+    backups::wire(window, context);
 
     state
 }

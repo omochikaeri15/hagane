@@ -90,6 +90,13 @@ export global Mods {
     in-out property <string> pack-name;
     in property <bool> export-running;
     in property <string> export-log;
+    in-out property <bool> manage-open;
+    in property <string> backup-label: "Backup";
+    in property <Tone> backup-tone: Tone.primary;
+    in property <string> restore-label: "Restore";
+    in property <Tone> restore-tone: Tone.danger;
+    in property <bool> restore-ready;
+    in property <string> manage-note;
 
     callback select(int);
     callback search-changed(string);
@@ -97,6 +104,9 @@ export global Mods {
     callback toggle();
     callback open-export();
     callback open-edit();
+    callback open-manage();
+    callback manage-backup();
+    callback manage-restore();
     callback delete();
     callback metadata(int, string);
     callback open-add();
@@ -166,10 +176,11 @@ component Details inherits VerticalLayout {
     Rule { }
     actions := HorizontalLayout {
         spacing: 8px;
-        Btn { tone: Mods.enabled ? Tone.danger : Tone.success; label: Mods.enabled ? "Disable" : "Enable"; enabled: !Mods.mounting; text-size: 13px; height: 32px; width: (actions.width - 24px) / 4; clicked => { Mods.toggle(); } }
-        Btn { label: "Edit"; enabled: Mods.can-edit; text-size: 13px; height: 32px; width: (actions.width - 24px) / 4; clicked => { Mods.open-edit(); } }
-        Btn { label: "Export"; text-size: 13px; height: 32px; width: (actions.width - 24px) / 4; clicked => { Mods.open-export(); } }
-        Btn { tone: Tone.danger; label: Mods.delete-label; enabled: Mods.can-delete && !Mods.mounting; text-size: 13px; height: 32px; width: (actions.width - 24px) / 4; clicked => { Mods.delete(); } }
+        Btn { tone: Mods.enabled ? Tone.danger : Tone.success; label: Mods.enabled ? "Disable" : "Enable"; enabled: !Mods.mounting; text-size: 13px; height: 32px; pad-x: 2px; width: (actions.width - 32px) / 5; clicked => { Mods.toggle(); } }
+        Btn { label: "Edit"; enabled: Mods.can-edit; text-size: 13px; height: 32px; pad-x: 2px; width: (actions.width - 32px) / 5; clicked => { Mods.open-edit(); } }
+        Btn { label: "Manage"; text-size: 13px; height: 32px; pad-x: 2px; width: (actions.width - 32px) / 5; clicked => { Mods.open-manage(); } }
+        Btn { label: "Export"; text-size: 13px; height: 32px; pad-x: 2px; width: (actions.width - 32px) / 5; clicked => { Mods.open-export(); } }
+        Btn { tone: Tone.danger; label: Mods.delete-label; enabled: Mods.can-delete && !Mods.mounting; text-size: 13px; height: 32px; pad-x: 2px; width: (actions.width - 32px) / 5; clicked => { Mods.delete(); } }
     }
     Rule { }
     OutlinedCard {
@@ -278,6 +289,24 @@ component ExportDialog inherits Dialog {
     }
 }
 
+component ManageDialog inherits Dialog {
+    open <=> Mods.manage-open;
+    kind: DialogKind.mods-manage;
+    title: "Manage Mod";
+    panel-width: 320px;
+    VerticalLayout {
+        padding: 16px;
+        spacing: 8px;
+        Label { text: "Data"; font-size: 14px; bold: true; }
+        HorizontalLayout {
+            spacing: 8px;
+            Btn { label: Mods.backup-label; tone: Mods.backup-tone; height: 32px; text-size: 14px; horizontal-stretch: 1; clicked => { Mods.manage-backup(); } }
+            Btn { label: Mods.restore-label; tone: Mods.restore-tone; enabled: Mods.restore-ready; height: 32px; text-size: 14px; horizontal-stretch: 1; clicked => { Mods.manage-restore(); } }
+        }
+        if Mods.manage-note != "": Label { text: Mods.manage-note; font-size: 12px; weak: true; wrap: word-wrap; }
+    }
+}
+
 component FinderDialog inherits Dialog {
     title: Finder.title;
     open <=> Finder.open;
@@ -376,6 +405,7 @@ export component ModsPage inherits Rectangle {
     }
     AddDialog { }
     ExportDialog { }
+    ManageDialog { }
     FinderDialog { }
     FormDialog { }
 }

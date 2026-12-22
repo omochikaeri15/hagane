@@ -2,6 +2,7 @@ mod battle;
 mod config;
 mod jailbreak;
 mod lineup;
+mod manage;
 mod orbs;
 mod replay;
 mod state;
@@ -426,6 +427,7 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
     });
 
     lineup::wire(window, &state, context);
+    manage::wire(window, &state, context);
     jailbreak::wire(window, &state, context);
     config::wire(window, &state, context);
     replay::wire(window, &state, context);

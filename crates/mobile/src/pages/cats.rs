@@ -7,6 +7,7 @@ use std::sync::{Arc, OnceLock};
 
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
 use slint::{Color, ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
+use tracing::error;
 
 use codex::cat::unit::{Talent, TalentGroup};
 use codex::combat::orb::FIRST_FORM;
@@ -32,6 +33,7 @@ use foundry::systems::combat::registry::{
     STAT_RANGE, STAT_RARITY, STAT_SPEED, StatContext, StatsDef, format_stat, get_display_def,
 };
 use foundry::systems::combat::{AbilityItem, CustomIcon, Mark, NameBook, RenderContext, TalentIdentities, present_identities, talent_identities};
+use foundry::systems::loadout::{self, Format};
 use foundry::systems::statblock::mark_ring;
 use foundry::systems::treasure::Bonus;
 use foundry::Vault;
@@ -46,6 +48,8 @@ use crate::roster::{Entry, Roster};
 use crate::{AbilityIcon, AbilityLine, AppWindow, Cats, ComboCard, ComboEffect, ComboSlot, DialogKind, FilterIcon, FilterLabeled, HeaderBtn, Material, Page, RangeField, RuleChip, Rules, Sandbox, Shell, StatCell, TalentRow, Tone};
 
 const FORM_LABELS: [&str; 4] = ["Normal", "Evolved", "True", "Ultra"];
+const EXPORT_FORMATS: [Format; 3] = [Format::Image, Format::Yaml, Format::WikiText];
+const GENERATE: &str = "Generate";
 const TAB_LABELS: [&str; 4] = ["Abilities", "Talents", "Details", "Animation"];
 const EMPTY_CAT_ICON: &str = "uni.png";
 const TALENT_HISTORY_CAP: usize = 3;
@@ -1011,6 +1015,15 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
         if let Some(ui) = weak.upgrade() {
             export(&ui, &held, &ctx);
         }
+    });
+
+    cats.set_export_format(i32::from(context.memory.get().cat_export_format));
+
+    let ctx = Rc::clone(context);
+    cats.on_export_format_set(move |index| {
+        let picked = u8::try_from(index).ok().filter(|index| usize::from(*index) < EXPORT_FORMATS.len()).unwrap_or(0);
+
+        ctx.memory.update(|held| held.cat_export_format = picked);
     });
 
     let (held, ctx, weak) = on(&state, context, window);
@@ -1983,8 +1996,9 @@ fn export(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
     let finished = move |_: &AppWindow| landing.borrow_mut().exporting = false;
     let face: detail::Face = Rc::new(set_export_face);
     let global = GlobalContext { treasure: &treasure, ..globals.context(&vault) };
+    let format = EXPORT_FORMATS.get(usize::from(context.memory.get().cat_export_format)).copied().unwrap_or_default();
 
-    if tab == Tab::Details {
+    if tab == Tab::Details && format == Format::Image {
         state.borrow_mut().exporting = true;
         return detail::export_details(ui, context, cat_statblock::details(&cat, form, global), face, finished);
     }
@@ -2005,6 +2019,22 @@ fn export(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
         },
         orbs: &worn,
     };
+
+    if format != Format::Image {
+        let catalog = vault.vds.cats.orbs(&vault.vfs);
+        let spoken = vault.vds.names.book(&vault.vfs, &globals.localizable);
+        let unit = cat_statblock::loadout(&subject, &catalog, format, &spoken);
+        let saved = loadout::text(&unit, format)
+            .zip(loadout::file_name(&unit, format))
+            .ok_or_else(|| "The cat could not be written out".to_owned())
+            .and_then(|(body, file)| loadout::save(&body, &file));
+
+        if let Err(reason) = &saved {
+            error!("The cat could not be exported as {format}: {reason}");
+        }
+
+        return detail::settle(ui, context, saved.is_ok(), face);
+    }
 
     if tab == Tab::Talents {
         let Some(data) = cat_statblock::talents(subject) else {
@@ -2044,6 +2074,7 @@ fn show_dials(cats: &Cats<'_>, stats: &Entity, seen: Lens) {
 
 pub fn set_export_face(ui: &AppWindow, label: &str, tone: Tone) {
     let cats = ui.global::<Cats>();
+    let label = if label == detail::EXPORT_IDLE { GENERATE } else { label };
 
     cats.set_export_label(label.into());
     cats.set_export_tone(tone);

@@ -7,6 +7,7 @@ import { Drawer, EdgeGrab } from "../widgets/drawer.slint";
 import { Shell, Tap, DialogKind } from "../shell.slint";
 
 export struct LangRow { label: string, weak: bool, none: bool }
+export struct BackupRow { name: string, saved: string, size: string, restore: string, remove: string }
 export struct ArcRow { name: string, value: string, tuned: bool }
 export struct TreasureItem { label: string, level: int, stage: int }
 export struct TreasureSet { name: string, effect: string, items: [TreasureItem] }
@@ -93,6 +94,13 @@ export global Settings {
     in property <Tone> game-tone: Tone.neutral;
     in property <bool> game-enabled;
     in property <bool> can-open-files;
+    in-out property <bool> backups-open;
+    in property <[BackupRow]> backups;
+    in property <string> backup-status: "Ready";
+    in property <float> backup-ratio: 1;
+    in property <string> backup-create-label: "Create Database Backup";
+    in property <Tone> backup-create-tone: Tone.primary;
+    in property <bool> backup-game;
     in property <string> open-files-label: "Open \"files\" Folder";
     in property <Tone> open-files-tone: Tone.primary;
 
@@ -170,6 +178,10 @@ export global Settings {
     callback rules-reset();
     callback delete-game();
     callback open-files();
+    callback open-backups();
+    callback backup-create();
+    callback backup-restore(int);
+    callback backup-delete(int);
     callback orientation-set(int);
     callback toggle-fullscreen(bool);
     callback exports-set(int);
@@ -451,6 +463,62 @@ component ExceptionsDialog inherits Dialog {
     }
 }
 
+component BackupMark inherits Rectangle {
+    in property <string> mark;
+    in property <color> ink;
+    callback tapped;
+    width: 30px;
+    Text { text: root.mark; color: root.ink; font-size: 18px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+    Tap { enabled: !Shell.swiping; tapped => { root.tapped(); } }
+}
+
+component BackupsDialog inherits Dialog {
+    title: "Manage Backups";
+    open <=> Settings.backups-open;
+    kind: DialogKind.backups;
+    panel-width: 420px;
+    body-height: 420px;
+    VerticalLayout {
+        padding: 16px;
+        spacing: 10px;
+        Btn { label: Settings.backup-create-label; tone: Settings.backup-create-tone; enabled: Settings.backup-game; height: 32px; text-size: 14px; clicked => { Settings.backup-create(); } }
+        Label { text: Settings.backup-status; font-size: 13px; overflow: elide; }
+        Rectangle {
+            height: 14px;
+            background: Theme.progress-track;
+            border-radius: Theme.radius-sm;
+            clip: true;
+            Rectangle { x: 0; width: parent.width * clamp(Settings.backup-ratio, 0.0, 1.0); height: parent.height; background: Theme.primary; }
+        }
+        HorizontalLayout {
+            padding-left: 38px;
+            padding-right: 38px;
+            spacing: 8px;
+            Label { text: "Backup Name"; font-size: 12px; weak: true; horizontal-stretch: 1; overflow: elide; }
+            Label { text: "Last Backup Date"; font-size: 12px; weak: true; width: 104px; overflow: elide; }
+            Label { text: "Size on Disk"; font-size: 12px; weak: true; width: 66px; overflow: elide; }
+        }
+        if Settings.backups.length == 0: Label { text: "No backups yet"; font-size: 13px; weak: true; horizontal-alignment: center; }
+        ListView {
+            mouse-drag-pan-enabled: true;
+            vertical-stretch: 1;
+            for row[index] in Settings.backups: Rectangle {
+                height: 40px;
+                background: Theme.bg-strong;
+                border-radius: Theme.radius-sm;
+                HorizontalLayout {
+                    spacing: 8px;
+                    BackupMark { mark: row.restore; ink: Theme.success; tapped => { Settings.backup-restore(index); } }
+                    Text { text: row.name; color: Theme.text; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                    Text { text: row.saved; color: Theme.weak-text; font-size: 12px; vertical-alignment: center; width: 104px; overflow: elide; }
+                    Text { text: row.size; color: Theme.weak-text; font-size: 12px; vertical-alignment: center; width: 66px; overflow: elide; }
+                    BackupMark { mark: row.remove; ink: Theme.danger; tapped => { Settings.backup-delete(index); } }
+                }
+            }
+        }
+    }
+}
+
 component LanguagesDialog inherits Dialog {
     title: "Languages";
     open <=> Settings.languages-open;
@@ -551,6 +619,7 @@ export component SettingsPage inherits Rectangle {
                     Section {
                         title: "Disk";
                         if Settings.can-open-files: Btn { label: Settings.open-files-label; tone: Settings.open-files-tone; width: 200px; height: 32px; text-size: 14px; clicked => { Settings.open-files(); } }
+                        Btn { label: "Manage Backups"; width: 200px; height: 32px; text-size: 14px; clicked => { Settings.open-backups(); } }
                         Btn { label: Settings.game-label; tone: Settings.game-tone; enabled: Settings.game-enabled; width: 200px; height: 32px; text-size: 14px; clicked => { Settings.delete-game(); } }
                     }
                     Section {
@@ -622,4 +691,5 @@ export component SettingsPage inherits Rectangle {
     CloudDialog { visible: Settings.cloud-open && Settings.tab == 5; }
     ExceptionsDialog { visible: Settings.exceptions-open && Settings.tab == 7; }
     LanguagesDialog { visible: Settings.languages-open && Settings.tab == 7; }
+    BackupsDialog { visible: Settings.backups-open && Settings.tab == 6; }
 }

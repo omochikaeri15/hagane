@@ -134,7 +134,7 @@ pub fn export_image(ui: &AppWindow, context: &Rc<Context>, kind: &'static str, f
     });
 }
 
-fn settle(ui: &AppWindow, context: &Rc<Context>, ok: bool, face: Face) {
+pub fn settle(ui: &AppWindow, context: &Rc<Context>, ok: bool, face: Face) {
     let (label, tone) = if ok { ("Exported!", Tone::StatusSuccess) } else { ("Failed!", Tone::StatusDanger) };
 
     face(ui, label, tone);
