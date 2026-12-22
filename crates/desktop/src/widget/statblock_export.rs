@@ -34,7 +34,7 @@ pub enum JobResult {
     Save(Result<(), String>),
 }
 
-fn copy_to_clipboard(clipboard: &mut Clipboard, image: &RgbaImage) -> Result<(), String> {
+pub(crate) fn copy_to_clipboard(clipboard: &mut Clipboard, image: &RgbaImage) -> Result<(), String> {
     let (width, height) = image.dimensions();
     let data = ImageData {
         width: width as usize,

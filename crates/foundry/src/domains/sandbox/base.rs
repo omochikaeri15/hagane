@@ -17,6 +17,9 @@ const KIND_CELL: usize = 1;
 const LEVEL_CELL: usize = 2;
 const CASTLE_LEVEL_CELL: usize = 0;
 const BARE: i32 = 0;
+const CANNON_ART: u32 = 0;
+const STYLE_ART: u32 = 2;
+const FOUNDATION_ART: u32 = 3;
 
 pub const CANNONS: [&str; 8] = [
     "Cat Cannon",
@@ -130,6 +133,22 @@ fn resist_label<'a>(part: i32, kind: Option<&i32>, resists: &[Identity], label: 
     kind.and_then(|kind| usize::try_from(*kind).ok())
         .and_then(|kind| resists.get(kind))
         .map_or_else(|| name(part), |resist| label(*resist).to_owned())
+}
+
+fn art(group: u32, part: i32) -> String {
+    format!("nyankoCastle_{group:03}_{part:02}.png")
+}
+
+pub fn cannon_art(part: i32) -> String {
+    art(CANNON_ART, part)
+}
+
+pub fn style_art(part: i32) -> String {
+    art(STYLE_ART, part)
+}
+
+pub fn foundation_art(part: i32) -> String {
+    art(FOUNDATION_ART, part)
 }
 
 pub fn cannon_effect(part: i32, names: &NameBook) -> String {

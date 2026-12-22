@@ -7,6 +7,7 @@ use iced::widget::image::Handle;
 use arboard::Clipboard;
 use iced::widget::{button, column, container, image as iced_image, mouse_area, pick_list, row, scrollable, sensor, stack, text, text_input, Column, Row, Space};
 use iced::{mouse, Border, Color, Element, Font, Length, Padding, Point, Size, Task, Theme};
+use image::RgbaImage;
 use tracing::{debug, error, info};
 
 use foundry::common::context::GlobalContext;
@@ -19,7 +20,9 @@ use foundry::domains::sandbox::loadout::{self as sheet, Sources};
 use foundry::domains::sandbox::rules::Rules;
 use foundry::domains::sandbox::{mount_of, Arrangement, Cell, Edge, Lineup, Member, Placed, Roster, BENCH_SLOTS, LINEUP_SLOTS};
 use foundry::domains::settings::Settings;
+use foundry::common::formats;
 use foundry::systems::loadout::{self, Action, Format};
+use foundry::systems::statblock;
 use foundry::Vfs;
 use foundry::Source;
 use foundry::common::gfx::open_image;
@@ -31,8 +34,10 @@ use crate::common::dialog;
 use crate::common::feedback::{Slot as Confirm, CONFIRM_SHORT_LABEL, FAILURE_LABEL};
 use crate::common::glyphs::{Clipper, Ruler};
 use crate::common::header_icon;
+use crate::common::SpriteSheet;
 use crate::domains::cat::{self, Picked};
 use crate::editor;
+use crate::widget::statblock_export::copy_to_clipboard;
 use crate::widget::{list_row, popup, roster_list, scrim, smooth_scroll, subsection};
 
 use super::combos;
@@ -43,13 +48,16 @@ const BENCH_NOTE: &str = "Does not affect battle";
 const UNIT_POPUP: popup::Spec = popup::Spec::new(popup::Kind::SandboxUnit, Size::new(760.0, 540.0));
 const MANAGE_POPUP: popup::Spec = popup::Spec::new(popup::Kind::LineupManage, Size::new(348.0, 296.0));
 const IMPORT_FILTER: &str = "Lineup";
-const IMPORT_EXTENSIONS: [&str; 2] = ["yaml", "wikitext"];
+const IMPORT_EXTENSIONS: [&str; 3] = ["yaml", "wikitext", "png"];
+const ITEM_SHEET: &str = "img019";
+const ICON_SHEET: &str = "img015";
 const PASTE_HINT: &str = "Paste...";
 const IMPORTED_LABEL: &str = "Imported!";
-const MANAGE_WIDTH: f32 = 154.0;
+const MANAGE_SPAN: f32 = 316.0;
 const MANAGE_GAP: f32 = 8.0;
 const MANAGE_PADDING: f32 = 16.0;
-const SHARED_FORMATS: [Format; 2] = [Format::Yaml, Format::WikiText];
+const SHARED_FORMATS: [Format; 3] = [Format::Image, Format::Yaml, Format::WikiText];
+const MANAGE_WIDTH: f32 = (MANAGE_SPAN - MANAGE_GAP * (SHARED_FORMATS.len() as f32 - 1.0)) / SHARED_FORMATS.len() as f32;
 pub(super) const RIPE: Duration = Duration::from_millis(160);
 pub(super) const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 pub(super) const SLACK: f32 = 6.0;
@@ -261,7 +269,8 @@ pub enum Message {
     ManageWritten(Format, Result<(), String>),
     ManageExpired,
     ManageImport,
-    ManageRead(Option<Result<String, String>>),
+    ManageDrawn(Format, Result<Option<Arc<RgbaImage>>, String>),
+    ManageRead(Option<Result<Vec<u8>, String>>),
     ManageTyped(String),
     ManagePasted(String),
     ManageImportExpired,
@@ -910,7 +919,22 @@ impl State {
 
                 Task::none()
             }
-            Message::ManageGenerate(format) => self.generate(format, app_state, ctx),
+            Message::ManageGenerate(format) => self.generate(format, settings, app_state, ctx),
+            Message::ManageDrawn(format, drawn) => {
+                self.writing = None;
+
+                let passed = match drawn {
+                    Ok(None) => Ok(()),
+                    Ok(Some(image)) => self.ensure_clipboard().map_or_else(|| Err("Clipboard unavailable".to_owned()), |clipboard| copy_to_clipboard(clipboard, &image)),
+                    Err(err) => Err(err),
+                };
+
+                if let Err(err) = &passed {
+                    error!("The lineup image could not be made: {err}");
+                }
+
+                self.written.set((format, passed.is_ok()), Message::ManageExpired)
+            }
             Message::ManageWritten(format, result) => {
                 self.writing = None;
                 self.written.set((format, result.is_ok()), Message::ManageExpired)
@@ -932,7 +956,7 @@ impl State {
                     async {
                         let path = dialog::file(IMPORT_FILTER, &IMPORT_EXTENSIONS).await?;
 
-                        Some(smol::unblock(move || std::fs::read_to_string(&path).map_err(|err| err.to_string()).inspect_err(|err| error!("The lineup file could not be read: {err}"))).await)
+                        Some(smol::unblock(move || std::fs::read(&path).map_err(|err| err.to_string()).inspect_err(|err| error!("The lineup file could not be read: {err}"))).await)
                     },
                     Message::ManageRead,
                 )
@@ -941,7 +965,14 @@ impl State {
                 self.importing = false;
 
                 match read {
-                    Some(Ok(text)) => self.import(&text, Entry::File, settings, app_state, ctx),
+                    Some(Ok(bytes)) => match loadout::text_of(&bytes) {
+                        Some(text) => self.import(&text, Entry::File, settings, app_state, ctx),
+                        None => {
+                            error!("The picture carries no lineup, so nothing was imported");
+
+                            self.imported.set((Entry::File, false), Message::ManageImportExpired)
+                        }
+                    },
                     Some(Err(_)) => self.imported.set((Entry::File, false), Message::ManageImportExpired),
                     None => Task::none(),
                 }
@@ -1010,7 +1041,35 @@ impl State {
         }
     }
 
-    fn generate(&mut self, format: Format, app_state: &AppState, ctx: GlobalContext<'_>) -> Task<Message> {
+    fn drawing(sheets: &[SpriteSheet], lineup: &Lineup, sources: &Sources<'_>, settings: &Settings, action: Action) -> Task<Message> {
+        let format = Format::Image;
+        let vfs = &sources.global.vault.vfs;
+        let data = sheet::picture(lineup, sources);
+        let layers: Vec<_> = match !sheets.is_empty() && sheets.iter().all(SpriteSheet::is_settled) {
+            true => sheets.iter().map(|sheet| sheet.core.clone()).collect(),
+            false => formats::sheets(vfs, ICON_SHEET),
+        };
+        let items = formats::sheets(vfs, ITEM_SHEET);
+        let priority = settings.general.language_priority.clone();
+        let file = loadout::named_file(&data.name, format);
+
+        Task::perform(
+            smol::unblock(move || {
+                let image = statblock::build_lineup_image(&priority, &layers, &items, &data, &statblock::PageFonts::embedded())?;
+
+                if action == Action::Copy {
+                    return Ok(Some(Arc::new(image)));
+                }
+
+                let bytes = statblock::lineup_png(&image, &data)?;
+
+                loadout::save_bytes(&bytes, &file.ok_or("The lineup image has no file name")?).map(|_| None)
+            }),
+            move |drawn: Result<Option<Arc<RgbaImage>>, String>| Message::ManageDrawn(format, drawn),
+        )
+    }
+
+    fn generate(&mut self, format: Format, settings: &Settings, app_state: &AppState, ctx: GlobalContext<'_>) -> Task<Message> {
         if self.writing.is_some() {
             return Task::none();
         }
@@ -1022,6 +1081,16 @@ impl State {
         let parts = Parts::load(&ctx.vault.vfs);
         let treasures = ctx.vault.vds.treasures.catalog(&ctx.vault.vfs);
         let sources = Sources { cats: &self.inspector.data.cats, config: &app_state.sandbox.config, parts: &parts, treasures: &treasures, global: ctx, version: emulator::runtime::VERSION };
+
+        if format == Format::Image {
+            let task = Self::drawing(self.inspector.img015(), lineup, &sources, settings, app_state.sandbox.lineup_action);
+
+            self.writing = Some(format);
+            self.written.clear();
+
+            return task;
+        }
+
         let written = sheet::lineup(lineup, &sources, format);
         let (Some(body), Some(file)) = (loadout::lineup_text(&written, format), loadout::lineup_file_name(&written, format)) else {
             return Task::none();
@@ -1090,12 +1159,12 @@ impl State {
 
     fn manage_body(&self, action: Action) -> Element<'_, Message> {
         let pick = pick_list(Action::ALL, Some(action), Message::ManagePick)
-            .width(Length::Fixed(MANAGE_WIDTH * 2.0 + MANAGE_GAP))
+            .width(Length::Fixed(MANAGE_SPAN))
             .style(theme::combo_box)
             .menu_style(theme::combo_box_menu);
         let buttons = SHARED_FORMATS.iter().fold(Row::new().spacing(MANAGE_GAP), |held, format| held.push(self.format_button(*format, action)));
         let export = subsection("Export", column![pick, buttons].spacing(MANAGE_GAP));
-        let wide = MANAGE_WIDTH * 2.0 + MANAGE_GAP;
+        let wide = MANAGE_SPAN;
         let ended = |entry: Entry| self.imported.get().filter(|(held, _)| *held == entry).map(|(_, passed)| *passed);
         let file = match (self.importing, ended(Entry::File)) {
             (true, _) => theme::sized_button("Importing...", wide, theme::warning_status),

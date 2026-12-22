@@ -5,6 +5,8 @@ mod details;
 #[cfg(feature = "statblock")]
 mod draw;
 #[cfg(feature = "statblock")]
+mod lineup;
+#[cfg(feature = "statblock")]
 mod render;
 #[cfg(feature = "statblock")]
 mod stage;
@@ -22,6 +24,8 @@ use crate::systems::combat::{AbilityItem, Mark};
 pub use details::build_details_image;
 #[cfg(feature = "statblock")]
 pub use draw::mark_ring;
+#[cfg(feature = "statblock")]
+pub use lineup::{build_lineup_image, lineup_png};
 #[cfg(feature = "statblock")]
 pub use render::{Fonts, PageFonts, build_statblock_image};
 #[cfg(feature = "statblock")]
@@ -173,6 +177,43 @@ impl TalentsData {
 
         format!("{}.Lv{}.talents.png", self.head.id_str, level)
     }
+}
+
+#[derive(Clone, Debug)]
+pub struct LineupTalent {
+    pub item: AbilityItem,
+    pub level: u8,
+    pub max_level: u8,
+}
+
+#[derive(Clone, Debug)]
+pub struct LineupSeat {
+    pub icon: Option<Source>,
+    pub name: String,
+    pub id: String,
+    pub level: String,
+    pub talents: Vec<LineupTalent>,
+    pub orbs: Vec<OrbFace>,
+}
+
+#[derive(Clone, Debug)]
+pub struct LineupPart {
+    pub label: &'static str,
+    pub art: Option<Source>,
+    pub name: String,
+    pub effect: String,
+    pub level: i32,
+}
+
+#[derive(Clone, Debug)]
+pub struct LineupSheet {
+    pub name: String,
+    pub version: String,
+    pub seats: Vec<LineupSeat>,
+    pub parts: Vec<LineupPart>,
+    pub powerups: Vec<bool>,
+    pub extras: Vec<String>,
+    pub text: String,
 }
 
 #[derive(Clone, Debug)]

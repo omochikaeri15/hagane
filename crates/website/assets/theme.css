@@ -663,7 +663,8 @@ img { user-select: none; -webkit-user-select: none; }
 .manage-lineup .manage-pick { width: 316px; box-sizing: border-box; }
 .manage-lineup .manage-pick.idle { display: flex; align-items: center; color: var(--weak-text); background-image: none; cursor: default; }
 .manage-lineup .manage-pick.idle:hover { border-color: var(--bg-strong); }
-.manage-row { display: flex; gap: 8px; }
+.manage-row { display: flex; gap: 8px; width: 316px; }
+.manage-row .export-btn.wide { flex: 1 1 0; width: auto; min-width: 0; }
 .manage-lineup { gap: 16px; }
 .export-btn.wide.full { width: 316px; }
 .manage-lineup .manage-paste { width: 316px; height: 32px; box-sizing: border-box; resize: none; overflow: hidden; white-space: nowrap; font: inherit; }

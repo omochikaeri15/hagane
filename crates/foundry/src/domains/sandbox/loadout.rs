@@ -8,13 +8,14 @@ use codex::combat::orb::FIRST_FORM;
 use crate::common::context::GlobalContext;
 use crate::common::region;
 use crate::domains::cat::game::stats::seeded_level;
-use crate::domains::cat::scanner::CatEntry;
+use crate::domains::cat::scanner::{self, CatEntry};
 use crate::domains::cat::statblock::{self, Subject};
 use crate::domains::cat::{files, level, orbs, waiter};
 use crate::domains::settings::Settings;
 use crate::systems::combat::NameBook;
 use crate::systems::combat::lens::Lens;
 use crate::systems::loadout::{self, folded, Format, ENGLISH};
+use crate::systems::statblock::{LineupPart, LineupSeat, LineupSheet, LineupTalent, OrbFace};
 use crate::systems::tech::TECHS;
 use crate::systems::treasure;
 
@@ -118,6 +119,73 @@ pub fn lineup(lineup: &Lineup, sources: &Sources<'_>, format: Format) -> loadout
         title: Some(lineup.name.trim()).filter(|name| !name.is_empty() && *name != UNNAMED).map(str::to_owned),
         base: base(sources, &spoken),
         units: lineup.slots.iter().map(|member| unit(member, sources, format, &spoken)).collect(),
+    }
+}
+
+const CASTLE_TAG: &str = "Cat Base Lv";
+const ALTAR_TAG: &str = "Aku Altar Seal ";
+
+fn seated(member: &Member, unit: &loadout::Unit, sources: &Sources<'_>, faces: &orbs::Faces) -> LineupSeat {
+    let global = sources.global;
+    let vfs = &global.vault.vfs;
+    let bare = |icon| LineupSeat { icon, name: unit.name.clone(), id: unit.id.clone(), level: unit.level.clone(), talents: Vec::new(), orbs: Vec::new() };
+
+    let Some(cat) = sources.cats.iter().find(|cat| cat.id == member.id) else {
+        return bare(scanner::orphan_icon(vfs, member.id, member.form).map(|path| vfs.source(&path)));
+    };
+
+    let worn = worn(member, cat, global);
+    let subject = Subject {
+        cat,
+        form: member.form,
+        current_level: level::total(&member.level, cat.unitbuy.level_caps()),
+        level_input: &member.level,
+        talent_levels: Some(&member.talents),
+        is_conjure_expanded: false,
+        global,
+        grants: None,
+        lens: Lens::default(),
+        orbs: &worn,
+    };
+    let talents = match member.form >= FIRST_FORM {
+        true => statblock::talents(subject).map_or_else(Vec::new, |held| {
+            held.cards.into_iter().filter(|card| card.level > 0).map(|card| LineupTalent { item: card.item, level: card.level, max_level: card.max_level }).collect()
+        }),
+        false => Vec::new(),
+    };
+    let catalog = global.vault.vds.cats.orbs(vfs);
+    let orbs = worn.iter().filter_map(|held| Some(OrbFace { id: held.id, image: faces.face(catalog.get(held.id as usize)?)?, dimmed: false, lit: false })).collect();
+
+    LineupSeat { talents, orbs, ..bare(scanner::deploy_icon(vfs, cat, member.form).map(|path| vfs.source(&path))) }
+}
+
+pub fn picture(lineup: &Lineup, sources: &Sources<'_>) -> LineupSheet {
+    let vfs = &sources.global.vault.vfs;
+    let config = sources.config;
+    let written = self::lineup(lineup, sources, Format::Yaml);
+    let faces = if lineup.slots.iter().any(|member| member.equipped().next().is_some()) { orbs::Faces::load(vfs) } else { orbs::Faces::default() };
+    let part = |label: &'static str, art: String, held: Option<&loadout::Part>| {
+        held.map(|held| LineupPart { label, art: vfs.find(&art).map(|path| vfs.source(&path)), name: held.name.clone(), effect: held.effect.clone(), level: held.level })
+    };
+    let base = &written.base;
+    let parts = [
+        part("Cannon", base::cannon_art(config.cannon.unwrap_or(BARE)), base.cannon.as_ref()),
+        part("Foundation", base::foundation_art(config.foundation.unwrap_or(BARE)), base.foundation.as_ref()),
+        part("Style", base::style_art(config.style.unwrap_or(BARE)), base.style.as_ref()),
+    ];
+    let extras = base.castle.map(|level| format!("{CASTLE_TAG}{level}")).into_iter()
+        .chain(base.techs.iter().map(|(name, level)| format!("{name} {level}")))
+        .chain(base.altar.map(|level| format!("{ALTAR_TAG}{level}")))
+        .collect();
+
+    LineupSheet {
+        seats: lineup.slots.iter().zip(&written.units).map(|(member, unit)| seated(member, unit, sources, &faces)).collect(),
+        parts: parts.into_iter().flatten().collect(),
+        powerups: config.items_off.iter().map(|off| !off).collect(),
+        extras,
+        text: loadout::lineup_yaml(&written),
+        name: written.name,
+        version: written.version,
     }
 }
 

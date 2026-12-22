@@ -266,7 +266,7 @@ fn flush_word(line: String, word: &str, font: &impl Font, scale: PxScale, max_w:
     }
 }
 
-const BASELINE_REFERENCE: &str = "0";
+pub(super) const BASELINE_REFERENCE: &str = "0";
 
 pub(super) struct RoundedClip<'a> {
     img: &'a mut RgbaImage,
@@ -336,7 +336,7 @@ impl Canvas for RoundedClip<'_> {
     }
 }
 
-fn ink_bounds(font: &impl Font, scale: PxScale, text: &str) -> Option<(f32, f32)> {
+pub(super) fn ink_bounds(font: &impl Font, scale: PxScale, text: &str) -> Option<(f32, f32)> {
     let scaled = font.as_scaled(scale);
     let mut caret = 0.0;
     let mut top = f32::MAX;

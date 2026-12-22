@@ -9,7 +9,7 @@ use tracing::error;
 use foundry::Source;
 use foundry::common::formats::SpriteSheet;
 use foundry::systems::loadout::{self, Format};
-use foundry::systems::statblock::{self, DetailsData, Fonts, PageFonts, StageFonts, StageSheet, StatblockData, TalentsData};
+use foundry::systems::statblock::{self, DetailsData, Fonts, LineupSheet, PageFonts, StageFonts, StageSheet, StatblockData, TalentsData};
 
 use crate::platform::{Bytes, Fault, Platform, Script};
 use crate::systems::library::Library;
@@ -20,6 +20,7 @@ const ARRIVAL_LIMIT_MS: u32 = 10_000;
 const IMAGE_MIME: &str = "image/png";
 const TEXT_MIME: &str = "text/plain";
 const GENERATE_LABEL: &str = "Generate";
+const ARRIVAL_ROUNDS: usize = 3;
 
 pub(crate) struct Statblock {
     pub(crate) data: StatblockData,
@@ -348,6 +349,93 @@ fn action_labels(action: loadout::Action) -> (&'static str, &'static str) {
     match action {
         loadout::Action::Copy => ("Copying...", "Copied!"),
         loadout::Action::File => ("Exporting...", "Exported!"),
+    }
+}
+
+pub(crate) struct LineupShot {
+    pub(crate) data: LineupSheet,
+    pub(crate) sheets: Rc<Vec<SpriteSheet>>,
+    pub(crate) items: Rc<Vec<SpriteSheet>>,
+    pub(crate) priority: Vec<String>,
+}
+
+impl LineupShot {
+    fn settled(&self) -> bool {
+        let icons = self.data.seats.iter().filter_map(|seat| seat.icon.as_ref());
+        let arts = self.data.parts.iter().filter_map(|part| part.art.as_ref());
+
+        icons.chain(arts).all(|picture: &Source| picture.read().is_ok())
+    }
+}
+
+async fn deliver_lineup(platform: &Platform, typefaces: &Typefaces, library: Library, request: Callback<(), Option<Rc<LineupShot>>>, first: Rc<LineupShot>, chosen: loadout::Action) -> Result<(), Fault> {
+    let mut shot = first;
+
+    for _ in 0..ARRIVAL_ROUNDS {
+        if !library.waiting() && shot.settled() {
+            break;
+        }
+
+        arrived(platform, library).await;
+        shot = request.call(()).unwrap_or(shot);
+    }
+
+    let text = fonts(platform, typefaces).await?;
+    let extra = stage_fonts(platform, typefaces).await?;
+    let image = statblock::build_lineup_image(&shot.priority, &shot.sheets, &shot.items, &shot.data, &PageFonts { text: text.fonts(), bold: &extra.bold }).map_err(Fault)?;
+
+    match chosen {
+        loadout::Action::Copy => platform.host().copy_image(png(&image)?).await,
+        loadout::Action::File => {
+            let bytes = statblock::lineup_png(&image, &shot.data).map_err(Fault)?;
+            let name = loadout::named_file(&shot.data.name, Format::Image).ok_or_else(|| Fault("the lineup image has no file name".to_owned()))?;
+
+            platform.host().download(&name, IMAGE_MIME, Bytes::from(bytes));
+            Ok(())
+        }
+    }
+}
+
+#[component]
+pub(crate) fn LineupImageButton(action: loadout::Action, request: Callback<(), Option<Rc<LineupShot>>>) -> Element {
+    let platform = use_context::<Platform>();
+    let typefaces = use_context::<Typefaces>();
+    let library = use_context::<Library>();
+    let phase = use_signal(|| Phase::Idle);
+    let mut ran = use_signal(loadout::Action::default);
+    let chosen = if platform.host().can_copy() { action } else { loadout::Action::File };
+    let run = use_callback(move |()| {
+        let platform = platform.clone();
+        let typefaces = typefaces.clone();
+        let mut phase = phase;
+
+        if *phase.peek() == Phase::Busy {
+            return;
+        }
+
+        ran.set(chosen);
+
+        let Some(first) = request.call(()) else {
+            spawn(settle(platform, phase, false));
+            return;
+        };
+
+        phase.set(Phase::Busy);
+
+        spawn(async move {
+            let outcome = deliver_lineup(&platform, &typefaces, library, request, first, chosen).await;
+
+            if let Err(fault) = &outcome {
+                error!("The lineup image export failed: {fault}");
+            }
+
+            settle(platform, phase, outcome.is_ok()).await;
+        });
+    });
+    let (busy, success) = action_labels(ran());
+
+    rsx! {
+        button { class: "{class(phase())} wide", disabled: phase() == Phase::Busy, onclick: move |_| run.call(()), {label(phase(), Format::Image.label(), busy, success)} }
     }
 }
 

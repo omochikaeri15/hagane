@@ -23,6 +23,11 @@ const LEVEL_MARKS: [&str; 5] = ["lvl.", "lvl", "lv.", "lv", "level"];
 const FREE_SLOT: &str = "?";
 const FENCE: &str = "```";
 const DOCUMENT_MARK: &str = "---";
+const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+const PNG_HEAD: usize = 33;
+const PNG_TEXT: &[u8; 4] = b"iTXt";
+const PNG_KEY: &str = "yaml";
+const CRC_POLYNOMIAL: u32 = 0xedb8_8320;
 #[cfg(feature = "disk")]
 const EXPORTS: &str = "exports";
 
@@ -86,7 +91,7 @@ impl Format {
 
     fn extension(self) -> Option<&'static str> {
         match self {
-            Format::Image => None,
+            Format::Image => Some("png"),
             Format::Yaml => Some("yaml"),
             Format::WikiText => Some("wikitext"),
         }
@@ -448,6 +453,69 @@ pub fn read(text: &str) -> Option<Sheet> {
     }
 }
 
+fn crc(parts: &[&[u8]]) -> u32 {
+    let mut held = u32::MAX;
+
+    for byte in parts.iter().flat_map(|part| part.iter()) {
+        held ^= u32::from(*byte);
+
+        for _ in 0..8 {
+            held = if held & 1 == 1 { (held >> 1) ^ CRC_POLYNOMIAL } else { held >> 1 };
+        }
+    }
+
+    !held
+}
+
+pub fn embed(png: &[u8], text: &str) -> Option<Vec<u8>> {
+    let (head, rest) = png.split_at_checked(PNG_HEAD).filter(|_| png.starts_with(&PNG_SIGNATURE))?;
+    let mut data = Vec::with_capacity(PNG_KEY.len() + text.len() + 5);
+
+    data.extend_from_slice(PNG_KEY.as_bytes());
+    data.extend_from_slice(&[0, 0, 0, 0, 0]);
+    data.extend_from_slice(text.as_bytes());
+
+    let mut held = Vec::with_capacity(png.len() + data.len() + 12);
+
+    held.extend_from_slice(head);
+    held.extend_from_slice(&u32::try_from(data.len()).ok()?.to_be_bytes());
+    held.extend_from_slice(PNG_TEXT);
+    held.extend_from_slice(&data);
+    held.extend_from_slice(&crc(&[PNG_TEXT, &data]).to_be_bytes());
+    held.extend_from_slice(rest);
+
+    Some(held)
+}
+
+pub fn embedded(png: &[u8]) -> Option<String> {
+    let mut rest = png.strip_prefix(&PNG_SIGNATURE)?;
+
+    while let Some((head, after)) = rest.split_at_checked(8) {
+        let size = usize::try_from(u32::from_be_bytes(head.get(..4)?.try_into().ok()?)).ok()?;
+        let (data, tail) = after.split_at_checked(size)?;
+
+        if head.get(4..) == Some(PNG_TEXT)
+            && let Some(body) = data.strip_prefix(PNG_KEY.as_bytes()).and_then(|body| body.strip_prefix(&[0, 0, 0]))
+        {
+            let mut fields = body.splitn(3, |byte| *byte == 0);
+
+            return fields.nth(2).and_then(|text| String::from_utf8(text.to_vec()).ok());
+        }
+
+        rest = tail.get(4..)?;
+    }
+
+    None
+}
+
+pub fn text_of(bytes: &[u8]) -> Option<String> {
+    if bytes.starts_with(&PNG_SIGNATURE) {
+        return embedded(bytes);
+    }
+
+    Some(String::from_utf8_lossy(bytes).into_owned())
+}
+
 pub fn level(base: u32, plus: u32) -> String {
     if plus > 0 { format!("{base}{LEVEL_JOIN}{plus}") } else { base.to_string() }
 }
@@ -599,7 +667,11 @@ pub fn lineup_text(lineup: &Lineup, format: Format) -> Option<String> {
 }
 
 pub fn lineup_file_name(lineup: &Lineup, format: Format) -> Option<String> {
-    let safe: String = lineup.name.chars().filter(|glyph| !UNSAFE_NAME.contains(glyph) && !glyph.is_control()).collect();
+    named_file(&lineup.name, format)
+}
+
+pub fn named_file(name: &str, format: Format) -> Option<String> {
+    let safe: String = name.chars().filter(|glyph| !UNSAFE_NAME.contains(glyph) && !glyph.is_control()).collect();
     let safe = safe.trim();
     let stem = if safe.is_empty() { UNNAMED_LINEUP } else { safe };
 
@@ -613,16 +685,21 @@ pub fn file_name(unit: &Unit, format: Format) -> Option<String> {
 }
 
 #[cfg(feature = "disk")]
-pub fn save(body: &str, file_name: &str) -> Result<PathBuf, String> {
+pub fn save_bytes(body: &[u8], file_name: &str) -> Result<PathBuf, String> {
     let folder = Path::new(EXPORTS);
 
     fs::create_dir_all(folder).map_err(|err| err.to_string())?;
 
     let path = folder.join(file_name);
 
-    fs::write(&path, format!("{body}\n")).map_err(|err| err.to_string())?;
+    fs::write(&path, body).map_err(|err| err.to_string())?;
 
     Ok(path)
+}
+
+#[cfg(feature = "disk")]
+pub fn save(body: &str, file_name: &str) -> Result<PathBuf, String> {
+    save_bytes(format!("{body}\n").as_bytes(), file_name)
 }
 
 #[cfg(test)]
@@ -758,5 +835,24 @@ mod tests {
         assert_eq!(sheet.base.unwrap().powerups, ["Rich Cat", "Cat CPU"]);
         assert!(read("{{Lineup|Cat|20}}").unwrap().base.is_none(), "a lineup that names no base part leaves the base alone");
         assert!(read("hello there").is_none());
+    }
+
+    // A lineup picture carries its own lineup, so the picture alone can be imported. The data must
+    // not stop the file from opening as a picture anywhere else.
+    #[test]
+    fn a_picture_carries_its_lineup_and_still_opens() {
+        let mut plain = Vec::new();
+
+        image::RgbaImage::from_pixel(3, 2, image::Rgba([10, 20, 30, 255])).write_to(&mut std::io::Cursor::new(&mut plain), image::ImageFormat::Png).unwrap();
+
+        let text = "Name: Floor 3\nCat: ネコ [000-1]";
+        let carried = embed(&plain, text).unwrap();
+
+        assert_eq!(embedded(&carried).as_deref(), Some(text));
+        assert_eq!(text_of(&carried).as_deref(), Some(text));
+        assert_eq!(image::load_from_memory(&carried).unwrap().to_rgba8().dimensions(), (3, 2));
+        assert_eq!(text_of(&plain), None, "a picture with no lineup in it is not a lineup");
+        assert_eq!(text_of(b"Cat: Cat [000-1]").as_deref(), Some("Cat: Cat [000-1]"));
+        assert!(embed(b"not a picture", text).is_none());
     }
 }

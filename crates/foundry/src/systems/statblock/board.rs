@@ -410,6 +410,36 @@ impl Board {
         }
     }
 
+    pub(super) fn bare(width: f32, rows: f32) -> Self {
+        let wide = (width.ceil() as i32 * RENDER_SCALE) as u32;
+
+        Self { image: RgbaImage::from_pixel(wide, px(rows) as u32, COLOR_BACKGROUND), at: 0, sections: 0 }
+    }
+
+    fn set(&mut self, kind: &Type<'_, '_>, at: (f32, i32), weight: Weight, size: f32, color: Rgba<u8>, line: &str) {
+        let style = Type::style(size, color);
+
+        self.reach(at.1 + style.base.y.ceil() as i32);
+        style.draw(&mut self.image, color, px(at.0), at.1, kind.face(weight, line), line);
+    }
+
+    pub(super) fn cap(kind: &Type<'_, '_>, weight: Weight, size: f32, line: &str) -> f32 {
+        ink_bounds(kind.face(weight, line), Type::style(size, COLOR_TEXT).base, BASELINE_REFERENCE).map_or(0.0, |(top, bottom)| (bottom - top) / RENDER_SCALE as f32)
+    }
+
+    pub(super) fn rest(&mut self, kind: &Type<'_, '_>, at: (f32, f32), weight: Weight, size: f32, color: Rgba<u8>, line: &str) {
+        let low = ink_bounds(kind.face(weight, line), Type::style(size, color).base, BASELINE_REFERENCE).map_or(0.0, |(_, bottom)| bottom);
+
+        self.set(kind, (at.0, px(at.1) - low.round() as i32), weight, size, color, line);
+    }
+
+    pub(super) fn middle(&mut self, kind: &Type<'_, '_>, band: (f32, f32, f32), weight: Weight, size: f32, color: Rgba<u8>, line: &str) {
+        let (top, bottom) = ink_bounds(kind.face(weight, line), Type::style(size, color).base, BASELINE_REFERENCE).unwrap_or((0.0, 0.0));
+        let lift = ((px(band.2) as f32 - (bottom - top)) / 2.0 - top).round() as i32;
+
+        self.set(kind, (band.0, px(band.1) + lift), weight, size, color, line);
+    }
+
     pub(super) fn close(self) -> RgbaImage {
         let height = ((self.at + px(CONTENT_PADDING)).max(1) as u32).min(self.image.height());
 

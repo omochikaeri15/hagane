@@ -20,7 +20,7 @@ use foundry::domains::sandbox::{Arrangement, BENCH_SLOTS, Cell, Edge, LINEUP_SLO
 use foundry::systems::loadout::{self, Action, Format};
 use foundry::systems::treasure::Bonus;
 
-use crate::domains::cat::{self, FilterPopup, SelectedCat};
+use crate::domains::cat::{self, FilterPopup, SelectedCat, icons};
 use crate::platform::{Picture, Platform};
 use crate::systems::context::{self, Shared};
 use crate::systems::export::{self, Written};
@@ -60,8 +60,9 @@ pub(super) const CONFIRM_MS: u32 = 2000;
 const CONFIRM_LABEL: &str = "Sure?";
 const MANAGE_WIDTH: f32 = 348.0;
 const SHARED_FORMATS: [Format; 2] = [Format::Yaml, Format::WikiText];
-const IMPORT_ACCEPT: &str = ".yaml,.wikitext";
-const IMPORT_LIMIT: u64 = 1024 * 1024;
+const IMPORT_ACCEPT: &str = ".yaml,.wikitext,.png";
+const IMPORT_LIMIT: u64 = 8 * 1024 * 1024;
+const ITEM_SHEET: &str = "img019";
 const IMPORT_BUSY: &str = "Importing...";
 const IMPORT_DONE: &str = "Imported!";
 const PASTE_HINT: &str = "Paste...";
@@ -716,6 +717,24 @@ pub(crate) fn Editor(cats: Cats, globals: Shared, rules: Ruled, altar: Option<u3
         Some(Written { body: loadout::lineup_text(&written, format)?, file: loadout::lineup_file_name(&written, format)? })
     });
 
+    let shot_cats = Rc::clone(&cats.0);
+    let shot_globals = globals.clone();
+    let shot_pictures = pictures.clone();
+    let lineup_shot = Callback::new(move |()| {
+        let held = sandbox.peek();
+        let lineup = held.roster.current()?;
+        let vault = shot_globals.0.vault();
+        let parts = Parts::load(&vault.vfs);
+        let treasures = vault.vds.treasures.catalog(&vault.vfs);
+        let sources = Sources { cats: &shot_cats, config: &held.config, parts: &parts, treasures: &treasures, global: shot_globals.0.context(), version: emulator::runtime::VERSION };
+
+        Some(Rc::new(export::LineupShot {
+            data: sheet::picture(lineup, &sources),
+            sheets: icons::sheets(&shot_pictures, &shot_globals, icons::IMG015),
+            items: icons::sheets(&shot_pictures, &shot_globals, ITEM_SHEET),
+            priority: settings.peek().general.language_priority.clone(),
+        }))
+    });
     let library = use_context::<Library>();
     let file_phase = use_signal(|| export::Phase::Idle);
     let paste_phase = use_signal(|| export::Phase::Idle);
@@ -943,6 +962,7 @@ pub(crate) fn Editor(cats: Cats, globals: Shared, rules: Ruled, altar: Option<u3
                         div { class: "combo manage-pick idle", {Action::File.label()} }
                     }
                     div { class: "manage-row",
+                        export::LineupImageButton { action: lineup_action, request: lineup_shot }
                         for format in SHARED_FORMATS {
                             export::TextButton { key: "{format}", format, action: lineup_action, text: lineup_text }
                         }
@@ -958,7 +978,13 @@ pub(crate) fn Editor(cats: Cats, globals: Shared, rules: Ruled, altar: Option<u3
                             spawn(async move {
                                 match picking.await {
                                     Ok(Some(picked)) => match picked.bytes {
-                                        Some(bytes) => import.call((String::from_utf8_lossy(&bytes).into_owned(), file_phase)),
+                                        Some(bytes) => match loadout::text_of(&bytes) {
+                                            Some(text) => import.call((text, file_phase)),
+                                            None => {
+                                                error!("The picture carries no lineup, so nothing was imported");
+                                                export::settle(platform, file_phase, false).await;
+                                            }
+                                        },
                                         None => {
                                             error!("The lineup file is {} bytes, too large to be a lineup", picked.size);
                                             export::settle(platform, file_phase, false).await;

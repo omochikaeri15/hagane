@@ -4,6 +4,7 @@ mod localizable;
 mod param;
 
 pub mod img015;
+pub mod img019;
 pub mod img022;
 pub mod sound;
 
