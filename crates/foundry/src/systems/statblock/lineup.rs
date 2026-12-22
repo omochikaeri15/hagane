@@ -12,7 +12,7 @@ use crate::systems::loadout;
 use super::board::*;
 use super::draw::{custom_icons, get_icon_image, safe_resize};
 use super::render::PageFonts;
-use super::{LineupPart, LineupSeat, LineupSheet, LineupTalent, LineupTreasure};
+use super::{LineupExtra, LineupPart, LineupSeat, LineupSheet, LineupTalent, LineupTreasure};
 
 const COLOR_GOLD: Rgba<u8> = Rgba([240, 196, 60, 255]);
 const COLOR_SHORT: Rgba<u8> = Rgba([241, 98, 1, 255]);
@@ -57,7 +57,6 @@ const TALENT_DROP: f32 = 0.5;
 const OUTLINE: f32 = 0.5;
 
 const BASE_TOP: f32 = 10.0;
-const BASE_TALL: f32 = 50.0;
 const TILE: f32 = 40.0;
 const TILE_ART: f32 = 34.0;
 const TILE_RADIUS: f32 = 5.0;
@@ -68,6 +67,7 @@ const PART_NAME: f32 = 8.5;
 const PART_NAME_FLOOR: f32 = 5.5;
 const PART_NAME_BASE: f32 = 20.5;
 const PART_NOTE: f32 = 6.5;
+const PART_NOTE_FLOOR: f32 = 5.0;
 const PART_NOTE_BASE: f32 = 35.0;
 const PART_JOIN: &str = "  \u{00b7}  ";
 const PART_SLOTS: f32 = 3.0;
@@ -83,8 +83,12 @@ const EXTRA_PAD: f32 = 6.0;
 const EXTRA_GAP: f32 = 6.0;
 const EXTRA_ROW: f32 = 24.0;
 
+const STAT_GAP: f32 = 4.0;
+const STAT_SIDE: f32 = 12.0;
+
 const ARC_BASE: f32 = 7.5;
 const ARC_TALL: f32 = 13.0;
+const TECH_HEAD: &str = "Tech";
 
 const PIP: f32 = 7.0;
 const PIP_GAP: f32 = 2.0;
@@ -220,8 +224,8 @@ fn part(board: &mut Board, pen: &Pen<'_, '_>, held: &LineupPart, at: (f32, f32),
     let (left, top) = at;
     let words = left + TILE + TILE_GAP;
     let label = held.label.to_uppercase();
-    let note = format!("Lv{}{PART_JOIN}{}", held.level, held.effect);
     let (size, shown) = pen.fit(Weight::Bold, PART_NAME, PART_NAME_FLOOR, room - TILE - TILE_GAP, &held.name);
+    let (small, note) = pen.fit(Weight::Regular, PART_NOTE, PART_NOTE_FLOOR, room - TILE - TILE_GAP, &format!("Lv{}{PART_JOIN}{}", held.level, held.effect));
 
     board.outline((left, top, TILE, TILE), TILE_RADIUS, BORDER_WIDTH, COLOR_INPUT, COLOR_INPUT_BORDER);
 
@@ -231,7 +235,7 @@ fn part(board: &mut Board, pen: &Pen<'_, '_>, held: &LineupPart, at: (f32, f32),
 
     board.rest(&pen.kind(&label), (words, top + PART_LABEL_BASE), Weight::Bold, PART_LABEL, COLOR_TEXT_WEAK, &label);
     board.rest(&pen.kind(&shown), (words, top + PART_NAME_BASE), Weight::Bold, size, COLOR_TEXT, &shown);
-    board.rest(&pen.kind(&note), (words, top + PART_NOTE_BASE), Weight::Regular, PART_NOTE, COLOR_SUPERSCRIPT, &note);
+    board.rest(&pen.kind(&note), (words, top + PART_NOTE_BASE), Weight::Regular, small, COLOR_SUPERSCRIPT, &note);
 }
 
 fn pills<T>(board: &mut Board, held: &[T], top: f32, wide: impl Fn(&T) -> f32, draw: impl Fn(&mut Board, &T, (f32, f32))) -> f32 {
@@ -252,6 +256,37 @@ fn pills<T>(board: &mut Board, held: &[T], top: f32, wide: impl Fn(&T) -> f32, d
     }
 
     if held.is_empty() { 0.0 } else { down - top + EXTRA_ROW }
+}
+
+fn sides(pen: &Pen<'_, '_>, held: &LineupExtra) -> (f32, f32) {
+    (pen.kind(&held.name).width(Weight::Bold, EXTRA_SIZE, &held.name), pen.kind(&held.value).width(Weight::Bold, EXTRA_SIZE, &held.value))
+}
+
+fn extra(board: &mut Board, pen: &Pen<'_, '_>, held: &LineupExtra, at: (f32, f32), room: (f32, f32)) {
+    let cell = at.0 + room.0 + EXTRA_PAD;
+    let wide = room.1 + EXTRA_PAD * 2.0;
+    let worth = sides(pen, held).1;
+
+    board.fill((cell, at.1, wide, EXTRA_TALL), RADIUS_SM, COLOR_INPUT_BORDER);
+    board.fill((cell, at.1, RADIUS_SM, EXTRA_TALL), 0.0, COLOR_INPUT_BORDER);
+    board.middle(&pen.kind(&held.name), (at.0, at.1, EXTRA_TALL), Weight::Bold, EXTRA_SIZE, COLOR_SUPERSCRIPT, &held.name);
+    board.middle(&pen.kind(&held.value), (cell + (wide - worth) / 2.0, at.1, EXTRA_TALL), Weight::Bold, EXTRA_SIZE, COLOR_TEXT, &held.value);
+}
+
+fn divide(board: &mut Board, bottom: f32) -> f32 {
+    let rule = bottom + ROW_GAP;
+
+    board.fill((CONTENT_PADDING, rule, board.span(), RULE_THICKNESS), 0.0, COLOR_RULE);
+
+    rule + RULE_THICKNESS + BASE_TOP
+}
+
+fn head(board: &mut Board, pen: &Pen<'_, '_>, line: &str, top: f32) -> f32 {
+    let shown = line.to_uppercase();
+
+    board.rest(&pen.kind(&shown), (CONTENT_PADDING, top + ARC_BASE), Weight::Bold, PART_LABEL, COLOR_TEXT_WEAK, &shown);
+
+    top + ARC_TALL
 }
 
 fn strip(held: &LineupTreasure) -> f32 {
@@ -335,7 +370,9 @@ pub fn build_lineup_image(
     top += BASE_TOP;
 
     let items = img019::ITEMS as f32 * (ITEM + ITEM_GAP) - ITEM_GAP;
-    let each = (span - items - TILE_GAP) / PART_SLOTS;
+    let room = data.extras.iter().map(|held| sides(&pen, held)).fold((0.0f32, 0.0f32), |most, held| (most.0.max(held.0), most.1.max(held.1)));
+    let stats = if data.extras.is_empty() { 0.0 } else { room.0 + room.1 + EXTRA_PAD * 4.0 + STAT_SIDE };
+    let each = (span - items - TILE_GAP - stats) / PART_SLOTS;
 
     for (index, held) in data.parts.iter().enumerate() {
         part(&mut board, &pen, held, (CONTENT_PADDING + index as f32 * each, top), each - TILE_GAP);
@@ -351,28 +388,38 @@ pub fn build_lineup_image(
         }
     }
 
-    let named = |extra: &String| pen.kind(extra).width(Weight::Bold, EXTRA_SIZE, extra);
-    let more = pills(&mut board, &data.extras, top + BASE_TALL, named, |board, extra, at| {
-        board.middle(&pen.kind(extra), (at.0, at.1, EXTRA_TALL), Weight::Bold, EXTRA_SIZE, COLOR_SUPERSCRIPT, extra);
-    });
-    let mut bottom = if data.extras.is_empty() { top + TILE } else { top + BASE_TALL + more - (EXTRA_ROW - EXTRA_TALL) };
+    for (index, held) in data.extras.iter().enumerate() {
+        let (left, down) = (CONTENT_PADDING + span - items - stats, top + index as f32 * (EXTRA_TALL + STAT_GAP));
+
+        board.outline((left, down, stats - STAT_SIDE, EXTRA_TALL), RADIUS_SM, BORDER_WIDTH, COLOR_INPUT, COLOR_INPUT_BORDER);
+        extra(&mut board, &pen, held, (left + EXTRA_PAD, down), room);
+    }
+
+    let mut bottom = top + TILE;
+
+    if !data.techs.is_empty() {
+        let down = divide(&mut board, bottom);
+        let down = head(&mut board, &pen, TECH_HEAD, down);
+        let wide = |held: &LineupExtra| {
+            let (named, worth) = sides(&pen, held);
+
+            named + EXTRA_PAD * 2.0 + worth
+        };
+
+        bottom = down + pills(&mut board, &data.techs, down, wide, |board, held, at| extra(board, &pen, held, at, sides(&pen, held))) - (EXTRA_ROW - EXTRA_TALL);
+    }
 
     if !data.treasures.is_empty() {
-        let mut down = bottom + ROW_GAP;
-
-        board.fill((CONTENT_PADDING, down, span, RULE_THICKNESS), 0.0, COLOR_RULE);
-        down += RULE_THICKNESS + BASE_TOP;
+        let mut down = divide(&mut board, bottom);
 
         for arc in &data.treasures {
-            let head = arc.head.to_uppercase();
             let wide = |held: &LineupTreasure| {
                 let short = partial(held).map_or(0.0, |short| PIP_TRAIL + pen.kind(&short).width(Weight::Bold, EXTRA_SIZE, &short));
 
                 pen.kind(&held.name).width(Weight::Bold, EXTRA_SIZE, &held.name) + PIP_LEAD + strip(held) + short
             };
 
-            board.rest(&pen.kind(&head), (CONTENT_PADDING, down + ARC_BASE), Weight::Bold, PART_LABEL, COLOR_TEXT_WEAK, &head);
-            down += ARC_TALL;
+            down = head(&mut board, &pen, &arc.head, down);
             down += pills(&mut board, &arc.sets, down, wide, |board, held, at| treasure(board, &pen, held, at));
         }
 

@@ -15,7 +15,7 @@ use crate::domains::settings::Settings;
 use crate::systems::combat::NameBook;
 use crate::systems::combat::lens::Lens;
 use crate::systems::loadout::{self, folded, Format, ENGLISH};
-use crate::systems::statblock::{LineupPart, LineupSeat, LineupSheet, LineupTalent, LineupTreasure, LineupTreasures, OrbFace};
+use crate::systems::statblock::{LineupExtra, LineupPart, LineupSeat, LineupSheet, LineupTalent, LineupTreasure, LineupTreasures, OrbFace};
 use crate::systems::tech::TECHS;
 use crate::systems::treasure;
 
@@ -122,8 +122,9 @@ pub fn lineup(lineup: &Lineup, sources: &Sources<'_>, format: Format) -> loadout
     }
 }
 
-const CASTLE_TAG: &str = "Cat Base Lv";
-const ALTAR_TAG: &str = "Aku Altar Seal ";
+const CASTLE_NAME: &str = "Cat Base";
+const ALTAR_NAME: &str = "Aku Altar Seal";
+const ALTAR_NONE: &str = "None";
 
 fn seated(member: &Member, unit: &loadout::Unit, sources: &Sources<'_>, faces: &orbs::Faces) -> LineupSeat {
     let global = sources.global;
@@ -173,16 +174,18 @@ pub fn picture(lineup: &Lineup, sources: &Sources<'_>) -> LineupSheet {
         part("Foundation", base::foundation_art(config.foundation.unwrap_or(BARE)), base.foundation.as_ref()),
         part("Style", base::style_art(config.style.unwrap_or(BARE)), base.style.as_ref()),
     ];
-    let extras = base.castle.map(|level| format!("{CASTLE_TAG}{level}")).into_iter()
-        .chain(base.techs.iter().map(|(name, level)| format!("{name} {level}")))
-        .chain(base.altar.map(|level| format!("{ALTAR_TAG}{level}")))
-        .collect();
+    let extra = |name: &str, value: String| LineupExtra { name: name.to_owned(), value };
+    let extras = vec![
+        extra(CASTLE_NAME, format!("Lv{}", config.castle(sources.parts.castle))),
+        extra(ALTAR_NAME, base.altar.map_or_else(|| ALTAR_NONE.to_owned(), |level| level.to_string())),
+    ];
 
     LineupSheet {
         seats: lineup.slots.iter().zip(&written.units).map(|(member, unit)| seated(member, unit, sources, &faces)).collect(),
         parts: parts.into_iter().flatten().collect(),
         powerups: config.items_off.iter().map(|off| !off).collect(),
         extras,
+        techs: base.techs.iter().map(|(name, level)| extra(name, level.to_owned())).collect(),
         treasures: treasure::ARCS
             .iter()
             .zip(treasure::gaps(sources.treasures, &config.treasure))
