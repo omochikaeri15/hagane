@@ -100,20 +100,12 @@ pub struct Talent {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Orb {
-    pub effect: String,
-    pub grade: String,
-    pub target: Option<String>,
-    pub title: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Unit {
     pub id: String,
     pub name: String,
     pub level: String,
     pub talents: Vec<Talent>,
-    pub orbs: Vec<Orb>,
+    pub orbs: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -163,11 +155,7 @@ pub fn yaml(unit: &Unit) -> String {
 
     if !unit.orbs.is_empty() {
         lines.push("Orbs:".to_owned());
-        lines.extend(unit.orbs.iter().map(|orb| {
-            let parts: Vec<&str> = [orb.effect.as_str(), orb.grade.as_str()].into_iter().chain(orb.target.as_deref()).collect();
-
-            format!("- {}", parts.join("; "))
-        }));
+        lines.extend(unit.orbs.iter().map(|orb| format!("- {}", scalar(&orb.replace(": ", " ")))));
     }
 
     lines.join("\n")
@@ -178,7 +166,7 @@ fn talent_note(talent: &Talent) -> String {
 }
 
 fn orb_note(unit: &Unit) -> Option<String> {
-    (!unit.orbs.is_empty()).then(|| format!("{}: {}", unit.name, unit.orbs.iter().map(|orb| orb.title.as_str()).collect::<Vec<_>>().join(", ")))
+    (!unit.orbs.is_empty()).then(|| format!("{}: {}", unit.name, unit.orbs.join(", ")))
 }
 
 fn listed(lines: &mut Vec<String>, head: &str, items: Vec<String>) {
@@ -339,7 +327,7 @@ mod tests {
             name: "Li'l King Dragon Cat".to_owned(),
             level: level(50, 60),
             talents: vec![talent("Mini-Wave", 10, 10), talent("Survive", 10, 10), talent("Immune to Surge", 1, 1), talent("HP Buff", 10, 10), talent("Attack Buff", 10, 10)],
-            orbs: vec![Orb { effect: "Attack Up".to_owned(), grade: "S".to_owned(), target: Some("Alien".to_owned()), title: "Attack Up S: Alien".to_owned() }],
+            orbs: vec!["Attack Up S: Alien".to_owned()],
         }
     }
 
@@ -347,7 +335,7 @@ mod tests {
     // line as plain text instead of the start of a list.
     #[test]
     fn yaml_matches_the_reference() {
-        let expected = "Cat: Li'l King Dragon Cat [312-3]\nLevel: 50+60\nTalents:\n- Mini-Wave [10]\n- Survive [10]\n- Immune to Surge\n- HP Buff [10]\n- Attack Buff [10]\nOrbs:\n- Attack Up; S; Alien";
+        let expected = "Cat: Li'l King Dragon Cat [312-3]\nLevel: 50+60\nTalents:\n- Mini-Wave [10]\n- Survive [10]\n- Immune to Surge\n- HP Buff [10]\n- Attack Buff [10]\nOrbs:\n- Attack Up S Alien";
 
         assert_eq!(yaml(&dragon()), expected);
     }
@@ -415,11 +403,11 @@ mod tests {
     fn wikitext_puts_talents_under_the_cat_and_orbs_in_the_notes() {
         let expected = "{{Lineup\n|Li'l King Dragon Cat|50+60\n|talent1 = Mini-Wave Lv. 10, Survive Lv. 10, Immune to Surge, HP Buff Lv. 10, Attack Buff Lv. 10\n|notes = Li'l King Dragon Cat: Attack Up S: Alien\n}}";
         let plain = Unit { id: "000-1".to_owned(), name: "Cat".to_owned(), level: level(20, 0), ..Unit::default() };
-        let dojo = Unit { orbs: vec![Orb { effect: "Resist Waves".to_owned(), grade: "D".to_owned(), target: None, title: "Resist Waves D".to_owned() }], ..plain.clone() };
+        let dojo = Unit { orbs: vec!["Resist Waves D".to_owned()], ..plain.clone() };
 
         assert_eq!(wikitext(&[dragon()]), expected);
         assert_eq!(wikitext(&[plain]), "{{Lineup\n|Cat|20\n}}");
-        assert_eq!(yaml(&dojo), "Cat: Cat [000-1]\nLevel: 20\nOrbs:\n- Resist Waves; D");
+        assert_eq!(yaml(&dojo), "Cat: Cat [000-1]\nLevel: 20\nOrbs:\n- Resist Waves D");
         assert!(wikitext(&[dragon(), dojo]).ends_with("|notes =\n* Li'l King Dragon Cat: Attack Up S: Alien\n* Cat: Resist Waves D\n}}"));
     }
 }

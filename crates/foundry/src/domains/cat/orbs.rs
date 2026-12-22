@@ -159,10 +159,6 @@ impl Titles {
         Self { heads: heads_at(vfs, region::pinned(vfs, EXPLANATION, code)) }
     }
 
-    pub fn effect(&self, content: i32) -> Option<String> {
-        usize::try_from(content).ok().and_then(|at| self.heads.get(at)).map(|head| effect_of(head)).filter(|name| !name.is_empty())
-    }
-
     pub fn title(&self, names: &NameBook, held: &Equipment) -> String {
         let content = held.content.unwrap_or(-1);
         let grade = held.grade_id.and_then(|grade| usize::try_from(grade).ok()).and_then(|grade| GRADES.get(grade)).copied().unwrap_or("?");

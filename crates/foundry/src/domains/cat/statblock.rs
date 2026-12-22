@@ -156,18 +156,6 @@ fn talented(subject: &Subject<'_>) -> bool {
     subject.grants.is_some() || subject.form >= FIRST_FORM
 }
 
-fn orb_of(names: &NameBook, titles: &orbs::Titles, held: &Equipment, worn: &Worn) -> loadout::Orb {
-    let grade = usize::try_from(worn.grade).ok().and_then(|grade| orbs::GRADES.get(grade)).copied().unwrap_or("?");
-    let target = held.attribute.and_then(|row| usize::try_from(row).ok()).and_then(|row| names.orb_trait(row)).map(str::to_owned);
-
-    loadout::Orb {
-        effect: titles.effect(worn.content).unwrap_or_else(|| format!("Orb {}", worn.content)),
-        grade: grade.to_owned(),
-        target,
-        title: titles.title(names, held),
-    }
-}
-
 fn gather(subject: &Subject<'_>, catalog: &[Equipment], names: &NameBook, titles: impl FnOnce() -> orbs::Titles, name: String) -> loadout::Unit {
     let cat = subject.cat;
     let (base, plus) = level::split(subject.level_input, cat.unitbuy.level_caps());
@@ -191,7 +179,7 @@ fn gather(subject: &Subject<'_>, catalog: &[Equipment], names: &NameBook, titles
         worn => {
             let titles = titles();
 
-            worn.iter().filter_map(|worn| Some(orb_of(names, &titles, catalog.get(worn.id as usize)?, worn))).collect()
+            worn.iter().filter_map(|worn| Some(titles.title(names, catalog.get(worn.id as usize)?))).collect()
         }
     };
 
