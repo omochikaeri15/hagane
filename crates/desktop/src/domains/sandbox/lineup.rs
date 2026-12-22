@@ -27,6 +27,7 @@ use codex::combat::Entity;
 
 use crate::app::state::AppState;
 use crate::app::theme;
+use crate::common::dialog;
 use crate::common::feedback::{Slot as Confirm, CONFIRM_SHORT_LABEL, FAILURE_LABEL};
 use crate::common::glyphs::{Clipper, Ruler};
 use crate::common::header_icon;
@@ -40,7 +41,11 @@ pub(super) const LIST_SCOPE: &str = "sandbox-cat-banner-list";
 const BENCH_NOTE: &str = "Does not affect battle";
 
 const UNIT_POPUP: popup::Spec = popup::Spec::new(popup::Kind::SandboxUnit, Size::new(760.0, 540.0));
-const MANAGE_POPUP: popup::Spec = popup::Spec::new(popup::Kind::LineupManage, Size::new(348.0, 190.0));
+const MANAGE_POPUP: popup::Spec = popup::Spec::new(popup::Kind::LineupManage, Size::new(348.0, 296.0));
+const IMPORT_FILTER: &str = "Lineup";
+const IMPORT_EXTENSIONS: [&str; 2] = ["yaml", "wikitext"];
+const PASTE_HINT: &str = "Paste...";
+const IMPORTED_LABEL: &str = "Imported!";
 const MANAGE_WIDTH: f32 = 154.0;
 const MANAGE_GAP: f32 = 8.0;
 const MANAGE_PADDING: f32 = 16.0;
@@ -231,6 +236,12 @@ enum Drag {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Entry {
+    File,
+    Paste,
+}
+
 #[derive(Clone, Debug)]
 pub enum Message {
     Cat(cat::Message),
@@ -249,12 +260,23 @@ pub enum Message {
     ManageGenerate(Format),
     ManageWritten(Format, Result<(), String>),
     ManageExpired,
+    ManageImport,
+    ManageRead(Option<Result<String, String>>),
+    ManageTyped(String),
+    ManagePasted(String),
+    ManageImportExpired,
     Duplicate,
     Delete,
     DeleteExpired,
     Load(usize),
     Rename(String),
     Search(String),
+}
+
+impl Message {
+    pub(super) fn imports(&self) -> bool {
+        matches!(self, Self::ManageRead(_) | Self::ManagePasted(_))
+    }
 }
 
 pub(super) fn name_clipper() -> Clipper {
@@ -386,6 +408,8 @@ pub struct State {
     managing: bool,
     writing: Option<Format>,
     written: Confirm<(Format, bool)>,
+    importing: bool,
+    imported: Confirm<(Entry, bool)>,
     clipboard: Option<Clipboard>,
 }
 
@@ -422,6 +446,8 @@ impl State {
             managing: false,
             writing: None,
             written: Confirm::default(),
+            importing: false,
+            imported: Confirm::default(),
             clipboard: None,
         }
     }
@@ -894,6 +920,50 @@ impl State {
 
                 Task::none()
             }
+            Message::ManageImport => {
+                if self.importing {
+                    return Task::none();
+                }
+
+                self.importing = true;
+                self.imported.clear();
+
+                Task::perform(
+                    async {
+                        let path = dialog::file(IMPORT_FILTER, &IMPORT_EXTENSIONS).await?;
+
+                        Some(smol::unblock(move || std::fs::read_to_string(&path).map_err(|err| err.to_string()).inspect_err(|err| error!("The lineup file could not be read: {err}"))).await)
+                    },
+                    Message::ManageRead,
+                )
+            }
+            Message::ManageRead(read) => {
+                self.importing = false;
+
+                match read {
+                    Some(Ok(text)) => self.import(&text, Entry::File, settings, app_state, ctx),
+                    Some(Err(_)) => self.imported.set((Entry::File, false), Message::ManageImportExpired),
+                    None => Task::none(),
+                }
+            }
+            Message::ManageTyped(_) => Task::none(),
+            Message::ManagePasted(_) => {
+                let pasted = self.ensure_clipboard().map_or_else(|| Err("Clipboard unavailable".to_owned()), |clipboard| clipboard.get_text().map_err(|err| err.to_string()));
+
+                match pasted {
+                    Ok(text) => self.import(&text, Entry::Paste, settings, app_state, ctx),
+                    Err(err) => {
+                        error!("The clipboard could not be read: {err}");
+
+                        self.imported.set((Entry::Paste, false), Message::ManageImportExpired)
+                    }
+                }
+            }
+            Message::ManageImportExpired => {
+                self.imported.expire();
+
+                Task::none()
+            }
             Message::Duplicate => {
                 app_state.sandbox.roster.duplicate();
                 self.deleting.clear();
@@ -976,6 +1046,29 @@ impl State {
         )
     }
 
+    fn import(&mut self, text: &str, entry: Entry, settings: &Settings, app_state: &mut AppState, ctx: GlobalContext<'_>) -> Task<Message> {
+        let parts = Parts::load(&ctx.vault.vfs);
+        let treasures = ctx.vault.vds.treasures.catalog(&ctx.vault.vfs);
+        let sources = Sources { cats: &self.inspector.data.cats, config: &app_state.sandbox.config, parts: &parts, treasures: &treasures, global: ctx, version: emulator::runtime::VERSION };
+
+        let Some(imported) = sheet::import(text, &sources, settings) else {
+            error!("The text is not a lineup this app can read, so nothing was imported");
+
+            return self.imported.set((entry, false), Message::ManageImportExpired);
+        };
+
+        info!(name = %imported.lineup.name, cats = imported.lineup.slots.len(), base = imported.config.is_some(), "Imported a lineup");
+        app_state.sandbox.roster.adopt(imported.lineup);
+
+        if let Some(config) = imported.config {
+            app_state.sandbox.config = config;
+        }
+
+        self.deleting.clear();
+        self.close();
+        self.imported.set((entry, true), Message::ManageImportExpired)
+    }
+
     fn ensure_clipboard(&mut self) -> Option<&mut Clipboard> {
         if self.clipboard.is_none() {
             match Clipboard::new() {
@@ -1001,7 +1094,29 @@ impl State {
             .style(theme::combo_box)
             .menu_style(theme::combo_box_menu);
         let buttons = SHARED_FORMATS.iter().fold(Row::new().spacing(MANAGE_GAP), |held, format| held.push(self.format_button(*format, action)));
-        let body = subsection("Export", column![pick, buttons].spacing(MANAGE_GAP));
+        let export = subsection("Export", column![pick, buttons].spacing(MANAGE_GAP));
+        let wide = MANAGE_WIDTH * 2.0 + MANAGE_GAP;
+        let ended = |entry: Entry| self.imported.get().filter(|(held, _)| *held == entry).map(|(_, passed)| *passed);
+        let file = match (self.importing, ended(Entry::File)) {
+            (true, _) => theme::sized_button("Importing...", wide, theme::warning_status),
+            (false, Some(true)) => theme::sized_button(IMPORTED_LABEL, wide, theme::success_status),
+            (false, Some(false)) => theme::sized_button(FAILURE_LABEL, wide, theme::danger_status),
+            (false, None) => theme::sized_button("File", wide, theme::primary_button).on_press(Message::ManageImport),
+        };
+        let hint = match ended(Entry::Paste) {
+            Some(true) => IMPORTED_LABEL,
+            Some(false) => FAILURE_LABEL,
+            None => PASTE_HINT,
+        };
+        let paste = text_input(hint, "")
+            .on_input(Message::ManageTyped)
+            .on_paste(Message::ManagePasted)
+            .padding(4)
+            .size(NAME_SIZE)
+            .width(Length::Fixed(wide))
+            .style(theme::rounded_input);
+        let import = subsection("Import", column![file, paste].spacing(MANAGE_GAP));
+        let body = column![export, import].spacing(MANAGE_PADDING);
 
         smooth_scroll(scrollable(container(body).width(Length::Fill).padding(MANAGE_PADDING)).height(Length::Fill)).into()
     }

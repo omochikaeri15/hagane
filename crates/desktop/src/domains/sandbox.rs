@@ -272,7 +272,11 @@ impl Message {
     }
 
     pub(crate) fn retunes_treasure(&self) -> bool {
-        matches!(self, Self::Config(config::Message::Treasure(_)))
+        match self {
+            Self::Config(config::Message::Treasure(_)) => true,
+            Self::Lineup(message) => message.imports(),
+            _ => false,
+        }
     }
 
     pub(crate) fn resurfaces_editor(&self) -> bool {
@@ -1104,7 +1108,16 @@ impl State {
                 Task::none()
             }
             Message::Stage(_) => Task::none(),
-            Message::Lineup(msg) => self.lineup.update(msg, settings, app_state, ctx).map(Message::Lineup),
+            Message::Lineup(msg) => {
+                let imports = msg.imports();
+                let task = self.lineup.update(msg, settings, app_state, ctx).map(Message::Lineup);
+
+                if imports {
+                    self.clamp(app_state);
+                }
+
+                task
+            }
             Message::Jailbreak(msg) => self.jailbreak.update(msg, &self.lineup.inspector().data.cats, settings, app_state, ctx).map(jailbroken),
             Message::Config(msg) => {
                 self.config.update(msg, &mut app_state.sandbox);

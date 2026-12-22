@@ -45,7 +45,7 @@ impl Member {
         level::split(&self.level, caps)
     }
 
-    fn ultra_floor(mut self) -> Self {
+    pub(super) fn ultra_floor(mut self) -> Self {
         let (base, plus) = self.levels(None);
 
         if self.form == ULTRA_FORM && base < ULTRA_LEVEL {
@@ -574,6 +574,11 @@ impl Roster {
 
     pub fn create(&mut self) {
         self.lineups.push(Lineup::default());
+        self.selected = self.lineups.len() - 1;
+    }
+
+    pub fn adopt(&mut self, lineup: Lineup) {
+        self.lineups.push(lineup);
         self.selected = self.lineups.len() - 1;
     }
 

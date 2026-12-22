@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use dioxus::html::input_data::MouseButton;
 use dioxus::prelude::*;
+use tracing::error;
 
 use codex::combat::Switch;
 
@@ -24,6 +25,7 @@ use crate::platform::{Picture, Platform};
 use crate::systems::context::{self, Shared};
 use crate::systems::export::{self, Written};
 use crate::systems::images::{self, Pictures};
+use crate::systems::library::Library;
 use crate::systems::picture::Pic;
 use crate::systems::turn;
 use crate::widget::{Drawer, Popup, RowList, Tip, drawer, popup::{self, Summons}};
@@ -58,6 +60,11 @@ pub(super) const CONFIRM_MS: u32 = 2000;
 const CONFIRM_LABEL: &str = "Sure?";
 const MANAGE_WIDTH: f32 = 348.0;
 const SHARED_FORMATS: [Format; 2] = [Format::Yaml, Format::WikiText];
+const IMPORT_ACCEPT: &str = ".yaml,.wikitext";
+const IMPORT_LIMIT: u64 = 1024 * 1024;
+const IMPORT_BUSY: &str = "Importing...";
+const IMPORT_DONE: &str = "Imported!";
+const PASTE_HINT: &str = "Paste...";
 pub(super) const TOUCH: &str = "touch";
 
 #[derive(Clone, Copy, PartialEq)]
@@ -709,6 +716,68 @@ pub(crate) fn Editor(cats: Cats, globals: Shared, rules: Ruled, altar: Option<u3
         Some(Written { body: loadout::lineup_text(&written, format)?, file: loadout::lineup_file_name(&written, format)? })
     });
 
+    let library = use_context::<Library>();
+    let file_phase = use_signal(|| export::Phase::Idle);
+    let paste_phase = use_signal(|| export::Phase::Idle);
+    let mut paste_round = use_signal(|| 0u32);
+    let mut pasting = use_signal(|| false);
+    let read_cats = Rc::clone(&cats.0);
+    let read_globals = globals.clone();
+    let read = Callback::new(move |text: String| {
+        let held = sandbox.peek();
+        let vault = read_globals.0.vault();
+        let parts = Parts::load(&vault.vfs);
+        let treasures = vault.vds.treasures.catalog(&vault.vfs);
+        let sources = Sources { cats: &read_cats, config: &held.config, parts: &parts, treasures: &treasures, global: read_globals.0.context(), version: emulator::runtime::VERSION };
+
+        sheet::import(&text, &sources, &settings.peek())
+    });
+    let import_platform = platform.clone();
+    let import_tools = editing_tools.clone();
+    let import = Callback::new(move |(text, phase): (String, Signal<export::Phase>)| {
+        let platform = import_platform.clone();
+        let tools = import_tools.clone();
+        let mut phase = phase;
+
+        if *phase.peek() == export::Phase::Busy {
+            return;
+        }
+
+        phase.set(export::Phase::Busy);
+
+        spawn(async move {
+            let first = read.call(text.clone());
+            let imported = match library.waiting() {
+                true => {
+                    export::arrived(&platform, library).await;
+                    read.call(text)
+                }
+                false => first,
+            };
+            let passed = imported.is_some();
+
+            match imported {
+                Some(imported) => {
+                    state::apply(&tools.platform, tools.sandbox, |next| {
+                        next.roster.adopt(imported.lineup);
+                        next.roster.remember(GAME);
+
+                        if let Some(config) = imported.config {
+                            next.config = config;
+                        }
+                    });
+                    deleting.set(false);
+                    editing.set(None);
+                    orb_slot.set(None);
+                }
+                None => error!("The text is not a lineup this site can read, so nothing was imported"),
+            }
+
+            export::settle(platform, phase, passed).await;
+        });
+    });
+    let picker = platform.clone();
+
     let unused = rules.0.deck().note();
 
     rsx! {
@@ -876,6 +945,55 @@ pub(crate) fn Editor(cats: Cats, globals: Shared, rules: Ruled, altar: Option<u3
                     div { class: "manage-row",
                         for format in SHARED_FORMATS {
                             export::TextButton { key: "{format}", format, action: lineup_action, text: lineup_text }
+                        }
+                    }
+                }
+                div { class: "settings-subsection",
+                    span { class: "subsection-title", "Import" }
+                    button { class: "{export::class(file_phase())} wide full", disabled: file_phase() == export::Phase::Busy,
+                        onclick: move |_| {
+                            let platform = picker.clone();
+                            let picking = platform.host().pick_file(IMPORT_ACCEPT, IMPORT_LIMIT);
+
+                            spawn(async move {
+                                match picking.await {
+                                    Ok(Some(picked)) => match picked.bytes {
+                                        Some(bytes) => import.call((String::from_utf8_lossy(&bytes).into_owned(), file_phase)),
+                                        None => {
+                                            error!("The lineup file is {} bytes, too large to be a lineup", picked.size);
+                                            export::settle(platform, file_phase, false).await;
+                                        }
+                                    },
+                                    Ok(None) => {}
+                                    Err(fault) => {
+                                        error!("The lineup file could not be read: {fault}");
+                                        export::settle(platform, file_phase, false).await;
+                                    }
+                                }
+                            });
+                        },
+                        {export::label(file_phase(), Action::File.label(), IMPORT_BUSY, IMPORT_DONE)}
+                    }
+                    for round in [paste_round()] {
+                        textarea { key: "{round}", class: "input manage-paste", rows: "1", placeholder: export::label(paste_phase(), PASTE_HINT, IMPORT_BUSY, IMPORT_DONE),
+                            onkeydown: move |event| {
+                                let held = event.modifiers();
+
+                                if !held.ctrl() && !held.meta() && event.key() != Key::Tab {
+                                    event.prevent_default();
+                                }
+                            },
+                            onpaste: move |_| pasting.set(true),
+                            oninput: move |event| {
+                                let text = event.value();
+
+                                if pasting() && !text.trim().is_empty() {
+                                    import.call((text, paste_phase));
+                                }
+
+                                pasting.set(false);
+                                paste_round += 1;
+                            },
                         }
                     }
                 }

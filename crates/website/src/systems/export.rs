@@ -170,7 +170,7 @@ pub(crate) fn class(phase: Phase) -> &'static str {
     }
 }
 
-async fn arrived(platform: &Platform, library: Library) {
+pub(crate) async fn arrived(platform: &Platform, library: Library) {
     let mut waited = 0;
 
     while library.waiting() && waited < ARRIVAL_LIMIT_MS {

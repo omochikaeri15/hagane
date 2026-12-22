@@ -2,16 +2,20 @@ mod catalog;
 mod config;
 
 use codex::chapter::stage::CertificationPreset;
-use codex::chapter::treasure::{enemy_money, unit_recharge, TraitBonus, TreasureEffect, TreasureLevels, TreasureProgress, ARC_SLOTS, SLOTS, STAGES};
+use tracing::warn;
+
+use codex::chapter::treasure::{enemy_money, unit_recharge, TraitBonus, TreasureEffect, TreasureGroup, TreasureLevels, TreasureProgress, ARC_SLOTS, GROUP_STAGES, SLOTS, STAGES};
 use codex::chapter::Category;
 use codex::combat::{crowned, Entity, Faction, Foe, Identity};
 
+use super::loadout::folded;
 use super::tech::{TechCaps, ACCOUNTING, RESEARCH};
 
 pub use catalog::Catalog;
 pub use config::{Config, ARCS, FULL_PERCENT};
 
 const FRUIT_PERCENT: i32 = 100;
+const CHAPTER_COMPLETION: i32 = 100;
 
 const FRUITS: [TreasureEffect; 7] = [
     TreasureEffect::Red,
@@ -55,8 +59,7 @@ pub fn shortfalls(catalog: &Catalog, config: &Config) -> [Vec<(String, i32)>; 3]
 
         for (chapter, slot) in slots.iter().enumerate() {
             for (group, set) in catalog.groups(*slot).iter().enumerate() {
-                let named = catalog.set(*slot, group).map(str::trim).filter(|name| !name.is_empty()).map_or_else(|| format!("Set {}", group + 1), str::to_owned);
-                let name = if set.is_chapter_only() { format!("{named} Ch.{}", chapter + 1) } else { named };
+                let name = listed(catalog, *slot, group, set, chapter);
                 let (have, most) = (completion(&held, *slot, group), completion(&full, *slot, group));
 
                 match sets.iter_mut().find(|(listed, _, _)| *listed == name) {
@@ -71,6 +74,58 @@ pub fn shortfalls(catalog: &Catalog, config: &Config) -> [Vec<(String, i32)>; 3]
 
         sets.into_iter().filter(|(_, total, top)| total < top).map(|(name, total, _)| (name, total)).collect()
     })
+}
+
+fn listed(catalog: &Catalog, slot: usize, group: usize, set: &TreasureGroup, chapter: usize) -> String {
+    let named = catalog.set(slot, group).map(str::trim).filter(|name| !name.is_empty()).map_or_else(|| format!("Set {}", group + 1), str::to_owned);
+
+    if set.is_chapter_only() { format!("{named} Ch.{}", chapter + 1) } else { named }
+}
+
+fn grade(config: &mut Config, slot: usize, set: &TreasureGroup, share: i32) {
+    let stages: Vec<usize> = set.members().take(GROUP_STAGES).filter_map(|stage| usize::try_from(stage).ok()).collect();
+    let count = i32::try_from(stages.len()).unwrap_or(0);
+    let reach = |sum: i32| (sum * CHAPTER_COMPLETION).checked_div(set.count * config::SUPERIOR).unwrap_or(0);
+    let sum = (count..=count * config::SUPERIOR).rev().find(|sum| reach(*sum) <= share).unwrap_or(0);
+
+    for (index, stage) in stages.iter().enumerate() {
+        let level = match (sum, i32::try_from(index)) {
+            (0, _) | (_, Err(_)) => 0,
+            (sum, Ok(index)) => sum / count + i32::from(index < sum % count),
+        };
+
+        config.set_level(slot, *stage, level);
+    }
+}
+
+pub fn restore(catalog: &Catalog, config: &mut Config, short: &[Vec<(String, i32)>; 3]) {
+    for (arc, (slots, sets)) in ARC_SLOTS.iter().zip(short).enumerate() {
+        config.set_arc(arc, String::new());
+
+        for (name, value) in sets {
+            let wanted = folded(name);
+            let mut left = (*value).max(0);
+            let mut found = false;
+
+            for (chapter, slot) in slots.iter().enumerate() {
+                for (group, set) in catalog.groups(*slot).iter().enumerate() {
+                    if folded(&listed(catalog, *slot, group, set, chapter)) != wanted {
+                        continue;
+                    }
+
+                    let share = left.min(CHAPTER_COMPLETION);
+
+                    found = true;
+                    left -= share;
+                    grade(config, *slot, set, share);
+                }
+            }
+
+            if !found {
+                warn!("No treasure set is called {name}, so it was left complete");
+            }
+        }
+    }
 }
 
 fn completion(progress: &TreasureProgress, slot: usize, group: usize) -> i32 {

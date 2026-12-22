@@ -1,21 +1,26 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+
+use tracing::warn;
 
 use codex::combat::Worn;
 use codex::combat::orb::FIRST_FORM;
 
 use crate::common::context::GlobalContext;
+use crate::common::region;
+use crate::domains::cat::game::stats::seeded_level;
 use crate::domains::cat::scanner::CatEntry;
 use crate::domains::cat::statblock::{self, Subject};
-use crate::domains::cat::{level, orbs};
+use crate::domains::cat::{files, level, orbs, waiter};
+use crate::domains::settings::Settings;
 use crate::systems::combat::NameBook;
 use crate::systems::combat::lens::Lens;
-use crate::systems::loadout::{self, Format};
+use crate::systems::loadout::{self, folded, Format, ENGLISH};
 use crate::systems::tech::TECHS;
 use crate::systems::treasure;
 
 use super::base::{self, Parts};
 use super::config::{self, Config, ITEMS};
-use super::lineup::{Lineup, Member, UNNAMED};
+use super::lineup::{Lineup, Member, LINEUP_SLOTS, UNNAMED};
 
 const BARE: i32 = 0;
 
@@ -114,4 +119,226 @@ pub fn lineup(lineup: &Lineup, sources: &Sources<'_>, format: Format) -> loadout
         base: base(sources, &spoken),
         units: lineup.slots.iter().map(|member| unit(member, sources, format, &spoken)).collect(),
     }
+}
+
+pub struct Imported {
+    pub lineup: Lineup,
+    pub config: Option<Config>,
+}
+
+struct Reader<'a> {
+    sources: &'a Sources<'a>,
+    settings: &'a Settings,
+    spoken: NameBook,
+    english: NameBook,
+    shown: HashMap<String, (u32, usize)>,
+    pinned: Option<HashMap<String, (u32, usize)>>,
+    titled: Option<HashMap<String, u32>>,
+}
+
+impl Reader<'_> {
+    fn named(&mut self, name: &str) -> Option<(u32, usize)> {
+        let wanted = folded(name);
+
+        if let Some(found) = self.shown.get(&wanted) {
+            return Some(*found);
+        }
+
+        let sources = self.sources;
+        let pinned = self.pinned.get_or_insert_with(|| {
+            let vfs = &sources.global.vault.vfs;
+            let mut held = HashMap::new();
+
+            for cat in sources.cats {
+                let explained = region::pinned(vfs, &files::explanation_file(cat.id), ENGLISH).and_then(|path| waiter::explanation_at(vfs, &path));
+
+                for (form, name) in explained.iter().flat_map(|explained| explained.names.iter().enumerate()) {
+                    if let Some(name) = name.as_deref().filter(|name| !name.trim().is_empty()) {
+                        held.entry(folded(name)).or_insert((cat.id, form));
+                    }
+                }
+            }
+
+            held
+        });
+
+        pinned.get(&wanted).copied()
+    }
+
+    fn orb(&mut self, title: &str) -> Option<u32> {
+        let (sources, spoken, english) = (self.sources, &self.spoken, &self.english);
+        let titled = self.titled.get_or_insert_with(|| {
+            let vault = sources.global.vault;
+            let books = [(orbs::Titles::load(&vault.vfs), spoken), (orbs::Titles::pinned(&vault.vfs, ENGLISH), english)];
+            let mut held = HashMap::new();
+
+            for (index, orb) in vault.vds.cats.orbs(&vault.vfs).iter().enumerate() {
+                for (titles, names) in &books {
+                    if let Ok(index) = u32::try_from(index) {
+                        held.entry(folded(&titles.title(names, orb))).or_insert(index);
+                    }
+                }
+            }
+
+            held
+        });
+
+        titled.get(&folded(title)).copied()
+    }
+
+    fn seat(&mut self, unit: &loadout::Unit) -> Option<Member> {
+        let stated = loadout::address(&unit.id).or_else(|| loadout::address(&unit.name));
+        let (id, form) = stated.or_else(|| self.named(&unit.name))?;
+        let sources = self.sources;
+
+        let Some(cat) = sources.cats.iter().find(|cat| cat.id == id) else {
+            return Some(Member { id, form, level: unit.level.clone(), ..Member::default() });
+        };
+
+        let vault = sources.global.vault;
+        let caps = cat.unitbuy.level_caps();
+        let form = if cat.forms.get(form).copied().unwrap_or(false) { form } else { cat.forms.iter().rposition(|exists| *exists).unwrap_or(0) };
+        let level = match !unit.level.is_empty() && level::typable(&unit.level) {
+            true => level::capped(&unit.level, caps),
+            false => seeded_level(cat, self.settings).1,
+        };
+        let mut talents: HashMap<u8, u8> = HashMap::new();
+
+        for talent in &unit.talents {
+            let wanted = folded(&talent.name);
+            let found = cat.talent_data.iter().flat_map(|data| data.groups.iter().enumerate()).find_map(|(index, group)| {
+                let index = u8::try_from(index).ok().filter(|index| !talents.contains_key(index))?;
+                let called = [&self.spoken, &self.english].into_iter().any(|names| folded(&statblock::talent_name(names, group.ability_id)) == wanted);
+
+                called.then_some((index, group.max_level.max(1)))
+            });
+
+            match found {
+                Some((index, most)) => {
+                    talents.insert(index, talent.level.clamp(1, most));
+                }
+                None => warn!("{} has no talent called {}, so it was left out", unit.name, talent.name),
+            }
+        }
+
+        let mut worn: Vec<Option<u32>> = vec![None; vault.vds.cats.orb_slots(&vault.vfs).get(&id).copied().unwrap_or(0)];
+
+        if !unit.orbs.is_empty() {
+            let catalog = vault.vds.cats.orbs(&vault.vfs);
+            let allowance = orbs::Allowance::of(cat, vault.vds.cats.orb_masks(&vault.vfs));
+
+            for title in &unit.orbs {
+                let fits = self.orb(title).filter(|orb| orbs::kind(&catalog, *orb).is_some_and(|kind| allowance.permits(kind)));
+
+                match (fits, worn.iter_mut().find(|held| held.is_none())) {
+                    (Some(orb), Some(open)) => *open = Some(orb),
+                    _ => warn!("{} cannot hold an orb called {title}, so it was left out", unit.name),
+                }
+            }
+        }
+
+        Some(Member { id, form, level, talents, orbs: worn }.ultra_floor())
+    }
+
+    fn fit(&self, part: Option<&loadout::Part>, table: &BTreeMap<i32, i32>, label: impl Fn(i32) -> String) -> (Option<i32>, String) {
+        let Some(part) = part else {
+            return (None, String::new());
+        };
+
+        let (name, effect) = (folded(&part.name), folded(&part.effect));
+        let ids = || std::iter::once(BARE).chain(table.keys().copied());
+        let called = |id: &i32| [base::set_name(*id, &self.spoken), base::set_name(*id, &self.english), base::name(*id)].iter().any(|held| folded(held) == name);
+        let found = match part.plain {
+            true => Some(BARE),
+            false => ids().find(called).or_else(|| ids().find(|id| !effect.is_empty() && folded(&label(*id)) == effect)),
+        };
+
+        let Some(id) = found else {
+            warn!("No base part is called {}, so the default was kept", part.name);
+
+            return (None, String::new());
+        };
+
+        let highest = table.get(&id).copied().unwrap_or(1);
+
+        (Some(id), if part.level > 0 && part.level < highest { part.level.to_string() } else { String::new() })
+    }
+
+    fn settle(&self, held: &loadout::Base, format: Format) -> Config {
+        let sources = self.sources;
+        let parts = sources.parts;
+        let mut config = sources.config.clone();
+
+        (config.cannon, config.cannon_level) = self.fit(held.cannon.as_ref(), &parts.cannons, |id| base::cannon_effect(id, &self.spoken));
+        (config.foundation, config.foundation_level) = self.fit(held.foundation.as_ref(), &parts.foundations, |id| parts.foundation_label(id, &self.spoken));
+        (config.style, config.style_level) = self.fit(held.style.as_ref(), &parts.styles, |id| parts.style_label(id, &self.spoken));
+
+        for (item, off) in ITEMS.iter().zip(&mut config.items_off) {
+            *off = !held.powerups.iter().any(|named| folded(named) == folded(item));
+        }
+
+        if format != Format::Yaml {
+            return config;
+        }
+
+        config.castle_level = held.castle.filter(|level| *level < parts.castle).map_or_else(String::new, |level| level.to_string());
+        config.altar_level = held.altar.map_or_else(String::new, |level| level.to_string());
+        config.techs = Default::default();
+
+        for (name, level) in &held.techs {
+            let slot = TECHS.iter().position(|tech| folded(tech.name) == folded(name)).and_then(|index| config.techs.get_mut(index));
+
+            match slot.filter(|_| level::typable(level)) {
+                Some(slot) => slot.clone_from(level),
+                None => warn!("No tech is called {name} with a level of {level}, so it was left at its highest"),
+            }
+        }
+
+        treasure::restore(sources.treasures, &mut config.treasure, &held.treasures);
+
+        config
+    }
+}
+
+pub fn import(text: &str, sources: &Sources<'_>, settings: &Settings) -> Option<Imported> {
+    let sheet = loadout::read(text)?;
+    let global = sources.global;
+    let vfs = &global.vault.vfs;
+    let mut shown = HashMap::new();
+
+    for cat in sources.cats {
+        for (form, name) in cat.names.iter().enumerate().filter(|(form, _)| cat.forms.get(*form).copied().unwrap_or(false)) {
+            if let Some(name) = name.as_deref().filter(|name| !name.trim().is_empty()) {
+                shown.entry(folded(name)).or_insert((cat.id, form));
+            }
+        }
+    }
+
+    let mut reader = Reader {
+        sources,
+        settings,
+        spoken: global.vault.vds.names.book(vfs, global.localizable),
+        english: global.vault.vds.names.pinned(vfs, ENGLISH),
+        shown,
+        pinned: None,
+        titled: None,
+    };
+    let name = sheet.name.as_deref().map(str::trim).filter(|name| !name.is_empty()).unwrap_or(UNNAMED);
+    let mut lineup = Lineup { name: name.to_owned(), ..Lineup::default() };
+
+    for unit in &sheet.units {
+        if lineup.slots.len() >= LINEUP_SLOTS {
+            break;
+        }
+
+        match reader.seat(unit) {
+            Some(member) if lineup.find(member.id).is_none() => lineup.slots.push(member),
+            Some(_) => {}
+            None => warn!("No cat is called {}, so it was left out of the lineup", unit.name),
+        }
+    }
+
+    let config = sheet.base.as_ref().map(|base| reader.settle(base, sheet.format));
+
+    Some(Imported { lineup, config })
 }

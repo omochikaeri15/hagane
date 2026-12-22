@@ -9,7 +9,7 @@ const CHAPTER_PERCENT: u32 = 100;
 
 pub const FULL_PERCENT: u32 = CHAPTER_PERCENT * ARC_SLOTS[0].len() as u32;
 
-const SUPERIOR: i32 = 3;
+pub(super) const SUPERIOR: i32 = 3;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]

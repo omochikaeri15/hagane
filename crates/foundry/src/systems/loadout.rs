@@ -15,7 +15,14 @@ const UNNAMED_LINEUP: &str = "Lineup";
 const UNSAFE_NAME: [char; 9] = ['<', '>', ':', '"', '/', '\\', '|', '?', '*'];
 const LINEUP_CLOSE: &str = "}}";
 const LEVEL_JOIN: char = '+';
-const ENGLISH: &str = "en";
+pub const ENGLISH: &str = "en";
+pub const TOP_LEVEL: u8 = u8::MAX;
+const WIKI_NAMES: [&str; 2] = ["lineup", "template:lineup"];
+const WIKI_PIPE: &str = "{{!}}";
+const LEVEL_MARKS: [&str; 5] = ["lvl.", "lvl", "lv.", "lv", "level"];
+const FREE_SLOT: &str = "?";
+const FENCE: &str = "```";
+const DOCUMENT_MARK: &str = "---";
 #[cfg(feature = "disk")]
 const EXPORTS: &str = "exports";
 
@@ -136,6 +143,309 @@ pub struct Lineup {
     pub title: Option<String>,
     pub base: Base,
     pub units: Vec<Unit>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Sheet {
+    pub format: Format,
+    pub name: Option<String>,
+    pub base: Option<Base>,
+    pub units: Vec<Unit>,
+}
+
+pub fn folded(text: &str) -> String {
+    text.chars().filter(|glyph| glyph.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+pub fn address(text: &str) -> Option<(u32, usize)> {
+    let (id, form) = text.trim().split_once('-')?;
+    let digits = |term: &str| !term.is_empty() && term.bytes().all(|glyph| glyph.is_ascii_digit());
+
+    if !digits(id) || !digits(form) {
+        return None;
+    }
+
+    Some((id.parse().ok()?, form.parse::<usize>().ok()?.checked_sub(1)?))
+}
+
+fn bracketed(text: &str) -> (&str, Option<&str>) {
+    let text = text.trim();
+
+    text.strip_suffix(']')
+        .and_then(|held| held.rsplit_once('['))
+        .map_or((text, None), |(head, inner)| (head.trim_end(), Some(inner.trim())))
+}
+
+fn leveled(text: &str) -> Talent {
+    let text = text.trim().trim_start_matches(['*', '-']).trim();
+    let bare = text.trim_end_matches([')', ']']).trim_end();
+    let digits = bare.bytes().rev().take_while(u8::is_ascii_digit).count();
+
+    if digits == 0 {
+        return Talent { name: text.to_owned(), level: TOP_LEVEL, max_level: 0 };
+    }
+
+    let (head, number) = bare.split_at(bare.len() - digits);
+    let head = head.trim_end_matches(['(', '[']).trim_end();
+    let lowered = head.to_ascii_lowercase();
+    let cut = LEVEL_MARKS.iter().find(|mark| lowered.ends_with(*mark)).map_or(head.len(), |mark| head.len() - mark.len());
+    let name = head.get(..cut).unwrap_or(head).trim_end_matches([' ', ':', ',', '(', '[', '-']);
+
+    Talent { name: name.to_owned(), level: number.parse().unwrap_or(TOP_LEVEL), max_level: 0 }
+}
+
+fn unquoted(text: &str) -> String {
+    let text = text.trim();
+    let inner = |mark: char| text.strip_prefix(mark).and_then(|held| held.strip_suffix(mark)).filter(|_| text.len() >= 2);
+
+    match (inner('"'), inner('\'')) {
+        (Some(held), _) => held.replace("\\\"", "\"").replace("\\\\", "\\"),
+        (None, Some(held)) => held.replace("''", "'"),
+        (None, None) => text.to_owned(),
+    }
+}
+
+fn is_level(text: &str) -> bool {
+    text.starts_with(|glyph: char| glyph.is_ascii_digit()) && text.chars().all(|glyph| glyph.is_ascii_digit() || glyph == LEVEL_JOIN)
+}
+
+fn yaml_part(value: &str) -> Part {
+    let (head, level) = bracketed(value);
+    let (name, effect) = head.strip_suffix(')').and_then(|held| held.rsplit_once('(')).map_or((head, ""), |(name, effect)| (name.trim_end(), effect.trim()));
+
+    Part { name: name.to_owned(), effect: effect.to_owned(), level: level.and_then(|level| level.parse().ok()).unwrap_or(0), ..Part::default() }
+}
+
+fn valued(items: &[String]) -> Vec<(String, i32)> {
+    items
+        .iter()
+        .filter_map(|item| {
+            let (name, value) = bracketed(item);
+
+            Some((name.to_owned(), value?.parse().ok()?))
+        })
+        .collect()
+}
+
+fn read_yaml(text: &str) -> Option<Sheet> {
+    let mut entries: Vec<(String, String, Vec<String>)> = Vec::new();
+
+    for line in text.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with('#') || line.starts_with(FENCE) || line.starts_with(DOCUMENT_MARK) {
+            continue;
+        }
+
+        if let Some(item) = line.strip_prefix('-') {
+            if let Some((_, _, items)) = entries.last_mut() {
+                items.push(unquoted(item));
+            }
+
+            continue;
+        }
+
+        if let Some((key, value)) = line.split_once(':') {
+            entries.push((key.trim().to_ascii_lowercase(), unquoted(value), Vec::new()));
+        }
+    }
+
+    let mut sheet = Sheet { format: Format::Yaml, ..Sheet::default() };
+    let mut base = Base::default();
+    let (mut based, mut known) = (false, false);
+
+    for (key, value, items) in entries {
+        let mut stated = true;
+
+        match key.as_str() {
+            "name" => {
+                sheet.name = Some(value);
+                stated = false;
+                known = true;
+            }
+            "cat" => {
+                let (head, tail) = bracketed(&value);
+                let id = tail.filter(|tail| address(tail).is_some());
+
+                sheet.units.push(Unit { id: id.unwrap_or_default().to_owned(), name: if id.is_some() { head.to_owned() } else { value.clone() }, ..Unit::default() });
+                stated = false;
+                known = true;
+            }
+            "level" | "talents" | "orbs" => {
+                if let Some(unit) = sheet.units.last_mut() {
+                    match key.as_str() {
+                        "level" => unit.level = value.split_whitespace().collect(),
+                        "talents" => unit.talents = items.iter().map(|item| leveled(item)).collect(),
+                        _ => unit.orbs = items,
+                    }
+                }
+
+                stated = false;
+                known = true;
+            }
+            "game version" => {}
+            "cannon" => base.cannon = Some(yaml_part(&value)),
+            "foundation" => base.foundation = Some(yaml_part(&value)),
+            "style" => base.style = Some(yaml_part(&value)),
+            "cat base level" => base.castle = value.parse().ok(),
+            "tech" => base.techs = items.iter().filter_map(|item| Some(bracketed(item)).and_then(|(name, level)| Some((name.to_owned(), level?.to_owned())))).collect(),
+            "powerups" => base.powerups = items,
+            "aku altar seal" => base.altar = value.parse().ok(),
+            other => match TREASURE_HEADS.iter().position(|head| other == head.to_ascii_lowercase() || other == head.trim_end_matches('s').to_ascii_lowercase()) {
+                Some(arc) => base.treasures[arc] = valued(&items),
+                None => stated = false,
+            },
+        }
+
+        based |= stated;
+    }
+
+    sheet.base = based.then_some(base);
+
+    (known || based).then_some(sheet)
+}
+
+fn wiki_fields(body: &str) -> Vec<&str> {
+    let bytes = body.as_bytes();
+    let mut fields = Vec::new();
+    let (mut start, mut at, mut braces, mut links) = (0, 0, 0usize, 0usize);
+
+    while let Some(glyph) = bytes.get(at) {
+        let paired = bytes.get(at + 1) == Some(glyph);
+
+        match glyph {
+            b'{' if paired => {
+                braces += 1;
+                at += 1;
+            }
+            b'}' if paired && braces == 0 => {
+                fields.push(body.get(start..at).unwrap_or_default());
+
+                return fields;
+            }
+            b'}' if paired => {
+                braces -= 1;
+                at += 1;
+            }
+            b'[' if paired => {
+                links += 1;
+                at += 1;
+            }
+            b']' if paired => {
+                links = links.saturating_sub(1);
+                at += 1;
+            }
+            b'|' if braces == 0 && links == 0 => {
+                fields.push(body.get(start..at).unwrap_or_default());
+                start = at + 1;
+            }
+            _ => {}
+        }
+
+        at += 1;
+    }
+
+    fields.push(body.get(start..).unwrap_or_default());
+    fields
+}
+
+fn read_part(value: &str) -> Option<Part> {
+    if value.is_empty() {
+        return None;
+    }
+
+    let (name, level) = value.rsplit_once(' ').and_then(|(name, level)| Some((name.trim_end(), level.parse::<i32>().ok()?))).unwrap_or((value, 0));
+
+    Some(Part { name: name.to_owned(), set: name.to_owned(), level, plain: name.eq_ignore_ascii_case(DEFAULT_CANNON), ..Part::default() })
+}
+
+fn read_wiki(body: &str) -> Option<Sheet> {
+    let mut fields = wiki_fields(body).into_iter();
+
+    if !WIKI_NAMES.contains(&fields.next()?.trim().to_ascii_lowercase().as_str()) {
+        return None;
+    }
+
+    let mut sheet = Sheet { format: Format::WikiText, ..Sheet::default() };
+    let mut seats: Vec<Option<Unit>> = Vec::new();
+    let mut talents: Vec<(usize, Vec<Talent>)> = Vec::new();
+    let mut notes = String::new();
+    let mut base = Base::default();
+    let mut based = false;
+
+    for field in fields {
+        let named = field.split_once('=').map(|(key, value)| (key.trim().to_ascii_lowercase(), value.trim().replace(WIKI_PIPE, "|")));
+        let seat = named.as_ref().and_then(|(key, _)| key.strip_prefix("talent")).and_then(|seat| seat.parse::<usize>().ok()).and_then(|seat| seat.checked_sub(1));
+        let placed = match named.as_ref() {
+            Some((key, value)) if !key.is_empty() && key.bytes().all(|glyph| glyph.is_ascii_digit()) => Some(value.as_str()),
+            Some(_) => None,
+            None => Some(field.trim()),
+        };
+
+        if let Some(value) = placed.filter(|value| !value.is_empty()) {
+            match seats.last_mut() {
+                Some(Some(unit)) if is_level(value) && unit.level.is_empty() => unit.level = value.to_owned(),
+                _ if is_level(value) => {}
+                _ if value == FREE_SLOT => seats.push(None),
+                _ => seats.push(Some(Unit { name: value.replace(WIKI_PIPE, "|"), ..Unit::default() })),
+            }
+
+            continue;
+        }
+
+        let Some((key, value)) = named else {
+            continue;
+        };
+
+        match (key.as_str(), seat) {
+            (_, Some(seat)) => talents.push((seat, value.split([',', ';', '\n']).filter(|piece| !piece.trim().is_empty()).map(leveled).collect())),
+            ("cannon", _) => base.cannon = read_part(&value),
+            ("style", _) => base.style = read_part(&value),
+            ("foundation", _) => base.foundation = read_part(&value),
+            ("items", _) => base.powerups = value.split(',').map(|item| item.trim().to_owned()).filter(|item| !item.is_empty()).collect(),
+            ("notes", _) => notes = value,
+            ("name", _) => sheet.name = Some(value).filter(|name| !name.is_empty()),
+            _ => continue,
+        }
+
+        based |= matches!(key.as_str(), "cannon" | "style" | "foundation" | "items");
+    }
+
+    for (seat, listed) in talents {
+        if let Some(Some(unit)) = seats.get_mut(seat) {
+            unit.talents = listed;
+        }
+    }
+
+    for line in notes.lines().map(|line| line.trim().trim_start_matches('*').trim()) {
+        let worn = |unit: &Unit| {
+            let (head, rest) = line.split_at_checked(unit.name.len())?;
+
+            rest.strip_prefix(':').filter(|_| head.to_lowercase() == unit.name.to_lowercase())
+        };
+
+        if let Some((unit, worn)) = seats.iter_mut().flatten().find_map(|unit| worn(unit).map(|worn| (unit, worn))) {
+            unit.orbs.extend(worn.split(',').map(|orb| orb.trim().to_owned()).filter(|orb| !orb.is_empty()));
+        }
+    }
+
+    sheet.units = seats.into_iter().flatten().collect();
+    sheet.base = based.then_some(base);
+
+    Some(sheet)
+}
+
+pub fn read(text: &str) -> Option<Sheet> {
+    let text = text.trim_start_matches('\u{feff}');
+    let lowered = text.to_ascii_lowercase();
+    let opened = lowered.match_indices("{{").find(|(at, _)| {
+        let rest = lowered.get(at + 2..).unwrap_or_default().trim_start();
+
+        WIKI_NAMES.iter().any(|name| rest.strip_prefix(name).is_some_and(|rest| rest.trim_start().starts_with(['|', '}'])))
+    });
+
+    match opened {
+        Some((at, _)) => read_wiki(text.get(at + 2..).unwrap_or_default()),
+        None => read_yaml(text),
+    }
 }
 
 pub fn level(base: u32, plus: u32) -> String {
@@ -409,5 +719,44 @@ mod tests {
         assert_eq!(wikitext(&[plain]), "{{Lineup\n|Cat|20\n}}");
         assert_eq!(yaml(&dojo), "Cat: Cat [000-1]\nLevel: 20\nOrbs:\n- Resist Waves D");
         assert!(wikitext(&[dragon(), dojo]).ends_with("|notes =\n* Li'l King Dragon Cat: Attack Up S: Alien\n* Cat: Resist Waves D\n}}"));
+    }
+
+    // What the app writes, it has to read back the same, or an export could never be shared.
+    #[test]
+    fn an_exported_lineup_reads_back_as_written() {
+        let written = Lineup { version: "16.1.0".to_owned(), name: "Floor 3: Cyclone".to_owned(), base: holy(), units: vec![dragon()], ..Lineup::default() };
+        let sheet = read(&lineup_yaml(&written)).unwrap();
+        let unit = &sheet.units[0];
+        let base = sheet.base.unwrap();
+
+        assert_eq!(sheet.name.as_deref(), Some("Floor 3: Cyclone"));
+        assert_eq!((unit.id.as_str(), unit.name.as_str(), unit.level.as_str()), ("312-3", "Li'l King Dragon Cat", "50+60"));
+        assert_eq!(unit.talents[0], Talent { name: "Mini-Wave".to_owned(), level: 10, max_level: 0 });
+        assert_eq!(unit.talents[2], Talent { name: "Immune to Surge".to_owned(), level: TOP_LEVEL, max_level: 0 });
+        assert_eq!(unit.orbs, ["Attack Up S Alien"]);
+        assert_eq!(base.cannon.map(|part| (part.name, part.effect, part.level)), Some(("Holy Blast".to_owned(), "Zombie".to_owned(), 30)));
+        assert_eq!(base.powerups, ["Rich Cat", "Sniper the Cat"]);
+
+        let sheet = read(&lineup_wikitext(&written)).unwrap();
+
+        assert_eq!(sheet.units[0].talents[1], Talent { name: "Survive".to_owned(), level: 10, max_level: 0 });
+        assert_eq!(sheet.units[0].orbs, ["Attack Up S: Alien"]);
+        assert_eq!(sheet.base.unwrap().style.map(|part| (part.name, part.level)), Some(("Breakerblast".to_owned(), 20)));
+    }
+
+    // Wiki pages are hand-written: levels are optional, "?" is a free slot, a talent line can sit
+    // anywhere and still belongs to the slot it numbers, and a link may hold a pipe of its own.
+    #[test]
+    fn hand_written_wikitext_is_read_as_the_wiki_reads_it() {
+        let page = "Intro text.\n{{lineup|Cat|Tank Cat|20|?|Dark Cat|20+90\n|notes = See [[Cat Combos|combos]].\n|talent4 = Mini-Wave (Lv 5), Survive\n|cannon = Thunderbolt\n|items = Rich Cat, Cat CPU}} After.";
+        let sheet = read(page).unwrap();
+        let seated: Vec<(&str, &str)> = sheet.units.iter().map(|unit| (unit.name.as_str(), unit.level.as_str())).collect();
+
+        assert_eq!(seated, [("Cat", ""), ("Tank Cat", "20"), ("Dark Cat", "20+90")]);
+        assert_eq!(sheet.units[2].talents, [Talent { name: "Mini-Wave".to_owned(), level: 5, max_level: 0 }, Talent { name: "Survive".to_owned(), level: TOP_LEVEL, max_level: 0 }]);
+        assert_eq!(sheet.base.as_ref().and_then(|base| base.cannon.as_ref()).map(|part| part.name.as_str()), Some("Thunderbolt"));
+        assert_eq!(sheet.base.unwrap().powerups, ["Rich Cat", "Cat CPU"]);
+        assert!(read("{{Lineup|Cat|20}}").unwrap().base.is_none(), "a lineup that names no base part leaves the base alone");
+        assert!(read("hello there").is_none());
     }
 }

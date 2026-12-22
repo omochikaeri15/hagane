@@ -146,7 +146,7 @@ pub fn talents(subject: Subject<'_>) -> Option<TalentsData> {
     })
 }
 
-fn talent_name(names: &NameBook, ability_id: u8) -> String {
+pub(crate) fn talent_name(names: &NameBook, ability_id: u8) -> String {
     names.talent(ability_id).map(str::to_owned).unwrap_or_else(|| {
         get_talent(ability_id).map_or_else(|| format!("Unknown Skill (ID: {ability_id})"), |def| names.ability(def.identity, Faction::Cat).to_owned())
     })
