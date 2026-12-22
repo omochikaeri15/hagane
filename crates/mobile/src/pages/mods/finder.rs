@@ -31,7 +31,7 @@ const UNMARKED: i32 = 0;
 const CHANGED: i32 = 1;
 const ADDED: i32 = 2;
 
-type Scans = (Arc<Vec<CatEntry>>, Arc<Vec<EnemyEntry>>, Arc<StageBundle>);
+pub(super) type Scans = (Arc<Vec<CatEntry>>, Arc<Vec<EnemyEntry>>, Arc<StageBundle>);
 
 #[derive(Default)]
 pub struct State {
@@ -148,7 +148,7 @@ impl Model for Rows {
     }
 }
 
-fn sourced<R>(context: &Rc<Context>, scans: &Scans, work: impl FnOnce(&Sources<'_>) -> R) -> Option<R> {
+pub(super) fn sourced<R>(context: &Rc<Context>, scans: &Scans, work: impl FnOnce(&Sources<'_>) -> R) -> Option<R> {
     let globals = context.globals()?;
     let vault = context.engine.vault();
 
@@ -166,7 +166,7 @@ fn sourced<R>(context: &Rc<Context>, scans: &Scans, work: impl FnOnce(&Sources<'
     }))
 }
 
-fn scans(context: &Rc<Context>) -> Option<Scans> {
+pub(super) fn scans(context: &Rc<Context>) -> Option<Scans> {
     let held = context.catalogs.cats().ready().zip(context.catalogs.enemies().ready()).zip(context.catalogs.stages().ready())?;
 
     Some((held.0.0, held.0.1, held.1))

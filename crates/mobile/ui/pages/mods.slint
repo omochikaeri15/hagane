@@ -5,6 +5,12 @@ import { Drawer, EdgeGrab } from "../widgets/drawer.slint";
 import { Console } from "../widgets/console.slint";
 import { Shell, Tap, DialogKind } from "../shell.slint";
 
+export struct ActionFace { label: string, tone: Tone, enabled: bool }
+export struct AuditLine { gutter: string, body: string, mark: int }
+export struct MergePiece { text: string, column: int, picked: bool, clash: bool }
+export struct MergeLine { gutter: string, kind: int, row: int, mine: bool, kept: bool, text: string, pieces: [MergePiece] }
+export struct BoardLine { kind: string, name: string, hint: string, typed: string, status: string, tone: int, open: bool, focused: bool }
+export struct BoardNote { text: string, grave: bool }
 export struct ModRow { name: string, icon: image, has-icon: bool, enabled: bool, selected: bool }
 
 export struct FinderRow { label: string, depth: int, folder: bool, open: bool, picked: bool, mark: int }
@@ -91,12 +97,40 @@ export global Mods {
     in property <bool> export-running;
     in property <string> export-log;
     in-out property <bool> manage-open;
-    in property <string> backup-label: "Backup";
-    in property <Tone> backup-tone: Tone.primary;
-    in property <string> restore-label: "Restore";
-    in property <Tone> restore-tone: Tone.danger;
-    in property <bool> restore-ready;
+    in property <[ActionFace]> manage-actions;
     in property <string> manage-note;
+    in property <length> diff-gutter;
+    in property <length> diff-wide;
+    in property <bool> diff-free;
+    in property <ActionFace> diff-verdict: { label: "Skip", tone: Tone.danger, enabled: true };
+    in property <string> diff-end: "End";
+    in-out property <bool> audit-open;
+    in property <string> audit-title;
+    in property <[AuditLine]> audit-lines;
+    in property <[bool]> audit-queued: [false, false, false];
+    in property <[bool]> audit-offered: [false, false, false];
+    in-out property <bool> merge-open;
+    in property <string> merge-title;
+    in property <[MergeLine]> merge-lines;
+    in property <string> merge-whole;
+    in property <bool> merge-tabled;
+    in property <int> merge-reach;
+    in property <bool> merge-mine;
+    in property <bool> merge-theirs;
+    in-out property <bool> password-open;
+    in-out property <string> password-typed;
+    in property <bool> password-free: true;
+    in property <ActionFace> password-face: { label: "Unlock", tone: Tone.neutral, enabled: false };
+    in-out property <bool> board-open;
+    in-out property <string> board-query;
+    in property <string> board-tally;
+    in property <[BoardLine]> board-lines;
+    in property <string> board-head;
+    in property <int> board-head-tone: 1;
+    in property <[BoardNote]> board-notes;
+    in property <bool> board-free: true;
+    in property <bool> board-fillable;
+    in property <ActionFace> board-go: { label: "Import", tone: Tone.neutral, enabled: false };
 
     callback select(int);
     callback search-changed(string);
@@ -105,8 +139,29 @@ export global Mods {
     callback open-export();
     callback open-edit();
     callback open-manage();
-    callback manage-backup();
-    callback manage-restore();
+    callback manage-start(int);
+    callback audit-queue(int);
+    callback audit-settle();
+    callback audit-end();
+    callback audit-closed();
+    callback merge-reach-set(int);
+    callback merge-pick(int, int, bool);
+    callback merge-flip(int);
+    callback merge-take(bool);
+    callback merge-settle();
+    callback merge-end();
+    callback merge-closed();
+    callback password-edited(string);
+    callback password-unlock();
+    callback password-closed();
+    callback board-search(string);
+    callback board-aim(int, string);
+    callback board-focus(int);
+    callback board-fill();
+    callback board-clear();
+    callback board-import();
+    callback board-done();
+    callback board-closed();
     callback delete();
     callback metadata(int, string);
     callback open-add();
@@ -289,6 +344,16 @@ component ExportDialog inherits Dialog {
     }
 }
 
+component ActionBtn inherits Btn {
+    in property <ActionFace> face;
+    label: self.face.label;
+    tone: self.face.tone;
+    enabled: self.face.enabled;
+    height: 32px;
+    text-size: 14px;
+    horizontal-stretch: 1;
+}
+
 component ManageDialog inherits Dialog {
     open <=> Mods.manage-open;
     kind: DialogKind.mods-manage;
@@ -296,14 +361,255 @@ component ManageDialog inherits Dialog {
     panel-width: 320px;
     VerticalLayout {
         padding: 16px;
-        spacing: 8px;
-        Label { text: "Data"; font-size: 14px; bold: true; }
-        HorizontalLayout {
-            spacing: 8px;
-            Btn { label: Mods.backup-label; tone: Mods.backup-tone; height: 32px; text-size: 14px; horizontal-stretch: 1; clicked => { Mods.manage-backup(); } }
-            Btn { label: Mods.restore-label; tone: Mods.restore-tone; enabled: Mods.restore-ready; height: 32px; text-size: 14px; horizontal-stretch: 1; clicked => { Mods.manage-restore(); } }
+        spacing: 12px;
+        for section[at] in ["Data", "Import", "Update"]: VerticalLayout {
+            spacing: 6px;
+            Label { text: section; font-size: 14px; bold: true; }
+            HorizontalLayout {
+                spacing: 8px;
+                ActionBtn { face: Mods.manage-actions[at * 2]; clicked => { Mods.manage-start(at * 2); } }
+                ActionBtn { face: Mods.manage-actions[at * 2 + 1]; clicked => { Mods.manage-start(at * 2 + 1); } }
+            }
         }
         if Mods.manage-note != "": Label { text: Mods.manage-note; font-size: 12px; weak: true; wrap: word-wrap; }
+    }
+}
+
+component DiffGutter inherits Text {
+    color: Theme.weak-text;
+    font-size: 12px;
+    font-family: "monospace";
+    width: Mods.diff-gutter;
+    horizontal-alignment: right;
+    vertical-alignment: center;
+}
+
+component DiffText inherits Text {
+    font-size: 12px;
+    font-family: "monospace";
+    vertical-alignment: center;
+}
+
+component AuditDialog inherits Dialog {
+    open <=> Mods.audit-open;
+    kind: DialogKind.mods-audit;
+    title: Mods.audit-title;
+    panel-width: 620px;
+    body-height: 440px;
+    closed => { Mods.audit-closed(); }
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        Rectangle {
+            vertical-stretch: 1;
+            background: Theme.bg-weak;
+            border-radius: Theme.radius-sm;
+            clip: true;
+            lines := ListView {
+                mouse-drag-pan-enabled: true;
+                width: 100%;
+                height: 100%;
+                for line in Mods.audit-lines: entry := Rectangle {
+                    property <color> hue: line.mark == 2 ? Theme.success : line.mark == 3 ? Theme.warning : line.mark == 4 ? Theme.danger : transparent;
+                    property <bool> queued: line.mark >= 2 && Mods.audit-queued[line.mark - 2];
+                    height: 20px;
+                    width: max(lines.visible-width, Mods.diff-wide);
+                    background: line.mark >= 2 ? self.hue.with-alpha(self.queued ? 0.24 : 0.08) : transparent;
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 10px;
+                        alignment: start;
+                        DiffGutter { text: line.gutter; }
+                        DiffText { text: line.body; color: line.mark == 0 ? Theme.weak-text : line.mark == 1 ? Theme.text : entry.hue; }
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            for label[at] in ["Queue +", "Queue ?", "Queue -"]: Btn { label: label; tone: Mods.audit-offered[at] && Mods.diff-free ? Tone.toggle : Tone.inert; active: Mods.audit-queued[at]; height: 30px; text-size: 13px; horizontal-stretch: 1; clicked => { Mods.audit-queue(at); } }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Btn { label: Mods.diff-verdict.label; tone: Mods.diff-verdict.tone; height: 30px; text-size: 13px; horizontal-stretch: 1; clicked => { Mods.audit-settle(); } }
+            Btn { label: Mods.diff-end; tone: Tone.danger; height: 30px; text-size: 13px; horizontal-stretch: 1; clicked => { Mods.audit-end(); } }
+        }
+    }
+}
+
+component MergeDialog inherits Dialog {
+    open <=> Mods.merge-open;
+    kind: DialogKind.mods-merge;
+    title: Mods.merge-title;
+    panel-width: 620px;
+    body-height: 440px;
+    closed => { Mods.merge-closed(); }
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        Rectangle {
+            vertical-stretch: 1;
+            background: Theme.bg-weak;
+            border-radius: Theme.radius-sm;
+            clip: true;
+            if Mods.merge-whole != "": Label { text: Mods.merge-whole; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; wrap: word-wrap; width: parent.width - 24px; }
+            if Mods.merge-whole == "": rows := ListView {
+                mouse-drag-pan-enabled: true;
+                width: 100%;
+                height: 100%;
+                for line in Mods.merge-lines: held := Rectangle {
+                    property <color> hue: line.mine ? Theme.primary : Theme.success;
+                    height: 20px;
+                    width: max(rows.visible-width, Mods.diff-wide);
+                    background: line.kind == 2 ? self.hue.with-alpha(line.kept ? 0.3 : 0.06) : transparent;
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 10px;
+                        alignment: start;
+                        DiffGutter { text: line.gutter; }
+                        if line.kind < 2: DiffText { text: line.text; color: Theme.weak-text; }
+                        if line.kind == 2: DiffText { text: (line.mine ? "< " : "> ") + line.text; color: line.kept ? held.hue : Theme.weak-text; }
+                        if line.kind == 3: HorizontalLayout {
+                            alignment: start;
+                            DiffText { text: line.mine ? "< " : "> "; color: held.hue; }
+                            for piece in line.pieces: chip := Rectangle {
+                                property <color> hue: line.mine ? Theme.primary : Theme.success;
+                                background: piece.column >= 0 ? self.hue.with-alpha(piece.picked ? 0.3 : 0.06) : transparent;
+                                border-width: piece.clash ? 1px : 0px;
+                                border-color: Theme.danger;
+                                HorizontalLayout {
+                                    DiffText { text: piece.text; color: piece.column >= 0 && piece.picked ? chip.hue : Theme.weak-text; }
+                                }
+                                if piece.column >= 0: Tap { enabled: !Shell.swiping; tapped => { Mods.merge-pick(line.row, piece.column, line.mine); } }
+                            }
+                        }
+                    }
+                    if line.kind == 2: Tap { enabled: !Shell.swiping; tapped => { Mods.merge-flip(line.row); } }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            for label[at] in ["Cell", "Row", "Column"]: Btn { label: label; tone: Mods.merge-tabled && Mods.diff-free ? Tone.toggle : Tone.inert; active: Mods.merge-tabled && Mods.merge-reach == at; height: 30px; text-size: 13px; pad-x: 2px; horizontal-stretch: 1; clicked => { Mods.merge-reach-set(at); } }
+            Btn { label: "Mine"; tone: Mods.diff-free ? Tone.toggle : Tone.inert; active: Mods.merge-mine; height: 30px; text-size: 13px; pad-x: 2px; horizontal-stretch: 1; clicked => { Mods.merge-take(true); } }
+            Btn { label: "Theirs"; tone: Mods.diff-free ? Tone.toggle : Tone.inert; active: Mods.merge-theirs; height: 30px; text-size: 13px; pad-x: 2px; horizontal-stretch: 1; clicked => { Mods.merge-take(false); } }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Btn { label: Mods.diff-verdict.label; tone: Mods.diff-verdict.tone; height: 30px; text-size: 13px; horizontal-stretch: 1; clicked => { Mods.merge-settle(); } }
+            Btn { label: Mods.diff-end; tone: Tone.danger; height: 30px; text-size: 13px; horizontal-stretch: 1; clicked => { Mods.merge-end(); } }
+        }
+    }
+}
+
+component PasswordDialog inherits Dialog {
+    open <=> Mods.password-open;
+    kind: DialogKind.mods-password;
+    title: "Pack Password";
+    panel-width: 304px;
+    closed => { Mods.password-closed(); }
+    VerticalLayout {
+        padding: 16px;
+        spacing: 9px;
+        Label { text: "This pack is password protected"; font-size: 13px; horizontal-alignment: center; }
+        Input { text <=> Mods.password-typed; placeholder: "Password..."; input-type: InputType.password; enabled: Mods.password-free; text-size: 13px; height: 32px; edited(value) => { Mods.password-edited(value); } accepted(value) => { Mods.password-unlock(); } }
+        ActionBtn { face: Mods.password-face; clicked => { Mods.password-unlock(); } }
+    }
+}
+
+component BoardStatus inherits Text {
+    in property <int> tone;
+    color: self.tone == 1 ? Theme.weak-text : self.tone == 2 ? Theme.success : self.tone == 3 ? Theme.warning : self.tone == 4 ? Theme.danger : Theme.text;
+    font-size: 12px;
+    vertical-alignment: center;
+}
+
+component BoardDialog inherits Dialog {
+    open <=> Mods.board-open;
+    kind: DialogKind.mods-board;
+    title: "Import Pack";
+    panel-width: 400px;
+    body-height: Shell.app-height * 3 / 4;
+    closed => { Mods.board-closed(); }
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 8px;
+            Input { text <=> Mods.board-query; placeholder: "Search Pack..."; text-size: 13px; height: 32px; horizontal-stretch: 1; edited(value) => { Mods.board-search(value); } }
+            Label { text: Mods.board-tally; font-size: 12px; weak: true; vertical-alignment: center; wrap: no-wrap; }
+        }
+        OutlinedCard {
+            vertical-stretch: 1;
+            ListView {
+                x: 4px;
+                y: 4px;
+                width: parent.width - 8px;
+                height: parent.height - 8px;
+                mouse-drag-pan-enabled: true;
+                for line[index] in Mods.board-lines: Rectangle {
+                    height: 66px;
+                    width: parent.width;
+                    border-radius: Theme.radius-sm;
+                    background: line.focused ? Theme.primary.with-alpha(0.12) : transparent;
+                    Tap { enabled: !Shell.swiping; tapped => { Mods.board-focus(index); } }
+                    VerticalLayout {
+                        padding: 4px;
+                        spacing: 2px;
+                        HorizontalLayout {
+                            spacing: 6px;
+                            Text { text: line.kind; color: Theme.weak-text; font-size: 12px; vertical-alignment: center; width: 76px; overflow: elide; }
+                            Text { text: line.name; color: Theme.text; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            aim := Input {
+                                width: 132px;
+                                height: 32px;
+                                text-size: 13px;
+                                text: line.typed;
+                                placeholder: line.hint;
+                                enabled: line.open && Mods.board-free;
+                                edited(value) => { Mods.board-aim(index, value); }
+                                changed has-focus => { if self.has-focus { Mods.board-focus(index); } }
+                            }
+                            BoardStatus { text: line.status; tone: line.tone; horizontal-stretch: 1; overflow: elide; }
+                        }
+                    }
+                }
+            }
+        }
+        Rectangle {
+            height: 84px;
+            background: Theme.bg-weak;
+            border-radius: Theme.radius-sm;
+            clip: true;
+            notes := Flickable { interactive: !Shell.swiping && !Shell.sliding;
+                mouse-drag-pan-enabled: true;
+                width: 100%;
+                height: 100%;
+                content-height: held.preferred-height;
+                held := VerticalLayout {
+                    width: notes.width;
+                    padding: 8px;
+                    spacing: 4px;
+                    BoardStatus { text: Mods.board-head; tone: Mods.board-head-tone; wrap: word-wrap; }
+                    for note in Mods.board-notes: BoardStatus { text: note.text; tone: note.grave ? 4 : 0; wrap: word-wrap; }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Btn { label: "Fill Down"; tone: Tone.primary; enabled: Mods.board-fillable; height: 30px; text-size: 13px; horizontal-stretch: 1; clicked => { Mods.board-fill(); } }
+            Btn { label: "Clear"; tone: Tone.danger; enabled: Mods.board-free; height: 30px; text-size: 13px; horizontal-stretch: 1; clicked => { Mods.board-clear(); } }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Btn { label: Mods.board-go.label; tone: Mods.board-go.tone; enabled: Mods.board-go.enabled; height: 30px; text-size: 13px; horizontal-stretch: 1; clicked => { Mods.board-import(); } }
+            Btn { label: "Done"; tone: Tone.primary; enabled: Mods.board-free; height: 30px; text-size: 13px; horizontal-stretch: 1; clicked => { Mods.board-done(); } }
+        }
     }
 }
 
@@ -406,6 +712,10 @@ export component ModsPage inherits Rectangle {
     AddDialog { }
     ExportDialog { }
     ManageDialog { }
+    AuditDialog { }
+    MergeDialog { }
+    PasswordDialog { }
+    BoardDialog { }
     FinderDialog { }
     FormDialog { }
 }

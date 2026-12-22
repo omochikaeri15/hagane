@@ -52,7 +52,6 @@ mod talents;
 mod unitbuy;
 mod unitlevel;
 
-pub(crate) use mapdata::MAP_HEADER_LINES;
 pub(crate) use schema::{Subject, COUNT, SUBJECTS};
 
 use std::path::PathBuf;
@@ -1171,7 +1170,7 @@ mod tests {
         let stage = 0;
         let seed = plan(
             Subject::MapStage,
-            Address::Line(super::MAP_HEADER_LINES + stage),
+            Address::Line(super::mapdata::MAP_HEADER_LINES + stage),
             "test".to_owned(),
             &path,
             None,

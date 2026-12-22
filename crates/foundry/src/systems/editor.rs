@@ -12,6 +12,7 @@ pub mod ground;
 pub mod group;
 pub mod ledger;
 pub mod logins;
+pub mod maker;
 pub mod maplayout;
 pub mod plans;
 pub mod portrait;
