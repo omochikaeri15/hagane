@@ -102,8 +102,19 @@ fn moved(verb: &str, count: u64, kind: &str, share: &Share) -> Option<String> {
     (count > 0).then(|| format!("- {verb} **{}** {kind} {files} from **{} v{}**.", grouped(count), share.label(), share.version))
 }
 
-fn added(count: usize, one: &str, many: &str) -> Option<String> {
-    (count > 0).then(|| format!("- Added **{}** new {}.", grouped(count as u64), if count == 1 { one } else { many }))
+fn counted(verb: &str, count: usize, one: &str, many: &str) -> Option<String> {
+    (count > 0).then(|| format!("- {verb} **{}** new {}.", grouped(count as u64), if count == 1 { one } else { many }))
+}
+
+pub(crate) fn link(found: &[Notice]) -> Option<&str> {
+    found.iter().rev().map(|notice| notice.link.as_str()).find(|link| !link.is_empty())
+}
+
+pub(crate) fn leaked(enemies: usize, maps: usize, link: &str, now: u64) -> Option<Card> {
+    let body = section("Additions", [counted("Found", enemies, "enemy", "enemies"), counted("Found", maps, "map", "maps")].into_iter().flatten().collect())?;
+    let header = if link.is_empty() { "## Leaks".to_owned() } else { format!("## [Leaks]({link})") };
+
+    Some(Card { description: format!("{header}\n**{}**\n\n{body}", Region::Ja.label()), footer: format!("Leak Date: {}", day(now)) })
 }
 
 pub(crate) fn day(unix: u64) -> String {
@@ -179,7 +190,7 @@ impl Notice {
 
     pub(crate) fn bot_card(&self, arrivals: Option<&Arrivals>, now: u64) -> Option<Card> {
         let shares = self.shares(Share::brought);
-        let additions = arrivals.and_then(|arrivals| section("Additions", [added(arrivals.cats, "cat", "cats"), added(arrivals.enemies, "enemy", "enemies"), added(arrivals.stages, "stage", "stages")].into_iter().flatten().collect()));
+        let additions = arrivals.and_then(|arrivals| section("Additions", [counted("Added", arrivals.cats, "cat", "cats"), counted("Added", arrivals.enemies, "enemy", "enemies"), counted("Added", arrivals.stages, "stage", "stages")].into_iter().flatten().collect()));
         let updates = section("Updates", shares.iter().map(|share| format!("- Loaded new game data from **{} v{}**.", share.label(), share.version)).collect());
         let body = [additions, updates].into_iter().flatten().collect::<Vec<String>>().join("\n\n");
 
@@ -290,6 +301,19 @@ mod tests {
         assert_eq!((counted.description.as_str(), counted.footer.as_str()), (expected.join("\n").as_str(), "Update Date: 2026-12-21"));
         assert_eq!(uploads[0].bot_card(None, 0).unwrap().description, "## Bot v16.0.3\n**JP**\n\nUpdates:\n- Loaded new game data from **JP v16.0.3**.");
         assert_eq!(uploads[1].payload, "abc");
+    }
+
+    // A leak only says that something showed up and how much: no version, no pictures, and the game notice's link on top.
+    #[test]
+    fn the_leak_notice_only_counts() {
+        let discovered = read(DISCOVERIES.as_bytes()).unwrap();
+        let card = leaked(5, 1, link(&discovered).unwrap(), 1_797_811_200).unwrap();
+
+        assert_eq!(card.description, "## [Leaks](https://discord.example/channel)\n**JP**\n\nAdditions:\n- Found **5** new enemies.\n- Found **1** new map.");
+        assert_eq!(card.footer, "Leak Date: 2026-12-21");
+        assert_eq!(leaked(0, 2, "", 0).unwrap().description, "## Leaks\n**JP**\n\nAdditions:\n- Found **2** new maps.");
+        assert!(leaked(0, 0, "", 0).is_none());
+        assert_eq!(link(&[]), None);
     }
 
     #[test]

@@ -9,7 +9,7 @@ use tracing::{error, warn};
 
 const FILE: &str = "notices.json";
 const PARTIAL: &str = "notices.json.partial";
-const TOPICS: &str = "`website`, `bot`, `status`, `all`, `en`, `jp`, `kr` or `tw`";
+const TOPICS: &str = "`website`, `bot`, `status`, `leaks`, `all`, `en`, `jp`, `kr` or `tw`";
 const ID_DIGITS: RangeInclusive<usize> = 17..=20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -52,6 +52,7 @@ pub(crate) enum Topic {
     Web,
     Bot,
     Status,
+    Leaks,
     Game,
     Region(Region),
 }
@@ -62,6 +63,7 @@ impl Topic {
             "w" | "web" | "website" => Some(Topic::Web),
             "b" | "bot" => Some(Topic::Bot),
             "st" | "status" => Some(Topic::Status),
+            "l" | "leak" | "leaks" => Some(Topic::Leaks),
             "a" | "all" => Some(Topic::Game),
             "en" | "e" | "g" | "global" | "english" => Some(Topic::Region(Region::En)),
             "ja" | "jp" | "j" | "japanese" => Some(Topic::Region(Region::Ja)),
@@ -76,6 +78,7 @@ impl Topic {
             Topic::Web => "w",
             Topic::Bot => "b",
             Topic::Status => "st",
+            Topic::Leaks => "l",
             Topic::Game => "a",
             Topic::Region(region) => region.code(),
         }
@@ -86,6 +89,7 @@ impl Topic {
             Topic::Web => "website update",
             Topic::Bot => "bot update",
             Topic::Status => "status",
+            Topic::Leaks => "leak",
             Topic::Game => "game update",
             Topic::Region(Region::En) => "EN game update",
             Topic::Region(Region::Ja) => "JP game update",
@@ -154,6 +158,7 @@ pub(crate) struct Wanted {
     pub(crate) web: bool,
     pub(crate) bot: bool,
     pub(crate) status: bool,
+    pub(crate) leaks: bool,
     pub(crate) game: BTreeSet<Region>,
 }
 
@@ -163,6 +168,7 @@ impl Wanted {
             Topic::Web => self.web,
             Topic::Bot => self.bot,
             Topic::Status => self.status,
+            Topic::Leaks => self.leaks,
             Topic::Game => !self.game.is_empty(),
             Topic::Region(region) => self.game.contains(&region),
         }
@@ -182,6 +188,7 @@ impl Wanted {
             Topic::Web => self.web = true,
             Topic::Bot => self.bot = true,
             Topic::Status => self.status = true,
+            Topic::Leaks => self.leaks = true,
             Topic::Game => self.game.extend(Region::ALL),
             Topic::Region(region) => self.game.extend([region]),
         }
@@ -196,6 +203,7 @@ impl Wanted {
             Topic::Web => self.web = false,
             Topic::Bot => self.bot = false,
             Topic::Status => self.status = false,
+            Topic::Leaks => self.leaks = false,
             Topic::Game => self.game.clear(),
             Topic::Region(region) => self.game.retain(|held| *held != region),
         }
@@ -204,13 +212,13 @@ impl Wanted {
     }
 
     fn is_empty(&self) -> bool {
-        !self.web && !self.bot && !self.status && self.game.is_empty()
+        !self.web && !self.bot && !self.status && !self.leaks && self.game.is_empty()
     }
 
     pub(crate) fn summary(&self) -> String {
         let regions: Vec<&str> = self.game.iter().map(|region| region.label()).collect();
         let game = (!regions.is_empty()).then(|| format!("Game {}", regions.join(", ")));
-        let flags = [(self.web, "Website"), (self.bot, "Bot"), (self.status, "Status")].into_iter().filter(|(held, _)| *held).map(|(_, name)| name.to_owned());
+        let flags = [(self.web, "Website"), (self.bot, "Bot"), (self.status, "Status"), (self.leaks, "Leaks")].into_iter().filter(|(held, _)| *held).map(|(_, name)| name.to_owned());
 
         flags.chain(game).collect::<Vec<String>>().join(" • ")
     }
@@ -235,6 +243,7 @@ struct Held {
     discoveries: Option<u64>,
     bot: Option<u64>,
     posted: BTreeMap<u64, BTreeSet<Region>>,
+    link: String,
 }
 
 impl Held {
@@ -348,6 +357,18 @@ impl Board {
         self.change(|held| *held.cursor(cursor) = Some(at));
     }
 
+    pub(crate) fn link(&self) -> String {
+        self.held.lock().unwrap_or_else(PoisonError::into_inner).link.clone()
+    }
+
+    pub(crate) fn linked(&self, link: &str) {
+        let known = self.held.lock().unwrap_or_else(PoisonError::into_inner).link == link;
+
+        if !known {
+            self.change(|held| held.link = link.to_owned());
+        }
+    }
+
     pub(crate) fn posted<T>(&self, channel: u64, read: impl FnOnce(&BTreeSet<Region>) -> T) -> T {
         let held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
         let none = BTreeSet::new();
@@ -379,12 +400,13 @@ mod tests {
         assert_eq!(ask("set WEBSITE <#123456789012345678>"), Ok(Ask::Set(Topic::Web, Target::Channels(vec![123456789012345678]))));
         assert_eq!(ask("s b game updates"), Ok(Ask::Set(Topic::Bot, Target::Query("game updates".to_owned()))));
         assert_eq!(ask("s status"), Ok(Ask::Set(Topic::Status, Target::Pick)));
+        assert_eq!(ask("leaks"), Ok(Ask::Set(Topic::Leaks, Target::Pick)));
         assert_eq!(ask("set w all"), Ok(Ask::Set(Topic::Web, Target::Query("all".to_owned()))), "only remove has an all");
         assert_eq!(ask("remove all all"), Ok(Ask::Remove(Topic::Game, Target::Every)));
         assert_eq!(ask("r st <#111111111111111111> 222222222222222222"), Ok(Ask::Remove(Topic::Status, Target::Channels(vec![111111111111111111, 222222222222222222]))));
         assert!(ask("set").is_err() && ask("r").is_err() && ask("set nonsense").is_err() && ask("cats").is_err());
 
-        for topic in [Topic::Web, Topic::Bot, Topic::Status, Topic::Game, Topic::Region(Region::En), Topic::Region(Region::Ja), Topic::Region(Region::Ko), Topic::Region(Region::Tw)] {
+        for topic in [Topic::Web, Topic::Bot, Topic::Status, Topic::Leaks, Topic::Game, Topic::Region(Region::En), Topic::Region(Region::Ja), Topic::Region(Region::Ko), Topic::Region(Region::Tw)] {
             assert_eq!(Topic::read(topic.slug()), Some(topic));
         }
     }
@@ -397,13 +419,13 @@ mod tests {
         assert!(held.add(1, 9, Topic::Region(Region::Ja)));
         assert!(!held.add(1, 9, Topic::Region(Region::Ja)), "already there");
         assert!(held.add(1, 9, Topic::Game), "all adds the three it lacked");
-        assert!(held.add(1, 9, Topic::Bot) && held.add(1, 9, Topic::Status));
-        assert_eq!(held.channels[&1].summary(), "Bot • Status • Game EN, JP, KR, TW");
+        assert!(held.add(1, 9, Topic::Bot) && held.add(1, 9, Topic::Status) && held.add(1, 9, Topic::Leaks));
+        assert_eq!(held.channels[&1].summary(), "Bot • Status • Leaks • Game EN, JP, KR, TW");
         assert!(held.remove(1, Topic::Region(Region::Ko)));
         assert!(held.channels[&1].carries(Topic::Game) && !held.channels[&1].gets(Topic::Game));
-        assert!(held.remove(1, Topic::Game) && held.remove(1, Topic::Bot));
-        assert_eq!(held.channels[&1].summary(), "Status");
-        assert!(held.remove(1, Topic::Status));
+        assert!(held.remove(1, Topic::Game) && held.remove(1, Topic::Bot) && held.remove(1, Topic::Status));
+        assert_eq!(held.channels[&1].summary(), "Leaks");
+        assert!(held.remove(1, Topic::Leaks));
         assert!(held.channels.is_empty(), "a channel with nothing left is forgotten");
     }
 }

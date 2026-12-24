@@ -134,7 +134,7 @@ pub(super) async fn popular(ctx: Context<'_>, #[description = "A name for its ra
 }
 
 #[poise::command(slash_command, prefix_command, install_context = "Guild|User", interaction_context = "Guild|BotDm|PrivateChannel", aliases("f"))]
-pub(super) async fn feed(ctx: Context<'_>, #[description = "set or remove, then website, bot, status, all, en, jp, kr or tw, then a channel"] #[rest] request: Option<String>) -> Result<(), Error> {
+pub(super) async fn feed(ctx: Context<'_>, #[description = "set or remove, then website, bot, status, leaks, all, en, jp, kr or tw, then a channel"] #[rest] request: Option<String>) -> Result<(), Error> {
     serve(Voice::Command(ctx), request.as_deref().unwrap_or_default()).await
 }
 

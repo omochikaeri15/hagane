@@ -6,6 +6,7 @@ mod commands;
 mod encodes;
 mod feed;
 mod help;
+mod leaks;
 mod lineups;
 mod lists;
 mod notices;
@@ -147,6 +148,7 @@ pub(crate) async fn run(config: Config, cache: Cache, demand: Arc<Demand>) -> Re
                 }
 
                 tokio::spawn(notices::keep_posted(source, Arc::clone(&ctx.http), Arc::clone(&data.board), Arc::clone(&data.shelf), landed, fetch));
+                tokio::spawn(leaks::keep_leaked(Arc::clone(&ctx.http), Arc::clone(&data.board), Arc::clone(&data.shelf)));
                 tokio::spawn(admin::keep_named(Arc::clone(&ctx.http)));
                 tokio::spawn(notices::keep_watch(Arc::clone(&ctx.http), Arc::clone(&data.board), Arc::clone(framework.shard_manager()), stopped));
 

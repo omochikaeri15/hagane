@@ -23,7 +23,7 @@ fn gone(err: &serenity::Error) -> bool {
     matches!(err, serenity::Error::Http(serenity::HttpError::UnsuccessfulRequest(response)) if response.error.code == UNKNOWN_CHANNEL)
 }
 
-async fn post(http: &serenity::Http, board: &Board, notice: &str, card: impl Fn(u64, &Wanted) -> Option<Card>) {
+pub(super) async fn post(http: &serenity::Http, board: &Board, notice: &str, card: impl Fn(u64, &Wanted) -> Option<Card>) {
     let (mut wanted, mut posted) = (0, 0);
 
     for (channel, held) in board.everyone() {
@@ -157,6 +157,10 @@ pub(super) async fn keep_posted(source: Arc<str>, http: Arc<serenity::Http>, boa
         let fresh: Vec<&Notice> = held.as_deref().map_or_else(Vec::new, |held| held.iter().filter(|notice| notice.at > after).collect());
 
         if let Some(found) = &found {
+            if let Some(link) = cards::link(found) {
+                board.linked(link);
+            }
+
             discoveries(&http, &board, found, !fresh.is_empty()).await;
         }
 
