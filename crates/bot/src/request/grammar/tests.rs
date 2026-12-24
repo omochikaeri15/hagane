@@ -576,6 +576,17 @@ fn stages_and_maps_take_a_buttons_flag_too() {
     assert!(tune("earthshaker -i").is_err(), "music is not a block");
 }
 
+// The plate flag turns the rest of the request into the text to draw, wherever it sits, and nothing after it is a flag.
+#[test]
+fn a_plate_flag_takes_the_rest_as_text() {
+    assert_eq!(plate("--plate Steel Forge Lv.7"), Some("Steel Forge Lv.7".to_owned()));
+    assert_eq!(plate("Steel  Forge -P"), Some("Steel Forge".to_owned()));
+    assert_eq!(plate("--nameplate Don't Stop! -c 4"), Some("Don't Stop! -c 4".to_owned()));
+    assert_eq!(plate("—plate Round 2"), Some("Round 2".to_owned()), "a phone turns two dashes into one long one");
+    assert_eq!(plate("-p"), Some(String::new()));
+    assert_eq!(plate("earthshaker -c 4"), None);
+}
+
 // The page and the flag are two things: one picks what to look at, the other what to apply.
 #[test]
 fn the_talents_page_and_the_talents_flag_work_apart_and_together() {

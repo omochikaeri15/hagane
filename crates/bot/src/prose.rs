@@ -162,6 +162,8 @@ pub(crate) const BAD_FRAMES: Line = Line::new("A background's `--range` goes fro
 pub(crate) const BAD_SIZE: Line = Line::new("A background can be from 2 to {side} on a side, and up to {megapixels} megapixels in all", "A background can be from 2 to {side} on a side, and up to {megapixels} megapixels in all! I'm not painting you a mural!");
 pub(crate) const NO_STAGE: Line = Line::new("Unable to find Stage!", "There's no stage like that, dummy! Did you make it up?!");
 pub(crate) const STAGE_TOO_BIG: Line = Line::new("That stage is too big to export", "That stage is way too big to export! What do you take me for, a printing press?!");
+pub(crate) const PLATE_BARE: Line = Line::new("`--plate` (`-p`) takes the text to draw, like `--plate Steel Forge`", "`--plate` (`-p`) needs some text to draw, like `--plate Steel Forge`! I can't letter thin air, dummy!");
+pub(crate) const PLATE_UNDRAWN: Line = Line::new("The nameplate lettering has no {glyphs}. It has English letters, digits and `{marks}`", "The nameplate lettering has no {glyphs}! It only has English letters, digits and `{marks}`, so work with that!");
 pub(crate) const NO_CROWN: Line = Line::new("{stage} only goes up to {count} \u{1F732}", "{stage} only goes up to {count} \u{1F732}, dummy! Count them yourself!");
 pub(crate) const LOCKED_CROWN: Line = Line::new("{stage} isn't open at {crown} \u{1F732}", "{stage} isn't even open at {crown} \u{1F732}! Pick one that is!");
 pub(crate) const NO_BOSS_THEME: Line = Line::new("{stage} has no boss theme of its own", "{stage} doesn't even have a boss theme of its own! Listen to the normal one!");
@@ -315,7 +317,7 @@ pub(crate) const ALIAS_CLEARED: Line = Line::new("Every alias is removed", "They
 pub(crate) const ALIAS_RESET: Line = Line::new("Your aliases are back to the built-in ones", "Your aliases are back to the built-in ones. D-Don't mess them up again!");
 
 #[cfg(test)]
-pub(crate) const LINES: [&Line; 161] = [
+pub(crate) const LINES: [&Line; 163] = [
     &HOME_TRANSMUTE,
     &PAGE_TRANSMUTE,
     &LINEUP_NO_FILE,
@@ -404,6 +406,8 @@ pub(crate) const LINES: [&Line; 161] = [
     &LOCKED_CROWN,
     &NO_STAGE,
     &STAGE_TOO_BIG,
+    &PLATE_BARE,
+    &PLATE_UNDRAWN,
     &HOME_STAGE,
     &PAGE_STAGE,
     &BAD_SIZE,

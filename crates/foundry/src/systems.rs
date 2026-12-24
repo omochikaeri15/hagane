@@ -9,6 +9,8 @@ pub mod combat;
 #[cfg(feature = "editor")]
 pub mod editor;
 pub mod loadout;
+#[cfg(any(feature = "editor", feature = "export"))]
+pub mod nameplate;
 pub mod raster;
 pub mod statblock;
 pub mod tech;

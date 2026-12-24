@@ -13,6 +13,7 @@ use super::{Data, Error, counted, open};
 use super::backgrounds::{BACKDROP, backed, serve_background};
 use super::feed::{self, REMOVE, SET};
 use super::lists::{ABORT, Choice, VALUE_LIMIT, clipped, offer, offer_as, offer_choices};
+use super::plates::serve_plate;
 use super::popular::{RANKED, on_ranked};
 use super::prefix::prefix_of;
 use super::presses::refuse;
@@ -155,6 +156,12 @@ pub(super) fn alias_choices(library: &Library, prefs: &Prefs, scope: Scope, aske
 }
 
 pub(super) async fn asked(voice: Voice<'_>, scope: Scope, text: &str) -> Result<(), Error> {
+    if let Scope::Only(kind @ (Kind::Stage | Kind::Map)) = scope
+        && let Some(wanted) = grammar::plate(text)
+    {
+        return serve_plate(voice, kind, &wanted).await;
+    }
+
     let aliases = voice.data().book.aliases(voice.user().get());
 
     match rerouted(&aliases, scope, text) {

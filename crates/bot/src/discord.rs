@@ -11,6 +11,7 @@ mod lineups;
 mod lists;
 mod notices;
 mod panels;
+mod plates;
 mod popular;
 mod prefix;
 mod presses;

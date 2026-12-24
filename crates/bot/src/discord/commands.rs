@@ -104,12 +104,12 @@ pub(super) async fn enemy(ctx: Context<'_>, #[description = "ID or name, then st
 }
 
 #[poise::command(slash_command, prefix_command, install_context = "Guild|User", interaction_context = "Guild|BotDm|PrivateChannel", aliases("s"))]
-pub(super) async fn stage(ctx: Context<'_>, #[description = "A stage's name or ID like R 1 2, then --crowns 1 to 4"] #[rest] request: Option<String>) -> Result<(), Error> {
+pub(super) async fn stage(ctx: Context<'_>, #[description = "A stage's name or ID like R 1 2, then --crowns 1 to 4, or --plate and text to draw a nameplate"] #[rest] request: Option<String>) -> Result<(), Error> {
     asked(Voice::Command(ctx), Scope::Only(Kind::Stage), request.as_deref().unwrap_or_default()).await
 }
 
 #[poise::command(slash_command, prefix_command, install_context = "Guild|User", interaction_context = "Guild|BotDm|PrivateChannel", aliases("m"))]
-pub(super) async fn map(ctx: Context<'_>, #[description = "A map's name or ID like R 100, then --crowns 1 to 4"] #[rest] request: Option<String>) -> Result<(), Error> {
+pub(super) async fn map(ctx: Context<'_>, #[description = "A map's name or ID like R 100, then --crowns 1 to 4, or --plate and text to draw a nameplate"] #[rest] request: Option<String>) -> Result<(), Error> {
     asked(Voice::Command(ctx), Scope::Only(Kind::Map), request.as_deref().unwrap_or_default()).await
 }
 

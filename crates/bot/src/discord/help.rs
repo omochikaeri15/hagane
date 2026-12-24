@@ -5,6 +5,7 @@ use crate::people::whitelist;
 use crate::prose::{self, Prose};
 
 use super::{Context, Error, prose_of};
+use super::plates::MARKS;
 use super::prefix::{prefix_of, unprefixed};
 use super::voice::{say, send};
 use super::widgets::page;
@@ -127,6 +128,10 @@ impl<'a> Voiced<'a> {
     }
 }
 
+fn plate_help(place: &str) -> String {
+    format!("Draws the text as a custom {place} nameplate instead of finding a {place}: a 256x64 PNG lettered like the game's, with a long name squished the way the game squishes one. English letters, digits and `{MARKS}` only")
+}
+
 const NAMES: &str = "Spaces are fine and close spellings match. A unit with no English name also answers to its Battle Cats Wiki name";
 const SEARCHING: &str = "After a name: the closest matches to pick from, 24 to a page. A number after it, 1 to 100, sets how close a name must be (86 to start, lower finds more)";
 
@@ -179,7 +184,8 @@ pub(super) fn help_page(page_name: &str, section: &str, prefix: &str, prose: Pro
             .field("ID", "Prefix, map and stage: `R 001 02`, `R-1-2`, `r001_02` and `R1 2` are the same. A file's prefix works too, so `RN 0 7` is `N 0 7`. `SOL`, `UL` and `ZL` are the legend sagas: `ZL 24 2`", false)
             .field("`--crowns 2` (`-c`)", "1 to 4; the lowest open one without it", false)
             .field("`--interactive` (`-i`), `--interactive-off`", "Crown buttons or none, this time only. `-i` flips your Buttons setting. Only you can press them", false)
-            .field("Examples", "`hg!stage earthshaker`\n`hg!s sleeping lion -c 4`\n`hg!s moon -s`", false),
+            .field("`--plate Steel Forge` (`-p`, `--nameplate`)", &plate_help("stage"), false)
+            .field("Examples", "`hg!stage earthshaker`\n`hg!s sleeping lion -c 4`\n`hg!s moon -s`\n`hg!s -p Steel Forge Lv.7`", false),
         ("map", _) => Voiced::new(prefix, "hg!map (m)", "`hg!map <name | ID> ...`")
             .field("What you get", prose::PAGE_MAP.said(prose), false)
             .field("Name", "Spaces are fine and close spellings match; a name several maps share lists them. `--search` (`-s`) lists the closest, 24 to a page", false)
@@ -187,7 +193,8 @@ pub(super) fn help_page(page_name: &str, section: &str, prefix: &str, prose: Pro
             .field("`--crowns 2` (`-c`)", "1 to 4, for the stage you pick", false)
             .field("`--interactive` (`-i`), `--interactive-off`", "The stage you pick comes with crown buttons or without, this time only. `-i` flips your Buttons setting", false)
             .field("Invasions", "An invasion is a map of its own, marked Invasion: `hg!map laboratory of relics` offers both", false)
-            .field("Examples", "`hg!map the legend begins`\n`hg!m N 0 -c 4`\n`hg!m empire of cats ch. 1`", false),
+            .field("`--plate Steel Foundry` (`-p`, `--nameplate`)", &plate_help("map"), false)
+            .field("Examples", "`hg!map the legend begins`\n`hg!m N 0 -c 4`\n`hg!m empire of cats ch. 1`\n`hg!m -p Steel Foundry`", false),
         ("background", _) => Voiced::new(prefix, "hg!background (bg, b)", "`hg!background <ID | stage | map> ...`")
             .field("What you get", prose::PAGE_BACKGROUND.said(prose), false)
             .field("Flags", "`--seed 100` (`-e`): which random run a moving background plays\n`--range 0~299` (`-r`): frames of a moving one; one number is one frame\n`--offset 100 50` (`-o`): moves the view right and up; negatives go left and down\n`--dimensions 800x600` (`-d`): the size, 960x640 to start, up to 4096 a side and 4 megapixels\n`--format webp` (`-x`), `--quality 90` (`-q`), `--compress 30` (`-p`): as for animations", false)

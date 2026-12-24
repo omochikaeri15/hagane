@@ -372,6 +372,18 @@ pub(crate) fn parse(text: &str, kind: Kind) -> Result<Request, String> {
     Ok(Request { unit, want, whole, form, crowns: None, search, tail })
 }
 
+fn plate_flag(token: &str) -> bool {
+    matches!(lower(token).as_str(), "--plate" | "--nameplate" | "-p")
+}
+
+pub(crate) fn plate(text: &str) -> Option<String> {
+    let text = spelled(text);
+    let tokens: Vec<&str> = text.split_whitespace().collect();
+    let at = tokens.iter().position(|token| plate_flag(token))?;
+
+    Some(tokens[..at].iter().chain(&tokens[at + 1..]).copied().collect::<Vec<_>>().join(" "))
+}
+
 fn crown_flag(token: &str) -> bool {
     matches!(lower(token).as_str(), "--crowns" | "--crown" | "-c")
 }
