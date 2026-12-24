@@ -79,6 +79,7 @@ jobs:
     if: needs.check-version.outputs.should_release == 'true' && needs.check-version.outputs.desktop == 'true'
     runs-on: windows-latest
     strategy:
+      fail-fast: false
       matrix:
         include:
           - flavor: x64
@@ -117,6 +118,7 @@ jobs:
     if: needs.check-version.outputs.should_release == 'true' && needs.check-version.outputs.desktop == 'true'
     runs-on: ${{ matrix.runner }}
     strategy:
+      fail-fast: false
       matrix:
         include:
           - flavor: x64
@@ -166,6 +168,7 @@ jobs:
     if: needs.check-version.outputs.should_release == 'true' && needs.check-version.outputs.desktop == 'true'
     runs-on: macos-latest
     strategy:
+      fail-fast: false
       matrix:
         include:
           - flavor: arm
@@ -211,6 +214,7 @@ jobs:
     if: needs.check-version.outputs.should_release == 'true' && needs.check-version.outputs.online != '[]'
     runs-on: ${{ matrix.runner }}
     strategy:
+      fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.check-version.outputs.online) }}
     steps:
@@ -293,6 +297,7 @@ jobs:
     if: needs.check-version.outputs.should_release == 'true' && needs.check-version.outputs.mobile == 'true'
     runs-on: ${{ matrix.runner }}
     strategy:
+      fail-fast: false
       matrix:
         include:
           - flavor: apk
@@ -416,7 +421,7 @@ jobs:
   create-release:
     name: Publish Release
     needs: [check-version, build-windows, build-linux, build-macos, build-online, build-mobile]
-    if: ${{ !cancelled() && needs.check-version.outputs.should_release == 'true' && !contains(needs.*.result, 'failure') }}
+    if: ${{ !cancelled() && needs.check-version.outputs.should_release == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -427,8 +432,59 @@ jobs:
       - name: List artifacts (Verification)
         run: ls -R
 
+      - name: See what was built
+        id: built
+        run: |
+          VERSION="v${{ needs.check-version.outputs.app_version }}"
+          WANTED=()
+          if [ "${{ needs.check-version.outputs.desktop }}" = true ]; then
+            WANTED+=(
+              windows-x64-build/hagane-windows-x64.zip
+              linux-x64-build/hagane-linux-x64.zip
+              linux-arm-build/hagane-linux-arm.zip
+              mac-arm-build/hagane-mac-arm.zip
+              mac-x64-build/hagane-mac-x64.zip
+            )
+          fi
+          if [ "${{ needs.check-version.outputs.mobile }}" = true ]; then
+            WANTED+=(
+              mobile-apk-build/hagane-android-arm.zip
+              mobile-apk-build/hagane-android-x64.zip
+              mobile-ipa-build/hagane-ios-arm.zip
+            )
+          fi
+          ASSETS=()
+          for FILE in "${WANTED[@]}"; do
+            if [ -s "$FILE" ]; then
+              ASSETS+=("$FILE")
+            else
+              echo "::warning::${FILE##*/} was not built, so $VERSION ships without it."
+            fi
+          done
+          echo "assets=${ASSETS[*]}" >> $GITHUB_OUTPUT
+
+          WEBSITE=false
+          if [ "${{ needs.check-version.outputs.website }}" = true ]; then
+            if [ -n "$(find website-site -name '*.wasm' -print -quit 2> /dev/null)" ]; then
+              WEBSITE=true
+            else
+              echo "::warning::The website was not built, so $VERSION does not deploy it."
+            fi
+          fi
+          echo "website=$WEBSITE" >> $GITHUB_OUTPUT
+
+          BOT=false
+          if [ "${{ needs.check-version.outputs.bot }}" = true ]; then
+            if [ -s bot-build/hagane-bot ]; then
+              BOT=true
+            else
+              echo "::warning::The bot was not built, so $VERSION does not deploy it."
+            fi
+          fi
+          echo "bot=$BOT" >> $GITHUB_OUTPUT
+
       - name: Deploy Website to Cloudflare Pages
-        if: needs.check-version.outputs.website == 'true'
+        if: steps.built.outputs.website == 'true'
         uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -439,31 +495,14 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.MY_RELEASE_TOKEN }}
         run: |
-          ASSETS=()
-          if [ "${{ needs.check-version.outputs.desktop }}" = true ]; then
-            ASSETS+=(
-              windows-x64-build/hagane-windows-x64.zip
-              linux-x64-build/hagane-linux-x64.zip
-              linux-arm-build/hagane-linux-arm.zip
-              mac-arm-build/hagane-mac-arm.zip
-              mac-x64-build/hagane-mac-x64.zip
-            )
-          fi
-          if [ "${{ needs.check-version.outputs.mobile }}" = true ]; then
-            ASSETS+=(
-              mobile-apk-build/hagane-android-arm.zip
-              mobile-apk-build/hagane-android-x64.zip
-              mobile-ipa-build/hagane-ios-arm.zip
-            )
-          fi
           gh release create "v${{ needs.check-version.outputs.app_version }}" \
             --repo "${{ github.repository }}" \
             --title "v${{ needs.check-version.outputs.app_version }}" \
             --notes-file CHANGELOG.md \
-            "${ASSETS[@]}"
+            ${{ steps.built.outputs.assets }}
 
       - name: Deploy the bot to its server
-        if: needs.check-version.outputs.bot == 'true'
+        if: steps.built.outputs.bot == 'true'
         env:
           BOT_DEPLOY_KEY: ${{ secrets.BOT_DEPLOY_KEY }}
           BOT_DEPLOY_HOST: ${{ secrets.BOT_DEPLOY_HOST }}

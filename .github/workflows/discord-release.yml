@@ -8,6 +8,9 @@ on:
 jobs:
   notify:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: read
     steps:
       - name: Get Latest Release info
         if: github.event_name == 'workflow_dispatch'
@@ -40,16 +43,36 @@ jobs:
             MESSAGE_BODY="$RELEASE_BODY_EVENT"
           fi
 
+          API="https://api.github.com/repos/${{ github.repository }}"
+
           BUILDS=$(curl -s -f -H "Authorization: Bearer $GH_API_TOKEN" \
             -H "Accept: application/vnd.github.raw" \
-            "https://api.github.com/repos/${{ github.repository }}/contents/.github/release-builds?ref=$REL_TAG" || true)
+            "$API/contents/.github/release-builds?ref=$REL_TAG" || true)
           shipped() { echo "$BUILDS" | grep -q "^$1 ${REL_TAG#v} "; }
 
+          ASSETS=$(curl -s -f -H "Authorization: Bearer $GH_API_TOKEN" \
+            "$API/releases/tags/$REL_TAG" | jq -r '.assets[].name' || true)
+          attached() {
+            for NAME in "$@"; do
+              echo "$ASSETS" | grep -q -x "hagane-$NAME.zip" || return 1
+            done
+          }
+
+          built() {
+            curl -s -f -G -H "Authorization: Bearer $GH_API_TOKEN" \
+              --data-urlencode "check_name=$1" --data-urlencode "per_page=100" \
+              "$API/commits/$REL_TAG/check-runs" \
+              | jq -e '[.check_runs[] | select(.status == "completed")] | max_by(.id) | .conclusion == "success"' > /dev/null
+          }
+
           PLATFORMS=()
-          if shipped desktop; then PLATFORMS+=("Windows" "Linux" "macOS"); fi
-          if shipped mobile; then PLATFORMS+=("Android" "iOS"); fi
-          if shipped website; then PLATFORMS+=("Web"); fi
-          if shipped bot; then PLATFORMS+=("Bot"); fi
+          if attached windows-x64; then PLATFORMS+=("Windows"); fi
+          if attached linux-x64 linux-arm; then PLATFORMS+=("Linux"); fi
+          if attached mac-arm mac-x64; then PLATFORMS+=("macOS"); fi
+          if attached android-arm android-x64; then PLATFORMS+=("Android"); fi
+          if attached ios-arm; then PLATFORMS+=("iOS"); fi
+          if shipped website && built "Build Website (wasm)"; then PLATFORMS+=("Web"); fi
+          if shipped bot && built "Build Bot (x64)"; then PLATFORMS+=("Bot"); fi
 
           if [ ${#MESSAGE_BODY} -gt 2000 ]; then
             MESSAGE_BODY=$(printf "%s ...\n\n**[Read full release notes](%s)**" "${MESSAGE_BODY:0:2000}" "$REL_URL")
