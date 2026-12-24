@@ -1,4 +1,4 @@
-use poise::serenity_prelude as serenity;
+use poise::{CreateReply, serenity_prelude as serenity};
 
 use foundry::domains::settings::lang;
 
@@ -6,9 +6,10 @@ use crate::export::render::Format;
 use crate::people::prefs::{self, Block, Buttons, FORMS, Prefs, Search};
 use crate::prose::{self, Prose};
 
-use super::{Data, Error};
+use super::{Context, Data, Error, prose_of};
 use super::aliases::on_alias;
 use super::presses::{refuse, typed};
+use super::voice::send;
 use super::widgets::{PAGE_DIGITS, caption, page, pick};
 
 pub(super) const OPEN_SETTINGS: &str = "set|open";
@@ -126,6 +127,23 @@ pub(super) fn settings_page(what: &str) -> usize {
     SETTINGS.iter().position(|setting| setting.key() == what).map_or(0, |slot| slot / SETTINGS_ROWS)
 }
 
+pub(super) fn prefix_asked(request: &str) -> Option<&str> {
+    let (word, value) = request.trim().split_once(char::is_whitespace)?;
+
+    word.eq_ignore_ascii_case(Setting::Prefix.key()).then_some(value.trim())
+}
+
+pub(super) async fn set_prefix(ctx: Context<'_>, typed: &str) -> Result<(), Error> {
+    let (owner, prose) = (ctx.author().id.get(), prose_of(ctx));
+    let told = match prefs::prefix_from(typed) {
+        Ok(prefix) => prose::PREFIX_SET.filled(prose, &[("prefix", &ctx.data().book.update(owner, |prefs| prefs.prefix = prefix).shown_prefix())]),
+        Err(line) => line.filled(prose, &[("limit", &prefs::PREFIX_LIMIT.to_string())]),
+    };
+
+    send(ctx, CreateReply::default().content(told).ephemeral(true)).await?;
+    Ok(())
+}
+
 pub(super) async fn on_prefix(ctx: &serenity::Context, form: &serenity::ModalInteraction, data: &Data) -> Result<(), Error> {
     let owner = form.user.id.get();
     let response = match prefs::prefix_from(&typed(form)) {
@@ -157,7 +175,7 @@ pub(super) async fn on_setting(ctx: &serenity::Context, press: &serenity::Compon
     let what = parts.next().unwrap_or_default();
 
     if what == "prefix" {
-        let mut input = serenity::CreateInputText::new(serenity::InputTextStyle::Short, "Prefix (empty goes back to hg!)", "prefix").placeholder(prefs::PREFIX).max_length(prefs::PREFIX_LIMIT as u16).required(false);
+        let mut input = serenity::CreateInputText::new(serenity::InputTextStyle::Short, "Prefix (empty goes back to hg!)", "prefix").placeholder(prefs::PREFIX).max_length(prefs::PREFIX_SPAN as u16).required(false);
 
         if let Some(chosen) = data.book.prefix(owner) {
             input = input.value(chosen);

@@ -223,6 +223,7 @@ pub(crate) const NOT_A_LEVEL: Line = Line::new("A level looks like `50` or `50+7
 pub(crate) const NOT_A_PERCENT: Line = Line::new("A magnification looks like `400%` or `400%/200%`", "That's not a magnification, baka! It looks like `400%` or `400%/200%`, got it?!");
 pub(crate) const PREFIX_SPACED: Line = Line::new("A prefix can't have spaces in it", "A prefix can't have spaces in it, dummy!");
 pub(crate) const PREFIX_LONG: Line = Line::new("A prefix can be {limit} characters at most", "{limit} characters at most! I'm not memorizing a whole speech just for you!");
+pub(crate) const PREFIX_SET: Line = Line::new("Your prefix is `{prefix}` now", "Fine, it's `{prefix}` now. D-Don't go changing it every five minutes!");
 pub(crate) const HELP_HOME: Line = Line::new("Use `hg!`, mention me, reply to me, DM me, or use `/`.\nLeave out the command and I look through cats, enemies, stages and maps: `hg!bahamut`, `hg!cyclone a walk`.\nThe list below opens each command, or use `hg!help <command>`.", "Use `hg!`, mention me, reply to me, DM me, or use `/`. I-It's not like I'm happy when you do!\nLeave out the command and I'll look through cats, enemies, stages and maps, like `hg!bahamut` or `hg!cyclone a walk`. Honestly, how lazy can you get?!\nThe list below opens each command, or use `hg!help <command>`. Don't make me explain it twice!");
 pub(crate) const HOME_CAT: Line = Line::new("A cat's statblock or animation, by ID or name", "A cat's statblock or animation, by ID or name. Fine, I'll fetch it");
 pub(crate) const HOME_ENEMY: Line = Line::new("An enemy's statblock or animation, by ID or name", "An enemy's statblock or animation, by ID or name. Don't blame me if it's scary");
@@ -308,7 +309,7 @@ pub(crate) const ALIAS_CLEARED: Line = Line::new("Every alias is removed", "They
 pub(crate) const ALIAS_RESET: Line = Line::new("Your aliases are back to the built-in ones", "Your aliases are back to the built-in ones. D-Don't mess them up again!");
 
 #[cfg(test)]
-pub(crate) const LINES: [&Line; 154] = [
+pub(crate) const LINES: [&Line; 155] = [
     &HOME_TRANSMUTE,
     &PAGE_TRANSMUTE,
     &LINEUP_NO_FILE,
@@ -449,6 +450,7 @@ pub(crate) const LINES: [&Line; 154] = [
     &NOT_A_PERCENT,
     &PREFIX_SPACED,
     &PREFIX_LONG,
+    &PREFIX_SET,
     &HELP_HOME,
     &HOME_CAT,
     &HOME_ENEMY,

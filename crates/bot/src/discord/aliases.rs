@@ -172,7 +172,7 @@ pub(super) async fn on_alias_add(ctx: &serenity::Context, form: &serenity::Modal
     let prefs = data.book.update(owner, |prefs| prefs.aliases.add(&name, &target));
     let (embed, rows) = settings_view(owner, &prefs, settings_page("alias"));
     let word = name.split_whitespace().next().map(str::to_lowercase).filter(|word| data.commands.iter().any(|command| command == word));
-    let shadowed = word.map(|word| prose::ALIAS_SHADOWED.filled(prose, &[("prefix", prefs.prefix()), ("word", &word), ("alias", &name)]));
+    let shadowed = word.map(|word| prose::ALIAS_SHADOWED.filled(prose, &[("prefix", &prefs.shown_prefix()), ("word", &word), ("alias", &name)]));
 
     form.edit_response(ctx, serenity::EditInteractionResponse::new().embed(embed).components(rows)).await?;
     form.create_followup(ctx, whisper(std::iter::once(told).chain(shadowed).collect::<Vec<_>>().join("\n"))).await?;

@@ -19,6 +19,11 @@ const HELD: &str = "json";
 pub(crate) const ENGLISH: &str = "en";
 pub(crate) const PREFIX: &str = "hg!";
 pub(crate) const PREFIX_LIMIT: usize = 16;
+pub(crate) const PREFIX_SPAN: usize = PREFIX_LIMIT * EMOJI_SPAN;
+pub(crate) const SELECTOR: char = '\u{FE0F}';
+const EMOJI_SPAN: usize = 57;
+const JOINER: char = '\u{200D}';
+const KEYCAP: char = '\u{20E3}';
 pub(crate) const FORMS: [&str; 4] = ["Normal", "Evolved", "True", "Ultra"];
 const TRUE_FORM: usize = 2;
 
@@ -120,6 +125,10 @@ impl Prefs {
         self.prefix.as_deref().unwrap_or(PREFIX)
     }
 
+    pub(crate) fn shown_prefix(&self) -> String {
+        shown(self.prefix())
+    }
+
     pub(crate) fn form_from(&self, forms: &[bool; 4]) -> usize {
         form_at_most(self.form, forms)
     }
@@ -147,11 +156,68 @@ pub(crate) fn prefix_from(typed: &str) -> Result<Option<String>, &'static Line> 
         return Err(&prose::PREFIX_SPACED);
     }
 
-    if typed.chars().count() > PREFIX_LIMIT {
+    if length(typed) > PREFIX_LIMIT || typed.len() > PREFIX_SPAN {
         return Err(&prose::PREFIX_LONG);
     }
 
     Ok(Some(typed.to_owned()))
+}
+
+pub(crate) struct Emoji<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) id: &'a str,
+    pub(crate) len: usize,
+}
+
+fn named(name: &str) -> bool {
+    name.len() >= 2 && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
+pub(crate) fn emoji(text: &str) -> Option<Emoji<'_>> {
+    let body = text.strip_prefix("<a:").or_else(|| text.strip_prefix("<:"))?;
+    let (name, rest) = body.split_once(':')?;
+    let (id, _) = rest.split_once('>')?;
+
+    (named(name) && !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit())).then_some(Emoji { name, id, len: text.len() - rest.len() + id.len() + 1 })
+}
+
+pub(crate) fn shortcode(text: &str) -> Option<&str> {
+    let (name, _) = text.strip_prefix(':')?.split_once(':')?;
+
+    named(name).then_some(name)
+}
+
+fn length(prefix: &str) -> usize {
+    let (mut rest, mut count, mut joined) = (prefix, 0, false);
+
+    while let Some(first) = rest.chars().next() {
+        let custom = emoji(rest).map(|held| held.len);
+        let silent = custom.is_none() && (joined || matches!(first, JOINER | SELECTOR | KEYCAP | '\u{1F3FB}'..='\u{1F3FF}' | '\u{E0020}'..='\u{E007F}'));
+
+        count += usize::from(!silent);
+        joined = custom.is_none() && first == JOINER;
+        rest = rest.get(custom.unwrap_or(first.len_utf8())..).unwrap_or_default();
+    }
+
+    count
+}
+
+pub(crate) fn shown(prefix: &str) -> String {
+    let (mut rest, mut text) = (prefix, String::with_capacity(prefix.len()));
+
+    while let Some(first) = rest.chars().next() {
+        let step = if let Some(held) = emoji(rest) {
+            text.extend([":", held.name, ":"]);
+            held.len
+        } else {
+            text.push(first);
+            first.len_utf8()
+        };
+
+        rest = rest.get(step..).unwrap_or_default();
+    }
+
+    text
 }
 
 pub(crate) fn language_name(code: &str) -> &'static str {
@@ -244,6 +310,21 @@ mod tests {
         assert_eq!(prefix_from("abcdefghijklmnopq"), Err(&prose::PREFIX_LONG));
         assert_eq!(Prefs::default().prefix(), "hg!");
         assert_eq!(Prefs { prefix: Some("hagane".to_owned()), ..Prefs::default() }.prefix(), "hagane");
+    }
+
+    // An emoji is one character of the sixteen however long Discord spells it, and help shows it the way it is typed.
+    #[test]
+    fn an_emoji_counts_as_one_character() {
+        let custom = "<:hi:1234567890123456789>";
+        let family = "👨\u{200D}👩\u{200D}👧\u{200D}👦";
+
+        assert_eq!(prefix_from(&custom.repeat(PREFIX_LIMIT)), Ok(Some(custom.repeat(PREFIX_LIMIT))));
+        assert_eq!(prefix_from(&custom.repeat(PREFIX_LIMIT + 1)), Err(&prose::PREFIX_LONG));
+        assert_eq!(prefix_from(&family.repeat(PREFIX_LIMIT)), Ok(Some(family.repeat(PREFIX_LIMIT))));
+        assert_eq!(prefix_from(&"\u{200D}".repeat(PREFIX_SPAN)), Err(&prose::PREFIX_LONG), "what counts for nothing still has an end");
+        assert_eq!(prefix_from(":hi:"), Ok(Some(":hi:".to_owned())));
+        assert_eq!(shown("<a:hi:1234567890123456789>!"), ":hi:!");
+        assert_eq!(shown("<:hi>ねこ"), "<:hi>ねこ");
     }
 
     // Any field can be missing from a saved file and any unknown one is skipped, so adding or dropping a

@@ -13,7 +13,7 @@ use super::lineups::transmuted;
 use super::popular::rank;
 use super::prefix::unasked;
 use super::search::{Scope, asked};
-use super::settings::{OPEN_SETTINGS, settings_view};
+use super::settings::{OPEN_SETTINGS, prefix_asked, set_prefix, settings_view};
 use super::voice::{Voice, file, say, send};
 
 const LICENSES: &str = concat!(
@@ -74,7 +74,16 @@ pub(super) async fn legal(ctx: Context<'_>) -> Result<(), Error> {
 }
 
 #[poise::command(slash_command, prefix_command, install_context = "Guild|User", interaction_context = "Guild|BotDm|PrivateChannel", aliases("set"))]
-pub(super) async fn settings(ctx: Context<'_>) -> Result<(), Error> {
+pub(super) async fn settings(ctx: Context<'_>, #[description = "A new prefix, emoji included. hg! goes back to the default"] #[rest] prefix: Option<String>) -> Result<(), Error> {
+    let typed = match ctx {
+        poise::Context::Prefix(_) => prefix.as_deref().and_then(prefix_asked),
+        poise::Context::Application(_) => prefix.as_deref().map(str::trim),
+    };
+
+    if let Some(typed) = typed {
+        return set_prefix(ctx, typed).await;
+    }
+
     if let poise::Context::Prefix(_) = ctx {
         let open = serenity::CreateButton::new(OPEN_SETTINGS).label("Open Settings").style(serenity::ButtonStyle::Primary);
 

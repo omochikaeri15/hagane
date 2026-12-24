@@ -5,7 +5,7 @@ use crate::people::whitelist;
 use crate::prose::{self, Prose};
 
 use super::{Context, Error, prose_of};
-use super::prefix::prefix_of;
+use super::prefix::{prefix_of, unprefixed};
 use super::voice::{say, send};
 use super::widgets::page;
 
@@ -18,7 +18,7 @@ pub(super) async fn explain(ctx: Context<'_>, command: Option<&str>) -> Result<(
     let prefix = prefix_of(ctx.data(), owner);
     let lowered = asked.map(str::to_lowercase).unwrap_or_default();
     let mut words = lowered.split_whitespace();
-    let named = words.next().map(|word| word.strip_prefix(prefix.to_lowercase().as_str()).or_else(|| word.strip_prefix(prefs::PREFIX)).unwrap_or(word));
+    let named = words.next().map(|word| unprefixed(ctx.data(), owner, word));
     let admin = whitelist::admin(owner);
     let page = named.map_or(Some(HOME), |named| canonical(named, admin));
 
@@ -212,7 +212,7 @@ pub(super) fn help_page(page_name: &str, section: &str, prefix: &str, prose: Pro
             .field("Search", "Preferred (to start): a name gets your default form, or a higher one if you type that form's name. Exact: a form's exact name gets that form", false)
             .field("Buttons", "Dormant (to start): pictures come alone. Interactive: with buttons to change them", false)
             .field("Mode", "Info (to start): base stats and every hit. Versus: Versus Mode every time, at Avg Stats and Avg Hits. `-v` turns it around for one request", false)
-            .field("Prefix", "What goes before a command, `hg!` for you now. Up to 16 characters, no spaces; leave it empty to go back to `{default}`. Mentioning me and `/` always work", false)
+            .field("Prefix", "What goes before a command, `hg!` for you now. Up to 16 characters, no spaces, and an emoji counts as one. `hg!settings prefix 🐱` sets it from chat, which reads any emoji; the form reads a server emoji typed as `:name:`. Leave it empty to go back to `{default}`, which always works, and so do mentioning me and `/`", false)
             .field("Prose", "Human (to start) or Tsundere: how I word things. The facts stay the same", false)
             .field("Aliases", "Your own names for things, up to 50, like `Dasli` for `Kasli the Bane`. An alias beats a real name and keeps what follows it. Show lists them; Remove takes one out or resets them", false),
         ("popular", _) => Voiced::new(prefix, "hg!popular (p)", prose::PAGE_POPULAR.said(prose))
