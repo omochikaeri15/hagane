@@ -1,13 +1,15 @@
-use poise::serenity_prelude as serenity;
+use poise::{CreateReply, serenity_prelude as serenity};
 
 use crate::library::Library;
 use crate::people::prefs::Prefs;
 use crate::prose::{self, Prose};
 use crate::request::alias::{self, Aliases};
+use crate::request::fuzzy;
 use crate::request::lookup::{self, Landing};
 
-use super::{Data, Error, open};
+use super::{Context, Data, Error, open};
 use super::lists::{Choice, SEARCH_SHOWN, clipped};
+use super::prefix::prefix_of;
 use super::presses::{field_of, typed};
 use super::search::told;
 use super::settings::{settings_page, settings_view};
@@ -129,54 +131,103 @@ pub(super) async fn on_alias(ctx: &serenity::Context, press: &serenity::Componen
     Ok(())
 }
 
-pub(super) async fn on_alias_add(ctx: &serenity::Context, form: &serenity::ModalInteraction, data: &Data) -> Result<(), Error> {
-    let owner = form.user.id.get();
+async fn add(data: &Data, owner: u64, name: &str, target: &str) -> Result<Result<(Prefs, String), String>, Error> {
     let prefs = data.book.get(owner);
     let prose = prefs.prose;
+
+    if name.chars().count() > usize::from(alias::NAME_LIMIT) || target.chars().count() > usize::from(alias::TARGET_LIMIT) {
+        return Ok(Err(prose::ALIAS_LONG.filled(prose, &[("limit", &alias::NAME_LIMIT.to_string()), ("reach", &alias::TARGET_LIMIT.to_string())])));
+    }
+
+    if let Err(line) = alias::readable(name) {
+        return Ok(Err(line.filled(prose, &[("alias", name)])));
+    }
+
+    if prefs.aliases.full(name) {
+        return Ok(Err(prose::ALIAS_FULL.filled(prose, &[("limit", &alias::HELD.to_string())])));
+    }
+
+    let landing = {
+        let Some((_guard, library)) = open(data, &prefs.language).await? else {
+            return Ok(Err(prose::WARMING.said(prose).to_owned()));
+        };
+
+        lookup::landing(&library, &prefs, target)
+    };
+    let told = match landing {
+        Landing::Unread(reason) => return Ok(Err(prose::ALIAS_UNREAD.filled(prose, &[("target", target), ("alias", name), ("reason", &reason)]))),
+        Landing::Nowhere => return Ok(Err(prose::ALIAS_NOWHERE.filled(prose, &[("target", target), ("alias", name)]))),
+        Landing::One(unit) => prose::ALIAS_ADDED.filled(prose, &[("alias", name), ("unit", &unit)]),
+        Landing::Several => prose::ALIAS_ADDED_LIST.filled(prose, &[("alias", name), ("target", target)]),
+    };
+    let prefs = data.book.update(owner, |prefs| prefs.aliases.add(name, target));
+    let word = name.split_whitespace().next().map(str::to_lowercase).filter(|word| data.commands.iter().any(|command| command == word));
+    let shadowed = word.map(|word| prose::ALIAS_SHADOWED.filled(prose, &[("prefix", &prefs.shown_prefix()), ("word", &word), ("alias", name)]));
+
+    Ok(Ok((prefs, std::iter::once(told).chain(shadowed).collect::<Vec<_>>().join("\n"))))
+}
+
+pub(super) async fn on_alias_add(ctx: &serenity::Context, form: &serenity::ModalInteraction, data: &Data) -> Result<(), Error> {
+    let owner = form.user.id.get();
     let (name, target) = (field_of(form, "alias"), field_of(form, "target"));
     let whisper = |text: String| serenity::CreateInteractionResponseFollowup::new().content(text).ephemeral(true);
 
     form.create_response(ctx, serenity::CreateInteractionResponse::Acknowledge).await?;
 
-    if let Err(line) = alias::readable(&name) {
-        form.create_followup(ctx, whisper(line.filled(prose, &[("alias", &name)]))).await?;
-        return Ok(());
-    }
+    match add(data, owner, &name, &target).await? {
+        Ok((prefs, told)) => {
+            let (embed, rows) = settings_view(owner, &prefs, settings_page("alias"));
 
-    if prefs.aliases.full(&name) {
-        form.create_followup(ctx, whisper(prose::ALIAS_FULL.filled(prose, &[("limit", &alias::HELD.to_string())]))).await?;
-        return Ok(());
-    }
-
-    let landing = {
-        let Some((_guard, library)) = open(data, &prefs.language).await? else {
-            form.create_followup(ctx, whisper(prose::WARMING.said(prose).to_owned())).await?;
-            return Ok(());
-        };
-
-        lookup::landing(&library, &prefs, &target)
-    };
-    let added = match landing {
-        Landing::Unread(reason) => Err(prose::ALIAS_UNREAD.filled(prose, &[("target", &target), ("alias", &name), ("reason", &reason)])),
-        Landing::Nowhere => Err(prose::ALIAS_NOWHERE.filled(prose, &[("target", &target), ("alias", &name)])),
-        Landing::One(unit) => Ok(prose::ALIAS_ADDED.filled(prose, &[("alias", &name), ("unit", &unit)])),
-        Landing::Several => Ok(prose::ALIAS_ADDED_LIST.filled(prose, &[("alias", &name), ("target", &target)])),
-    };
-    let told = match added {
-        Ok(told) => told,
+            form.edit_response(ctx, serenity::EditInteractionResponse::new().embed(embed).components(rows)).await?;
+            form.create_followup(ctx, whisper(told)).await?;
+        }
         Err(reason) => {
             form.create_followup(ctx, whisper(reason)).await?;
-            return Ok(());
         }
-    };
-    let prefs = data.book.update(owner, |prefs| prefs.aliases.add(&name, &target));
-    let (embed, rows) = settings_view(owner, &prefs, settings_page("alias"));
-    let word = name.split_whitespace().next().map(str::to_lowercase).filter(|word| data.commands.iter().any(|command| command == word));
-    let shadowed = word.map(|word| prose::ALIAS_SHADOWED.filled(prose, &[("prefix", &prefs.shown_prefix()), ("word", &word), ("alias", &name)]));
+    }
 
-    form.edit_response(ctx, serenity::EditInteractionResponse::new().embed(embed).components(rows)).await?;
-    form.create_followup(ctx, whisper(std::iter::once(told).chain(shadowed).collect::<Vec<_>>().join("\n"))).await?;
     Ok(())
+}
+
+fn paired(typed: &str) -> Option<(&str, &str)> {
+    typed.split_once('=').map(|(name, target)| (name.trim(), target.trim())).filter(|(name, target)| !name.is_empty() && !target.is_empty())
+}
+
+pub(super) async fn alias_asked(ctx: Context<'_>, request: &str) -> Result<Result<CreateReply, String>, Error> {
+    let (data, owner) = (ctx.data(), ctx.author().id.get());
+    let prefs = data.book.get(owner);
+    let prose = prefs.prose;
+    let (act, rest) = request.split_once(char::is_whitespace).map_or((request, ""), |(act, rest)| (act, rest.trim()));
+    let usage = || prose::ALIAS_USAGE.filled(prose, &[("prefix", &prefix_of(data, owner))]);
+    let text = |told: String| CreateReply::default().content(told);
+
+    Ok(match (act.to_lowercase().as_str(), rest) {
+        ("add", pair) => match paired(pair) {
+            Some((name, target)) => add(data, owner, name, target).await?.map(|(_, told)| text(told)),
+            None => Err(usage()),
+        },
+        ("remove", "") | ("show" | "list" | "", _) => {
+            let held = open(data, &prefs.language).await?;
+            let list = alias_list(held.as_ref().map(|(_, library)| library.as_ref()), &prefs);
+
+            if act.eq_ignore_ascii_case("remove") {
+                let (prompt, rows) = alias_removal(owner, &prefs.aliases, &list, 0, None, prose);
+
+                Ok(text(prompt).components(rows))
+            } else {
+                let (embed, rows) = alias_shown(owner, &list, 0, prose);
+
+                Ok(CreateReply::default().embed(embed).components(rows))
+            }
+        }
+        ("remove", name) => {
+            let mut removed = None;
+
+            data.book.update(owner, |prefs| removed = prefs.aliases.remove(&fuzzy::normalized(name)));
+            removed.map(|name| text(prose::ALIAS_REMOVED.filled(prose, &[("alias", &name)]))).ok_or_else(|| prose::ALIAS_UNHELD.filled(prose, &[("alias", name)]))
+        }
+        _ => Err(usage()),
+    })
 }
 
 pub(super) async fn on_alias_jump(ctx: &serenity::Context, form: &serenity::ModalInteraction, data: &Data, rest: &str) -> Result<(), Error> {
@@ -212,6 +263,16 @@ mod tests {
     use crate::discord::lists::VALUE_LIMIT;
 
     use super::*;
+
+    // In chat an alias and what it goes to sit on either side of an equals sign, and both have to be there.
+    #[test]
+    fn a_typed_alias_is_split_at_the_equals_sign() {
+        assert_eq!(paired("Dasli = Kasli the Bane"), Some(("Dasli", "Kasli the Bane")));
+        assert_eq!(paired("dark kasli=543 -l 50"), Some(("dark kasli", "543 -l 50")));
+        assert_eq!(paired("Dasli Kasli the Bane"), None);
+        assert_eq!(paired("Dasli ="), None);
+        assert_eq!(paired("= Kasli"), None);
+    }
 
     // The remove list keeps Discord's limits at every size, and its two bulk buttons gray out once they have nothing left to do.
     #[test]

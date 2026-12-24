@@ -13,7 +13,7 @@ use super::lineups::transmuted;
 use super::popular::rank;
 use super::prefix::unasked;
 use super::search::{Scope, asked};
-use super::settings::{OPEN_SETTINGS, prefix_asked, set_prefix, settings_view};
+use super::settings::{OPEN_SETTINGS, change, settings_view};
 use super::voice::{Voice, file, say, send};
 
 const LICENSES: &str = concat!(
@@ -74,14 +74,9 @@ pub(super) async fn legal(ctx: Context<'_>) -> Result<(), Error> {
 }
 
 #[poise::command(slash_command, prefix_command, install_context = "Guild|User", interaction_context = "Guild|BotDm|PrivateChannel", aliases("set"))]
-pub(super) async fn settings(ctx: Context<'_>, #[description = "A new prefix, emoji included. hg! goes back to the default"] #[rest] prefix: Option<String>) -> Result<(), Error> {
-    let typed = match ctx {
-        poise::Context::Prefix(_) => prefix.as_deref().and_then(prefix_asked),
-        poise::Context::Application(_) => prefix.as_deref().map(str::trim),
-    };
-
-    if let Some(typed) = typed {
-        return set_prefix(ctx, typed).await;
+pub(super) async fn settings(ctx: Context<'_>, #[description = "A setting and what to set it to, like format webp or prefix 🐱"] #[rest] request: Option<String>) -> Result<(), Error> {
+    if let Some(asked) = request.as_deref().map(str::trim).filter(|asked| !asked.is_empty()) {
+        return change(ctx, asked).await;
     }
 
     if let poise::Context::Prefix(_) = ctx {

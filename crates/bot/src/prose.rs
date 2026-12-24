@@ -224,6 +224,12 @@ pub(crate) const NOT_A_PERCENT: Line = Line::new("A magnification looks like `40
 pub(crate) const PREFIX_SPACED: Line = Line::new("A prefix can't have spaces in it", "A prefix can't have spaces in it, dummy!");
 pub(crate) const PREFIX_LONG: Line = Line::new("A prefix can be {limit} characters at most", "{limit} characters at most! I'm not memorizing a whole speech just for you!");
 pub(crate) const PREFIX_SET: Line = Line::new("Your prefix is `{prefix}` now", "Fine, it's `{prefix}` now. D-Don't go changing it every five minutes!");
+pub(crate) const SETTING_SET: Line = Line::new("{setting} is {value} now", "Fine, {setting} is {value} now. I-It's not like I changed it for you!");
+pub(crate) const SETTING_CHOICES: Line = Line::new("{setting} can be {choices}", "{setting} can be {choices}. Pick one of those, dummy!");
+pub(crate) const NO_SETTING: Line = Line::new("`{word}` isn't a setting. See `{prefix}help settings`", "`{word}` isn't a setting, dummy! Go read `{prefix}help settings`!");
+pub(crate) const ALIAS_USAGE: Line = Line::new("It's `{prefix}settings alias add <alias> = <what it goes to>`, `remove <alias>` or `show`", "It's `{prefix}settings alias add <alias> = <what it goes to>`, `remove <alias>` or `show`, geez!");
+pub(crate) const ALIAS_LONG: Line = Line::new("An alias can be {limit} characters at most, and what it goes to {reach}", "An alias can be {limit} characters at most, and what it goes to {reach}! I'm not memorizing a whole speech!");
+pub(crate) const ALIAS_UNHELD: Line = Line::new("You have no alias called `{alias}`", "You don't even have an alias called `{alias}`, dummy!");
 pub(crate) const HELP_HOME: Line = Line::new("Use `hg!`, mention me, reply to me, DM me, or use `/`.\nLeave out the command and I look through cats, enemies, stages and maps: `hg!bahamut`, `hg!cyclone a walk`.\nThe list below opens each command, or use `hg!help <command>`.", "Use `hg!`, mention me, reply to me, DM me, or use `/`. I-It's not like I'm happy when you do!\nLeave out the command and I'll look through cats, enemies, stages and maps, like `hg!bahamut` or `hg!cyclone a walk`. Honestly, how lazy can you get?!\nThe list below opens each command, or use `hg!help <command>`. Don't make me explain it twice!");
 pub(crate) const HOME_CAT: Line = Line::new("A cat's statblock or animation, by ID or name", "A cat's statblock or animation, by ID or name. Fine, I'll fetch it");
 pub(crate) const HOME_ENEMY: Line = Line::new("An enemy's statblock or animation, by ID or name", "An enemy's statblock or animation, by ID or name. Don't blame me if it's scary");
@@ -240,7 +246,7 @@ pub(crate) const HOME_WEBSITE: Line = Line::new("A link to the Hagane website", 
 pub(crate) const HOME_INVITE: Line = Line::new("How to get me into a server", "How to get me into a server... n-not that I want to be invited!");
 pub(crate) const HOME_LEGAL: Line = Line::new("Licenses, and who I'm not affiliated with", "Licenses, and who I'm not affiliated with. The boring part");
 pub(crate) const HOME_HELP: Line = Line::new("This list, or one command's page", "This list, or one command's page. You're already reading it, dummy");
-pub(crate) const PAGE_SETTINGS: Line = Line::new("Your own defaults, changed with buttons. `/settings` opens them just for you; `hg!settings` gives a button that opens yours privately.", "Your own defaults, changed with buttons. `/settings` opens them just for you; `hg!settings` gives a button that opens yours privately. I-It's not like I care what you pick!");
+pub(crate) const PAGE_SETTINGS: Line = Line::new("Your own defaults, changed with buttons or from chat. `/settings` opens them just for you; `hg!settings` gives a button that opens yours privately.", "Your own defaults, changed with buttons or from chat. `/settings` opens them just for you; `hg!settings` gives a button that opens yours privately. I-It's not like I care what you pick!");
 pub(crate) const PAGE_WEBSITE: Line = Line::new("A link to the Hagane website.", "A link to the Hagane website. Go on, click it already!");
 pub(crate) const PAGE_INVITE: Line = Line::new("How to get me into another server.", "How to get me into another server... as if I'd be lonely here!");
 pub(crate) const PAGE_LEGAL: Line = Line::new("The licenses for everything I'm built from, and who I'm not affiliated with.", "The licenses for everything I'm built from, and who I'm not affiliated with. D-Don't go reading all of it!");
@@ -309,7 +315,7 @@ pub(crate) const ALIAS_CLEARED: Line = Line::new("Every alias is removed", "They
 pub(crate) const ALIAS_RESET: Line = Line::new("Your aliases are back to the built-in ones", "Your aliases are back to the built-in ones. D-Don't mess them up again!");
 
 #[cfg(test)]
-pub(crate) const LINES: [&Line; 155] = [
+pub(crate) const LINES: [&Line; 161] = [
     &HOME_TRANSMUTE,
     &PAGE_TRANSMUTE,
     &LINEUP_NO_FILE,
@@ -451,6 +457,12 @@ pub(crate) const LINES: [&Line; 155] = [
     &PREFIX_SPACED,
     &PREFIX_LONG,
     &PREFIX_SET,
+    &SETTING_SET,
+    &SETTING_CHOICES,
+    &NO_SETTING,
+    &ALIAS_USAGE,
+    &ALIAS_LONG,
+    &ALIAS_UNHELD,
     &HELP_HOME,
     &HOME_CAT,
     &HOME_ENEMY,

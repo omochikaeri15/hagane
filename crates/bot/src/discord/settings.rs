@@ -1,4 +1,5 @@
 use poise::{CreateReply, serenity_prelude as serenity};
+use tracing::debug;
 
 use foundry::domains::settings::lang;
 
@@ -7,7 +8,8 @@ use crate::people::prefs::{self, Block, Buttons, FORMS, Prefs, Search};
 use crate::prose::{self, Prose};
 
 use super::{Context, Data, Error, prose_of};
-use super::aliases::on_alias;
+use super::aliases::{alias_asked, on_alias};
+use super::prefix::{prefix_of, unasked};
 use super::presses::{refuse, typed};
 use super::voice::send;
 use super::widgets::{PAGE_DIGITS, caption, page, pick};
@@ -16,6 +18,7 @@ pub(super) const OPEN_SETTINGS: &str = "set|open";
 pub(super) const SET_PREFIX: &str = "set|prefix";
 pub(super) const SET_JUMP: &str = "set|jump|";
 const SETTINGS: [Setting; 9] = [Setting::Language, Setting::Format, Setting::Form, Setting::Search, Setting::Buttons, Setting::Mode, Setting::Prose, Setting::Prefix, Setting::Alias];
+const FORMATS: [Format; 3] = [Format::Avif, Format::WebP, Format::Gif];
 const SETTINGS_ROWS: usize = 4;
 pub(super) const SETTINGS_PAGES: usize = SETTINGS.len().div_ceil(SETTINGS_ROWS);
 pub(super) const BLANK: &str = "-";
@@ -67,24 +70,51 @@ impl Setting {
         }
     }
 
+    fn named(word: &str) -> Option<Setting> {
+        SETTINGS.into_iter().find(|setting| word.eq_ignore_ascii_case(setting.label()) || word.eq_ignore_ascii_case(setting.key()))
+    }
+
+    fn choices(self) -> Vec<(String, &'static str)> {
+        match self {
+            Setting::Language => lang::choices().map(|(code, name)| (code.to_owned(), name)).collect(),
+            Setting::Format => FORMATS.into_iter().map(|format| (format.extension().to_owned(), format.label())).collect(),
+            Setting::Form => FORMS.iter().enumerate().map(|(form, label)| (form.to_string(), *label)).collect(),
+            Setting::Search => [Search::Exact, Search::Preferred].into_iter().map(|search| (search.slug().to_owned(), search.label())).collect(),
+            Setting::Buttons => Buttons::ALL.into_iter().map(|buttons| (buttons.slug().to_owned(), buttons.label())).collect(),
+            Setting::Mode => Block::ALL.into_iter().map(|block| (block.slug().to_owned(), block.label())).collect(),
+            Setting::Prose => Prose::ALL.into_iter().map(|prose| (prose.slug().to_owned(), prose.label())).collect(),
+            Setting::Prefix | Setting::Alias => Vec::new(),
+        }
+    }
+
+    fn held(self, prefs: &Prefs) -> String {
+        match self {
+            Setting::Language => prefs.language.clone(),
+            Setting::Format => prefs.format.extension().to_owned(),
+            Setting::Form => prefs.form.to_string(),
+            Setting::Search => prefs.search.slug().to_owned(),
+            Setting::Buttons => prefs.buttons.slug().to_owned(),
+            Setting::Mode => prefs.block.slug().to_owned(),
+            Setting::Prose => prefs.prose.slug().to_owned(),
+            Setting::Prefix | Setting::Alias => String::new(),
+        }
+    }
+
+    fn chosen(self, typed: &str) -> Option<(String, &'static str)> {
+        self.choices().into_iter().find(|(value, label)| typed.eq_ignore_ascii_case(label) || matches!(self, Setting::Language) && typed.eq_ignore_ascii_case(value))
+    }
+
     fn row(self, owner: u64, prefs: &Prefs) -> serenity::CreateActionRow {
-        let key = self.key();
+        let (key, held) = (self.key(), self.held(prefs));
         let choices: Vec<serenity::CreateButton> = match self {
             Setting::Language => {
-                let options = lang::choices()
-                    .map(|(code, name)| serenity::CreateSelectMenuOption::new(name, code).emoji(serenity::ReactionType::Unicode(flag(code).to_owned())).default_selection(code == prefs.language))
-                    .collect();
+                let options = self.choices().into_iter().map(|(code, name)| serenity::CreateSelectMenuOption::new(name, &code).emoji(serenity::ReactionType::Unicode(flag(&code).to_owned())).default_selection(code == held)).collect();
 
                 return serenity::CreateActionRow::SelectMenu(serenity::CreateSelectMenu::new(format!("set|{owner}|{key}"), serenity::CreateSelectMenuKind::String { options }).placeholder(self.label()));
             }
-            Setting::Format => [Format::Avif, Format::WebP, Format::Gif].into_iter().map(|format| pick(format == prefs.format, format!("set|{owner}|{key}|{}", format.extension()), format.label())).collect(),
-            Setting::Form => FORMS.iter().enumerate().map(|(form, label)| pick(form == prefs.form, format!("set|{owner}|{key}|{form}"), label)).collect(),
-            Setting::Search => [Search::Exact, Search::Preferred].into_iter().map(|search| pick(search == prefs.search, format!("set|{owner}|{key}|{}", search.slug()), search.label())).collect(),
-            Setting::Buttons => Buttons::ALL.into_iter().map(|buttons| pick(buttons == prefs.buttons, format!("set|{owner}|{key}|{}", buttons.slug()), buttons.label())).collect(),
-            Setting::Mode => Block::ALL.into_iter().map(|block| pick(block == prefs.block, format!("set|{owner}|{key}|{}", block.slug()), block.label())).collect(),
-            Setting::Prose => Prose::ALL.into_iter().map(|prose| pick(prose == prefs.prose, format!("set|{owner}|{key}|{}", prose.slug()), prose.label())).collect(),
             Setting::Prefix => vec![pick(prefs.prefix.is_some(), format!("set|{owner}|{key}"), "Change")],
             Setting::Alias => [("add", "Add"), ("show", "Show"), ("remove", "Remove")].into_iter().map(|(act, label)| pick(false, format!("set|{owner}|{key}|{act}"), label)).collect(),
+            _ => self.choices().into_iter().map(|(value, label)| pick(value == held, format!("set|{owner}|{key}|{value}"), label)).collect(),
         };
 
         serenity::CreateActionRow::Buttons(std::iter::once(caption(format!("set|{owner}|caption|{key}"), self.label())).chain(choices).collect())
@@ -127,20 +157,69 @@ pub(super) fn settings_page(what: &str) -> usize {
     SETTINGS.iter().position(|setting| setting.key() == what).map_or(0, |slot| slot / SETTINGS_ROWS)
 }
 
-pub(super) fn prefix_asked(request: &str) -> Option<&str> {
-    let (word, value) = request.trim().split_once(char::is_whitespace)?;
-
-    word.eq_ignore_ascii_case(Setting::Prefix.key()).then_some(value.trim())
+fn apply(prefs: &mut Prefs, what: &str, value: String) {
+    match what {
+        "lang" if lang::choices().any(|(code, _)| code == value) => prefs.language = value,
+        "fmt" => prefs.format = FORMATS.into_iter().find(|format| format.extension() == value).unwrap_or(prefs.format),
+        "form" => prefs.form = value.parse::<usize>().ok().filter(|form| *form < FORMS.len()).unwrap_or(prefs.form),
+        "search" => prefs.search = [Search::Exact, Search::Preferred].into_iter().find(|search| search.slug() == value).unwrap_or(prefs.search),
+        "buttons" => prefs.buttons = Buttons::ALL.into_iter().find(|buttons| buttons.slug() == value).unwrap_or(prefs.buttons),
+        "block" => prefs.block = Block::ALL.into_iter().find(|block| block.slug() == value).unwrap_or(prefs.block),
+        "prose" => prefs.prose = Prose::ALL.into_iter().find(|prose| prose.slug() == value).unwrap_or(prefs.prose),
+        _ => {}
+    }
 }
 
-pub(super) async fn set_prefix(ctx: Context<'_>, typed: &str) -> Result<(), Error> {
-    let (owner, prose) = (ctx.author().id.get(), prose_of(ctx));
-    let told = match prefs::prefix_from(typed) {
-        Ok(prefix) => prose::PREFIX_SET.filled(prose, &[("prefix", &ctx.data().book.update(owner, |prefs| prefs.prefix = prefix).shown_prefix())]),
-        Err(line) => line.filled(prose, &[("limit", &prefs::PREFIX_LIMIT.to_string())]),
+fn listed(choices: &[(String, &str)]) -> String {
+    let labels: Vec<&str> = choices.iter().map(|(_, label)| *label).collect();
+
+    labels.split_last().map_or_else(String::new, |(last, rest)| if rest.is_empty() { (*last).to_owned() } else { format!("{} or {last}", rest.join(", ")) })
+}
+
+fn prefix_told(data: &Data, owner: u64, prose: Prose, typed: &str) -> Result<String, String> {
+    if typed.is_empty() {
+        return Ok(prose::PREFIX_SET.filled(prose, &[("prefix", &prefix_of(data, owner))]));
+    }
+
+    match prefs::prefix_from(typed) {
+        Ok(prefix) => Ok(prose::PREFIX_SET.filled(prose, &[("prefix", &data.book.update(owner, |prefs| prefs.prefix = prefix).shown_prefix())])),
+        Err(line) => Err(line.filled(prose, &[("limit", &prefs::PREFIX_LIMIT.to_string())])),
+    }
+}
+
+fn told(data: &Data, owner: u64, prose: Prose, setting: Setting, typed: &str) -> Result<String, String> {
+    let choices = || prose::SETTING_CHOICES.filled(prose, &[("setting", setting.label()), ("choices", &listed(&setting.choices()))]);
+
+    if typed.is_empty() {
+        return Ok(choices());
+    }
+
+    let (value, label) = setting.chosen(typed).ok_or_else(choices)?;
+    let prefs = data.book.update(owner, |prefs| apply(prefs, setting.key(), value));
+
+    Ok(prose::SETTING_SET.filled(prefs.prose, &[("setting", setting.label()), ("value", label)]))
+}
+
+pub(super) async fn change(ctx: Context<'_>, request: &str) -> Result<(), Error> {
+    let (data, owner, prose) = (ctx.data(), ctx.author().id.get(), prose_of(ctx));
+    let (word, value) = request.split_once(char::is_whitespace).map_or((request, ""), |(word, value)| (word, value.trim()));
+    let text = |told: String| CreateReply::default().content(told);
+    let outcome = match Setting::named(word) {
+        Some(Setting::Alias) => alias_asked(ctx, value).await?,
+        Some(Setting::Prefix) => prefix_told(data, owner, prose, value).map(text),
+        Some(setting) => told(data, owner, prose, setting, value).map(text),
+        None => Err(prose::NO_SETTING.filled(prose, &[("word", word), ("prefix", &prefix_of(data, owner))])),
+    };
+    let reply = match outcome {
+        Err(reason) if unasked(ctx.prefix()) => {
+            debug!(reason, "Chat that only opened with settings was left alone");
+            return Ok(());
+        }
+        Ok(reply) => reply,
+        Err(reason) => text(reason),
     };
 
-    send(ctx, CreateReply::default().content(told).ephemeral(true)).await?;
+    send(ctx, reply.ephemeral(true)).await?;
     Ok(())
 }
 
@@ -205,16 +284,7 @@ pub(super) async fn on_setting(ctx: &serenity::Context, press: &serenity::Compon
         _ => parts.next().unwrap_or_default().to_owned(),
     };
     let page = if what == "page" { value.parse().unwrap_or(0) } else { settings_page(what) };
-    let prefs = data.book.update(owner, |prefs| match what {
-        "lang" if lang::choices().any(|(code, _)| code == value) => prefs.language = value,
-        "fmt" => prefs.format = [Format::Avif, Format::WebP, Format::Gif].into_iter().find(|format| format.extension() == value).unwrap_or(prefs.format),
-        "form" => prefs.form = value.parse::<usize>().ok().filter(|form| *form < FORMS.len()).unwrap_or(prefs.form),
-        "search" => prefs.search = [Search::Exact, Search::Preferred].into_iter().find(|search| search.slug() == value).unwrap_or(prefs.search),
-        "buttons" => prefs.buttons = Buttons::ALL.into_iter().find(|buttons| buttons.slug() == value).unwrap_or(prefs.buttons),
-        "block" => prefs.block = Block::ALL.into_iter().find(|block| block.slug() == value).unwrap_or(prefs.block),
-        "prose" => prefs.prose = Prose::ALL.into_iter().find(|prose| prose.slug() == value).unwrap_or(prefs.prose),
-        _ => {}
-    });
+    let prefs = data.book.update(owner, |prefs| apply(prefs, what, value));
     let (embed, rows) = settings_view(owner, &prefs, page);
     let updated = serenity::CreateInteractionResponseMessage::new().embed(embed).components(rows);
 
@@ -278,5 +348,36 @@ mod tests {
         }
 
         assert_eq!(settings_page("page"), 0, "anything that is not a setting opens the first page");
+    }
+
+    // Whatever a button can set, its label typed in chat sets too, and the button for it lights up.
+    #[test]
+    fn every_choice_can_be_typed() {
+        let lit = |setting: Setting, prefs: &Prefs| -> Vec<String> {
+            let row = serde_json::to_value(setting.row(1, prefs)).unwrap();
+
+            row["components"].as_array().unwrap().iter().filter(|part| part["style"] == 3).map(|part| part["label"].as_str().unwrap().to_owned()).collect()
+        };
+
+        for setting in SETTINGS {
+            assert_eq!(Setting::named(&setting.label().to_uppercase()).map(Setting::key), Some(setting.key()));
+
+            for (value, label) in setting.choices() {
+                let mut prefs = Prefs::default();
+
+                assert_eq!(setting.chosen(&label.to_lowercase()), Some((value.clone(), label)), "{label}");
+                apply(&mut prefs, setting.key(), value.clone());
+                assert_eq!(setting.held(&prefs), value, "{label} did not land");
+
+                if !matches!(setting, Setting::Language) {
+                    assert_eq!(lit(setting, &prefs), [label], "{label}");
+                }
+            }
+        }
+
+        assert_eq!(Setting::Language.chosen("JA").map(|(code, _)| code), Some("ja".to_owned()));
+        assert_eq!(Setting::Form.chosen("1"), None, "a form goes by its name, a number would be off by one for most people");
+        assert_eq!(Setting::Format.chosen("png"), None);
+        assert_eq!(listed(&Setting::Format.choices()), "AVIF, WebP or GIF");
     }
 }
