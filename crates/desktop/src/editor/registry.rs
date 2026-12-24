@@ -14,7 +14,7 @@ use foundry::systems::animation::authoring;
 
 use crate::domains::studio;
 
-use super::{classify, figures, ground, portrait, prose, Action, AnimTarget, Bar, CatTarget, Context, EnemyTarget, FileTarget, Format, GroundTarget, Item, LevelTarget, MakeTarget, Offer, ProseTarget, Scope};
+use super::{classify, figures, ground, nameplate, portrait, prose, Action, AnimTarget, Bar, CatTarget, Context, EnemyTarget, FileTarget, Format, GroundTarget, Item, LevelTarget, MakeTarget, Offer, ProseTarget, Scope};
 
 const BINARY_NOTICE: &str = "Cannot open binary format";
 const NO_CHANNEL_NOTICE: &str = "This part has no channels in this animation";
@@ -45,6 +45,7 @@ enum Verb {
     Edit,
     Replace,
     Create,
+    Write,
     Open,
     Find,
     Add,
@@ -58,6 +59,7 @@ impl Verb {
             Verb::Edit => "Edit in app",
             Verb::Replace => "Replace from disk",
             Verb::Create => "Create with sprite",
+            Verb::Write => "Create with text",
             Verb::Open => "Open in program",
             Verb::Find => "Find in folder",
             Verb::Add => "Add to mod",
@@ -71,6 +73,7 @@ impl Verb {
             Verb::Edit => format!("Edit \"{name}\" in \"{mount}\""),
             Verb::Replace => format!("Replace \"{name}\" in \"{mount}\""),
             Verb::Create => format!("Create \"{name}\" with sprite in \"{mount}\""),
+            Verb::Write => format!("Create \"{name}\" with text in \"{mount}\""),
             Verb::Open => format!("Open \"{name}\" in \"{mount}\""),
             Verb::Find => format!("Find \"{name}\" in \"{mount}\""),
             Verb::Add => format!("Add \"{name}\" to \"{mount}\""),
@@ -162,6 +165,7 @@ struct Payload<'a> {
     primary: Primary<'a>,
     values: EditorMode,
     sitters: Vec<portrait::Sitter>,
+    scribe: Option<&'a nameplate::Brief>,
 }
 
 pub(super) fn items(context: &Context) -> Vec<Item> {
@@ -350,6 +354,7 @@ fn payloads(context: &Context) -> Vec<Payload<'_>> {
             primary: Primary::Animation(target),
             values: context.values,
             sitters: Vec::new(),
+            scribe: None,
         });
     }
 
@@ -366,6 +371,7 @@ fn payloads(context: &Context) -> Vec<Payload<'_>> {
                 primary: Primary::Cat(cat),
                 values: context.values,
             sitters: Vec::new(),
+            scribe: None,
             });
         }
     }
@@ -383,6 +389,7 @@ fn payloads(context: &Context) -> Vec<Payload<'_>> {
                 primary: Primary::Enemy(enemy),
                 values: context.values,
             sitters: Vec::new(),
+            scribe: None,
             });
         }
     }
@@ -395,6 +402,7 @@ fn payloads(context: &Context) -> Vec<Payload<'_>> {
             key: &icon.asset.internal,
             title: Some(icon.title),
             sitters: scopes.iter().map(|_| icon.sitter.clone()).collect(),
+            scribe: None,
             scopes,
             mount,
             primary: Primary::Replace,
@@ -413,6 +421,7 @@ fn payloads(context: &Context) -> Vec<Payload<'_>> {
             primary: Primary::Replace,
             values: context.values,
             sitters: Vec::new(),
+            scribe: Some(&target.brief),
         });
     }
 
@@ -424,6 +433,7 @@ fn payloads(context: &Context) -> Vec<Payload<'_>> {
             title: Some(BANNERS_TITLE),
             scopes: banner.scopes(mount.target.is_some()),
             sitters: banner.sitters(mount.target.is_some()),
+            scribe: None,
             mount,
             primary: Primary::Replace,
             values: context.values,
@@ -441,6 +451,7 @@ fn payloads(context: &Context) -> Vec<Payload<'_>> {
             primary: Primary::Level(target),
             values: context.values,
             sitters: Vec::new(),
+            scribe: None,
         });
     }
 
@@ -455,6 +466,7 @@ fn payloads(context: &Context) -> Vec<Payload<'_>> {
             primary: Primary::Unsupported(Verb::Edit),
             values: context.values,
             sitters: Vec::new(),
+            scribe: None,
         });
     }
 
@@ -471,6 +483,7 @@ fn payloads(context: &Context) -> Vec<Payload<'_>> {
             primary: Primary::Ground(target),
             values: context.values,
             sitters: Vec::new(),
+            scribe: None,
         });
     }
 
@@ -485,6 +498,7 @@ fn payloads(context: &Context) -> Vec<Payload<'_>> {
             primary: Primary::Prose(target),
             values: context.values,
             sitters: Vec::new(),
+            scribe: None,
         });
     }
 
@@ -717,6 +731,10 @@ impl<'a> Payload<'a> {
             items.push((Verb::Create, create(sitter, scope, &name, &self.mount, labeling)));
         }
 
+        if let Some(brief) = self.scribe {
+            items.push((Verb::Write, write(brief, scope, &name, &self.mount, labeling)));
+        }
+
         items.push((Verb::Open, open(scope, &name, &self.mount, labeling)));
         items.push((Verb::Find, find(scope, &name, &self.mount, labeling)));
         items.extend(sync(scope, &name, &self.mount, labeling).map(|item| (Verb::Sync, item)));
@@ -783,6 +801,19 @@ fn create(sitter: &portrait::Sitter, scope: &Scope<'_>, name: &str, mount: &Moun
 
     match portrait::plan(sitter.clone(), scope, mount) {
         Some(plan) => mount.item(label, Action::CreatePortrait(plan), Confirm::Never),
+        None => Item::disabled(label, absent(mount)),
+    }
+}
+
+fn write(brief: &nameplate::Brief, scope: &Scope<'_>, name: &str, mount: &Mount<'_>, labeling: Labeling) -> Item {
+    let label = Verb::Write.label(name, mount, labeling);
+
+    if mount.locked {
+        return Item::disabled(label, LOCKED_NOTICE);
+    }
+
+    match nameplate::plan(brief, scope, mount) {
+        Some(plan) => mount.item(label, Action::CreateNameplate(plan), Confirm::Never),
         None => Item::disabled(label, absent(mount)),
     }
 }
@@ -885,6 +916,7 @@ mod tests {
             primary: Primary::Replace,
             values,
             sitters: Vec::new(),
+            scribe: None,
         }
     }
 

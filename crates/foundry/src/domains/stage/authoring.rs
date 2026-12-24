@@ -88,7 +88,11 @@ pub fn blank_map_plate(name: &str) -> Asset {
 }
 
 pub fn blank_stage_plate(name: &str) -> Vec<Asset> {
-    vec![blank_map_plate(name), Asset { name: cut_name(name), bytes: imgcut(name, PLATE_WIDTH, PLATE_HEIGHT) }]
+    vec![blank_map_plate(name), stage_cut(name)]
+}
+
+pub fn stage_cut(name: &str) -> Asset {
+    Asset { name: cut_name(name), bytes: imgcut(name, PLATE_WIDTH, PLATE_HEIGHT) }
 }
 
 pub fn cut_name(png: &str) -> String {

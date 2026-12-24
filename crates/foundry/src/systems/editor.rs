@@ -14,6 +14,7 @@ pub mod ledger;
 pub mod logins;
 pub mod maker;
 pub mod maplayout;
+pub mod nameplate;
 pub mod plans;
 pub mod portrait;
 pub mod preset;

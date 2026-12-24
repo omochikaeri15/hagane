@@ -14,6 +14,7 @@ mod cuts;
 mod dungeon;
 mod logins;
 mod unused;
+mod nameplate;
 mod portrait;
 mod preset;
 mod records;
@@ -290,6 +291,7 @@ struct IconTarget {
 struct ImageTarget {
     asset: Asset,
     title: &'static str,
+    brief: nameplate::Brief,
     unlocked: bool,
     active_mod: Option<String>,
 }
@@ -379,6 +381,7 @@ pub enum Message {
     Audio(audio::Message),
     Portrait(Seat, portrait::Message),
     PortraitTick,
+    Nameplate(Seat, nameplate::Message),
 }
 
 struct Item {
@@ -462,6 +465,7 @@ enum Action {
     EditProse(prose::Plan),
     Replace { file: String, target_mod: Option<String>, game: Option<PathBuf> },
     CreatePortrait(portrait::Plan),
+    CreateNameplate(nameplate::Plan),
     Make(Box<Making>),
     Unmake(Box<Making>),
     Sync { file: String, target_mod: String, game: PathBuf },
@@ -614,6 +618,7 @@ struct Bank {
     unused: unused::State,
     audio: audio::State,
     portrait: portrait::State,
+    nameplate: nameplate::State,
     glossary_aim: Option<(Identity, Faction)>,
     pins: Pins,
 }
@@ -673,6 +678,7 @@ impl Default for Bank {
             unused: unused::State::default(),
             audio: audio::State::default(),
             portrait: portrait::State::default(),
+            nameplate: nameplate::State::default(),
             glossary_aim: None,
             pins: Pins::default(),
         }
@@ -798,6 +804,7 @@ impl Bank {
             || self.unused.drafting()
             || self.audio.drafting()
             || self.portrait.drafting()
+            || self.nameplate.drafting()
     }
 
     fn drifted(&self) -> bool {
@@ -1182,6 +1189,9 @@ impl State {
             Message::Portrait(seat, msg) => {
                 self.banks[seat.slot()].portrait.update(msg, vfs).map(move |inner| Message::Portrait(seat, inner))
             }
+            Message::Nameplate(seat, msg) => {
+                self.banks[seat.slot()].nameplate.update(msg, vfs).map(move |inner| Message::Nameplate(seat, inner))
+            }
             Message::PortraitTick => Task::batch(Seat::ALL.into_iter().filter_map(|seat| {
                 let portrait = &mut self.banks[seat.slot()].portrait;
 
@@ -1421,6 +1431,10 @@ impl State {
             views.push((bank.portrait.raised(), portrait::kind(), view.map(move |inner| Message::Portrait(seat, inner))));
         }
 
+        if let Some(view) = bank.nameplate.view(window, scene(app)) {
+            views.push((bank.nameplate.raised(), nameplate::kind(), view.map(move |inner| Message::Nameplate(seat, inner))));
+        }
+
         if pinned && let Some(view) = bank.artwork.view(window) {
             views.push((bank.artwork.raised(), artwork::kind(), view.map(Message::Artwork)));
         }
@@ -1510,7 +1524,7 @@ impl State {
             .into_iter()
             .map(prose::Subject::kind)
             .chain(figures::SUBJECTS.into_iter().map(figures::kind))
-            .chain([ground::kind(), ground::pick_kind(), finder::kind(), artwork::kind(), portrait::kind(), sheet::kind(), ledger::kind(), records::kind(), preset::kind(), group::kind(), treasure::kind(), gift::kind(), filter::kind(), evolve::kind(), roster::kind(), captions::kind(), catfruit::kind(), maplayout::kind(), dungeon::kind(), unused::kind(), audio::kind(), cuts::kind(), logins::kind()])
+            .chain([ground::kind(), ground::pick_kind(), finder::kind(), artwork::kind(), portrait::kind(), nameplate::kind(), sheet::kind(), ledger::kind(), records::kind(), preset::kind(), group::kind(), treasure::kind(), gift::kind(), filter::kind(), evolve::kind(), roster::kind(), captions::kind(), catfruit::kind(), maplayout::kind(), dungeon::kind(), unused::kind(), audio::kind(), cuts::kind(), logins::kind()])
             .collect()
     }
 
@@ -1583,6 +1597,7 @@ impl State {
 
         bank.portrait.follow(key.focus.active_mod.as_deref(), key.focus.unlocked);
         bank.portrait.turn(snapshot.portrait);
+        bank.nameplate.follow(key.focus.active_mod.as_deref(), key.focus.unlocked);
         self.synced = Some(key);
 
         for subject in prose::SUBJECTS {
@@ -2014,6 +2029,14 @@ impl State {
 
                 Outcome::Began(portrait.begin(plan.clone(), nudge, vfs).map(move |inner| Message::Portrait(seat, inner)))
             }
+            Action::CreateNameplate(plan) => {
+                let nameplate = &mut self.banks[seat.slot()].nameplate;
+                let nudge = usize::from(nameplate.drafting());
+
+                nameplate.begin(plan.clone(), nudge);
+
+                Outcome::Began(Task::none())
+            }
             Action::Make(making) => match maker::make(making, vfs) {
                 true => Outcome::Rescanned,
                 false => Outcome::Failed,
@@ -2197,31 +2220,35 @@ fn stage_images(app: &HaganeApp, focus: &Focus, map: bool, stage: bool) -> Vec<I
 
     let prefix = entry.category.image_prefix();
 
-    let wanted: Vec<(&'static str, String)> = [
-        map.then(|| (MAP_BANNER_TITLE, stage_files::map_banner_file(entry.map_id, &prefix))),
+    let map_name = focus.map.as_ref().and_then(|id| app.stage_state.data.registry.maps.get(id)).map_or_else(String::new, |held| held.name.clone());
+    let brief = |kind: nameplate::Kind, name: String| nameplate::Brief { kind, page: focus.page, name };
+
+    let wanted: Vec<(&'static str, String, nameplate::Brief)> = [
+        map.then(|| (MAP_BANNER_TITLE, stage_files::map_banner_file(entry.map_id, &prefix), brief(nameplate::Kind::Map, map_name))),
         stage.then(|| {
             let file = stage_files::stage_banner_file(&entry.category, entry.map_id, entry.stage_id, &prefix);
 
-            (STAGE_BANNER_TITLE, file)
+            (STAGE_BANNER_TITLE, file, brief(nameplate::Kind::Stage, entry.name.clone()))
         }),
     ]
     .into_iter()
     .flatten()
     .collect();
 
-    let bases: Vec<&str> = wanted.iter().map(|(_, key)| key.as_str()).collect();
+    let bases: Vec<&str> = wanted.iter().map(|(_, key, _)| key.as_str()).collect();
 
     variant_sets(&sources(app), focus, &bases)
         .into_iter()
         .zip(wanted)
-        .map(|(files, (title, key))| match focus.active_mod.is_some() {
-            true => (padded(files, app.vault.vfs.candidates(&key)), title, key),
-            false => (files, title, key),
+        .map(|(files, (title, key, brief))| match focus.active_mod.is_some() {
+            true => (padded(files, app.vault.vfs.candidates(&key)), title, key, brief),
+            false => (files, title, key, brief),
         })
-        .filter(|(files, _, _)| !files.is_empty())
-        .map(|(files, title, key)| ImageTarget {
+        .filter(|(files, _, _, _)| !files.is_empty())
+        .map(|(files, title, key, brief)| ImageTarget {
             asset: Asset::Variants { key, files },
             title,
+            brief,
             unlocked: focus.unlocked,
             active_mod: focus.active_mod.clone(),
         })
