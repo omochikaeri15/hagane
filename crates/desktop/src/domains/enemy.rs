@@ -43,7 +43,7 @@ use crate::common::SpriteSheet;
 use crate::systems::combat::enemy_filter::Art;
 use crate::common::header_icon::{self, HeaderIcon};
 use crate::editor;
-use crate::widget::{grid_frames, grid_header, grid_value, name_box, popup, roster_list, statblock_export, status};
+use crate::widget::{grid_frames, grid_header, grid_value, name_box, popup, roster_list, sideways, statblock_export, status};
 
 const HEADER_BUTTON_WIDTH: f32 = 65.0;
 const HEADER_BUTTON_HEIGHT: f32 = 26.0;
@@ -740,43 +740,43 @@ impl EnemyState {
             tab_row = tab_row.push(btn);
         }
 
-        let mut detail_row = row![
-            self.view_enemy_icon(enemy, vfs),
-            self.view_info_box(enemy),
-        ].spacing(12).align_y(Vertical::Center);
+        let ruled = || container(rule::vertical(1)).height(Length::Fixed(DETAIL_RULE_HEIGHT));
+        let gap = || Space::new().width(Length::Fixed(EXPORT_BUTTON_RULE_GAP));
 
-        match self.selected_tab {
-            DetailTab::Abilities => {
-                detail_row = detail_row.push(Space::new().width(Length::Fixed(DETAIL_RULE_GAP)));
-                detail_row = detail_row.push(container(rule::vertical(1)).height(Length::Fixed(DETAIL_RULE_HEIGHT)));
-                detail_row = detail_row.push(Space::new().width(Length::Fixed(EXPORT_BUTTON_RULE_GAP)));
-                detail_row = detail_row.push(column![
+        let flow = match self.selected_tab {
+            DetailTab::Abilities => row![
+                gap(),
+                column![
                     self.dials.hits_card(&enemy.stats, !self.versus).map(Message::Dials),
                     self.dials.mode_card(!self.versus).map(Message::Dials),
                     dials::block_card(self.versus, Message::ToggleVersus),
-                ].spacing(DIALS_GAP));
-                detail_row = detail_row.push(Space::new().width(Length::Fixed(EXPORT_BUTTON_RULE_GAP)));
-                detail_row = detail_row.push(container(rule::vertical(1)).height(Length::Fixed(DETAIL_RULE_HEIGHT)));
-                detail_row = detail_row.push(Space::new().width(Length::Fixed(EXPORT_BUTTON_RULE_GAP)));
-                detail_row = detail_row.push(self.export.view().map(Message::Export));
-            }
-            DetailTab::Details => {
-                detail_row = detail_row.push(Space::new().width(Length::Fixed(DETAIL_RULE_GAP)));
-                detail_row = detail_row.push(container(rule::vertical(1)).height(Length::Fixed(DETAIL_RULE_HEIGHT)));
-                detail_row = detail_row.push(Space::new().width(Length::Fixed(EXPORT_BUTTON_RULE_GAP)));
-                detail_row = detail_row.push(self.view_appearances_button(enemy.id));
-                detail_row = detail_row.push(Space::new().width(Length::Fixed(DETAIL_RULE_GAP)));
-                detail_row = detail_row.push(container(rule::vertical(1)).height(Length::Fixed(DETAIL_RULE_HEIGHT)));
-                detail_row = detail_row.push(Space::new().width(Length::Fixed(EXPORT_BUTTON_RULE_GAP)));
-                detail_row = detail_row.push(self.export.view().map(Message::Export));
-            }
-            DetailTab::Animation => {
-                detail_row = detail_row.push(Space::new().width(Length::Fixed(DETAIL_RULE_GAP)));
-                detail_row = detail_row.push(container(rule::vertical(1)).height(Length::Fixed(DETAIL_RULE_HEIGHT)));
-                detail_row = detail_row.push(Space::new().width(Length::Fixed(EXPORT_BUTTON_RULE_GAP)));
-                detail_row = detail_row.push(animation::debug_toggles(settings, Message::ToggleOrigin, Message::ToggleParts, Message::ToggleWorld, Some(Message::ToggleCombat)));
-            }
-        }
+                ].spacing(DIALS_GAP),
+                gap(),
+                ruled(),
+                gap(),
+                self.export.view().map(Message::Export),
+            ],
+            DetailTab::Details => row![
+                gap(),
+                self.view_appearances_button(enemy.id),
+                Space::new().width(Length::Fixed(DETAIL_RULE_GAP)),
+                ruled(),
+                gap(),
+                self.export.view().map(Message::Export),
+            ],
+            DetailTab::Animation => row![
+                gap(),
+                animation::debug_toggles(settings, Message::ToggleOrigin, Message::ToggleParts, Message::ToggleWorld, Some(Message::ToggleCombat)),
+            ],
+        };
+
+        let detail_row = row![
+            self.view_enemy_icon(enemy, vfs),
+            self.view_info_box(enemy),
+            Space::new().width(Length::Fixed(DETAIL_RULE_GAP)),
+            ruled(),
+            sideways(flow.spacing(12).align_y(Vertical::Center)),
+        ].spacing(12).align_y(Vertical::Center);
 
         column![
             Space::new().height(Length::Fixed(HEADER_BUTTON_TOP_PADDING)),

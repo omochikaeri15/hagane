@@ -49,8 +49,6 @@ const HEADER_NP_ICON_SIZE: f32 = 24.0;
 const HEADER_NP_TEXT_SIZE: f32 = 20.0;
 const TALENT_BTN_WIDTH: f32 = 100.0;
 const TALENT_BTN_HEIGHT: f32 = 23.0;
-pub(super) const COMPACT_BTN_HEIGHT: f32 = 21.0;
-pub(super) const COMPACT_GAP: f32 = 3.0;
 const TALENT_HEADER_GAP: f32 = 5.0;
 const SECTION_SPACING: f32 = 2.0;
 
@@ -227,9 +225,8 @@ impl State {
         talent_levels: Option<&'a HashMap<u8, u8>>,
         talent_costs: &'a HashMap<u8, TalentCost>,
         img022_sheets: &'a [SpriteSheet],
-        compact: bool,
     ) -> Element<'a, Message> {
-        let (height, gap) = if compact { (COMPACT_BTN_HEIGHT, COMPACT_GAP) } else { (TALENT_BTN_HEIGHT, TALENT_HEADER_GAP) };
+        let (height, gap) = (TALENT_BTN_HEIGHT, TALENT_HEADER_GAP);
         let total_np = talent_levels.map_or(0, |levels| talent_logic::get_total_np_cost(talent_data, levels, talent_costs));
         let availability = toggle_availability(talent_data, talent_levels);
 

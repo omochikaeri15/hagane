@@ -213,7 +213,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
-            inspector: cat::State::inspector(LIST_SCOPE, 0, popup::Kind::JailbreakAnimationExport).moring(popup::Kind::JailbreakMore).filtering(popup::Kind::JailbreakFilter).granting(),
+            inspector: cat::State::inspector(LIST_SCOPE, 0, popup::Kind::JailbreakAnimationExport).filtering(popup::Kind::JailbreakFilter).granting(),
             combos: combos::State::default(),
             treasure: treasure::Bonus::default(),
             global_popup: popup::State::default(),
@@ -923,14 +923,6 @@ impl State {
         let title = self.inspector.cat(member.id).map_or("Unit", |cat| cat.names.get(member.form).and_then(Option::as_deref).unwrap_or("Unit"));
 
         Some(self.unit_popup.view(title, UNIT_POPUP, window, Message::UnitPopup, move || self.inspector.detail_view(settings, app_state, GlobalContext { treasure: &self.treasure, ..ctx }).map(Message::Cat), None))
-    }
-
-    pub fn more_open(&self) -> bool {
-        self.unit_open() && self.inspector.more_popup_open()
-    }
-
-    pub fn more_view<'a>(&'a self, window: Size, ctx: GlobalContext<'a>) -> Option<Element<'a, Message>> {
-        self.unit_open().then(|| self.inspector.more_popup_view(window, GlobalContext { treasure: &self.treasure, ..ctx })).flatten().map(|view| view.map(Message::Cat))
     }
 
     pub fn export_view(&self, window: Size) -> Option<Element<'_, Message>> {

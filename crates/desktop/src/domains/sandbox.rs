@@ -653,36 +653,12 @@ impl State {
         self.replay.export_popup_view(window).map(|view| view.map(Message::Replay))
     }
 
-    pub(crate) fn lineup_more_open(&self) -> bool {
-        self.lineup.more_open()
-    }
-
-    pub(crate) fn lineup_more_view<'a>(&'a self, window: Size, ctx: GlobalContext<'a>) -> Option<Element<'a, Message>> {
-        self.lineup.more_popup_view(window, ctx).map(|view| view.map(Message::Lineup))
-    }
-
     pub(crate) fn lineup_manage_open(&self) -> bool {
         self.lineup.manage_open()
     }
 
     pub(crate) fn lineup_manage_view<'a>(&'a self, window: Size, app_state: &'a AppState) -> Option<Element<'a, Message>> {
         self.lineup.manage_popup_view(window, app_state.sandbox.lineup_action).map(|view| view.map(Message::Lineup))
-    }
-
-    pub(crate) fn replay_more_open(&self) -> bool {
-        self.replay.more_open()
-    }
-
-    pub(crate) fn replay_more_view<'a>(&'a self, window: Size, ctx: GlobalContext<'a>) -> Option<Element<'a, Message>> {
-        self.replay.more_popup_view(window, ctx).map(|view| view.map(Message::Replay))
-    }
-
-    pub(crate) fn jailbreak_more_open(&self) -> bool {
-        self.jailbreak.more_open()
-    }
-
-    pub(crate) fn jailbreak_more_view<'a>(&'a self, window: Size, ctx: GlobalContext<'a>) -> Option<Element<'a, Message>> {
-        self.jailbreak.more_view(window, ctx).map(|view| view.map(jailbroken))
     }
 
     pub(crate) fn lineup_export_open(&self) -> bool {

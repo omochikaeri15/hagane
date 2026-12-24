@@ -17,7 +17,7 @@ use std::thread;
 use iced::alignment::{Horizontal, Vertical};
 use iced::futures::channel::mpsc;
 use iced::widget::{
-    button, column, container, image as iced_image, responsive, row, rule,
+    button, column, container, image as iced_image, row, rule,
     text, text_input, Id, Row, Space,
 };
 use iced::{Border, Color, Element, Length, Size, Subscription, Task, Theme};
@@ -51,7 +51,7 @@ use crate::common::CustomAssets;
 use crate::common::SpriteSheet;
 use crate::common::header_icon::{self, HeaderIcon};
 use crate::editor;
-use crate::widget::{grid_frames, grid_header, grid_pair, grid_value, hover_hint, name_box, popup, roster_list, statblock_export, status};
+use crate::widget::{grid_frames, grid_header, grid_pair, grid_value, hover_hint, name_box, popup, roster_list, sideways, statblock_export, status};
 
 const HEADER_BUTTON_WIDTH: f32 = 65.0;
 const HEADER_BUTTON_HEIGHT: f32 = 26.0;
@@ -68,14 +68,7 @@ const ORB_TOGGLE_HEIGHT: f32 = 18.0;
 const ORB_TOGGLE_TEXT: f32 = 11.0;
 const ORB_TOGGLE_GAP: f32 = 4.0;
 const LOCKED_SLOT: &str = "Opens at Lv60";
-const HEADER_SPACING: f32 = 12.0;
-const NAME_BOX_WIDTH: f32 = 123.0;
-const CARD_WIDTH: f32 = 100.0;
 const SLOT_WIDTH: f32 = 48.0;
-const SLOT_GAP: f32 = 6.0;
-const MORE_BUTTON_HEIGHT: f32 = 24.0;
-const MORE_GAP: f32 = 6.0;
-const MORE_POPUP: Size = Size::new(260.0, 320.0);
 
 pub(crate) struct CatChanges<'a> {
     pub(crate) images: &'a HashSet<u32>,
@@ -123,8 +116,6 @@ pub enum Message {
     HeaderAction(usize),
     Orbs(orbs::Message),
     OrbPopup(popup::Message),
-    OpenMore(Fold),
-    MorePopup(popup::Message),
     List(list::Message),
     Filter(filter::Message),
     Abilities(abilities::Message),
@@ -149,13 +140,6 @@ pub(crate) fn popup_walk(cat: &CatEntry) -> Vec<Message> {
         .chain([Message::ToggleTalents(false), Message::ToggleTalents(true)])
         .chain(TABS.iter().map(|(tab, _)| Message::SelectTab(*tab)))
         .collect()
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Fold {
-    Open,
-    Orbs,
-    Dials,
 }
 
 impl Message {
@@ -207,8 +191,6 @@ impl std::fmt::Debug for Message {
             Self::HeaderAction(index) => write!(f, "HeaderAction({})", index),
             Self::Orbs(msg) => write!(f, "Orbs({msg:?})"),
             Self::OrbPopup(_) => write!(f, "OrbPopup"),
-            Self::OpenMore(fold) => write!(f, "OpenMore({:?})", fold),
-            Self::MorePopup(_) => write!(f, "MorePopup"),
             Self::List(msg) => write!(f, "List({:?})", msg),
             Self::Filter(msg) => write!(f, "Filter({:?})", msg),
             Self::Abilities(msg) => write!(f, "Abilities({:?})", msg),
@@ -239,10 +221,6 @@ pub struct State {
     orb_spec: popup::Spec,
     orb_locked: bool,
     allowance: Allowance,
-    more_popup: popup::State,
-    more_spec: popup::Spec,
-    more_open: bool,
-    more_fold: Fold,
 
     img015_sheets: Vec<SpriteSheet>,
     img022_sheets: Vec<SpriteSheet>,
@@ -292,10 +270,6 @@ impl Default for State {
             orb_spec: popup::Spec::new(popup::Kind::CatOrb, ORB_POPUP),
             orb_locked: false,
             allowance: Allowance::default(),
-            more_popup: popup::State::default(),
-            more_spec: popup::Spec::new(popup::Kind::CatMore, MORE_POPUP),
-            more_open: false,
-            more_fold: Fold::Dials,
 
             img015_sheets: Vec::new(),
             img022_sheets: Vec::new(),
@@ -358,11 +332,6 @@ impl State {
 
     pub(crate) fn filtering(mut self, kind: popup::Kind) -> Self {
         self.filter.framed(kind);
-        self
-    }
-
-    pub(crate) fn moring(mut self, kind: popup::Kind) -> Self {
-        self.more_spec = popup::Spec::new(kind, MORE_POPUP);
         self
     }
 
@@ -1106,20 +1075,6 @@ impl State {
 
                 Task::none()
             }
-            Message::OpenMore(fold) => {
-                self.more_open = true;
-                self.more_fold = fold;
-                popup::raise(self.more_spec.kind());
-
-                Task::none()
-            }
-            Message::MorePopup(msg) => {
-                if self.more_popup.update(msg, self.more_spec) {
-                    self.more_open = false;
-                }
-
-                Task::none()
-            }
             Message::ToggleTalents(is_ultra) => {
                 let talent_data = self.selected_cat
                     .and_then(|id| self.data.cats.iter().find(|c| c.id == id))
@@ -1413,7 +1368,7 @@ impl State {
             };
         }
 
-        let detail_row = container(responsive(move |size| self.detail_row(cat, settings, global_ctx, size.width))).height(Length::Fixed(ICON_BOX_HEIGHT));
+        let detail_row = self.detail_row(cat, settings, global_ctx);
 
         column![
             Space::new().height(Length::Fixed(HEADER_BUTTON_TOP_PADDING)),
@@ -1429,39 +1384,18 @@ impl State {
         ].into()
     }
 
-    fn detail_row<'a>(&'a self, cat: &'a CatEntry, settings: &'a Settings, global_ctx: GlobalContext<'a>, width: f32) -> Element<'a, Message> {
+    fn detail_row<'a>(&'a self, cat: &'a CatEntry, settings: &'a Settings, global_ctx: GlobalContext<'a>) -> Element<'a, Message> {
         let vfs = &global_ctx.vault.vfs;
         let identity = row![self.view_cat_icon(cat, vfs), self.view_info_box(cat)].spacing(12).align_y(Vertical::Center);
-        let (natural, trimmed) = self.header_widths(cat, global_ctx);
-        let crushed = width < natural;
-        let mut groups: Vec<Element<'a, Message>> = vec![identity.into()];
+        let mut groups: Vec<Element<'a, Message>> = Vec::new();
 
         if self.selected_tab == DetailTab::Abilities {
-            let fold = match width {
-                _ if width >= natural => Fold::Open,
-                _ if width >= trimmed => Fold::Orbs,
-                _ => Fold::Dials,
-            };
-            let folded = |fold: Fold| Element::from(column![self.export.generate_button().map(Message::Export), self.more_button(MORE_BUTTON_HEIGHT, fold)].spacing(MORE_GAP));
-
-            if fold == Fold::Dials {
-                groups.push(Self::divided(15.0, folded(fold)));
-
-                return Row::with_children(groups).spacing(12).align_y(Vertical::Center).into();
-            }
-
             let cards = match cat.stats.get(self.selected_form).and_then(Option::as_ref) {
                 Some(stats) => self.abilities.header(stats).map(Message::Abilities),
                 None => self.abilities.versus_card().map(Message::Abilities),
             };
 
-            groups.push(Self::divided(15.0, cards));
-
-            if fold == Fold::Orbs {
-                groups.push(Self::divided(EXPORT_BUTTON_RULE_GAP, folded(fold)));
-
-                return Row::with_children(groups).spacing(12).align_y(Vertical::Center).into();
-            }
+            groups.push(cards);
 
             if let Some(orbs) = self.orb_header(cat, global_ctx) {
                 groups.push(Self::divided(EXPORT_BUTTON_RULE_GAP, orbs));
@@ -1470,95 +1404,24 @@ impl State {
             groups.push(Self::divided(EXPORT_BUTTON_RULE_GAP, self.export.view_picked().map(Message::Export)));
         } else if self.selected_tab == DetailTab::Talents
             && let Some(talent_data) = cat.talent_data.as_ref() {
-            let header = self.talents.header_view(talent_data, self.talent_levels.get(&cat.id), &cat.talent_costs, &self.img022_sheets, crushed).map(Message::Talents);
-
-            if crushed {
-                groups.push(Self::divided(15.0, column![header, self.more_button(talents::COMPACT_BTN_HEIGHT, Fold::Dials)].spacing(talents::COMPACT_GAP).align_x(Horizontal::Center).into()));
-            } else {
-                groups.push(Self::divided(15.0, header));
-                groups.push(Self::divided(EXPORT_BUTTON_RULE_GAP, self.export.view_picked().map(Message::Export)));
-            }
+            groups.push(self.talents.header_view(talent_data, self.talent_levels.get(&cat.id), &cat.talent_costs, &self.img022_sheets).map(Message::Talents));
+            groups.push(Self::divided(EXPORT_BUTTON_RULE_GAP, self.export.view_picked().map(Message::Export)));
         } else if self.selected_tab == DetailTab::Details {
-            groups.push(Self::divided(15.0, self.export.view_picked().map(Message::Export)));
+            groups.push(self.export.view_picked().map(Message::Export));
         } else if self.selected_tab == DetailTab::Animation {
-            groups.push(Self::divided(15.0, animation::debug_toggles(settings, Message::ToggleOrigin, Message::ToggleParts, Message::ToggleWorld, Some(Message::ToggleCombat))));
+            groups.push(animation::debug_toggles(settings, Message::ToggleOrigin, Message::ToggleParts, Message::ToggleWorld, Some(Message::ToggleCombat)));
         }
 
-        Row::with_children(groups).spacing(12).align_y(Vertical::Center).into()
-    }
-
-    fn header_widths(&self, cat: &CatEntry, global_ctx: GlobalContext<'_>) -> (f32, f32) {
-        let identity = ICON_BOX_WIDTH + HEADER_SPACING + NAME_BOX_WIDTH;
-        let divided = |lead: f32, body: f32| HEADER_SPACING + lead + HEADER_SPACING * 3.0 + 1.0 + EXPORT_BUTTON_RULE_GAP + body;
-
-        match self.selected_tab {
-            DetailTab::Abilities => {
-                let slots = self.orb_doors(cat, global_ctx.vault).len() as f32;
-                let orbs = if slots > 0.0 { divided(EXPORT_BUTTON_RULE_GAP, (slots * SLOT_WIDTH + (slots - 1.0) * SLOT_GAP).max(SLOT_WIDTH)) } else { 0.0 };
-                let trimmed = identity + divided(15.0, CARD_WIDTH) + divided(EXPORT_BUTTON_RULE_GAP, CARD_WIDTH);
-
-                (trimmed + orbs, trimmed)
-            }
-            DetailTab::Talents => {
-                let natural = identity + divided(15.0, CARD_WIDTH) + divided(EXPORT_BUTTON_RULE_GAP, CARD_WIDTH);
-
-                (natural, natural)
-            }
-            DetailTab::Details | DetailTab::Animation => (0.0, 0.0),
-        }
-    }
-
-    fn more_button<'a>(&self, height: f32, fold: Fold) -> Element<'a, Message> {
-        button(theme::centered_text("More Actions").size(12))
-            .width(Length::Fixed(CARD_WIDTH))
-            .height(Length::Fixed(height))
-            .padding(0)
-            .style(theme::primary_button)
-            .on_press(Message::OpenMore(fold))
-            .into()
-    }
-
-    pub(crate) fn more_popup_open(&self) -> bool {
-        self.more_open && self.selected_cat.is_some()
-    }
-
-    pub fn more_popup_view<'a>(&'a self, window: Size, global_ctx: GlobalContext<'a>) -> Option<Element<'a, Message>> {
-        if !self.more_popup_open() {
-            return None;
+        if groups.is_empty() {
+            return identity.into();
         }
 
-        let cat = self.data.cats.iter().find(|cat| Some(cat.id) == self.selected_cat)?;
+        groups.insert(0, Space::new().width(Length::Fixed(EXPORT_BUTTON_RULE_GAP)).into());
 
-        Some(self.more_popup.view("More Actions", self.more_spec, window, Message::MorePopup, move || self.more_body(cat, global_ctx), None))
-    }
+        let lead = row![Space::new().width(Length::Fixed(15.0)), container(rule::vertical(1)).height(Length::Fixed(96.0))].spacing(12).align_y(Vertical::Center);
+        let flow = Row::with_children(groups).spacing(12).align_y(Vertical::Center);
 
-    fn more_body<'a>(&'a self, cat: &'a CatEntry, global_ctx: GlobalContext<'a>) -> Element<'a, Message> {
-        let body: Element<'a, Message> = match self.selected_tab {
-            DetailTab::Abilities => {
-                let cards = match cat.stats.get(self.selected_form).and_then(Option::as_ref) {
-                    Some(stats) => self.abilities.header(stats).map(Message::Abilities),
-                    None => self.abilities.versus_card().map(Message::Abilities),
-                };
-                let mut stack = column![self.export.view_choices().map(Message::Export), rule::horizontal(1)].spacing(10).align_x(Horizontal::Center);
-
-                if self.more_fold == Fold::Dials {
-                    stack = stack.push(cards);
-                }
-
-                if let Some(orbs) = self.orb_header(cat, global_ctx) {
-                    if self.more_fold == Fold::Dials {
-                        stack = stack.push(rule::horizontal(1));
-                    }
-
-                    stack = stack.push(orbs);
-                }
-
-                stack.into()
-            }
-            _ => self.export.view_picked().map(Message::Export),
-        };
-
-        container(body).padding(10).center_x(Length::Fill).into()
+        row![identity, lead, sideways(flow)].spacing(12).align_y(Vertical::Center).into()
     }
 
     fn divided<'a>(lead: f32, body: Element<'a, Message>) -> Element<'a, Message> {

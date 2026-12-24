@@ -300,7 +300,7 @@ impl State {
     pub fn new() -> Self {
         let scale = ((CONTENT_WIDTH - CARD_PADDING * 2.0) / Metrics::FULL.grid_width()).clamp(SMALLEST, 1.0);
 
-        Self { inspector: cat::State::inspector(SCOPE, 0, popup::Kind::ReplayAnimationExport).lock_orbs().moring(popup::Kind::ReplayMore), metrics: Some(Metrics::at(scale)), ..Self::default() }
+        Self { inspector: cat::State::inspector(SCOPE, 0, popup::Kind::ReplayAnimationExport).lock_orbs(), metrics: Some(Metrics::at(scale)), ..Self::default() }
     }
 
     pub fn subscription(&self) -> iced::Subscription<Message> {
@@ -864,18 +864,6 @@ impl State {
         } else if let Some(Pick::Bundle(path)) = &self.picked {
             self.rename = bundle_name(path);
         }
-    }
-
-    pub fn more_open(&self) -> bool {
-        self.open.is_some() && self.inspector.more_popup_open()
-    }
-
-    pub fn more_popup_view<'a>(&'a self, window: Size, ctx: GlobalContext<'a>) -> Option<Element<'a, Message>> {
-        self.open?;
-        let vault = self.vault()?;
-        let scoped = GlobalContext { vault, treasure: &self.treasure, names: &self.glossary, ..ctx };
-
-        self.inspector.more_popup_view(window, scoped).map(|view| view.map(Message::Cat))
     }
 
     pub fn unit_popup_view<'a>(

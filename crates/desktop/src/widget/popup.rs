@@ -240,10 +240,6 @@ pub enum Kind {
     SandboxUnit,
     SandboxOrb,
     CatOrb,
-    CatMore,
-    SandboxMore,
-    ReplayMore,
-    JailbreakMore,
     ReplayVersion,
     ReplayUnit,
     Diagnostics,
@@ -275,7 +271,7 @@ pub enum Kind {
     ModRig,
 }
 
-pub(crate) const KIND_COUNT: usize = 198;
+pub(crate) const KIND_COUNT: usize = 194;
 
 const KINDS: [Kind; KIND_COUNT] = [
     Kind::CatFilter,
@@ -443,10 +439,6 @@ const KINDS: [Kind; KIND_COUNT] = [
     Kind::SandboxUnit,
     Kind::SandboxOrb,
     Kind::CatOrb,
-    Kind::CatMore,
-    Kind::SandboxMore,
-    Kind::ReplayMore,
-    Kind::JailbreakMore,
     Kind::ReplayVersion,
     Kind::ReplayUnit,
     Kind::Diagnostics,
@@ -646,10 +638,6 @@ impl Kind {
             Self::SandboxUnit => "sandbox_unit",
             Self::SandboxOrb => "sandbox_orb",
             Self::CatOrb => "cat_orb",
-            Self::CatMore => "cat_more",
-            Self::SandboxMore => "sandbox_more",
-            Self::ReplayMore => "replay_more",
-            Self::JailbreakMore => "jailbreak_more",
             Self::ReplayVersion => "replay_version",
             Self::ReplayUnit => "replay_unit",
             Self::Diagnostics => "diagnostics",

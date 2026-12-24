@@ -425,7 +425,7 @@ pub struct State {
 impl State {
     pub fn new(banner_form: usize) -> Self {
         Self {
-            inspector: cat::State::inspector(LIST_SCOPE, banner_form, popup::Kind::SandboxAnimationExport).orbing(popup::Kind::SandboxOrb).moring(popup::Kind::SandboxMore).filtering(popup::Kind::SandboxFilter),
+            inspector: cat::State::inspector(LIST_SCOPE, banner_form, popup::Kind::SandboxAnimationExport).orbing(popup::Kind::SandboxOrb).filtering(popup::Kind::SandboxFilter),
             combos: combos::State::default(),
             drag: Drag::Idle,
             plan: None,
@@ -1267,15 +1267,6 @@ impl State {
             move || self.inspector.detail_view(settings, app_state, ctx).map(Message::Cat),
             None,
         ))
-    }
-
-    pub fn more_open(&self) -> bool {
-        self.editing.is_some() && self.inspector.more_popup_open()
-    }
-
-    pub fn more_popup_view<'a>(&'a self, window: Size, ctx: GlobalContext<'a>) -> Option<Element<'a, Message>> {
-        self.editing?;
-        self.inspector.more_popup_view(window, ctx).map(|view| view.map(Message::Cat))
     }
 
     pub fn orb_popup_view<'a>(&'a self, window: Size, names: &'a NameBook) -> Option<Element<'a, Message>> {

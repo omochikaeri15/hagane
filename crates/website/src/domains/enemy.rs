@@ -28,7 +28,7 @@ use crate::systems::export::{self, Shot, Statblock};
 use crate::systems::images::{self, Pictures};
 use crate::systems::library::Library;
 use crate::systems::picture::Pic;
-use crate::widget::{Drawer, FitWidth, HALTED, Halted, Hold, NameBox, Popup, Settled, StatFrames, StatHeader, StatValue, Status, drawer, header, span};
+use crate::widget::{Drawer, FitWidth, HALTED, Halted, Hold, NameBox, Settled, StatFrames, StatHeader, StatValue, Status, drawer, header, span};
 
 pub(crate) use filter::FilterPopup;
 
@@ -36,7 +36,6 @@ const EMPTY_ICON: &str = "uni.png";
 const LAST_ENEMY_KEY: &str = "last-enemy";
 const BLOCK_KEY: &str = "enemy-block";
 const DEFAULT_MAGNIFICATION: &str = "100";
-const MORE_WIDTH: f32 = 260.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) enum DetailTab {
@@ -246,7 +245,6 @@ fn Detail(enemy: SelectedEnemy, globals: Shared) -> Element {
     let id_text = enemy.id_str();
     let mag_input = (state.mag_input)();
     let shot = shot_request(Rc::clone(&enemy), globals.clone(), settings, pictures.clone(), state);
-    let more = use_signal(|| false);
 
     rsx! {
         Hold { stamp: format!("{id}:{tab:?}"),
@@ -278,55 +276,34 @@ fn Detail(enemy: SelectedEnemy, globals: Shared) -> Element {
                             span { "%" }
                         }
                     }
-                    if tab == DetailTab::Abilities && !packed {
-                        div { class: "vrule tall" }
-                        div { class: "dials",
-                            Dials { stats: enemy.stats.clone(), lens: state.lens, versus: (state.versus)() }
-                            BlockToggle { versus: state.versus, store: BLOCK_KEY }
-                        }
-                        div { class: "vrule tall" }
-                        export::ExportButtons { request: shot }
-                    }
-                    if tab == DetailTab::Abilities && packed {
-                        div { class: "vrule tall" }
-                        div { class: "action-stack packed",
-                            export::ExportButtons { request: shot }
-                            button { class: "btn btn-primary talent-btn", onclick: move |_| { let mut more = more; more.set(true); }, "More Actions" }
-                        }
-                    }
-                    if tab == DetailTab::Animation {
-                        div { class: "vrule tall" }
-                        crate::systems::animation::DebugToggles {}
-                    }
-                    if tab == DetailTab::Details {
-                        div { class: "vrule tall" }
-                        div { class: if packed { "action-stack packed" } else { "action-stack" },
-                            button {
-                                class: "btn btn-primary appearances-btn",
-                                onclick: move |_| {
-                                    state.appearances.set(Some(id));
-                                    navigator.push(Route::Stages { segments: Vec::new() });
-                                },
-                                "Appearances"
-                            }
-                            if !packed {
+                    div { class: "vrule tall" }
+                    div { class: "header-scroll scroll",
+                        match tab {
+                            DetailTab::Abilities => rsx! {
+                                div { class: "dials",
+                                    Dials { stats: enemy.stats.clone(), lens: state.lens, versus: (state.versus)() }
+                                    BlockToggle { versus: state.versus, store: BLOCK_KEY }
+                                }
+                                div { class: "vrule tall" }
+                                export::ExportButtons { request: shot }
+                            },
+                            DetailTab::Animation => rsx! { crate::systems::animation::DebugToggles {} },
+                            DetailTab::Details => rsx! {
+                                button {
+                                    class: "btn btn-primary appearances-btn",
+                                    onclick: move |_| {
+                                        state.appearances.set(Some(id));
+                                        navigator.push(Route::Stages { segments: Vec::new() });
+                                    },
+                                    "Appearances"
+                                }
                                 div { class: "vrule tall even" }
-                            }
-                            export::ExportButtons { request: shot }
+                                export::ExportButtons { request: shot }
+                            },
                         }
                     }
                 }
                 div { class: "rule" }
-            }
-            if packed && tab == DetailTab::Abilities {
-                Popup { title: "More Actions", open: more, width: MORE_WIDTH,
-                    div { class: "dialog-body more-actions",
-                        div { class: "dials",
-                            Dials { stats: enemy.stats.clone(), lens: state.lens, versus: (state.versus)() }
-                            BlockToggle { versus: state.versus, store: BLOCK_KEY }
-                        }
-                    }
-                }
             }
             div { class: if tab == DetailTab::Animation { "detail-body viewing" } else { "detail-body" },
                 match tab {

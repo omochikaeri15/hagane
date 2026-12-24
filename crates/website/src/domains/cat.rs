@@ -39,7 +39,7 @@ use crate::systems::export::{self, Shot, Statblock, Written};
 use crate::systems::images::{self, Pictures};
 use crate::systems::library::Library;
 use crate::systems::picture::Pic;
-use crate::widget::{Drawer, HALTED, Halted, Hold, NameBox, Popup, Settled, Status, drawer, header};
+use crate::widget::{Drawer, HALTED, Halted, Hold, NameBox, Settled, Status, drawer, header};
 
 pub(crate) use filter::FilterPopup;
 
@@ -51,7 +51,6 @@ const EXPORT_FORMAT_KEY: &str = "cat-export-format";
 const EMPTY_CAT_ICON: &str = "uni.png";
 const TALENT_HISTORY_CAP: usize = 3;
 const ULTRA_BUMP: i32 = 60;
-const MORE_WIDTH: f32 = 260.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) enum DetailTab {
@@ -654,25 +653,18 @@ pub(crate) fn Detail(cat: SelectedCat, globals: Shared, #[props(default)] extra:
     let id_text = cat.id_str(form);
     let packed = (narrow.narrow)();
     let name_size = header(packed);
-    let more = use_signal(|| false);
     let shot = shot_request(Rc::clone(&cat), globals.clone(), settings, pictures.clone(), state);
     let text = text_request(Rc::clone(&cat), globals.clone(), settings, state);
-    let choices = rsx! {
-        export::ExportChoices { action: state.export_action, format: state.export_format, action_key: EXPORT_ACTION_KEY, format_key: EXPORT_FORMAT_KEY }
-    };
-    let generate = rsx! {
-        export::Generate { request: shot, text, action: state.export_action, format: state.export_format }
-    };
     let picker = rsx! {
-        div { class: "export-buttons", {choices.clone()} {generate.clone()} }
+        div { class: "export-buttons",
+            export::ExportChoices { action: state.export_action, format: state.export_format, action_key: EXPORT_ACTION_KEY, format_key: EXPORT_FORMAT_KEY }
+            export::Generate { request: shot, text, action: state.export_action, format: state.export_format }
+        }
     };
     let level_input = (state.level_input)();
     let caps = cat.unitbuy.level_caps();
     let dial_stats = cat.stats.get(form).cloned().flatten().unwrap_or_default();
     let versus_on = (state.versus)();
-    let versus_button = rsx! {
-        BlockToggle { versus: state.versus, store: BLOCK_KEY }
-    };
 
     use_effect(use_reactive!(|caps| {
         let mut state = state;
@@ -712,65 +704,34 @@ pub(crate) fn Detail(cat: SelectedCat, globals: Shared, #[props(default)] extra:
                             }
                         }
                     }
-                    if tab == DetailTab::Animation {
+                    if tab != DetailTab::Talents || cat.talent_data.is_some() {
                         div { class: "vrule tall" }
-                        crate::systems::animation::DebugToggles {}
-                    }
-                    if tab == DetailTab::Abilities && !packed {
-                        div { class: "vrule tall" }
-                        div { class: "dials",
-                            Dials { stats: dial_stats.clone(), lens: state.lens, versus: versus_on, on_mode: move |()| { let (mut switches, mut spirit) = (state.switches, state.spirit); switches.set(Switches::default()); spirit.set(Switches::default()); } }
-                            {versus_button.clone()}
-                        }
-                        if let Some(extra) = extra.clone() {
-                            div { class: "vrule tall even" }
-                            {extra}
-                        }
-                    }
-                    if tab == DetailTab::Abilities && packed {
-                        div { class: "vrule tall" }
-                        div { class: "action-stack packed",
-                            {generate.clone()}
-                            button { class: "btn btn-primary talent-btn", onclick: move |_| { let mut more = more; more.set(true); }, "More Actions" }
-                        }
-                    }
-                    if (tab == DetailTab::Abilities && !packed) || tab == DetailTab::Details {
-                        div { class: "vrule tall" }
-                        {picker.clone()}
-                    }
-                    if tab == DetailTab::Talents && cat.talent_data.is_some() {
-                        div { class: "vrule tall" }
-                        talents::Header { cat: SelectedCat(Rc::clone(&cat)), globals: globals.clone(), more: packed.then_some(more) }
-                        if !packed {
-                            div { class: "vrule tall even" }
-                            {picker.clone()}
+                        div { class: "header-scroll scroll",
+                            match tab {
+                                DetailTab::Animation => rsx! { crate::systems::animation::DebugToggles {} },
+                                DetailTab::Abilities => rsx! {
+                                    div { class: "dials",
+                                        Dials { stats: dial_stats, lens: state.lens, versus: versus_on, on_mode: move |()| { let (mut switches, mut spirit) = (state.switches, state.spirit); switches.set(Switches::default()); spirit.set(Switches::default()); } }
+                                        BlockToggle { versus: state.versus, store: BLOCK_KEY }
+                                    }
+                                    if let Some(extra) = extra {
+                                        div { class: "vrule tall even" }
+                                        {extra}
+                                    }
+                                    div { class: "vrule tall" }
+                                    {picker}
+                                },
+                                DetailTab::Details => rsx! { {picker} },
+                                DetailTab::Talents => rsx! {
+                                    talents::Header { cat: SelectedCat(Rc::clone(&cat)), globals: globals.clone() }
+                                    div { class: "vrule tall even" }
+                                    {picker}
+                                },
+                            }
                         }
                     }
                 }
                 div { class: "rule" }
-            }
-            if packed && tab == DetailTab::Abilities {
-                Popup { title: "More Actions", open: more, width: MORE_WIDTH,
-                    div { class: "dialog-body more-actions",
-                        div { class: "export-buttons", {choices} }
-                        div { class: "rule" }
-                        div { class: "dials",
-                            Dials { stats: dial_stats, lens: state.lens, versus: versus_on, on_mode: move |()| { let (mut switches, mut spirit) = (state.switches, state.spirit); switches.set(Switches::default()); spirit.set(Switches::default()); } }
-                            {versus_button}
-                        }
-                        if let Some(extra) = extra.clone() {
-                            div { class: "rule" }
-                            {extra}
-                        }
-                    }
-                }
-            }
-            if packed && tab == DetailTab::Talents && cat.talent_data.is_some() {
-                Popup { title: "More Actions", open: more, width: MORE_WIDTH,
-                    div { class: "dialog-body more-actions",
-                        {picker}
-                    }
-                }
             }
             div { class: if tab == DetailTab::Animation { "detail-body viewing" } else { "detail-body" },
                     match tab {

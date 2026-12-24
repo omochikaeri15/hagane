@@ -373,11 +373,7 @@ impl State {
         column![self.action_card(), self.format_card(), self.generate_button()].spacing(BUTTON_SPACING).align_x(Horizontal::Center).into()
     }
 
-    pub(crate) fn view_choices(&self) -> Element<'_, Message> {
-        column![self.action_card(), self.format_card()].spacing(BUTTON_SPACING).align_x(Horizontal::Center).into()
-    }
-
-    pub(crate) fn generate_button(&self) -> Element<'_, Message> {
+    fn generate_button(&self) -> Element<'_, Message> {
         let ended = self.generated.get().copied();
         let ran = self.pending.or(ended.map(|(action, _)| action)).unwrap_or(self.action);
         let (busy_label, success) = match ran {
