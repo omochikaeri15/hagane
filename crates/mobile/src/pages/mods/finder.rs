@@ -19,7 +19,7 @@ use foundry::systems::editor::{figures, file_mark, file_reset, plans, prose, Mar
 use crate::pages::{files, stages, Context};
 use crate::{AppWindow, DialogKind, Finder, FinderRow, Page, Shell, bridge};
 
-use super::form;
+use super::{form, nameplate};
 
 const PLACE_FAILED: &str = "This file could not be added to the mod";
 const SYNC_FAILED: &str = "This entry could not be synced";
@@ -235,7 +235,7 @@ fn schedule(ui: &AppWindow, rows: &Shared, context: &Rc<Context>) {
     });
 }
 
-pub fn wire(window: &AppWindow, context: &Rc<Context>, forms: &form::Shared) -> Shared {
+pub fn wire(window: &AppWindow, context: &Rc<Context>, forms: &form::Shared, plates: &nameplate::Shared) -> Shared {
     let rows: Shared = Rc::new(Rows { state: RefCell::new(State::default()), notify: ModelNotify::default() });
     let finder = window.global::<Finder>();
 
@@ -273,6 +273,13 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>, forms: &form::Shared) -> 
     finder.on_edit(move || {
         if let Some(ui) = weak.upgrade() {
             edit(&ui, &held, &ctx, &forms);
+        }
+    });
+
+    let (held, ctx, weak, plates) = (Rc::clone(&rows), Rc::clone(context), window.as_weak(), Rc::clone(plates));
+    finder.on_write(move || {
+        if let Some(ui) = weak.upgrade() {
+            write(&ui, &held, &ctx, &plates);
         }
     });
 
@@ -366,6 +373,7 @@ fn close(ui: &AppWindow, rows: &Shared) {
     finder.set_building(false);
     finder.set_can_edit(false);
     finder.set_can_sync(false);
+    finder.set_can_write(false);
 }
 
 fn present(ui: &AppWindow, rows: &Shared) {
@@ -380,6 +388,7 @@ fn present(ui: &AppWindow, rows: &Shared) {
     finder.set_action(RAW_ACTION.into());
     finder.set_can_edit(state.built && state.picked.is_some());
     finder.set_can_sync(state.built && state.modded());
+    finder.set_can_write(state.built && state.picked.and_then(|leaf| state.catalog.pick(leaf)).is_some_and(|pick| nameplate::kind(&pick).is_some()));
     finder.set_sync_label(if state.confirming { CONFIRM_LABEL.into() } else { SYNC_LABEL.into() });
     finder.set_building(!state.built);
 }
@@ -518,6 +527,31 @@ fn edit(ui: &AppWindow, rows: &Shared, context: &Rc<Context>, forms: &form::Shar
 
     files::open(ui, &pages.files, context, target, relative);
     ui.global::<Shell>().invoke_navigate(Page::Files);
+}
+
+fn write(ui: &AppWindow, rows: &Shared, context: &Rc<Context>, plates: &nameplate::Shared) {
+    let picked = {
+        let state = rows.state.borrow();
+
+        state.picked.and_then(|leaf| state.catalog.pick(leaf))
+    };
+
+    let Some((pick, target)) = picked.zip(context.engine.mounted()) else {
+        return;
+    };
+
+    let Some(kind) = nameplate::kind(&pick) else {
+        return;
+    };
+
+    let name = scans(context)
+        .and_then(|held| match kind {
+            nameplate::Kind::Stage => pick.stage.as_ref().and_then(|id| held.2.registry.stages.get(id)).map(|stage| stage.name.clone()),
+            nameplate::Kind::Map => pick.map.as_ref().and_then(|id| held.2.registry.maps.get(id)).map(|map| map.name.clone()),
+        })
+        .unwrap_or_default();
+
+    nameplate::open(ui, plates, nameplate::Plan { kind, file: pick.file, target, title: pick.label, name });
 }
 
 fn reset(ui: &AppWindow, rows: &Shared, context: &Rc<Context>) {

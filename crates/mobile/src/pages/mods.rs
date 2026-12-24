@@ -1,6 +1,7 @@
 mod finder;
 mod form;
 mod manage;
+mod nameplate;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -55,6 +56,7 @@ pub struct State {
     mounted: Option<bridge::Ticket>,
     finder: Option<finder::Shared>,
     form: Option<form::Shared>,
+    plate: Option<nameplate::Shared>,
 }
 
 pub type Shared = Rc<RefCell<State>>;
@@ -119,6 +121,7 @@ impl State {
             mounted: None,
             finder: None,
             form: None,
+            plate: None,
         }
     }
 
@@ -259,13 +262,15 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
     });
 
     let forms = form::wire(window, context);
-    let rows = finder::wire(window, context, &forms);
+    let plates = nameplate::wire(window, context);
+    let rows = finder::wire(window, context, &forms, &plates);
 
     {
         let mut inner = state.borrow_mut();
 
         inner.finder = Some(Rc::clone(&rows));
         inner.form = Some(forms);
+        inner.plate = Some(plates);
     }
 
     let (ctx, weak) = (Rc::clone(context), window.as_weak());
@@ -545,6 +550,10 @@ fn refresh(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
 
         if let Some(forms) = &held.form {
             form::shut(ui, forms, context);
+        }
+
+        if let Some(plates) = &held.plate {
+            nameplate::shut(ui, plates);
         }
     }
 

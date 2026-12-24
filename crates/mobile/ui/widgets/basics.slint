@@ -121,6 +121,7 @@ export component Input inherits Rectangle {
     callback accepted(string);
     public function take-focus() { field.focus(); }
     out property <bool> has-focus: field.has-focus;
+    out property <bool> composing: field.preedit-text != "";
     property <int> taps: Shell.taps;
     changed taps => { if field.has-focus { field.clear-focus(); } }
     property <string> told;

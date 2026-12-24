@@ -26,13 +26,29 @@ export global Finder {
     in property <string> action;
     in property <bool> can-edit;
     in property <bool> can-sync;
+    in property <bool> can-write;
     in property <string> sync-label: "Sync With \"game\"";
     in property <[FinderRow]> rows;
 
     callback searched(string);
     callback activate(int);
     callback edit();
+    callback write();
     callback sync();
+    callback closed();
+}
+
+export global Nameplate {
+    in-out property <bool> open;
+    in property <string> title;
+    in-out property <string> text;
+    in property <image> plate;
+    in property <bool> drawn;
+    in property <string> label: "Generate";
+    in property <Tone> tone: Tone.primary;
+
+    callback typed(string, bool);
+    callback generate();
     callback closed();
 }
 
@@ -655,7 +671,33 @@ component FinderDialog inherits Dialog {
             }
         }
         Btn { label: Finder.action; tone: Finder.can-edit ? Tone.primary : Tone.neutral; enabled: Finder.can-edit; text-size: 13px; height: 32px; clicked => { Finder.edit(); } }
+        if Finder.can-write: Btn { label: "Create With Text"; tone: Tone.primary; text-size: 13px; height: 32px; clicked => { Finder.write(); } }
         Btn { label: Finder.sync-label; tone: Tone.danger; enabled: Finder.can-sync; text-size: 13px; height: 32px; clicked => { Finder.sync(); } }
+    }
+}
+
+component NameplateDialog inherits Dialog {
+    title: Nameplate.title;
+    open <=> Nameplate.open;
+    kind: DialogKind.nameplate;
+    closed => { Nameplate.closed(); }
+    panel-width: 360px;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        OutlinedCard {
+            height: 100px;
+            if Nameplate.drawn: Image { x: 8px; y: 8px; width: parent.width - 16px; height: parent.height - 16px; source: Nameplate.plate; image-fit: contain; }
+        }
+        Input {
+            text <=> Nameplate.text;
+            placeholder: "Type a name";
+            text-size: 13px;
+            height: 32px;
+            edited(value) => { Nameplate.typed(value, self.composing); }
+            changed composing => { if !self.composing { Nameplate.typed(self.text, false); } }
+        }
+        Btn { label: Nameplate.label; tone: Nameplate.drawn ? Nameplate.tone : Tone.neutral; enabled: Nameplate.drawn; text-size: 13px; height: 32px; clicked => { Nameplate.generate(); } }
     }
 }
 
@@ -718,4 +760,5 @@ export component ModsPage inherits Rectangle {
     BoardDialog { }
     FinderDialog { }
     FormDialog { }
+    NameplateDialog { }
 }
