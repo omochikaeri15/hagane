@@ -1,8 +1,8 @@
 import { ListView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
-import { Btn, Tone, Input, Combo, Toggle, Label, Status, Dialog, Panel, Rule, VRule, Card, OutlinedCard, Tip, Slider, TapTip } from "../widgets/basics.slint";
+import { Btn, Tone, Input, Combo, Toggle, Label, Status, Dialog, Panel, Rule, VRule, Card, OutlinedCard, Tip, Slider, PopTip } from "../widgets/basics.slint";
 import { Drawer, EdgeGrab } from "../widgets/drawer.slint";
-import { Line, Seg, AbilityIcon, AbilityLine, StatCell, HeaderBtn, RosterRow, Lines, IconBox, IconRow, AbilityRows, StatGrid, HeaderToggle, OrbSlot, OrbPicture } from "../widgets/detail.slint";
+import { Line, Seg, AbilityIcon, AbilityLine, StatCell, HeaderBtn, RosterRow, Lines, IconBox, IconRow, AbilityRows, StatGrid, HeaderToggle, HeaderScroll, HeaderSplit, OrbSlot, OrbPicture } from "../widgets/detail.slint";
 import { AnimViewer, Viewer, DebugToggles } from "../widgets/viewer.slint";
 import { Shell, Tap, DialogKind } from "../shell.slint";
 import { FilterIcon, FilterLabeled, RangeField, FilterIconsWrap, FilterLabeledList, RangeRows, RuleLegend } from "../widgets/filter.slint";
@@ -98,7 +98,6 @@ export global Cats {
     in property <[ComboCard]> combos;
 
     in-out property <bool> filter-open;
-    in-out property <bool> more-open;
     in property <[color]> filter-rarities;
     in property <[color]> filter-forms;
     in property <int> filter-talents;
@@ -294,7 +293,6 @@ component Header inherits VerticalLayout {
     Rule { }
     HorizontalLayout {
         spacing: 0px;
-        alignment: start;
         Rectangle {
             property <length> icon-width: Cats.has-icon ? Cats.icon.width * 96px / max(Cats.icon.height, 1) : 0px;
             width: max(110px, self.icon-width);
@@ -311,6 +309,7 @@ component Header inherits VerticalLayout {
         VerticalLayout {
             alignment: start;
             spacing: 2px;
+            horizontal-stretch: 0;
             Rectangle {
                 width: 113px;
                 height: 56px;
@@ -339,38 +338,73 @@ component Header inherits VerticalLayout {
         }
         Rectangle { width: 16px; }
         VRule { height: 96px; }
-        Rectangle { width: 10px; }
-        if Cats.tab == 0: VerticalLayout {
-            alignment: center;
-            spacing: 6px;
-            Btn { width: 100px; height: 24px; text-size: 12px; tone: Cats.export-tone; label: Cats.export-label; pad-y: 0px; clicked => { Cats.export-image(); } }
-            Btn { width: 100px; height: 24px; text-size: 12px; label: "More Actions"; pad-y: 0px; clicked => { Cats.more-open = true; Shell.summon(DialogKind.cat-more); } }
-        }
-        if Cats.tab == 2: VerticalLayout {
-            alignment: center;
-            Btn { width: 100px; height: 24px; text-size: 12px; tone: Cats.export-tone; label: Cats.export-label; pad-y: 0px; clicked => { Cats.export-image(); } }
-        }
-        if Cats.tab == 1 && Cats.has-talents: VerticalLayout {
-            alignment: center;
-            spacing: 3px;
-            HorizontalLayout {
-                spacing: 6px;
+        HeaderScroll {
+            if Cats.tab == 0: VerticalLayout {
                 alignment: center;
-                if Cats.has-np-icon: Image { source: Cats.np-icon; height: 22px; width: self.source.width * 22px / max(self.source.height, 1); }
-                if !Cats.has-np-icon: Label { text: "NP Cost"; bold: true; color: Theme.white; }
-                Rectangle {
-                    width: room.preferred-width;
-                    room := Text { text: Cats.np-room; font-size: 18px; font-weight: 700; color: transparent; vertical-alignment: center; }
-                    Label { text: Cats.np-total; font-size: 18px; bold: true; color: Theme.white; vertical-alignment: center; }
+                spacing: 4px;
+                if Cats.picks-hits: Combo { width: 100px; height: 28px; text-size: 12px; enabled: Cats.versus; options: Cats.hit-options; current <=> Cats.hit-index; selected(index) => { Cats.hits-picked(index); } }
+                if !Cats.picks-hits: Rectangle {
+                    width: 100px;
+                    height: 28px;
+                    Combo { width: 100%; height: 100%; text-size: 12px; enabled: false; options: Cats.hit-options; current: 0; }
+                    PopTip { text: Cats.hit-hint; width: 100%; height: 100%; }
+                }
+                Combo { width: 100px; height: 28px; text-size: 12px; enabled: Cats.versus; options: Cats.mode-options; current <=> Cats.mode-index; selected(index) => { Cats.mode-picked(index); } }
+                Btn { width: 100px; height: 28px; text-size: 12px; tone: Tone.toggle; active: Cats.versus; label: Cats.block-label; pad-y: 0px; clicked => { Cats.versus-toggled(); } }
+            }
+            if Cats.tab == 0 && Cats.has-orbs: HeaderSplit { }
+            if Cats.tab == 0 && Cats.has-orbs: VerticalLayout {
+                alignment: center;
+                spacing: 3px;
+                Label { text: "Orbs"; bold: true; font-size: 13px; horizontal-alignment: center; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: center;
+                    for orb[index] in Cats.orb-slots: VerticalLayout {
+                        spacing: 3px;
+                        Rectangle {
+                            width: 44px;
+                            height: 44px;
+                            border-radius: Theme.radius-sm;
+                            background: press.pressed ? Theme.bg-strongest : Theme.bg-strong;
+                            OrbPicture { orb: orb; width: 40px; height: 40px; x: 2px; y: 2px; }
+                            if !orb.has-icon && !orb.shut: Label { text: "+"; font-size: 18px; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
+                            if orb.shut: Label { text: "Lv60"; font-size: 11px; color: Theme.weak-text; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
+                            press := Tap { enabled: (!Cats.locked) && !orb.shut && !Shell.swiping; tapped => { Cats.orb-tapped(index); } }
+                        }
+                        Btn { width: 44px; height: 20px; text-size: 10px; tone: Tone.toggle; active: orb.toggle && orb.lit; enabled: orb.toggle; label: orb.toggle ? Cats.toggle-label : Cats.no-toggle; pad-x: 0px; pad-y: 0px; clicked => { Cats.orb-toggled(index); } }
+                    }
                 }
             }
-            Btn { width: 100px; height: 21px; text-size: 12px; label: Cats.normal-label; enabled: !Cats.locked; pad-y: 0px; clicked => { Cats.toggle-talents(false); } }
-            Btn { width: 100px; height: 21px; text-size: 12px; label: Cats.ultra-label; enabled: Cats.ultra-available && !Cats.locked; pad-y: 0px; clicked => { Cats.toggle-talents(true); } }
-            Btn { width: 100px; height: 21px; text-size: 12px; label: "More Actions"; pad-y: 0px; clicked => { Cats.more-open = true; Shell.summon(DialogKind.cat-more); } }
-        }
-        if Cats.tab == 3: VerticalLayout {
-            alignment: center;
-            DebugToggles { combat: true; }
+            if Cats.tab == 1 && Cats.has-talents: VerticalLayout {
+                alignment: center;
+                spacing: 4px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: center;
+                    if Cats.has-np-icon: Image { source: Cats.np-icon; height: 22px; width: self.source.width * 22px / max(self.source.height, 1); }
+                    if !Cats.has-np-icon: Label { text: "NP Cost"; bold: true; color: Theme.white; }
+                    Rectangle {
+                        width: room.preferred-width;
+                        room := Text { text: Cats.np-room; font-size: 18px; font-weight: 700; color: transparent; vertical-alignment: center; }
+                        Label { text: Cats.np-total; font-size: 18px; bold: true; color: Theme.white; vertical-alignment: center; }
+                    }
+                }
+                Btn { width: 100px; height: 24px; text-size: 12px; label: Cats.normal-label; enabled: !Cats.locked; pad-y: 0px; clicked => { Cats.toggle-talents(false); } }
+                Btn { width: 100px; height: 24px; text-size: 12px; label: Cats.ultra-label; enabled: Cats.ultra-available && !Cats.locked; pad-y: 0px; clicked => { Cats.toggle-talents(true); } }
+            }
+            if Cats.tab == 0 || (Cats.tab == 1 && Cats.has-talents): HeaderSplit { }
+            if Cats.tab == 0 || Cats.tab == 2 || (Cats.tab == 1 && Cats.has-talents): VerticalLayout {
+                alignment: center;
+                spacing: 4px;
+                Combo { width: 100px; height: 28px; text-size: 12px; enabled: false; options: ["File"]; current: 0; }
+                Combo { width: 100px; height: 28px; text-size: 12px; options: Cats.export-formats; current <=> Cats.export-format; selected(index) => { Cats.export-format-set(index); } }
+                Btn { width: 100px; height: 28px; text-size: 12px; tone: Cats.export-tone; label: Cats.export-label; pad-y: 0px; clicked => { Cats.export-image(); } }
+            }
+            if Cats.tab == 3: VerticalLayout {
+                alignment: center;
+                DebugToggles { combat: true; }
+            }
         }
     }
     Rule { }
@@ -533,78 +567,6 @@ component Details inherits VerticalLayout {
     }
 }
 
-export component MoreDialog inherits Dialog {
-    open <=> Cats.more-open;
-    kind: DialogKind.cat-more;
-    title: "More Actions";
-    panel-width: 240px;
-    VerticalLayout {
-        padding: 16px;
-        spacing: 12px;
-        alignment: center;
-        if Cats.tab == 0: VerticalLayout {
-            spacing: 6px;
-            HorizontalLayout {
-                alignment: center;
-                if Cats.picks-hits: Combo { width: 130px; height: 32px; text-size: 13px; enabled: Cats.versus; options: Cats.hit-options; current <=> Cats.hit-index; selected(index) => { Cats.hits-picked(index); } }
-                if !Cats.picks-hits: Rectangle {
-                    width: 130px;
-                    height: 32px;
-                    Combo { width: 100%; height: 100%; text-size: 13px; enabled: false; options: Cats.hit-options; current: 0; }
-                    TapTip { text: Cats.hit-hint; width: 100%; height: 100%; }
-                }
-            }
-            HorizontalLayout {
-                alignment: center;
-                Combo { width: 130px; height: 32px; text-size: 13px; enabled: Cats.versus; options: Cats.mode-options; current <=> Cats.mode-index; selected(index) => { Cats.mode-picked(index); } }
-            }
-            HorizontalLayout {
-                alignment: center;
-                Btn { width: 130px; height: 32px; text-size: 13px; tone: Tone.toggle; active: Cats.versus; label: Cats.block-label; pad-y: 0px; clicked => { Cats.versus-toggled(); } }
-            }
-        }
-        if Cats.tab == 0 && Cats.has-orbs: Rule { }
-        if Cats.tab == 0 && Cats.has-orbs: VerticalLayout {
-            spacing: 6px;
-            Label { text: "Orbs"; bold: true; font-size: 18px; horizontal-alignment: center; }
-            HorizontalLayout {
-                spacing: 6px;
-                alignment: center;
-                for orb[index] in Cats.orb-slots: VerticalLayout {
-                    spacing: 4px;
-                    Rectangle {
-                        width: 48px;
-                        height: 48px;
-                        border-radius: Theme.radius-sm;
-                        background: press.pressed ? Theme.bg-strongest : Theme.bg-strong;
-                        OrbPicture { orb: orb; width: 44px; height: 44px; x: 2px; y: 2px; }
-                        if !orb.has-icon && !orb.shut: Label { text: "+"; font-size: 20px; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
-                        if orb.shut: Label { text: "Lv60"; font-size: 12px; color: Theme.weak-text; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
-                        press := Tap { enabled: (!Cats.locked) && !orb.shut && !Shell.swiping; tapped => { Cats.orb-tapped(index); } }
-                    }
-                    Btn { width: 48px; height: 24px; text-size: 11px; tone: Tone.toggle; active: orb.toggle && orb.lit; enabled: orb.toggle; label: orb.toggle ? Cats.toggle-label : Cats.no-toggle; pad-x: 0px; pad-y: 0px; clicked => { Cats.orb-toggled(index); } }
-                }
-            }
-        }
-        if Cats.tab == 0: Rule { }
-        VerticalLayout {
-            spacing: 6px;
-            HorizontalLayout {
-                alignment: center;
-                Combo { width: 130px; height: 32px; text-size: 13px; enabled: false; options: ["File"]; current: 0; }
-            }
-            HorizontalLayout {
-                alignment: center;
-                Combo { width: 130px; height: 32px; text-size: 13px; options: Cats.export-formats; current <=> Cats.export-format; selected(index) => { Cats.export-format-set(index); } }
-            }
-        }
-        if Cats.tab == 1: HorizontalLayout {
-            alignment: center;
-            Btn { width: 130px; height: 32px; text-size: 13px; tone: Cats.export-tone; label: Cats.export-label; pad-y: 0px; clicked => { Cats.export-image(); } }
-        }
-    }
-}
-
 export component CatDetail inherits VerticalLayout {
     Header { vertical-stretch: 0; }
     if Cats.tab != 3: view := Flickable {
@@ -658,6 +620,4 @@ export component CatsPage inherits Rectangle {
         Roster { width: 100%; height: 100%; }
     }
     FilterDialog { open <=> Cats.filter-open; kind: DialogKind.cat-filter; }
-    MoreDialog { shown: Cats.selected >= 0 && (Cats.tab == 0 || Cats.tab == 1); }
-    init => { Cats.more-open = false; }
 }

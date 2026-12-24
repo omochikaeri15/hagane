@@ -1,6 +1,6 @@
 import { Theme } from "../theme.slint";
-import { Tip } from "basics.slint";
-import { Shell, Tap } from "../shell.slint";
+import { Tip, VRule } from "basics.slint";
+import { Shell, SwipeGuard, Tap } from "../shell.slint";
 
 export struct Seg { text: string, raised: bool, symbol: bool }
 export struct Word { segs: [Seg] }
@@ -263,6 +263,46 @@ export struct OrbSlot { icon: image, has-icon: bool, shut: bool, toggle: bool, l
 export component OrbPicture inherits Rectangle {
     in property <OrbSlot> orb;
     if root.orb.has-icon: Image { source: root.orb.icon; width: parent.width; height: parent.height; image-fit: contain; }
+}
+
+export component HeaderSplit inherits Rectangle {
+    width: 21px;
+    height: 96px;
+    VRule { x: 10px; height: parent.height; }
+}
+
+export component HeaderScroll inherits Rectangle {
+    property <length> span: strip.preferred-width;
+    property <bool> scrolls: self.span > self.width;
+    height: 96px;
+    min-width: 0px;
+    horizontal-stretch: 1;
+    clip: true;
+    changed scrolls => {
+        if !self.scrolls {
+            flick.content-x = 0px;
+        }
+    }
+    flick := Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-width: max(root.span, self.width);
+        content-height: self.height;
+        interactive: root.scrolls && !Shell.swiping && !Shell.sliding;
+        mouse-drag-pan-enabled: true;
+        strip := HorizontalLayout {
+            x: 0;
+            y: 0;
+            width: self.preferred-width;
+            height: root.height;
+            alignment: start;
+            spacing: 0px;
+            padding-left: 10px;
+            padding-right: 4px;
+            @children
+        }
+    }
+    if root.scrolls: SwipeGuard { left-wall: flick.content-x >= 0px; right-wall: flick.content-x <= root.width - root.span; }
 }
 
 export component HeaderToggle inherits Rectangle {

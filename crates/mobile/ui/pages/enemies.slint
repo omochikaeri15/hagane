@@ -1,8 +1,8 @@
 import { ListView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
-import { Btn, Tone, Input, Combo, Label, Status, Dialog, Panel, Rule, VRule, TapTip } from "../widgets/basics.slint";
+import { Btn, Tone, Input, Combo, Label, Status, Dialog, Panel, Rule, VRule, PopTip } from "../widgets/basics.slint";
 import { Drawer, EdgeGrab } from "../widgets/drawer.slint";
-import { Line, AbilityIcon, AbilityLine, StatCell, HeaderBtn, RosterRow, Lines, IconRow, AbilityRows, StatGrid, HeaderToggle } from "../widgets/detail.slint";
+import { Line, AbilityIcon, AbilityLine, StatCell, HeaderBtn, RosterRow, Lines, IconRow, AbilityRows, StatGrid, HeaderToggle, HeaderScroll, HeaderSplit } from "../widgets/detail.slint";
 import { FilterIcon, FilterLabeled, RangeField, FilterIconsWrap, FilterLabeledList, RangeRows, RuleLegend } from "../widgets/filter.slint";
 import { AnimViewer, Viewer, DebugToggles } from "../widgets/viewer.slint";
 import { Shell, Tap, DialogKind } from "../shell.slint";
@@ -44,7 +44,6 @@ export global Enemies {
     in property <[Line]> description;
 
     in-out property <bool> filter-open;
-    in-out property <bool> more-open;
     in property <bool> versus;
     in property <string> block-label;
     in property <[string]> hit-options;
@@ -82,36 +81,6 @@ export global Enemies {
     callback filter-range-max(int, int, string);
     callback filter-range-cycle(int, int);
     callback filter-clear();
-}
-
-component MoreDialog inherits Dialog {
-    open <=> Enemies.more-open;
-    kind: DialogKind.enemy-more;
-    title: "More Actions";
-    panel-width: 240px;
-    VerticalLayout {
-        padding: 16px;
-        spacing: 6px;
-        alignment: center;
-        HorizontalLayout {
-            alignment: center;
-            if Enemies.picks-hits: Combo { width: 130px; height: 32px; text-size: 13px; enabled: Enemies.versus; options: Enemies.hit-options; current <=> Enemies.hit-index; selected(index) => { Enemies.hits-picked(index); } }
-            if !Enemies.picks-hits: Rectangle {
-                width: 130px;
-                height: 32px;
-                Combo { width: 100%; height: 100%; text-size: 13px; enabled: false; options: Enemies.hit-options; current: 0; }
-                TapTip { text: Enemies.hit-hint; width: 100%; height: 100%; }
-            }
-        }
-        HorizontalLayout {
-            alignment: center;
-            Combo { width: 130px; height: 32px; text-size: 13px; enabled: Enemies.versus; options: Enemies.mode-options; current <=> Enemies.mode-index; selected(index) => { Enemies.mode-picked(index); } }
-        }
-        HorizontalLayout {
-            alignment: center;
-            Btn { width: 130px; height: 32px; text-size: 13px; tone: Tone.toggle; active: Enemies.versus; label: Enemies.block-label; pad-y: 0px; clicked => { Enemies.versus-toggled(); } }
-        }
-    }
 }
 
 component FilterDialog inherits Dialog {
@@ -213,7 +182,6 @@ component Header inherits VerticalLayout {
     Rule { }
     HorizontalLayout {
         spacing: 0px;
-        alignment: start;
         Rectangle {
             width: 110px;
             height: 96px;
@@ -230,6 +198,7 @@ component Header inherits VerticalLayout {
         VerticalLayout {
             alignment: start;
             spacing: 2px;
+            horizontal-stretch: 0;
             Rectangle {
                 width: 113px;
                 height: 56px;
@@ -259,22 +228,38 @@ component Header inherits VerticalLayout {
         }
         Rectangle { width: 16px; }
         VRule { height: 96px; }
-        Rectangle { width: 10px; }
-        if Enemies.tab == 0: VerticalLayout {
-            alignment: center;
-            spacing: 6px;
-            Btn { width: 100px; height: 24px; text-size: 12px; tone: Enemies.export-tone; label: Enemies.export-label; pad-y: 0px; clicked => { Enemies.export-image(); } }
-            Btn { width: 100px; height: 24px; text-size: 12px; label: "More Actions"; pad-y: 0px; clicked => { Enemies.more-open = true; Shell.summon(DialogKind.enemy-more); } }
-        }
-        if Enemies.tab == 1: VerticalLayout {
-            alignment: center;
-            spacing: 6px;
-            Btn { width: 100px; height: 24px; text-size: 12px; label: "Appearances"; pad-y: 0px; clicked => { Enemies.appearances(); } }
-            Btn { width: 100px; height: 24px; text-size: 12px; tone: Enemies.export-tone; label: Enemies.export-label; pad-y: 0px; clicked => { Enemies.export-image(); } }
-        }
-        if Enemies.tab == 2: VerticalLayout {
-            alignment: center;
-            DebugToggles { combat: true; }
+        HeaderScroll {
+            if Enemies.tab == 0: VerticalLayout {
+                alignment: center;
+                spacing: 4px;
+                if Enemies.picks-hits: Combo { width: 100px; height: 28px; text-size: 12px; enabled: Enemies.versus; options: Enemies.hit-options; current <=> Enemies.hit-index; selected(index) => { Enemies.hits-picked(index); } }
+                if !Enemies.picks-hits: Rectangle {
+                    width: 100px;
+                    height: 28px;
+                    Combo { width: 100%; height: 100%; text-size: 12px; enabled: false; options: Enemies.hit-options; current: 0; }
+                    PopTip { text: Enemies.hit-hint; width: 100%; height: 100%; }
+                }
+                Combo { width: 100px; height: 28px; text-size: 12px; enabled: Enemies.versus; options: Enemies.mode-options; current <=> Enemies.mode-index; selected(index) => { Enemies.mode-picked(index); } }
+                Btn { width: 100px; height: 28px; text-size: 12px; tone: Tone.toggle; active: Enemies.versus; label: Enemies.block-label; pad-y: 0px; clicked => { Enemies.versus-toggled(); } }
+            }
+            if Enemies.tab == 0: HeaderSplit { }
+            if Enemies.tab == 0: VerticalLayout {
+                alignment: center;
+                Btn { width: 100px; height: 28px; text-size: 12px; tone: Enemies.export-tone; label: Enemies.export-label; pad-y: 0px; clicked => { Enemies.export-image(); } }
+            }
+            if Enemies.tab == 1: VerticalLayout {
+                alignment: center;
+                Btn { width: 100px; height: 28px; text-size: 12px; label: "Appearances"; pad-y: 0px; clicked => { Enemies.appearances(); } }
+            }
+            if Enemies.tab == 1: HeaderSplit { }
+            if Enemies.tab == 1: VerticalLayout {
+                alignment: center;
+                Btn { width: 100px; height: 28px; text-size: 12px; tone: Enemies.export-tone; label: Enemies.export-label; pad-y: 0px; clicked => { Enemies.export-image(); } }
+            }
+            if Enemies.tab == 2: VerticalLayout {
+                alignment: center;
+                DebugToggles { combat: true; }
+            }
         }
     }
     Rule { }
@@ -348,6 +333,4 @@ export component EnemiesPage inherits Rectangle {
         Roster { width: 100%; height: 100%; }
     }
     FilterDialog { }
-    MoreDialog { shown: Enemies.selected >= 0 && Enemies.tab == 0; }
-    init => { Enemies.more-open = false; }
 }
