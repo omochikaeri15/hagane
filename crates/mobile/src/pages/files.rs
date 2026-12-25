@@ -152,8 +152,8 @@ impl State {
         !self.mounts.is_empty() && self.mount.as_ref().is_some_and(|mount| !self.mounts.contains(mount))
     }
 
-    fn writable(&self, unlocked: bool) -> bool {
-        self.mount.as_deref().is_some_and(|mount| unlocked || mount != architecture::GAME)
+    fn writable(&self, unlocked: bool, barred: bool) -> bool {
+        self.mount.as_deref().is_some_and(|mount| if mount == architecture::GAME { unlocked } else { !barred })
     }
 
     fn reset(&mut self) {
@@ -304,8 +304,8 @@ impl State {
         vfs.root(self.mount.as_deref()?).map(|root| root.join(relative))
     }
 
-    fn commit(&mut self, vfs: &Vfs, unlocked: bool) -> Option<String> {
-        let writable = self.writable(unlocked);
+    fn commit(&mut self, vfs: &Vfs, unlocked: bool, barred: bool) -> Option<String> {
+        let writable = self.writable(unlocked, barred);
         let draft = self.draft.as_mut()?;
 
         if !draft.dirty || !writable {
@@ -463,10 +463,12 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
             return;
         };
         let unlocked = ctx.state.settings().files.unlock_game_mount;
-        let writable = held.borrow().writable(unlocked);
+        let writable = held.borrow().writable(unlocked, ctx.barred().is_some());
 
         if !writable {
-            raise(&ui, &held, LOCKED_NOTICE);
+            if !ctx.refused(&ui) {
+                raise(&ui, &held, LOCKED_NOTICE);
+            }
 
             if let Some(draft) = held.borrow().draft.as_ref() {
                 ui.global::<Files>().set_text(draft.body.as_str().into());
@@ -501,8 +503,11 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
         };
         let unlocked = ctx.state.settings().files.unlock_game_mount;
 
-        if !held.borrow().writable(unlocked) {
-            raise(&ui, &held, LOCKED_NOTICE);
+        if !held.borrow().writable(unlocked, ctx.barred().is_some()) {
+            if !ctx.refused(&ui) {
+                raise(&ui, &held, LOCKED_NOTICE);
+            }
+
             return;
         }
 
@@ -565,7 +570,7 @@ pub fn open(ui: &AppWindow, state: &Shared, context: &Rc<Context>, mount: String
 pub fn leave(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
     let vault = context.engine.vault();
     let unlocked = context.state.settings().files.unlock_game_mount;
-    let saved = state.borrow_mut().commit(&vault.vfs, unlocked);
+    let saved = state.borrow_mut().commit(&vault.vfs, unlocked, context.barred().is_some());
 
     if let Some(name) = saved {
         context.changed(ui, &name);
@@ -709,7 +714,7 @@ pub fn refresh(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
     files.set_rows(ModelRc::new(VecModel::from(rows)));
     files.set_empty_label(empty.unwrap_or_default().into());
     files.set_header(header.into());
-    files.set_writable(held.writable(unlocked));
+    files.set_writable(held.writable(unlocked, context.barred().is_some()));
 
     match &held.body {
         Body::Empty => files.set_body(0),

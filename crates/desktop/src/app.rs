@@ -754,8 +754,6 @@ impl HaganeApp {
         }
 
         self.current_page = page;
-        self.mods_state.heed(page == Page::Mods);
-        self.sync_popup(ActivePopup::ModsNotice, self.mods_state.notice_open());
 
         let task = match page {
             Page::Home => {
@@ -1297,7 +1295,8 @@ impl HaganeApp {
         let reason = self.mods_state.barred();
 
         self.settings_state.bar(reason.is_some());
-        self.sandbox_state.set_landing(purpose::Landing::of(reason.is_some()));
+        self.editor.bar(reason.is_some());
+        self.files_state.bar(reason.is_some());
         self.sync_popup(ActivePopup::ModsNotice, self.mods_state.notice_open());
 
         if reason.is_some() {
@@ -1305,6 +1304,15 @@ impl HaganeApp {
         }
 
         reason
+    }
+
+    fn refuse(&mut self) {
+        self.mods_state.notify();
+        self.sync_popup(ActivePopup::ModsNotice, self.mods_state.notice_open());
+    }
+
+    fn studio_mod(&self) -> Option<String> {
+        self.mods_state.active_mod().filter(|_| self.mods_state.barred().is_none())
     }
 
     fn mark_finder(&mut self) {
@@ -1924,6 +1932,11 @@ impl HaganeApp {
                 task
             }
             Message::Mod(mods::Message::EditMod) => {
+                if self.mods_state.barred().is_some() {
+                    self.refuse();
+                    return Task::none();
+                }
+
                 if self.mods_state.editable_mod().is_none() {
                     return Task::none();
                 }
@@ -1942,15 +1955,13 @@ impl HaganeApp {
                     self.editor.flush_mod(&self.vault.vfs);
                 }
 
-                let dismissed = matches!(msg, mods::Message::Dismiss) && self.current_page == Page::Mods;
                 let mounted = self.mods_state.active_mod();
                 let task = self.mods_state.update(msg, &self.settings, &self.vault, &self.stage_state.data.registry).map(Message::Mod);
-                let task = if dismissed { Task::batch([task, self.navigate(Page::Home)]) } else { task };
                 self.mods_state.sync_state(&mut self.app_state.mods);
                 self.editor.follow_mod(self.mods_state.editable_mod().as_deref(), &self.vault.vfs);
 
                 if self.mods_state.active_mod() != mounted {
-                    self.studio_state.remount(self.mods_state.active_mod());
+                    self.studio_state.remount(self.studio_mod());
                 }
 
                 self.sync_popup(ActivePopup::StudioShipout, self.studio_state.shipping_to());
@@ -2100,6 +2111,11 @@ impl HaganeApp {
             Message::Files(msg) => {
                 let task = self.files_state.update(msg, &self.vault.vfs, &self.settings.files).map(Message::Files);
                 self.files_state.sync_state(&mut self.app_state.files);
+
+                if self.files_state.take_refused() {
+                    self.refuse();
+                }
+
                 task
             }
             Message::Help(msg) => {
@@ -2115,6 +2131,11 @@ impl HaganeApp {
             }
             Message::Prototype(msg) => {
                 let active = self.mods_state.active_mod();
+
+                if matches!(msg, prototype::Message::Export) && active.is_some() && self.mods_state.barred().is_some() {
+                    self.refuse();
+                    return Task::none();
+                }
 
                 self.prototype_state.update(msg, &self.vault, &mut self.app_state.background, active.as_deref()).map(Message::Prototype)
             }
@@ -2222,12 +2243,7 @@ impl HaganeApp {
                 }
 
                 if redirected {
-                    let page = match self.sandbox_state.landing() {
-                        purpose::Landing::Mods => Page::Mods,
-                        purpose::Landing::Home => Page::Home,
-                    };
-
-                    return Task::batch([task, self.navigate(page)]);
+                    return Task::batch([task, self.navigate(Page::Mods)]);
                 }
 
                 task
@@ -2237,6 +2253,10 @@ impl HaganeApp {
                     .editor
                     .update(msg, &self.vault.vfs, &mut self.studio_state)
                     .map(Message::Editor);
+
+                if self.editor.take_refused() {
+                    self.refuse();
+                }
 
                 if self.editor.trailing() {
                     self.refresh_finder();
@@ -2333,15 +2353,14 @@ impl HaganeApp {
                 let pried = matches!(msg, gui_settings::Message::ToggleUnlockGameMount(true));
                 let task = self.settings_state.update(msg, &mut self.settings, &mut self.app_state).map(Message::Settings);
 
-                let unmounted = keyed
-                    .then(|| self.bar())
-                    .flatten()
-                    .and_then(|_| self.mods_state.active_mod())
-                    .map(|active| self.update(Message::Mod(mods::Message::ToggleModStatus(active))));
+                if keyed {
+                    self.bar();
+                    self.studio_state.remount(self.studio_mod());
+                    self.editor.follow_mod(self.mods_state.editable_mod().as_deref(), &self.vault.vfs);
+                }
 
                 if pried {
-                    self.mods_state.notify();
-                    self.sync_popup(ActivePopup::ModsNotice, self.mods_state.notice_open());
+                    self.refuse();
                 }
 
                 if self.settings.general.treasures != treasures_before || self.settings.mods.force_name_fallbacks != forced_before {
@@ -2385,7 +2404,7 @@ impl HaganeApp {
 
                 let restored = self.settings_state.take_restored().map(|name| self.restored_backup(&name));
 
-                Task::batch(iter::once(task).chain(unmounted).chain(relocalize).chain(rescan).chain(left_nightly).chain(reloaded).chain(restored))
+                Task::batch(iter::once(task).chain(relocalize).chain(rescan).chain(left_nightly).chain(reloaded).chain(restored))
             }
         }
     }
@@ -2467,16 +2486,22 @@ impl HaganeApp {
 
         popups.sort_by_key(|(raised, ..)| *raised);
 
+        let barring = popups.iter().position(|(_, kind, _)| *kind == popup::Kind::ModNotice).map(|at| popups.remove(at));
         let popups = popup::layered(popups.into_iter().map(|(_, kind, view)| (kind, view)).collect());
+        let barring = barring.map(|(_, kind, view)| popup::layered(vec![(kind, view)]));
 
-        let modal = self.active_popups.iter().any(|popup| matches!(popup, ActivePopup::SandboxAcknowledge | ActivePopup::SettingsProvider | ActivePopup::ModsNotice));
+        let modal = self.active_popups.iter().any(|popup| matches!(popup, ActivePopup::SandboxAcknowledge | ActivePopup::SettingsProvider));
 
-        let layers = match (expanded, modal) {
+        let mut layers = match (expanded, modal) {
             (Some(expanded), true) => stack![content_container, sidebar_overlay, expanded, crate::widget::scrim(), popups],
             (Some(expanded), false) => stack![content_container, sidebar_overlay, expanded, popups],
             (None, true) => stack![content_container, sidebar_overlay, crate::widget::scrim(), popups],
             (None, false) => stack![content_container, popups, sidebar_overlay],
         };
+
+        if let Some(notice) = barring {
+            layers = layers.push(crate::widget::scrim()).push(notice);
+        }
 
         let watched = editor::watch(layers, &self.editor, Message::Editor);
 
@@ -2863,7 +2888,7 @@ impl HaganeApp {
                             .attributes_popup_view(self.enemy_state.filter_art(), self.window_size, &self.names)
                             .map(|view| view.map(Message::Stage))
                     }
-                    ActivePopup::ModsNotice => self.mods_state.notice_view(self.window_size, self.theme()).map(|view| view.map(Message::Mod)),
+                    ActivePopup::ModsNotice => self.mods_state.notice_view(self.window_size).map(|view| view.map(Message::Mod)),
                     ActivePopup::ModsImport => {
                         if !matches!(self.current_page, Page::Mods) {
                             return None;

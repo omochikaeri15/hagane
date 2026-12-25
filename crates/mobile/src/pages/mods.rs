@@ -67,16 +67,19 @@ pub fn touched(ui: &AppWindow, state: &Shared) {
     }
 }
 
-pub fn lock(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
-    let active = {
-        let held = state.borrow();
+pub fn shut(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
+    let held = state.borrow();
 
-        (!held.mounting).then(|| held.data.active_mod()).flatten()
-    };
+    if let Some(rows) = &held.finder {
+        finder::shut(ui, rows);
+    }
 
-    if let Some(folder) = active {
-        warn!(mod_name = %folder, "Proprietary information went missing, disabling the mounted mod");
-        mount(ui, state, context, Some(folder.clone()), None, folder);
+    if let Some(forms) = &held.form {
+        form::shut(ui, forms, context);
+    }
+
+    if let Some(plates) = &held.plate {
+        nameplate::shut(ui, plates);
     }
 }
 
@@ -288,7 +291,7 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
 
     let (ctx, weak) = (Rc::clone(context), window.as_weak());
     mods.on_open_edit(move || {
-        if let Some(ui) = weak.upgrade() {
+        if let Some(ui) = weak.upgrade().filter(|ui| !ctx.refused(ui)) {
             finder::open(&ui, &rows, &ctx);
         }
     });
@@ -313,6 +316,10 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
 
     let (held, ctx, weak) = on(&state, context, window);
     mods.on_metadata(move |field, value| {
+        if let Some(ui) = weak.upgrade().filter(|ui| ctx.refused(ui)) {
+            return refresh(&ui, &held, &ctx);
+        }
+
         {
             let mut state = held.borrow_mut();
             let Some(index) = state.selected_index() else {
@@ -614,6 +621,10 @@ fn refresh(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
 }
 
 fn rename(ui: &AppWindow, state: &Shared, context: &Rc<Context>, new_name: String) {
+    if context.refused(ui) {
+        return refresh(ui, state, context);
+    }
+
     let outcome = {
         let mut held = state.borrow_mut();
         let Some(index) = held.selected_index() else {
@@ -685,11 +696,6 @@ fn toggle(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
         (previous, enabling.then(|| folder.clone()), folder)
     };
 
-    if plan.1.is_some() && context.barred().is_some() {
-        warn!(mod_name = %plan.2, "Refusing to enable a mod, proprietary information is missing");
-        return context.refuse(ui);
-    }
-
     mount(ui, state, context, plan.0, plan.1, plan.2);
 }
 
@@ -706,7 +712,6 @@ fn mount(ui: &AppWindow, state: &Shared, context: &Rc<Context>, previous: Option
 
     context.engine.set_mounted(target.clone());
     context.engine.shared().uncache();
-    context.memory.update(|memory| memory.mounted = target.clone());
     refresh(ui, state, context);
 
     let weak = ui.as_weak();
@@ -726,8 +731,6 @@ fn mount(ui: &AppWindow, state: &Shared, context: &Rc<Context>, previous: Option
 }
 
 fn mount_finished(ui: &AppWindow, state: &Shared, context: &Rc<Context>, folder: String, enabled: bool, error: Option<String>) {
-    let rebarred = enabled && error.is_none() && context.barred().is_some();
-
     {
         let mut held = state.borrow_mut();
 
@@ -741,7 +744,6 @@ fn mount_finished(ui: &AppWindow, state: &Shared, context: &Rc<Context>, folder:
             Some(err) => {
                 warn!(mod_name = %folder, "Mount failed, mod left disabled: {err}");
                 context.engine.set_mounted(None);
-                context.memory.update(|memory| memory.mounted = None);
                 context.toast(ui, "The mod could not be mounted", true);
             }
             None => {
@@ -750,10 +752,6 @@ fn mount_finished(ui: &AppWindow, state: &Shared, context: &Rc<Context>, folder:
                 }
             }
         }
-    }
-
-    if rebarred {
-        return lock(ui, state, context);
     }
 
     refresh(ui, state, context);
@@ -882,6 +880,11 @@ fn start_import(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
     let Some(ticket) = state.borrow().jobs else {
         return;
     };
+
+    if state.borrow().data.import.tab == ModImportTab::New && context.refused(ui) {
+        return;
+    }
+
     let weak = ui.as_weak();
     let emit_to = move |event: JobEvent| bridge::post(&weak, ticket, (Which::Import, event));
     let enforce = context.state.settings().game_data.enforce_key_validation;

@@ -170,6 +170,8 @@ pub struct State {
     entered: bool,
     verify: bool,
     unlocked: bool,
+    barred: bool,
+    refused: bool,
     utf8_mode: Utf8Mode,
     packs: Packs,
     notice_text: &'static str,
@@ -191,6 +193,8 @@ impl Default for State {
             entered: true,
             verify: false,
             unlocked: false,
+            barred: false,
+            refused: false,
             utf8_mode: Utf8Mode::default(),
             packs: Packs::default(),
             notice_text: LOCKED_NOTICE,
@@ -462,6 +466,10 @@ impl State {
 
                 match outcome {
                     body::Outcome::Idle => task.map(Message::Body),
+                    body::Outcome::Refused if self.barred => {
+                        self.refused = true;
+                        Task::none()
+                    }
                     body::Outcome::Refused => self.raise_notice(LOCKED_NOTICE),
                     body::Outcome::Upload => {
                         Task::perform(dialog::file("PNG Image", &["png"]), Message::Uploaded)
@@ -584,8 +592,16 @@ impl State {
         self.utf8_mode = files.utf8_mode;
     }
 
+    pub(crate) fn bar(&mut self, barred: bool) {
+        self.barred = barred;
+    }
+
+    pub(crate) fn take_refused(&mut self) -> bool {
+        std::mem::take(&mut self.refused)
+    }
+
     fn writable(&self) -> bool {
-        self.mount.as_deref().is_some_and(|mount| self.unlocked || mount != architecture::GAME)
+        self.mount.as_deref().is_some_and(|mount| if mount == architecture::GAME { self.unlocked } else { !self.barred })
     }
 
     fn stale(&self) -> bool {

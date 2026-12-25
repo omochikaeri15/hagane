@@ -473,6 +473,24 @@ enum Action {
     Find { source: PathBuf },
 }
 
+impl Action {
+    fn authors(&self) -> bool {
+        !matches!(
+            self,
+            Self::AddChannel { .. }
+                | Self::DropChannel { .. }
+                | Self::AddPart { .. }
+                | Self::AddOffset
+                | Self::DropOffset { .. }
+                | Self::Locate { .. }
+                | Self::DropMember { .. }
+                | Self::DropPart { .. }
+                | Self::Open { .. }
+                | Self::Find { .. }
+        )
+    }
+}
+
 enum Outcome {
     Done,
     Rescanned,
@@ -1041,6 +1059,8 @@ pub(crate) struct State {
     banks: Box<[Bank]>,
     finder: finder::State,
     synced: Option<Key>,
+    barred: bool,
+    refused: bool,
 }
 
 impl Default for State {
@@ -1056,6 +1076,8 @@ impl Default for State {
             banks: (0..SEATS).map(|_| Bank::default()).collect(),
             finder: finder::State::default(),
             synced: None,
+            barred: false,
+            refused: false,
         }
     }
 }
@@ -1356,6 +1378,14 @@ impl State {
 
     pub(crate) fn take_opened(&mut self) -> Option<Page> {
         self.opened.take()
+    }
+
+    pub(crate) fn bar(&mut self, barred: bool) {
+        self.barred = barred;
+    }
+
+    pub(crate) fn take_refused(&mut self) -> bool {
+        std::mem::take(&mut self.refused)
     }
 
     pub(crate) fn take_dropped(&mut self) -> Option<foundry::domains::sandbox::Cell> {
@@ -2061,16 +2091,23 @@ impl State {
     }
 
     fn invoke(&mut self, trail: Trail, vfs: &Vfs, studio: &mut studio::State) -> Task<Message> {
-        let Some((actionable, confirms)) = self
+        let Some((actionable, confirms, authors)) = self
             .open
             .as_ref()
             .and_then(|open| pick(&open.items, &trail))
-            .map(|item| (item.action.is_some(), item.confirm))
+            .map(|item| (item.action.is_some(), item.confirm, item.action.as_ref().is_some_and(Action::authors)))
         else {
             return Task::none();
         };
 
         if !actionable {
+            return Task::none();
+        }
+
+        if authors && self.barred {
+            self.open = None;
+            self.refused = true;
+
             return Task::none();
         }
 

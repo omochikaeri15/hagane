@@ -11,7 +11,7 @@ use crate::common::job::JobEvent;
 use crate::common::solid;
 use crate::domains::import::engine::keys;
 
-use super::{barred, taken, ModMetadata, ASSETS, METADATA};
+use super::{permit, taken, ModMetadata, ASSETS, METADATA};
 
 #[derive(Clone, PartialEq, Default, Debug)]
 pub enum ModImportTab {
@@ -40,7 +40,7 @@ pub struct ModImportState {
 pub fn run_new(name: String, emit: impl Fn(JobEvent) + Sync) -> Result<(), String> {
     let log = |line: String| emit(JobEvent::Log(line));
 
-    barred().map_or(Ok(()), |reason| Err(reason.to_owned()))?;
+    permit(&log)?;
 
     let safe_name = name.replace(&['<', '>', ':', '"', '/', '\\', '|', '?', '*'][..], "").trim().to_string();
 
@@ -59,15 +59,15 @@ pub fn run_new(name: String, emit: impl Fn(JobEvent) + Sync) -> Result<(), Strin
 pub fn run_bcm(path: PathBuf, enforce_validation: bool, emit: impl Fn(JobEvent) + Sync) -> Result<(), String> {
     let log = |line: String| emit(JobEvent::Log(line));
 
+    let packed = (!solid::sniff(&path)).then(|| keys::verify(enforce_validation, &log)).transpose()?;
+
     let (workspace_dir, _name) = create_workspace(None, &log)
         .map_err(|e| format!("Failed to construct workspace: {}", e))?;
 
-    let user_keys = keys::verify(enforce_validation, &log)?;
-
-    if solid::sniff(&path) {
-        extract::run_solid(&path, &workspace_dir, &log, &user_keys)?;
+    if let Some(user_keys) = &packed {
+        extract::run_archive(&path, &workspace_dir, &log, user_keys)?;
     } else {
-        extract::run_archive(&path, &workspace_dir, &log, &user_keys)?;
+        extract::run_solid(&path, &workspace_dir, &log, enforce_validation)?;
     }
 
     let final_name = apply_metadata_rename(Path::new("mods"), &workspace_dir);

@@ -7,7 +7,7 @@ import "../../foundry/fonts/NotoSansTC-Regular.ttf";
 import "../../foundry/fonts/NotoSansThai-Regular.ttf";
 
 import { Theme } from "theme.slint";
-import { Btn, Tone, Toast, Dialog } from "widgets/basics.slint";
+import { Btn, Tone, Toast, Dialog, Label } from "widgets/basics.slint";
 import { Drawer, EdgeGrab } from "widgets/drawer.slint";
 import { Shell, Page, DialogKind, Tap } from "shell.slint";
 import { HomePage, Home } from "pages/home.slint";
@@ -139,14 +139,13 @@ export component AppWindow inherits Window {
             kind: DialogKind.notice;
             title: Shell.notice-title;
             panel-width: 420px;
-            closed => { Shell.notice-closed(); }
             VerticalLayout {
                 padding: 20px;
                 spacing: 18px;
-                StyledText { text: Shell.notice-text; }
+                Label { text: Shell.notice-text; font-size: 14px; horizontal-alignment: center; }
                 HorizontalLayout {
                     alignment: center;
-                    Btn { tone: Tone.success; label: Shell.notice-okay; width: 110px; height: 30px; text-size: 13px; clicked => { Shell.notice-open = false; Shell.notice-closed(); } }
+                    Btn { tone: Tone.success; label: Shell.notice-okay; width: 110px; height: 30px; text-size: 13px; clicked => { Shell.notice-open = false; } }
                 }
             }
         }

@@ -15,7 +15,6 @@ use foundry::domains::settings::ScannerConfig;
 use foundry::{ContentStore, Vault};
 
 use crate::bridge;
-use crate::memory::Memory;
 use crate::settings::State;
 use crate::{AppWindow, Shell};
 
@@ -166,12 +165,11 @@ fn adopt_walk(vault: &Vault, index: u64) {
 }
 
 impl Engine {
-    pub fn start(window: &AppWindow, state: &Rc<State>, memory: &Rc<Memory>) -> Rc<Self> {
+    pub fn start(window: &AppWindow, state: &Rc<State>) -> Rc<Self> {
         let (jobs, inbox) = mpsc::channel::<Job>();
-        let mounted = memory.mounted().filter(|_| mods::barred().is_none());
         let shared = Arc::new(Shared {
             vault: RwLock::new(Arc::new(Vault::with_priority(&state.settings().general.language_priority))),
-            mounted: Mutex::new(mounted.clone()),
+            mounted: Mutex::new(None),
             cached: AtomicBool::new(false),
             ready: AtomicBool::new(false),
             settled: AtomicBool::new(false),
@@ -191,7 +189,7 @@ impl Engine {
         let engine = Rc::new(Self { shared, jobs });
 
         phase(window, STARTING, false);
-        engine.boot(window, state.settings().scanner_config(mounted));
+        engine.boot(window, state.settings().scanner_config(None));
 
         engine
     }

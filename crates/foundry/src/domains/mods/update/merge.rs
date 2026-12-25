@@ -8,7 +8,7 @@ use crate::common::architecture::{self, Workspace};
 use crate::common::solid;
 use crate::domains::import::engine::keys;
 use crate::domains::mods::import::extract;
-use crate::domains::mods::{adopt_as, ICON, METADATA};
+use crate::domains::mods::{adopt_as, permit, ICON, METADATA};
 use crate::Vfs;
 
 use super::align::{self, Step};
@@ -580,11 +580,11 @@ pub fn open(vfs: &Vfs, mod_name: &str, archive: &Path, enforce_validation: bool)
     })?;
 
     let log = |line: String| debug!(archive = %archive.display(), "{}", line);
-    let user_keys = keys::verify(enforce_validation, &log)?;
+    permit(&log)?;
 
     match solid::sniff(archive) {
-        true => extract::run_solid(archive, work.path(), &log, &user_keys),
-        false => extract::run_archive(archive, work.path(), &log, &user_keys),
+        true => extract::run_solid(archive, work.path(), &log, enforce_validation),
+        false => keys::verify(enforce_validation, &log).and_then(|user_keys| extract::run_archive(archive, work.path(), &log, &user_keys)),
     }
     .inspect_err(|reason| error!(archive = %archive.display(), "Failed to open the mod to merge: {}", reason))?;
 

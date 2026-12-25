@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use tracing::error;
 
 #[cfg(feature = "mods")]
-use crate::domains::{sandbox::purpose, settings::UserKeys};
+use crate::domains::settings::UserKeys;
 
 #[cfg(feature = "mods")]
 pub use disk::{ModData, ModDataState, adopt, adopt_as, assets_root, create, disable, enable, ensure, ensure_as, find, find_all, locate, place, reserved, taken};
@@ -45,7 +45,7 @@ pub(crate) const CACHE: &str = ".cache";
 pub const NOTICE_TITLE: &str = "Proprietary Information Required";
 
 #[cfg(feature = "mods")]
-pub const NOTICE: &str = "Hagane requires proprietary information before it can be used to create mods. Return when you provide this information to Hagane and you will gain access to the modding feature.";
+pub const NOTICE: &str = "Hagane requires proprietary information before it can be used to create or edit mods. Return when you provide this information to Hagane and you will gain access to mod creation and editing.";
 
 const PACK_PARTS: [&str; 2] = ["assets/DownloadLocal.list", "assets/DownloadLocal.pack"];
 
@@ -66,8 +66,16 @@ pub fn barred() -> Option<&'static str> {
 }
 
 #[cfg(feature = "mods")]
-pub fn notice() -> String {
-    format!("{NOTICE}\n\n**{}**{}", purpose::OKAY, purpose::HOMEWARD)
+pub(crate) fn permit(emit_log: &(dyn Fn(String) + Sync)) -> Result<(), String> {
+    emit_log("Validating permissions...".to_string());
+
+    if barred().is_some() {
+        emit_log("ERROR: Permission denied, proprietary information required".to_string());
+        return Err("Permission denied".to_string());
+    }
+
+    emit_log("Permission granted.".to_string());
+    Ok(())
 }
 
 pub fn kept_placement(name: &str) -> Option<(String, bool)> {

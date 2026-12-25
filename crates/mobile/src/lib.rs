@@ -64,7 +64,7 @@ pub fn run(home: DataHome) -> Result<(), PlatformError> {
     window.global::<Shell>().on_fullscreen_changed(platform::set_fullscreen);
     window.global::<Shell>().set_hover_input(platform::hover_input());
 
-    let engine = engine::Engine::start(&window, &state, &memory);
+    let engine = engine::Engine::start(&window, &state);
     let context = pages::Context::new(&window, state, memory, engine);
 
     pages::wire(&window, &context);

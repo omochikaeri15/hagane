@@ -389,7 +389,7 @@ impl State {
         self.leave();
     }
 
-    pub fn update(&mut self, message: Message, vault: &Arc<Vault>, stages: &StageRegistry, enforce: bool, locked: bool, barred: Option<&'static str>) -> Task<Message> {
+    pub fn update(&mut self, message: Message, vault: &Arc<Vault>, stages: &StageRegistry, enforce: bool, locked: bool) -> Task<Message> {
         match message {
             Message::Merge(merge::Message::Picked(Some(_))) if locked => self.conclude(Action::Bcm, Some(Verdict::refused(MOUNTING))),
             Message::Bcu(bcu::Message::Picked(Some(_))) if locked => self.conclude(Action::Bcu, Some(Verdict::refused(MOUNTING))),
@@ -425,13 +425,7 @@ impl State {
 
                 Task::none()
             }
-            Message::Start(action) => {
-                if let Some(reason) = barred {
-                    return self.conclude(action, Some(Verdict::refused(reason)));
-                }
-
-                self.start(action, vault, stages)
-            }
+            Message::Start(action) => self.start(action, vault, stages),
             Message::RestoreExpired => {
                 self.confirm.expire();
                 Task::none()

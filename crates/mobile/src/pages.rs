@@ -15,11 +15,11 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
-use slint::{ComponentHandle, StyledText, Timer, TimerMode};
+use slint::{ComponentHandle, Timer, TimerMode};
 use tracing::info;
 
 use foundry::common::architecture;
-use foundry::domains::mods::{NOTICE_TITLE, barred, notice};
+use foundry::domains::mods::{NOTICE, NOTICE_TITLE, barred};
 use foundry::domains::sandbox::purpose;
 use foundry::systems::treasure::Bonus;
 
@@ -135,8 +135,14 @@ impl Context {
         shell.invoke_summon(DialogKind::Notice);
     }
 
-    pub fn landing(&self) -> purpose::Landing {
-        purpose::Landing::of(self.barred().is_some())
+    pub fn refused(&self, ui: &AppWindow) -> bool {
+        let refused = self.barred().is_some();
+
+        if refused {
+            self.refuse(ui);
+        }
+
+        refused
     }
 
     pub fn rekey(self: &Rc<Self>, ui: &AppWindow) {
@@ -153,7 +159,7 @@ impl Context {
         }
 
         if let Some(pages) = self.pages() {
-            mods::lock(ui, &pages.mods, self);
+            mods::shut(ui, &pages.mods, self);
         }
     }
 
@@ -258,8 +264,6 @@ impl Context {
     fn entered(self: &Rc<Self>, ui: &AppWindow, page: Page) {
         let config = self.state.settings().scanner_config(self.engine.mounted());
 
-        ui.global::<Shell>().set_notice_open(false);
-
         if let Some(pages) = self.pages() {
             if page != Page::Files {
                 files::leave(ui, &pages.files, self);
@@ -304,10 +308,6 @@ impl Context {
                 if let Some(pages) = self.pages() {
                     mods::entered(ui, &pages.mods, self);
                 }
-
-                if self.barred().is_some() {
-                    self.refuse(ui);
-                }
             }
             Page::Files => {
                 if let Some(pages) = self.pages() {
@@ -334,21 +334,10 @@ impl Context {
 
 pub fn wire(window: &AppWindow, context: &Rc<Context>) {
     let shell = window.global::<Shell>();
-    let told = notice();
 
     shell.set_notice_title(NOTICE_TITLE.into());
-    shell.set_notice_text(StyledText::from_markdown(&told).unwrap_or_else(|_| StyledText::from_plain_text(&told)));
+    shell.set_notice_text(NOTICE.into());
     shell.set_notice_okay(purpose::OKAY.into());
-
-    {
-        let weak = window.as_weak();
-
-        shell.on_notice_closed(move || {
-            if let Some(ui) = weak.upgrade().filter(|ui| ui.global::<Shell>().get_page() == Page::Mods) {
-                ui.global::<Shell>().invoke_navigate(Page::Home);
-            }
-        });
-    }
 
     {
         let (weak, context) = (window.as_weak(), Rc::clone(context));

@@ -220,8 +220,8 @@ fn report_snag(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
     }
 }
 
-fn styled(reason: Reason, landing: purpose::Landing) -> StyledText {
-    let text = reason.text(landing);
+fn styled(reason: Reason) -> StyledText {
+    let text = reason.text();
 
     StyledText::from_markdown(&text).unwrap_or_else(|_| StyledText::from_plain_text(&text))
 }
@@ -230,18 +230,13 @@ pub fn wire(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
     let sandbox = window.global::<Sandbox>();
     let on = |state: &Shared, context: &Rc<Context>, window: &AppWindow| (Rc::clone(state), Rc::clone(context), window.as_weak());
 
-    let (held, ctx, weak) = on(state, context, window);
+    let (held, _, weak) = on(state, context, window);
     sandbox.on_purpose_redirect(move || {
         answer(&held, Command::Halt);
 
         if let Some(ui) = weak.upgrade() {
-            let page = match ctx.landing() {
-                purpose::Landing::Mods => Page::Mods,
-                purpose::Landing::Home => Page::Home,
-            };
-
             sync(&ui, &held);
-            ui.global::<Shell>().invoke_navigate(page);
+            ui.global::<Shell>().invoke_navigate(Page::Mods);
         }
     });
 
@@ -546,7 +541,7 @@ pub fn event(ui: &AppWindow, state: &Shared, context: &Rc<Context>, event: Event
             if let Some(reason) = standing.purpose.filter(|_| state.borrow().battle.standing.purpose.is_none()) {
                 let sandbox = ui.global::<Sandbox>();
 
-                sandbox.set_purpose_text(styled(reason, context.landing()));
+                sandbox.set_purpose_text(styled(reason));
                 sandbox.set_purpose_left(i32::try_from(purpose::WAIT_SECONDS).unwrap_or(i32::MAX));
             }
 

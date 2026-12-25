@@ -10,7 +10,6 @@ const STATE_FILE: &str = "state.json";
 #[derive(Serialize, Deserialize, Default, Clone)]
 #[serde(default)]
 pub struct Remembered {
-    pub mounted: Option<String>,
     pub last_cat: Option<u32>,
     pub last_cat_form: usize,
     pub last_enemy: Option<u32>,
@@ -48,10 +47,6 @@ impl Memory {
 
     pub fn get(&self) -> Remembered {
         self.held.borrow().clone()
-    }
-
-    pub fn mounted(&self) -> Option<String> {
-        self.held.borrow().mounted.clone()
     }
 
     pub fn update(&self, change: impl FnOnce(&mut Remembered)) {

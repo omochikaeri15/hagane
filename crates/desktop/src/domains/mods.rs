@@ -12,13 +12,14 @@ use std::thread;
 use iced::alignment::Horizontal;
 use iced::futures::channel::mpsc;
 use iced::widget::{
-    button, column, container, markdown, row, rule, scrollable, space, text, text_editor, text_input, Container,
+    button, column, container, row, rule, space, text, text_editor, text_input, Container,
 };
 use iced::{Alignment, Element, Length, Size, Task, Theme};
 use tracing::{info, warn};
 
 use foundry::common::job::{JobEvent, JobOutcome};
 use foundry::domains::mods::bcu::Seat;
+use foundry::domains::mods::import::ModImportTab;
 use foundry::domains::mods::{self, ModDataState};
 use foundry::domains::sandbox::purpose;
 use foundry::domains::settings::Settings;
@@ -58,7 +59,7 @@ const CARD_PADDING: f32 = 12.0;
 
 const EDIT_LOCKED_HINT: &str = "Enable this mod to edit it";
 
-const NOTICE_POPUP: popup::Spec = popup::Spec::new(popup::Kind::ModNotice, Size::new(460.0, 260.0));
+const NOTICE_POPUP: popup::Spec = popup::Spec::new(popup::Kind::ModNotice, Size::new(460.0, 200.0));
 const NOTICE_PADDING: f32 = 20.0;
 const NOTICE_GAP: f32 = 18.0;
 const NOTICE_SIZE: f32 = 14.0;
@@ -107,17 +108,6 @@ impl Message {
             _ => false,
         }
     }
-
-    fn pressed(&self) -> bool {
-        matches!(
-            self,
-            Message::Import(import::Message::Open)
-                | Message::Export(export::Message::Open)
-                | Message::Manage(manage::Message::Open)
-                | Message::OpenFolder(_)
-                | Message::DeleteRequested
-        )
-    }
 }
 
 pub struct State {
@@ -136,7 +126,6 @@ pub struct State {
     barred: Option<&'static str>,
     notice: popup::State,
     notice_open: bool,
-    notice_body: Vec<markdown::Item>,
 }
 
 impl State {
@@ -162,7 +151,6 @@ impl State {
             barred: mods::barred(),
             notice: popup::State::default(),
             notice_open: false,
-            notice_body: crate::common::markdown::parse(&mods::notice()),
         }
     }
 
@@ -171,28 +159,34 @@ impl State {
         self.notice_open &= self.barred.is_some();
     }
 
-    pub(crate) fn heed(&mut self, entered: bool) {
-        self.notice_open = entered && self.barred.is_some();
-    }
-
     pub(crate) fn notify(&mut self) {
         self.notice_open = self.barred.is_some();
+    }
+
+    fn authoring(&self, message: &Message) -> bool {
+        match message {
+            Message::Import(import::Message::StartImport) => self.data.import.tab == ModImportTab::New,
+            Message::Manage(manage::Message::Start(action)) => *action != manage::Action::Backup,
+            Message::Manage(msg) => msg.writes(),
+            Message::DescriptionAction(action) => action.is_edit(),
+            Message::CommitRename | Message::UpdateMetadata(..) | Message::CommitMetadata => true,
+            _ => false,
+        }
     }
 
     pub fn notice_open(&self) -> bool {
         self.notice_open
     }
 
-    pub fn notice_view(&self, window: Size, ui_theme: Theme) -> Option<Element<'_, Message>> {
-        self.notice_open.then(|| self.notice.view(mods::NOTICE_TITLE, NOTICE_POPUP, window, Message::Notice, move || {
+    pub fn notice_view(&self, window: Size) -> Option<Element<'_, Message>> {
+        let body = self.barred.filter(|_| self.notice_open)?;
+
+        Some(self.notice.view(mods::NOTICE_TITLE, NOTICE_POPUP, window, Message::Notice, move || {
             column![
-                scrollable(
-                    markdown::view(&self.notice_body, markdown::Settings::with_text_size(NOTICE_SIZE, theme::markdown_style(&ui_theme)))
-                        .map(|_| Message::Notice(popup::Message::Raise))
-                )
+                container(text(body).size(NOTICE_SIZE).align_x(Horizontal::Center))
                     .width(Length::Fill)
                     .height(Length::Fill)
-                    .spacing(SCROLLBAR_GAP),
+                    .center_y(Length::Fill),
                 space().height(NOTICE_GAP),
                 theme::sized_button(purpose::OKAY, theme::POPUP_ACTION_BUTTON_WIDTH, theme::success_button).on_press(Message::Dismiss),
             ]
@@ -263,7 +257,7 @@ impl State {
         let idx = self.get_selected_mod_idx()?;
         let selected = &self.data.loaded_mods[idx];
 
-        (selected.enabled && !self.mounting).then(|| selected.folder_name.clone())
+        (selected.enabled && !self.mounting && self.barred.is_none()).then(|| selected.folder_name.clone())
     }
 
     pub(crate) fn mounting(&self) -> bool {
@@ -279,7 +273,16 @@ impl State {
     }
 
     pub fn update(&mut self, message: Message, settings: &Settings, vault: &Arc<Vault>, stages: &StageRegistry) -> Task<Message> {
-        if self.barred.is_some() && message.pressed() {
+        if self.barred.is_some() && self.authoring(&message) {
+            if matches!(message, Message::CommitRename)
+                && let Some(folder) = self.data.selected_mod.clone()
+            {
+                self.data.rename_buffer = folder;
+            }
+
+            self.notify();
+            popup::raise(NOTICE_POPUP.kind());
+
             return Task::none();
         }
 
@@ -380,11 +383,6 @@ impl State {
                     self.data.loaded_mods[idx].enabled = true;
                 }
 
-                if enabled && self.barred.is_some() {
-                    warn!(mod_name = %folder, "Proprietary information went missing while this mod mounted, disabling it");
-                    return self.toggle_mod_status(folder, vault);
-                }
-
                 Task::none()
             }
             Message::DeleteFinished(result) => {
@@ -406,7 +404,7 @@ impl State {
             self.flush_metadata();
         }
 
-        let task = self.manage.update(msg, vault, stages, settings.game_data.enforce_key_validation, self.mounting, self.barred).map(Message::Manage);
+        let task = self.manage.update(msg, vault, stages, settings.game_data.enforce_key_validation, self.mounting).map(Message::Manage);
 
         if self.manage.take_restored() {
             self.reload_metadata();
@@ -482,11 +480,6 @@ impl State {
         self.confirm_delete.clear();
 
         let enabling = !self.data.loaded_mods.iter().any(|m| m.folder_name == mod_folder && m.enabled);
-
-        if enabling && self.barred.is_some() {
-            warn!(mod_name = %mod_folder, "Refusing to enable a mod, proprietary information is missing");
-            return Task::none();
-        }
 
         let previous = self.data.active_mod();
 

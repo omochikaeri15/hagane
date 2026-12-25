@@ -12,6 +12,7 @@ use zip::ZipArchive;
 use zip::result::ZipError;
 
 use crate::common::solid;
+use crate::domains::import::engine::keys;
 use crate::domains::mods::{self, FILES};
 use crate::domains::settings::UserKeys;
 use crate::systems::apk::native;
@@ -324,7 +325,7 @@ fn entry(archive: &mut ZipArchive<File>, name: &str) -> Result<Option<Vec<u8>>, 
     Ok(Some(bytes))
 }
 
-pub(crate) fn run_solid(archive_path: &Path, workspace_dir: &Path, emit_log: &(dyn Fn(String) + Sync), user_keys: &UserKeys) -> Result<(), String> {
+pub(crate) fn run_solid(archive_path: &Path, workspace_dir: &Path, emit_log: &(dyn Fn(String) + Sync), enforce_validation: bool) -> Result<(), String> {
     emit_log("Opening archive...".to_string());
     info!("Opening solid archive for extraction: {:?}", archive_path);
 
@@ -374,7 +375,9 @@ pub(crate) fn run_solid(archive_path: &Path, workspace_dir: &Path, emit_log: &(d
         emit_log("Decrypting embedded pack data...".to_string());
         info!("Found embedded pack data, delegating to decrypt module.");
 
-        decrypt::run(&pack_file, workspace_dir, emit_log, user_keys)?;
+        let user_keys = keys::verify(enforce_validation, emit_log)?;
+
+        decrypt::run(&pack_file, workspace_dir, emit_log, &user_keys)?;
 
         let _ = fs::remove_file(workspace_dir.join("DownloadLocal.list"));
         let _ = fs::remove_file(pack_file);
