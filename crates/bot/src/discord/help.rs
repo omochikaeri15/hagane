@@ -200,11 +200,12 @@ pub(super) fn help_page(page_name: &str, section: &str, prefix: &str, prose: Pro
             .field("Flags", "`--seed 100` (`-e`): which random run a moving background plays\n`--range 0~299` (`-r`): frames of a moving one; one number is one frame\n`--offset 100 50` (`-o`): moves the view right and up; negatives go left and down\n`--dimensions 800x600` (`-d`): the size, 960x640 to start, up to 4096 a side and 4 megapixels\n`--format webp` (`-x`), `--quality 90` (`-q`), `--compress 30` (`-p`): as for animations", false)
             .field("Stage or map", "A stage's name or ID (`N 0 7`) sends its background; a map's name or ID (`N 0`) lists its stages first. Your flags carry over, and `--search` (`-s`) works here too", false)
             .field("Examples", "`hg!bg 0`\n`hg!bg 12 -x gif -d 1920x640`\n`hg!bg 197 -e 7 -r 0~149`\n`hg!bg 2 -o 400 100 -d 800x600`\n`hg!bg earthshaker -x webp`\n`hg!bg the legend begins`", false),
-        ("audio", _) => Voiced::new(prefix, "hg!audio (a)", "`hg!audio <ID | stage | map> ...`")
+        ("audio", _) => Voiced::new(prefix, "hg!audio (a)", "`hg!audio <ID | name | stage | map> ...`")
             .field("What you get", prose::PAGE_AUDIO.said(prose), false)
+            .field("Track name", "A track answers to every name the wiki lists for it: `apollo kessen`, `apollo showdown` and `アポロ決戦` are all track 49", false)
             .field("Stage or map", "A stage's name or ID (`N 0 7`) sends the music it starts with; a map's lists its stages first. `--search` (`-s`) works here too", false)
             .field("`--boss` (`-b`)", "The boss theme instead. A stage with both gets Standard and Boss buttons", false)
-            .field("Examples", "`hg!audio 5`\n`hg!a 7`\n`hg!a earthshaker`\n`hg!a earthshaker -b`\n`hg!a the legend begins`", false),
+            .field("Examples", "`hg!audio 5`\n`hg!a 7`\n`hg!a apollo showdown`\n`hg!a earthshaker`\n`hg!a earthshaker -b`\n`hg!a the legend begins`", false),
         ("transmute", _) => Voiced::new(prefix, "hg!transmute (t)", "`hg!transmute [png | yaml | wikitext] ...`")
             .field("What you get", prose::PAGE_TRANSMUTE.said(prose), false)
             .field("File", "Attach a lineup's PNG, YAML or WikiText, or reply to a message that has one. A PNG must be the file Hagane exported, not a screenshot", false)

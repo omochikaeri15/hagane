@@ -159,6 +159,20 @@ impl Library {
         scored
     }
 
+    pub(crate) fn search_tracks(&self, name: &str, closeness: u32) -> Vec<(u32, String, u32)> {
+        let query = Query::new(name);
+        let wiki = self.wiki.names();
+        let closest = |held: &[String]| held.iter().rev().filter_map(|known| Some((query.score_within(known, closeness)?, known.clone()))).max_by_key(|(score, _)| *score);
+        let mut scored: Vec<(u32, String, u32)> = wiki.tracks().filter_map(|(id, held)| closest(held).map(|(score, known)| (id, known, score))).collect();
+
+        scored.sort_by_key(|(id, _, score)| (Reverse(*score), *id));
+        scored
+    }
+
+    pub(crate) fn track_names(&self, id: u32) -> Vec<String> {
+        self.wiki.names().track(id).to_vec()
+    }
+
     pub(crate) fn find_cat(&self, name: &str, prefs: &Prefs) -> Option<(&CatEntry, usize)> {
         let query = Query::new(name);
 

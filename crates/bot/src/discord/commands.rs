@@ -119,7 +119,7 @@ pub(super) async fn background(ctx: Context<'_>, #[description = "ID or stage na
 }
 
 #[poise::command(slash_command, prefix_command, install_context = "Guild|User", interaction_context = "Guild|BotDm|PrivateChannel", aliases("a"))]
-pub(super) async fn audio(ctx: Context<'_>, #[description = "A track's ID like 5, or a stage's name, then --boss"] #[rest] id: Option<String>) -> Result<(), Error> {
+pub(super) async fn audio(ctx: Context<'_>, #[description = "A track's ID like 5 or its name, or a stage's name, then --boss"] #[rest] id: Option<String>) -> Result<(), Error> {
     asked(Voice::Command(ctx), Scope::Theme, id.as_deref().unwrap_or_default()).await
 }
 

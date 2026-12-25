@@ -9,13 +9,15 @@ use crate::export::audio;
 use crate::library::Library;
 use crate::prose::{self, Line};
 use crate::request::lookup;
-use crate::request::grammar::{self, Kind, Request};
+use crate::request::grammar::{self, Kind, Request, Tune};
+use crate::request::lookup::{Hit, TrackHit};
 use crate::store::demand::Topic;
 
 use super::{Data, Error, UPLOAD_LIMIT, blocking, counted, open};
 use super::encodes::oversized;
+use super::lists::{Rival, clipped};
 use super::presses::refuse;
-use super::search::{Scope, sought};
+use super::search::{Pick, Scope, contested};
 use super::stages::listed;
 use super::voice::{Post, Voice};
 
@@ -28,6 +30,38 @@ fn theme_rows(owner: u64, code: &str, boss: bool) -> Vec<serenity::CreateActionR
     let button = |label: &str, slug: &str, shown: bool| serenity::CreateButton::new(format!("{THEME_PRESS}{owner}|{code}|{slug}")).label(label).style(if shown { serenity::ButtonStyle::Success } else { serenity::ButtonStyle::Secondary });
 
     vec![serenity::CreateActionRow::Buttons(vec![button("Standard", STANDARD, !boss), button("Boss", BOSS, boss)])]
+}
+
+pub(super) fn rivals(hits: Vec<TrackHit>, tail: &str) -> Vec<Rival> {
+    hits.into_iter()
+        .map(|hit| {
+            let code = format!("snd{:03}", hit.id);
+
+            Rival { id: hit.id, score: hit.score, choice: (clipped(&hit.name), format!("{THEME}|{code}|{tail}"), format!("Track • {code}")) }
+        })
+        .collect()
+}
+
+async fn play(voice: Voice<'_>, library: Arc<Library>, id: u32, post: Post) -> Result<Option<Topic>, Error> {
+    let prose = voice.prose();
+    let played = {
+        let cache = Arc::clone(&voice.data().cache);
+
+        blocking(voice.data(), move || audio::track(&library, &cache, id)).await?
+    };
+
+    match played {
+        Ok(None) => voice.say(prose::NO_AUDIO.said(prose)).await.map(|()| None),
+        Ok(Some(track)) if track.bytes.len() > UPLOAD_LIMIT => voice.say(oversized(track.bytes.len(), prose)).await.map(|()| None),
+        Ok(Some(track)) => voice.post(Post { files: vec![(track.bytes, track.name)], ..post }).await.map(|_| Some(Topic::Track(id))),
+        Err(trouble) => {
+            if let Some(reason) = trouble.unexpected() {
+                error!(id, "A track could not be sent: {}", reason);
+            }
+
+            voice.say(trouble.told(prose)).await.map(|()| None)
+        }
+    }
 }
 
 async fn send_theme(voice: Voice<'_>, library: Arc<Library>, code: String, boss: bool) -> Result<Option<Topic>, Error> {
@@ -43,24 +77,29 @@ async fn send_theme(voice: Voice<'_>, library: Arc<Library>, code: String, boss:
     };
     let text = format!("**{}**", lookup::stage_title(&library, &found));
     let rows = if other.is_some() { theme_rows(voice.user().get(), &code, boss) } else { Vec::new() };
-    let played = {
-        let (library, cache) = (Arc::clone(&library), Arc::clone(&voice.data().cache));
 
-        blocking(voice.data(), move || audio::track(&library, &cache, id)).await?
+    play(voice, Arc::clone(&library), id, Post::text(text).rows(rows)).await
+}
+
+async fn named(voice: Voice<'_>, library: Arc<Library>, id: u32, name: &str) -> Result<Option<Topic>, Error> {
+    let served = play(voice, library, id, Post::default()).await?;
+
+    if served.is_some() {
+        voice.data().demand.said(id, name);
+    }
+
+    Ok(served)
+}
+
+pub(super) async fn picked(voice: Voice<'_>, data: &Data, owner: u64, unit: &str, boss: bool, label: Option<&str>) -> Result<Option<Topic>, Error> {
+    let Ok(Tune::Track(id, _)) = grammar::tune(unit) else {
+        return themed(voice, data, owner, unit, boss).await;
+    };
+    let Some((_guard, library)) = open(data, &data.book.get(owner).language).await? else {
+        return voice.say(prose::WARMING.said(voice.prose())).await.map(|()| None);
     };
 
-    match played {
-        Ok(None) => voice.say(prose::NO_AUDIO.said(prose)).await.map(|()| None),
-        Ok(Some(track)) if track.bytes.len() > UPLOAD_LIMIT => voice.say(oversized(track.bytes.len(), prose)).await.map(|()| None),
-        Ok(Some(track)) => voice.post(Post { text, files: vec![(track.bytes, track.name)], rows, ..Post::default() }).await.map(|_| Some(Topic::Track(id))),
-        Err(trouble) => {
-            if let Some(reason) = trouble.unexpected() {
-                error!(code, id, "A stage's theme could not be sent: {}", reason);
-            }
-
-            voice.say(trouble.told(prose)).await.map(|()| None)
-        }
-    }
+    named(voice, library, id, label.unwrap_or_default()).await
 }
 
 pub(super) async fn themed(voice: Voice<'_>, data: &Data, owner: u64, code: &str, boss: bool) -> Result<Option<Topic>, Error> {
@@ -80,11 +119,13 @@ pub(super) async fn serve_theme(voice: Voice<'_>, request: Request, boss: bool, 
         return voice.say(prose::WARMING.said(prefs.prose)).await;
     };
     let request = Request { tail: if boss { BOSS } else { STANDARD }.to_owned(), ..request };
-    let Some((kind, code)) = sought(voice, &library, &prefs, Scope::Theme, &request, missing).await? else { return Ok(()) };
+    let heard = |places: &[Hit]| if boss { Vec::new() } else { rivals(lookup::track_hits(&library, &request, places), &request.tail) };
 
-    match kind {
-        Kind::Map => listed(voice, &library, &code, THEME, &request.tail).await,
-        _ => send_theme(voice, Arc::clone(&library), code, boss).await.map(|served| counted(voice, served)),
+    match contested(voice, &library, &prefs, Scope::Theme, &request, heard, missing).await? {
+        None => Ok(()),
+        Some(Pick::Hit(Kind::Map, code)) => listed(voice, &library, &code, THEME, &request.tail).await,
+        Some(Pick::Hit(_, code)) => send_theme(voice, Arc::clone(&library), code, boss).await.map(|served| counted(voice, served)),
+        Some(Pick::Rival(id, name)) => named(voice, Arc::clone(&library), id, &name).await.map(|served| counted(voice, served)),
     }
 }
 

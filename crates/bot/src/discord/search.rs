@@ -7,17 +7,17 @@ use crate::prose::{self, Line};
 use crate::request::fuzzy;
 use crate::request::alias::{Aliases, Target};
 use crate::request::grammar::{self, Backing, Kind, Request, Tune};
-use crate::request::lookup::{self, Found};
+use crate::request::lookup::{self, Found, Hit};
 
 use super::{Data, Error, counted, open};
 use super::backgrounds::{BACKDROP, backed, serve_background};
 use super::feed::{self, REMOVE, SET};
-use super::lists::{ABORT, Choice, VALUE_LIMIT, clipped, offer, offer_as, offer_choices};
+use super::lists::{ABORT, Choice, Rival, VALUE_LIMIT, clipped, mixed, offer, offer_choices};
 use super::plates::serve_plate;
 use super::popular::{RANKED, on_ranked};
 use super::prefix::prefix_of;
 use super::presses::refuse;
-use super::sounds::{BOSS, THEME, serve_audio, serve_theme, themed};
+use super::sounds::{BOSS, THEME, picked as picked_theme, serve_audio, serve_theme};
 use super::stages::{charted, serve_map, serve_stage};
 use super::units::{serve_cat, serve_enemy};
 use super::voice::{Voice, waits};
@@ -34,25 +34,43 @@ async fn serve(voice: Voice<'_>, kind: Kind, request: Request) -> Result<(), Err
     }
 }
 
+pub(super) enum Pick {
+    Hit(Kind, String),
+    Rival(u32, String),
+}
+
 pub(super) async fn sought(voice: Voice<'_>, library: &Library, prefs: &Prefs, scope: Scope, request: &Request, missing: &Line) -> Result<Option<(Kind, String)>, Error> {
+    let picked = contested(voice, library, prefs, scope, request, |_| Vec::new(), missing).await?;
+
+    Ok(picked.and_then(|pick| match pick {
+        Pick::Hit(kind, value) => Some((kind, value)),
+        Pick::Rival(..) => None,
+    }))
+}
+
+pub(super) async fn contested(voice: Voice<'_>, library: &Library, prefs: &Prefs, scope: Scope, request: &Request, rivals: impl FnOnce(&[Hit]) -> Vec<Rival>, missing: &Line) -> Result<Option<Pick>, Error> {
     let kinds = scope.kinds();
     let asked = request.unit.typed();
     let mut found = lookup::among(library, kinds, &request.unit, request.search.unwrap_or(fuzzy::CLOSENESS), prefs);
-    let best = found.first().map(|hit| hit.score);
+    let mut rivals = rivals(&found);
+    let best = found.first().map(|hit| hit.score).max(rivals.iter().map(|rival| rival.score).max());
     let leading = request.search.map_or_else(Vec::new, |closeness| alias_choices(library, prefs, scope, &asked, closeness, &request.tail));
 
     if request.search.is_none() {
         found.retain(|hit| Some(hit.score) == best);
+        rivals.retain(|rival| Some(rival.score) == best);
     }
 
-    match (request.search.is_some(), found.as_slice()) {
-        (_, []) if leading.is_empty() => voice.say(missing.said(prefs.prose)).await.map(|()| None),
-        (false, [only]) => Ok(Some((only.kind, only.value.clone()))),
-        (searched, _) => {
+    match (request.search.is_some(), found.as_slice(), rivals.as_slice()) {
+        (_, [], []) if leading.is_empty() => voice.say(missing.said(prefs.prose)).await.map(|()| None),
+        (false, [only], []) => Ok(Some(Pick::Hit(only.kind, only.value.clone()))),
+        (false, [], [only]) => Ok(Some(Pick::Rival(only.id, only.choice.0.clone()))),
+        (searched, ..) => {
             let line = if searched { &prose::SEARCH_PICK } else { &prose::EITHER_PICK };
             let tails: Vec<(Kind, String)> = kinds.iter().map(|kind| (*kind, request.tail.clone())).collect();
+            let labeled = kinds.len() > 1 || !rivals.is_empty();
 
-            offer_as(voice, line.filled(prefs.prose, &[("name", &asked)]), kinds.len() > 1, scope.route(), &tails, leading, found).await.map(|()| None)
+            offer_choices(voice, line.filled(prefs.prose, &[("name", &asked)]), mixed(labeled, scope.route(), &tails, leading, found, rivals)).await.map(|()| None)
         }
     }
 }
@@ -179,7 +197,7 @@ async fn answer(voice: Voice<'_>, scope: Scope, text: &str) -> Result<(), Error>
         },
         Scope::Theme => match grammar::tune(text) {
             Ok(Tune::Track(id, typed)) => return serve_audio(voice, id, typed).await,
-            Ok(Tune::Place(request, boss)) => return serve_theme(voice, *request, boss, &prose::NO_PLACE).await,
+            Ok(Tune::Place(request, boss)) => return serve_theme(voice, *request, boss, &prose::NO_TUNE).await,
             Err(reason) => reason,
         },
         Scope::Backdrop => match grammar::scenery(text) {
@@ -244,6 +262,10 @@ pub(super) async fn on_found(ctx: &serenity::Context, press: &serenity::Componen
 
     let mut parts = picked.splitn(3, '|');
     let (Some(tag), Some(unit), Some(tail)) = (parts.next(), parts.next(), parts.next()) else { return Ok(()) };
+    let label = press.message.components.iter().flat_map(|row| row.components.iter()).find_map(|part| match part {
+        serenity::ActionRowComponent::SelectMenu(menu) => menu.options.iter().find(|option| option.value == *picked).map(|option| option.label.as_str()),
+        _ => None,
+    });
     let kind = Kind::ALL.into_iter().find(|kind| kind.tag() == tag);
     let mapped = tag.strip_prefix(Kind::Map.tag()).filter(|route| [THEME, BACKDROP].contains(route));
     let aliased = tag.strip_prefix(ALIAS).and_then(Scope::tagged).map(|scope| chosen(&data.book.aliases(owner), scope, unit, tail));
@@ -252,7 +274,7 @@ pub(super) async fn on_found(ctx: &serenity::Context, press: &serenity::Componen
         (Some(None), ..) => voice.say(prose::ALIAS_GONE.said(voice.prose())).await,
         (None, _, Some(route), _) => charted(voice, data, owner, unit, route, tail).await,
         (None, SET | REMOVE, ..) => feed::picked(voice, tag == SET, unit, tail).await,
-        (None, THEME, ..) => themed(voice, data, owner, unit, tail == BOSS).await.map(|served| counted(voice, served)),
+        (None, THEME, ..) => picked_theme(voice, data, owner, unit, tail == BOSS, label).await.map(|served| counted(voice, served)),
         (None, BACKDROP, ..) => backed(voice, data, owner, unit, tail).await,
         (None, _, _, Some((kind, Ok(request)))) => serve(voice, kind, request).await,
         (None, _, _, Some((_, Err(reason)))) => voice.say(prose::SEE_HELP.filled(voice.prose(), &[("reason", &reason), ("prefix", &prefix_of(data, owner))])).await,

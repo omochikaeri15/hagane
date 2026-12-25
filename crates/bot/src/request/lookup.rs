@@ -4,6 +4,7 @@ use foundry::domains::cat::scanner::CatEntry;
 use foundry::domains::enemy::scanner::EnemyEntry;
 use foundry::domains::stage::names;
 
+use crate::export::audio;
 use crate::library::{Area, Library, Staged};
 use crate::people::prefs::{self, FORMS, Prefs};
 
@@ -17,6 +18,12 @@ pub(crate) struct Hit {
     pub(crate) value: String,
     pub(crate) label: String,
     pub(crate) note: String,
+    pub(crate) score: u32,
+}
+
+pub(crate) struct TrackHit {
+    pub(crate) id: u32,
+    pub(crate) name: String,
     pub(crate) score: u32,
 }
 
@@ -62,6 +69,17 @@ pub(crate) fn hits(library: &Library, kind: Kind, unit: &Unit, closeness: u32, p
         (Kind::Map, Unit::Name(name)) => library.search_maps(name, closeness).into_iter().map(|(area, score)| map_hit(&area, score)).collect(),
         (Kind::Cat | Kind::Enemy, Unit::Code(_)) | (Kind::Stage | Kind::Map, Unit::Id(..)) => Vec::new(),
     }
+}
+
+pub(crate) fn track_hits(library: &Library, request: &Request, places: &[Hit]) -> Vec<TrackHit> {
+    let Unit::Name(name) = &request.unit else {
+        return Vec::new();
+    };
+    let found = library.search_tracks(name, request.search.unwrap_or(fuzzy::CLOSENESS));
+    let top = found.first().map(|(_, _, score)| *score).filter(|_| request.search.is_none());
+    let themes: Vec<u32> = places.iter().filter(|hit| hit.kind == Kind::Stage && top.is_some_and(|top| hit.score >= top)).filter_map(|hit| Some(library.stage(&hit.value)?.stage.init_track)).collect();
+
+    found.into_iter().filter(|(id, _, _)| audio::has(library, *id) && !themes.contains(id)).map(|(id, name, score)| TrackHit { id, name, score }).collect()
 }
 
 pub(crate) fn among(library: &Library, kinds: &[Kind], unit: &Unit, closeness: u32, prefs: &Prefs) -> Vec<Hit> {

@@ -16,6 +16,7 @@ use crate::export::{backdrop, render};
 const WISHES: &str = "requests.json";
 const FAVORITES: &str = "popular.json";
 const TOTALS: &str = "totals.json";
+const NAMES: &str = "names.json";
 const STAGED: &str = "json.partial";
 const LIMIT: usize = 20_000;
 const HOUR: u64 = 60 * 60;
@@ -62,6 +63,12 @@ impl Topic {
             Topic::Track(id) => Favorite::Track(*id),
         }
     }
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+struct Said {
+    track: u32,
+    name: String,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
@@ -201,6 +208,7 @@ pub(crate) struct Demand {
     wishes: Mutex<Tally<Wish, String>>,
     favorites: Mutex<Tally<Favorite, ()>>,
     totals: Mutex<Kept<Topic, Total>>,
+    spoken: Mutex<Kept<Said, Total>>,
     saved: Mutex<Option<Instant>>,
 }
 
@@ -274,6 +282,7 @@ impl Demand {
             wishes: Mutex::new(Tally { asks: opened(dir.join(WISHES)), counted: HashMap::new() }),
             favorites: Mutex::new(Tally { asks: opened(dir.join(FAVORITES)), counted: HashMap::new() }),
             totals: Mutex::new(opened(dir.join(TOTALS))),
+            spoken: Mutex::new(opened(dir.join(NAMES))),
             saved: Mutex::new(None),
         }
     }
@@ -301,6 +310,20 @@ impl Demand {
 
         totals.values.entry(topic).or_default().count += 1;
         totals.dirty = true;
+    }
+
+    pub(crate) fn said(&self, track: u32, name: &str) {
+        let mut spoken = held(&self.spoken);
+
+        spoken.values.entry(Said { track, name: name.to_owned() }).or_default().count += 1;
+        spoken.dirty = true;
+    }
+
+    pub(crate) fn spoken<'a>(&self, track: u32, names: &'a [String]) -> Option<&'a str> {
+        let spoken = held(&self.spoken);
+        let asked = |name: &'a String| Some((spoken.values.get(&Said { track, name: name.clone() })?.count, name.as_str()));
+
+        names.iter().rev().filter_map(asked).max_by_key(|(count, _)| *count).map(|(_, name)| name)
     }
 
     pub(crate) fn place(&self, wish: &Wish, key: String) {
@@ -350,7 +373,7 @@ impl Demand {
     }
 
     fn save(&self) -> bool {
-        let saved = [store(&self.wishes, |tally| &mut tally.asks), store(&self.favorites, |tally| &mut tally.asks), store(&self.totals, |totals| totals)];
+        let saved = [store(&self.wishes, |tally| &mut tally.asks), store(&self.favorites, |tally| &mut tally.asks), store(&self.totals, |totals| totals), store(&self.spoken, |spoken| spoken)];
 
         saved.contains(&true)
     }
@@ -538,6 +561,27 @@ mod tests {
         demand.place(&wish(2), "stray".to_owned());
 
         assert_eq!(demand.worths().into_keys().collect::<Vec<_>>(), ["new"]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // A track goes by the name people ask for it with the most, and by none of them until somebody has.
+    #[test]
+    fn a_track_goes_by_its_most_used_name() {
+        let dir = scratch("names");
+        let demand = Demand::at(&dir);
+        let names = ["Apollo Showdown".to_owned(), "Apollo Kessen".to_owned()];
+
+        assert_eq!(demand.spoken(49, &names), None);
+
+        demand.said(49, "Apollo Kessen");
+        demand.said(49, "Apollo Kessen");
+        demand.said(49, "Apollo Showdown");
+        demand.said(48, "Apollo Showdown");
+        demand.said(49, "A Name The Wiki Dropped");
+        demand.save();
+
+        assert_eq!(Demand::at(&dir).spoken(49, &names), Some("Apollo Kessen"));
+        assert_eq!(demand.spoken(48, &names), Some("Apollo Showdown"));
         fs::remove_dir_all(&dir).unwrap();
     }
 

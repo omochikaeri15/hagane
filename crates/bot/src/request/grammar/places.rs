@@ -31,7 +31,7 @@ pub(crate) struct Scenery {
 }
 
 const GRAFT: &str = "i";
-const TRACK_HINT: &str = "Give me a track's ID, like `5`, or the name of a stage or a map";
+const TRACK_HINT: &str = "Give me a track's ID, like `5`, its name, or the name of a stage or a map";
 const BOSS_HINT: &str = "`--boss` (`-b`) goes with a stage or a map, not a track's ID";
 const SCENERY_HINT: &str = "Give me a background's ID first, like `12`, or the name of a stage or a map";
 const OFFSET_HINT: &str = "`--offset` takes two whole numbers, like `100 50` or `-200,0`";

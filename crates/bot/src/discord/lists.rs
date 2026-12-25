@@ -1,3 +1,4 @@
+use std::cmp::Reverse;
 use std::collections::VecDeque;
 use std::sync::{Arc, MutexGuard, PoisonError};
 
@@ -23,6 +24,12 @@ pub(super) const OPTION_LIMIT: usize = 100;
 pub(super) const SEARCH_SHOWN: usize = 24;
 pub(super) const ABORT: &str = "abort";
 pub(super) type Choice = (String, String, String);
+
+pub(super) struct Rival {
+    pub(super) id: u32,
+    pub(super) score: u32,
+    pub(super) choice: Choice,
+}
 
 pub(super) struct Lists {
     next: u64,
@@ -103,6 +110,14 @@ pub(super) fn choices_of(labeled: bool, route: Option<&str>, tails: &[(Kind, Str
     choices
 }
 
+pub(super) fn mixed(labeled: bool, route: Option<&str>, tails: &[(Kind, String)], leading: Vec<Choice>, found: Vec<Hit>, rivals: Vec<Rival>) -> Vec<Choice> {
+    let scores: Vec<u32> = found.iter().map(|hit| hit.score).collect();
+    let mut scored: Vec<(u32, Choice)> = scores.into_iter().zip(choices_of(labeled, route, tails, Vec::new(), found)).chain(rivals.into_iter().map(|rival| (rival.score, rival.choice))).collect();
+
+    scored.sort_by_key(|(score, _)| Reverse(*score));
+    leading.into_iter().chain(scored.into_iter().map(|(_, choice)| choice)).take(SEARCH_SHOWN * LIST_PAGES).collect()
+}
+
 pub(super) async fn offer_choices(voice: Voice<'_>, prompt: String, choices: Vec<Choice>) -> Result<(), Error> {
     let owner = voice.user().get();
 
@@ -158,6 +173,18 @@ pub(super) fn clipped(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A track found by name sits in the same list as the stages and maps, closest first.
+    #[test]
+    fn tracks_and_places_share_one_list_by_score() {
+        let hit = |kind: Kind, value: &str, score: u32| Hit { kind, value: value.to_owned(), label: value.to_owned(), note: String::new(), score };
+        let rival = |id: u32, score: u32| Rival { id, score, choice: (format!("Track {id}"), format!("t|snd{id:03}|standard"), "Track".to_owned()) };
+        let tails = [(Kind::Stage, "standard".to_owned()), (Kind::Map, "standard".to_owned())];
+        let listed = mixed(true, Some("t"), &tails, vec![("Alias".to_owned(), "at|sol|".to_owned(), String::new())], vec![hit(Kind::Stage, "N000-07", 9000), hit(Kind::Map, "N000", 7000)], vec![rival(49, 9000), rival(5, 8000)]);
+        let values: Vec<&str> = listed.iter().map(|(_, value, _)| value.as_str()).collect();
+
+        assert_eq!(values, ["at|sol|", "t|N000-07|standard", "t|snd049|standard", "t|snd005|standard", "mt|N000|standard"]);
+    }
 
     // A list that was kept can be turned by the person who asked and nobody else, and the oldest go first once too much is held.
     #[test]

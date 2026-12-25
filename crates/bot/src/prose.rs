@@ -168,6 +168,7 @@ pub(crate) const NO_CROWN: Line = Line::new("{stage} only goes up to {count} \u{
 pub(crate) const LOCKED_CROWN: Line = Line::new("{stage} isn't open at {crown} \u{1F732}", "{stage} isn't even open at {crown} \u{1F732}! Pick one that is!");
 pub(crate) const NO_BOSS_THEME: Line = Line::new("{stage} has no boss theme of its own", "{stage} doesn't even have a boss theme of its own! Listen to the normal one!");
 pub(crate) const NO_PLACE: Line = Line::new("Unable to find Stage or Map!", "There's no stage or map like that, dummy! Did you make it up?!");
+pub(crate) const NO_TUNE: Line = Line::new("Unable to find Track, Stage or Map!", "There's no track, stage or map like that, dummy! Did you make it up?!");
 pub(crate) const NO_MAP: Line = Line::new("Unable to find Map!", "There's no map like that, dummy! Are you lost already?!");
 pub(crate) const EMPTY_MAP: Line = Line::new("{map} has no stages", "{map} doesn't even have any stages! What did you expect to find?!");
 pub(crate) const MAP_CHOOSE: Line = Line::new("Choose a stage for **{map}**", "Choose a stage for **{map}** already! I'm not picking for you!");
@@ -236,9 +237,9 @@ pub(crate) const HELP_HOME: Line = Line::new("Use `hg!`, mention me, reply to me
 pub(crate) const HOME_CAT: Line = Line::new("A cat's statblock or animation, by ID or name", "A cat's statblock or animation, by ID or name. Fine, I'll fetch it");
 pub(crate) const HOME_ENEMY: Line = Line::new("An enemy's statblock or animation, by ID or name", "An enemy's statblock or animation, by ID or name. Don't blame me if it's scary");
 pub(crate) const HOME_BACKGROUND: Line = Line::new("A background by ID, or a stage's by its name, as a picture or an animation if it moves", "A background by ID, or a stage's by its name, as a picture or an animation if it moves. It's just scenery, don't get excited");
-pub(crate) const HOME_AUDIO: Line = Line::new("A music track or sound effect by ID, or a stage's theme by its name", "A music track or sound effect by ID, or a stage's theme by its name. D-Don't play it too loud!");
+pub(crate) const HOME_AUDIO: Line = Line::new("A music track or sound effect by ID or name, or a stage's theme by its name", "A music track or sound effect by ID or name, or a stage's theme by its name. D-Don't play it too loud!");
 pub(crate) const PAGE_BACKGROUND: Line = Line::new("The background with that ID, as the game shows it on a 960 by 640 screen. One that moves comes as an animation, and one that doesn't comes as a single picture.", "The background with that ID, as the game shows it on a 960 by 640 screen. One that moves comes as an animation, and one that doesn't comes as a single picture. D-Don't just sit there staring at it!");
-pub(crate) const PAGE_AUDIO: Line = Line::new("The music track or sound effect with that ID, or the theme of the stage with that name. A map's name lists its stages to pick one from.", "The music track or sound effect with that ID, or the theme of the stage with that name. A map's name lists its stages to pick one from. I-It's not like I was humming along!");
+pub(crate) const PAGE_AUDIO: Line = Line::new("The music track or sound effect with that ID or name, or the theme of the stage with that name. A map's name lists its stages to pick one from.", "The music track or sound effect with that ID or name, or the theme of the stage with that name. A map's name lists its stages to pick one from. I-It's not like I was humming along!");
 pub(crate) const NOT_POPULAR: Line = Line::new("Nothing to show here!", "Nothing to show here! W-What, did you want me to make something up?!");
 pub(crate) const NOT_RANKED: Line = Line::new("Unable to find a Cat, Enemy, Stage or Map like that! For a track, use `{prefix}popular audio 5`", "There's no cat, enemy, stage or map like that, dummy! If you want a track, use `{prefix}popular audio 5`!");
 pub(crate) const HOME_POPULAR: Line = Line::new("What people ask for the most, or one thing's rank", "What people ask for the most, or one thing's rank. N-Not that I'm keeping score!");
@@ -317,7 +318,7 @@ pub(crate) const ALIAS_CLEARED: Line = Line::new("Every alias is removed", "They
 pub(crate) const ALIAS_RESET: Line = Line::new("Your aliases are back to the built-in ones", "Your aliases are back to the built-in ones. D-Don't mess them up again!");
 
 #[cfg(test)]
-pub(crate) const LINES: [&Line; 163] = [
+pub(crate) const LINES: [&Line; 164] = [
     &HOME_TRANSMUTE,
     &PAGE_TRANSMUTE,
     &LINEUP_NO_FILE,
@@ -396,6 +397,7 @@ pub(crate) const LINES: [&Line; 163] = [
     &NO_ORB_LIKE,
     &VERSUS_FOUND,
     &NO_PLACE,
+    &NO_TUNE,
     &NO_MAP,
     &EMPTY_MAP,
     &MAP_CHOOSE,

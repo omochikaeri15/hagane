@@ -9,11 +9,11 @@ use crate::store::demand::Ranking;
 use crate::store::popular::{self, Sought};
 
 use super::{Context, Data, Error, blocking, open};
-use super::lists::{Choice, VALUE_LIMIT, choices_of, offer_choices};
+use super::lists::{Choice, VALUE_LIMIT, mixed, offer_choices};
 use super::prefix::prefix_of;
 use super::presses::refuse;
 use super::search::{ALIAS, Scope, alias_choices, chosen, rerouted};
-use super::sounds::{BOSS, STANDARD, THEME};
+use super::sounds::{BOSS, STANDARD, THEME, rivals};
 use super::stages::{charted, listed};
 use super::voice::{Post, Voice, send};
 use super::widgets::{page, pick, untitled};
@@ -114,10 +114,11 @@ async fn placed(voice: Voice<'_>, scope: Scope, text: &str) -> Result<(), Error>
 
             listed(voice, &library, &code, &format!("{RANKED}{route}"), tail).await
         }
-        Sought::Several { asked, searched, tails, hits } => {
+        Sought::Several { asked, searched, tails, hits, tracks } => {
             let line = if searched { &prose::SEARCH_PICK } else { &prose::EITHER_PICK };
+            let heard = rivals(tracks, theme.as_ref().map_or("", |(_, tail)| tail));
             let tails = theme.map_or(tails, |(_, tail)| Kind::PLACES.map(|kind| (kind, tail.to_owned())).to_vec());
-            let choices = choices_of(scope.kinds().len() > 1, scope.route(), &tails, leading, hits);
+            let choices = mixed(scope.kinds().len() > 1, scope.route(), &tails, leading, hits, heard);
 
             offer_choices(voice, line.filled(prose, &[("name", &asked)]), ranked_choices(choices)).await
         }
