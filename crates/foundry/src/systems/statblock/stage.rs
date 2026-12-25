@@ -84,6 +84,10 @@ const GROUND_GAP: f32 = 6.0;
 const GROUND_TEXT: f32 = 12.0;
 const FALLBACK_TEXT: f32 = 11.0;
 const FALLBACK_LINES: usize = 2;
+const TAG_TEXT: f32 = 9.0;
+const TAG_PAD_X: f32 = 3.0;
+const TAG_SHADE: f32 = 0.63;
+const COLOR_TAG: Rgba<u8> = Rgba([0, 0, 0, 255]);
 
 const BOUND_BASE: f32 = 600.0;
 const BOUND_CHUNK: f32 = 120.0;
@@ -276,8 +280,11 @@ impl<'a> Page<'a> {
         imageops::overlay(&mut self.image, picture, i64::from(left), i64::from(top));
     }
 
-    fn icon(&mut self, source: Option<&Source>, fallback: &str, frame: (f32, f32, f32, f32), seat: Seat) {
-        match source.and_then(picture) {
+    fn icon(&mut self, source: Option<&Source>, fallback: &str, frame: (f32, f32, f32, f32), seat: Seat) -> bool {
+        let found = source.and_then(picture);
+        let drawn = found.is_some();
+
+        match found {
             Some(found) => {
                 let side = px(ICON) as u32;
                 let inner = (frame.0, frame.1 + (frame.3 - ICON) / 2.0, frame.2, ICON);
@@ -286,6 +293,35 @@ impl<'a> Page<'a> {
             }
             None => self.label(frame, Weight::Regular, FALLBACK_TEXT, COLOR_TEXT, fallback),
         }
+
+        drawn
+    }
+
+    fn shade(&mut self, frame: (f32, f32, f32, f32)) {
+        let (left, top) = (px(frame.0), px(frame.1));
+        let (wide, tall) = ((px(frame.0 + frame.2) - left).max(1), (px(frame.1 + frame.3) - top).max(1));
+        let radius = px(RADIUS).min(wide / 2).min(tall / 2);
+        let inset = |at: i32, span: i32| (radius - 1 - at.min(span - 1 - at)).max(0);
+
+        for (x, y) in (0..tall).flat_map(|y| (0..wide).map(move |x| (x, y))) {
+            let (across, down) = (inset(x, wide), inset(y, tall));
+            let inside = across * across + down * down <= radius * radius;
+            let spot = u32::try_from(left + x).ok().zip(u32::try_from(top + y).ok()).filter(|_| inside);
+
+            if let Some(pixel) = spot.and_then(|(x, y)| self.image.get_pixel_mut_checked(x, y)) {
+                *pixel = faded(COLOR_TAG, TAG_SHADE, *pixel);
+            }
+        }
+    }
+
+    fn tag(&mut self, text: &str, frame: (f32, f32, f32, f32)) {
+        let wide = self.width(Weight::Regular, TAG_TEXT, text) + TAG_PAD_X * 2.0;
+        let tall = Self::line(TAG_TEXT);
+        let left = frame.0 + (frame.2 + ICON) / 2.0 - wide;
+        let top = frame.1 + (frame.3 + ICON) / 2.0 - tall;
+
+        self.shade((left, top, wide, tall));
+        self.write((left + TAG_PAD_X, top), Weight::Regular, TAG_TEXT, COLOR_WHITE, text);
     }
 
     fn named(&self, name: &str, room: f32) -> Option<String> {
@@ -568,7 +604,9 @@ impl<'a> Page<'a> {
             let seat = place(0, at, row);
             let label = spawn.name.as_deref().filter(|_| spawn.icon.is_none()).and_then(|name| self.named(name, seat.2));
 
-            self.icon(spawn.icon.as_ref(), label.as_deref().unwrap_or(&spawn.fallback), seat, Seat::Floor);
+            if self.icon(spawn.icon.as_ref(), label.as_deref().unwrap_or(&spawn.fallback), seat, Seat::Floor) && spawn.twin {
+                self.tag(&spawn.fallback, seat);
+            }
 
             for (cell, text) in spawn.cells.iter().enumerate().take(columns.len().saturating_sub(1)) {
                 self.label(place(cell + 1, at, row), Weight::Regular, GROUND_TEXT, COLOR_TEXT, text);

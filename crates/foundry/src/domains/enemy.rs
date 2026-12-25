@@ -5,6 +5,7 @@ pub mod files;
 pub(crate) mod patterns;
 pub mod scanner;
 pub mod statblock;
+pub mod twins;
 
 use crate::domains::enemy::scanner::EnemyEntry;
 

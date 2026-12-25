@@ -81,9 +81,10 @@ const BACKDROP: [&str; 29] = [
 
 const AUDIO: [&str; 2] = ["src/export/audio.rs", "../codex/src/files/sound.rs"];
 
-const STAGE: [&str; 6] = [
+const STAGE: [&str; 7] = [
     "src/export/stage.rs",
     "../foundry/src/domains/stage/sheet.rs",
+    "../foundry/src/domains/enemy/twins.rs",
     "../foundry/src/systems/statblock.rs",
     "../foundry/src/systems/statblock",
     "../foundry/src/common/assets.rs",

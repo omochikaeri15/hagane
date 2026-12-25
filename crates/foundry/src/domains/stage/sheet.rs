@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use codex::cat::unit::UnitBuy;
@@ -430,6 +430,8 @@ fn ground(subject: &Subject<'_>) -> StageGround {
 
     let names = subject.ctx.vault.vds.enemies.names(&subject.ctx.vault.vfs);
     let width = enemy_scanner::vault_width(subject.ctx.vault);
+    let alike = subject.ctx.vault.vds.enemies.twins(&subject.ctx.vault.vfs, subject.enemies);
+    let spawned: HashSet<u32> = subject.stages.values().chain([stage]).flat_map(|held| held.enemies.iter().map(|spawn| spawn.enemy_id)).collect();
     let spawns = stage
         .enemies
         .iter()
@@ -467,6 +469,7 @@ fn ground(subject: &Subject<'_>) -> StageGround {
                 icon: entry.and_then(|entry| entry.icon_path.as_deref()).map(|path| subject.ctx.vault.vfs.source(path)),
                 name: names.get(spawn.enemy_id as usize).filter(|name| !name.is_empty()).map(|name| stacked(name)),
                 fallback: format!("{:0width$}", spawn.enemy_id),
+                twin: alike.of(spawn.enemy_id).any(|other| spawned.contains(&other)),
                 cells,
             }
         })

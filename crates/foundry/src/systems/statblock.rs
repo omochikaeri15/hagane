@@ -294,6 +294,7 @@ pub struct StageSpawn {
     pub icon: Option<Source>,
     pub name: Option<String>,
     pub fallback: String,
+    pub twin: bool,
     pub cells: Vec<String>,
 }
 

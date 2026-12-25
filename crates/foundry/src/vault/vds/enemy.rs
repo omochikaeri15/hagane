@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use codex::combat::Entity;
@@ -5,6 +6,8 @@ use codex::enemy::{t_unit, EnemyName, EnemyPictureBook};
 use serde::{Deserialize, Serialize};
 
 use crate::domains::enemy::files::{NAMES as ENEMY_NAME, PICTURE_BOOK as ENEMY_PICTURE_BOOK, STATS as ENEMY_STATS};
+use crate::domains::enemy::scanner::EnemyEntry;
+use crate::domains::enemy::twins::Twins;
 use crate::Vfs;
 
 use super::Slot;
@@ -15,6 +18,8 @@ pub struct EnemyStore {
     stats: Slot<Vec<Entity>>,
     names: Slot<Vec<String>>,
     descriptions: Slot<Vec<Vec<String>>>,
+    #[serde(skip)]
+    twins: Slot<Twins>,
 }
 
 impl Clone for EnemyStore {
@@ -23,6 +28,7 @@ impl Clone for EnemyStore {
             stats: super::snapshot(&self.stats),
             names: super::snapshot(&self.names),
             descriptions: super::snapshot(&self.descriptions),
+            twins: super::snapshot(&self.twins),
         }
     }
 }
@@ -90,7 +96,27 @@ impl EnemyStore {
         })
     }
 
+    pub fn twins(&self, vfs: &Vfs, enemies: &HashMap<u32, EnemyEntry>) -> Arc<Twins> {
+        if let Ok(current) = self.twins.read()
+            && let Some(held) = current.as_ref().filter(|held| held.covers(enemies))
+        {
+            return Arc::clone(held);
+        }
+
+        let found = Arc::new(Twins::find(enemies, vfs));
+
+        if let Ok(mut current) = self.twins.write() {
+            *current = Some(Arc::clone(&found));
+        }
+
+        found
+    }
+
     pub(super) fn evict(&self, filename: &str) -> bool {
+        if self.twins.read().is_ok_and(|current| current.as_ref().is_some_and(|held| held.reads(filename))) {
+            super::reset(&self.twins);
+        }
+
         match filename {
             ENEMY_STATS => super::reset(&self.stats),
             ENEMY_NAME => super::reset(&self.names),
@@ -105,5 +131,6 @@ impl EnemyStore {
         super::reset(&self.stats);
         super::reset(&self.names);
         super::reset(&self.descriptions);
+        super::reset(&self.twins);
     }
 }
