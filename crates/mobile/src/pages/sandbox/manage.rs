@@ -15,7 +15,7 @@ use crate::pages::Context;
 use crate::pages::detail::IMG015;
 use crate::{AppWindow, ManageFace, Sandbox, Tone, bridge, delivery, picker, platform};
 
-use super::{Shared, battle, jailbreak, lineup, parts, refresh};
+use super::{Shared, battle, config, jailbreak, lineup, parts, refresh};
 
 const FORMATS: [Format; 3] = [Format::Image, Format::Yaml, Format::WikiText];
 const ITEM_SHEET: &str = "img019";
@@ -183,6 +183,7 @@ fn adopt(ui: &AppWindow, state: &Shared, context: &Rc<Context>, slot: Slot, text
     state.borrow_mut().deleting = false;
     battle::retune(state);
     refresh(ui, state, context);
+    config::restate(ui, context);
     settle(ui, context, slot, Some(IMPORTED));
 }
 

@@ -1476,6 +1476,28 @@ fn refresh(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
     refresh_continuation(ui, images, &vault, stage, &data);
     refresh_lineup(ui, images, &vault, &globals, stage, crown);
     refresh_battleground(ui, images, &vault, &globals, &ctx, stage, map, crown, &data);
+    refresh_rule(ui, context, &ctx, map, ui.global::<Shell>().get_page());
+}
+
+fn refresh_rule(ui: &AppWindow, context: &Rc<Context>, ctx: &GlobalContext<'_>, map: &Map, page: Page) {
+    let stages = ui.global::<Stages>();
+    let savings = context.pages().filter(|_| page == Page::Sandbox).map_or_else(Savings::default, |pages| pages.sandbox.borrow().saved().config.savings());
+    let rule = map.special_rules.as_ref().map(|rule| sheet::special_rule(rule, ctx, savings));
+
+    stages.set_has_rule(rule.is_some());
+    stages.set_rule(rule.unwrap_or_default().into());
+}
+
+pub fn restate(ui: &AppWindow, state: &Shared, context: &Rc<Context>, page: Page) {
+    let Some(globals) = context.globals() else {
+        return;
+    };
+    let vault = context.engine.vault();
+    let held = state.borrow();
+
+    if let Some((_, map)) = held.stage() {
+        refresh_rule(ui, context, &globals.context(&vault), map, page);
+    }
 }
 
 fn headers_of(labels: &[&str]) -> ModelRc<crate::StatCell> {
@@ -1687,7 +1709,6 @@ fn refresh_battleground(ui: &AppWindow, images: &Images, vault: &Arc<Vault>, glo
     let stages = ui.global::<Stages>();
     let id_width = data.enemy_registry.values().next().map_or(0, |entry| entry.id_width);
     let restrictions = restrictions::parse_restrictions(stage, crown as i8, *ctx);
-    let rule = map.special_rules.as_ref().map(|rule| sheet::special_rule(rule, ctx, Savings::default()));
     let bonus = map.score_bonuses.as_ref().map(|bonus| score_bonus(bonus, ctx));
     let crowns = crown.saturating_add(1);
     let chapter = treasure::chapter(&stage.category, stage.map_id);
@@ -1744,8 +1765,6 @@ fn refresh_battleground(ui: &AppWindow, images: &Images, vault: &Arc<Vault>, glo
         .collect();
 
     stages.set_restrictions(ModelRc::new(VecModel::from(restrictions.into_iter().map(SharedString::from).collect::<Vec<_>>())));
-    stages.set_has_rule(rule.is_some());
-    stages.set_rule(rule.unwrap_or_default().into());
     stages.set_combos_note(if map.invalid_combos.is_empty() { SharedString::default() } else { format!("Disabled Combos: {} total", map.invalid_combos.len()).into() });
     stages.set_has_bonus(bonus.is_some());
     stages.set_bonus(bonus.unwrap_or_default().into());

@@ -248,7 +248,13 @@ impl Context {
                     enemies::entered(ui, &pages.enemies, self);
                 }
             }
-            Page::Stages => self.catalogs.load_stages(ui, &self.engine, config),
+            Page::Stages => {
+                self.catalogs.load_stages(ui, &self.engine, config);
+
+                if let Some(pages) = self.pages() {
+                    stages::restate(ui, &pages.stages, self, page);
+                }
+            }
             Page::Mods => {
                 if let Some(pages) = self.pages() {
                     mods::entered(ui, &pages.mods, self);
@@ -267,6 +273,7 @@ impl Context {
             Page::Sandbox => {
                 if let Some(pages) = self.pages() {
                     sandbox::entered(ui, &pages.sandbox, self);
+                    stages::restate(ui, &pages.stages, self, page);
                 }
             }
             Page::Settings => settings::notices(ui, self),

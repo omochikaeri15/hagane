@@ -10,8 +10,8 @@ use foundry::domains::stage::{GlobalMapId, StageRegistry, navigate};
 
 use crate::settings::Orientation;
 use crate::host::Lag;
-use crate::pages::{Context, settings};
-use crate::{AppWindow, ConfigEntry, ItemRow, Sandbox};
+use crate::pages::{Context, settings, stages};
+use crate::{AppWindow, ConfigEntry, ItemRow, Sandbox, Shell};
 
 use super::state::{Device, Scaling, Volume};
 use super::{Shared, Staging, battle, refresh};
@@ -77,6 +77,12 @@ fn apply(ui: &AppWindow, state: &Shared, context: &Rc<Context>, change: impl FnO
     refresh(ui, state, context);
 }
 
+pub(super) fn restate(ui: &AppWindow, context: &Rc<Context>) {
+    if let Some(pages) = context.pages() {
+        stages::restate(ui, &pages.stages, context, ui.global::<Shell>().get_page());
+    }
+}
+
 pub fn wire(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
     let sandbox = window.global::<Sandbox>();
     let on = |state: &Shared, context: &Rc<Context>, window: &AppWindow| (Rc::clone(state), Rc::clone(context), window.as_weak());
@@ -123,6 +129,7 @@ pub fn wire(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
             && let Some(ui) = weak.upgrade()
         {
             apply(&ui, &held, &ctx, |saved| saved.config.war_funds = entry.to_string());
+            restate(&ui, &ctx);
         }
     });
 
@@ -132,6 +139,7 @@ pub fn wire(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
             && let Some(ui) = weak.upgrade()
         {
             apply(&ui, &held, &ctx, |saved| saved.config.expenses = entry.to_string());
+            restate(&ui, &ctx);
         }
     });
 

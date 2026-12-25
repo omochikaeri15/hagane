@@ -9,6 +9,7 @@ const WAR_FUNDS_CONTENTS: u8 = 1;
 const EXPENSES_CONTENTS: u8 = 2;
 const FUND_LIMIT: i32 = 9_999_999;
 const FEVER_RULE: u8 = 12;
+const SQUAD_RECAST: i32 = 50;
 
 pub const RARITY_COUNT: usize = 6;
 
@@ -152,15 +153,15 @@ pub struct SpecialRulesMapEntry {
 }
 
 impl SpecialRulesMapEntry {
-    fn fund_base(&self) -> Option<i32> {
+    fn fund(&self) -> Option<&[u32]> {
         self.rules.iter().find_map(|rule| match rule {
-            RuleType::TrustFund(params) => params.first().map(|base| *base as i32),
+            RuleType::TrustFund(params) if !params.is_empty() => Some(params.as_slice()),
             _ => None,
         })
     }
 
     fn has_trust_fund(&self) -> bool {
-        self.fund_base().is_some()
+        self.fund().is_some()
     }
 
     pub fn trust_fund(&self, war_funds: i32, expenses: i32) -> Option<i32> {
@@ -170,7 +171,18 @@ impl SpecialRulesMapEntry {
             _ => 0,
         };
 
-        self.fund_base().map(|base| base.wrapping_add(saved).min(FUND_LIMIT))
+        self.fund().and_then(|fund| fund.first()).map(|base| (*base as i32).wrapping_add(saved).min(FUND_LIMIT))
+    }
+
+    pub fn starting_cooldown(&self, squad_recast: Option<i32>) -> Option<i32> {
+        let fund = self.fund()?;
+        let cut = match (self.contents_type, fund.get(1)) {
+            (EXPENSES_CONTENTS, _) => squad_recast.unwrap_or(SQUAD_RECAST),
+            (_, Some(cut)) => *cut as i32,
+            (_, None) => 0,
+        };
+
+        Some(100i32.wrapping_sub(cut))
     }
 
     pub fn draws_war_funds(&self) -> bool {
@@ -271,6 +283,18 @@ mod tests {
         assert_eq!(entry(2, vec![RuleType::TrustFund(vec![9_999_900])]).trust_fund(0, 999_999), Some(9_999_999), "the wallet stops at its limit");
         assert_eq!(entry(1, vec![RuleType::CatProduction(vec![50])]).trust_fund(300, 700), None);
         assert_eq!(entry(1, vec![RuleType::TrustFund(Vec::new())]).trust_fund(300, 700), None, "a fund with no amount is no fund");
+    }
+
+    // A trust fund battle opens with every unit on cooldown, less the cut its map names.
+    #[test]
+    fn a_trust_fund_starts_units_on_cooldown() {
+        let entry = |contents_type, rules| SpecialRulesMapEntry { contents_type, rules, ..SpecialRulesMapEntry::default() };
+
+        assert_eq!(entry(1, vec![RuleType::TrustFund(vec![4500])]).starting_cooldown(Some(75)), Some(100), "no second value means the whole cooldown");
+        assert_eq!(entry(3, vec![RuleType::TrustFund(vec![1_000_000, 75])]).starting_cooldown(Some(10)), Some(25));
+        assert_eq!(entry(2, vec![RuleType::TrustFund(vec![4500, 10])]).starting_cooldown(Some(75)), Some(25), "an expenses map takes its cut from the param table");
+        assert_eq!(entry(2, vec![RuleType::TrustFund(vec![4500])]).starting_cooldown(None), Some(50));
+        assert_eq!(entry(2, vec![RuleType::CatProduction(vec![50])]).starting_cooldown(Some(75)), None);
     }
 
     // Each rule's parameters mean what the battle does with them, and a list the battle would not take reads as nothing.

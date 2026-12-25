@@ -202,9 +202,15 @@ fn speed(cats: Pace, enemies: Pace) -> String {
     }
 }
 
-fn rule_line(rule: &RuleType, funds: Option<i32>) -> String {
+#[derive(Clone, Copy)]
+struct Fund {
+    money: i32,
+    cooldown: i32,
+}
+
+fn rule_line(rule: &RuleType, fund: Option<Fund>) -> String {
     match rule.effect() {
-        RuleEffect::TrustFund => funds.map_or_else(|| rule_title(rule), |funds| format!("Trust Funds: {funds}")),
+        RuleEffect::TrustFund => fund.map_or_else(|| rule_title(rule), |fund| format!("Trust Funds: {}\nStarting Cooldown: {}%", fund.money, fund.cooldown)),
         RuleEffect::Cooldown(frames) => format!("Cooldown: {frames}f for every unit"),
         RuleEffect::LineupCaps(caps) => format!("Lineup Limit: {}", by_rarity(&caps, None, "")),
         RuleEffect::DeployCaps(caps) if caps == [0; RARITY_COUNT] => "Deploy Limit: none".to_owned(),
@@ -224,10 +230,10 @@ fn rule_line(rule: &RuleType, funds: Option<i32>) -> String {
     }
 }
 
-fn rule_lines(rule: &SpecialRulesMapEntry, savings: Savings) -> String {
-    let funds = rule.trust_fund(savings.war_funds, savings.expenses);
+fn rule_lines(rule: &SpecialRulesMapEntry, savings: Savings, squad_recast: Option<i32>) -> String {
+    let fund = rule.trust_fund(savings.war_funds, savings.expenses).zip(rule.starting_cooldown(squad_recast)).map(|(money, cooldown)| Fund { money, cooldown });
 
-    rule.rules.iter().map(|held| rule_line(held, funds)).collect::<Vec<_>>().join("\n")
+    rule.rules.iter().map(|held| rule_line(held, fund)).collect::<Vec<_>>().join("\n")
 }
 
 pub fn special_rule(rule: &SpecialRulesMapEntry, ctx: &GlobalContext<'_>, savings: Savings) -> String {
@@ -244,7 +250,7 @@ pub fn special_rule(rule: &SpecialRulesMapEntry, ctx: &GlobalContext<'_>, saving
             warn!(key = %key, name_label = %rule.name_label, "missing localization for special rule explanation, falling back to raw enum parsing");
         }
 
-        return rule_lines(rule, savings);
+        return rule_lines(rule, savings, ctx.param.battle_squad_recast);
     }
 
     filled(description, rule.rules.iter().flat_map(|held| rule_parameters(held).iter().copied()))
@@ -519,8 +525,11 @@ mod tests {
     fn a_bare_trust_fund_lists_its_starting_money() {
         let rule = SpecialRulesMapEntry { contents_type: 2, rules: vec![RuleType::TrustFund(vec![4500]), RuleType::CatProduction(vec![50])], ..SpecialRulesMapEntry::default() };
 
-        assert_eq!(rule_lines(&rule, Savings::default()), "Trust Funds: 4500\nCat Production [50]");
-        assert_eq!(rule_lines(&rule, Savings { war_funds: 900, expenses: 700 }), "Trust Funds: 5200\nCat Production [50]");
+        let bidding = SpecialRulesMapEntry { contents_type: 3, rules: vec![RuleType::TrustFund(vec![1_000_000, 75])], ..SpecialRulesMapEntry::default() };
+
+        assert_eq!(rule_lines(&rule, Savings::default(), Some(75)), "Trust Funds: 4500\nStarting Cooldown: 25%\nCat Production [50]");
+        assert_eq!(rule_lines(&rule, Savings { war_funds: 900, expenses: 700 }, Some(75)), "Trust Funds: 5200\nStarting Cooldown: 25%\nCat Production [50]");
+        assert_eq!(rule_lines(&bidding, Savings { war_funds: 900, expenses: 700 }, Some(10)), "Trust Funds: 1000000\nStarting Cooldown: 25%");
     }
 
     // With no text from the game, a rule says what it changes, and only the rarities it touches.
