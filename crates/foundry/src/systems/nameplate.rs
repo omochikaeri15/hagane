@@ -378,6 +378,29 @@ mod tests {
         (columns[0], columns[columns.len() - 1])
     }
 
+    fn rows(face: &Face, glyph: char) -> (usize, usize) {
+        let cell = &face.cells[&glyph];
+        let lit: Vec<usize> =
+            (0..face.rows).filter(|row| cell.coverage[row * cell.width..(row + 1) * cell.width].iter().any(|held| *held >= INK)).collect();
+
+        (lit[0], lit[lit.len() - 1])
+    }
+
+    // A letter recovered one row off its neighbors sits visibly above the line, as E, V and ( once did.
+    #[test]
+    fn tall_glyphs_share_their_rows() {
+        for kind in [Kind::Stage, Kind::Map] {
+            let face = face(kind).expect("the sheet reads");
+            let wanted = rows(face, 'H');
+
+            for glyph in ('A'..='Z').chain('0'..='9').filter(|glyph| *glyph != 'Q') {
+                assert_eq!(rows(face, glyph), wanted, "{glyph} in {kind:?}");
+            }
+
+            assert_eq!(rows(face, '('), rows(face, ')'), "{kind:?}");
+        }
+    }
+
     // Both sheets have to hand over the same letters, or a name that fits one plate drops letters on the other.
     #[test]
     fn both_sheets_hold_the_same_letters() {
