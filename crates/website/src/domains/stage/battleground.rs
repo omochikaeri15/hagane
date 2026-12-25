@@ -1,14 +1,13 @@
 use dioxus::prelude::*;
 
-use codex::chapter::map::{BonusType, RuleType, ScoreBonusMapEntry, SpecialRulesMapEntry};
+use codex::chapter::map::{BonusType, ScoreBonusMapEntry};
 use codex::chapter::stage::{BossType, EnemyAmount};
 use codex::common::{BreakHandling, strip_html_tags};
 use foundry::common::context::GlobalContext;
-use foundry::domains::stage::sheet::stacked;
+use foundry::domains::stage::sheet::{Savings, special_rule, stacked};
 use foundry::domains::stage::{Map, Stage, StageDataState, restrictions};
 use foundry::systems::combat::registry::Magnification;
 use foundry::systems::treasure;
-use tracing::warn;
 
 use crate::app::Route;
 use crate::domains::enemy;
@@ -105,70 +104,6 @@ fn format_base_hp(base_hp_perc: u32, dojo: bool) -> String {
     if base_hp_perc == 100 { "-".to_owned() } else { format!("{base_hp_perc}%") }
 }
 
-fn rule_parameters(rule: &RuleType) -> &[u32] {
-    match rule {
-        RuleType::TrustFund(params)
-        | RuleType::CooldownEquality(params)
-        | RuleType::LineupLimit(params)
-        | RuleType::RarityLimit(params)
-        | RuleType::CheapLabor(params)
-        | RuleType::CatCost(params)
-        | RuleType::CatProduction(params)
-        | RuleType::TotalDeployLimit(params)
-        | RuleType::MoreThanOne(params)
-        | RuleType::MegaCatCannon(params)
-        | RuleType::UniformMotion(params)
-        | RuleType::CompoundingCost(params)
-        | RuleType::Unknown(_, params) => params,
-    }
-}
-
-fn rule_name(rule: &RuleType) -> String {
-    match rule {
-        RuleType::TrustFund(params) => format!("Trust Fund {params:?}"),
-        RuleType::CooldownEquality(params) => format!("Cooldown Equality {params:?}"),
-        RuleType::LineupLimit(params) => format!("Lineup Limit {params:?}"),
-        RuleType::RarityLimit(params) => format!("Rarity Limit {params:?}"),
-        RuleType::CheapLabor(params) => format!("Cheap Labor {params:?}"),
-        RuleType::CatCost(params) => format!("Cat Cost {params:?}"),
-        RuleType::CatProduction(params) => format!("Cat Production {params:?}"),
-        RuleType::TotalDeployLimit(params) => format!("Total Deploy Limit {params:?}"),
-        RuleType::MoreThanOne(params) => format!("More Than One {params:?}"),
-        RuleType::MegaCatCannon(params) => format!("Mega Cat Cannon {params:?}"),
-        RuleType::UniformMotion(params) => format!("Uniform Motion {params:?}"),
-        RuleType::CompoundingCost(params) => format!("Compounding Cost {params:?}"),
-        RuleType::Unknown(id, params) => format!("Unknown Rule {id} {params:?}"),
-    }
-}
-
-fn special_rule(rule: &SpecialRulesMapEntry, ctx: &GlobalContext<'_>) -> String {
-    let key = if !rule.explanation_label.is_empty() {
-        rule.explanation_label.clone()
-    } else if let Some(prefix) = rule.name_label.trim().strip_suffix("Name") {
-        format!("{prefix}Explanation")
-    } else {
-        String::new()
-    };
-    let raw = if key.is_empty() { "" } else { ctx.localizable.lookup(&key).unwrap_or("") };
-    let mut description = strip_html_tags(raw, BreakHandling::Space);
-
-    if description.is_empty() {
-        if !key.is_empty() {
-            warn!(key = %key, name_label = %rule.name_label, "missing localization for special rule explanation, falling back to raw enum parsing");
-        }
-
-        return rule.rules.iter().map(rule_name).collect::<Vec<_>>().join("\n");
-    }
-
-    for target in &rule.rules {
-        for param in rule_parameters(target) {
-            description = description.replacen("%d", &param.to_string(), 1);
-        }
-    }
-
-    description
-}
-
 fn bonus_parameters(bonus: &BonusType) -> &[u32] {
     match bonus {
         BonusType::Weaken(params)
@@ -201,14 +136,14 @@ fn score_bonus(bonus: &ScoreBonusMapEntry, ctx: &GlobalContext<'_>) -> String {
     description
 }
 
-pub(crate) fn view(stage: &Stage, map: &Map, crown: u8, data: &StageDataState, globals: &Shared) -> Element {
+pub(crate) fn view(stage: &Stage, map: &Map, crown: u8, savings: Savings, data: &StageDataState, globals: &Shared) -> Element {
     let id_width = data.enemy_registry.values().next().map_or(0, |entry| entry.id_width);
     let pictures = images::pictures();
     let navigator = use_navigator();
     let enemy_state = enemy::state();
     let ctx = globals.0.context();
     let restrictions = restrictions::parse_restrictions(stage, crown as i8, ctx);
-    let rule = map.special_rules.as_ref().map(|rule| special_rule(rule, &ctx));
+    let rule = map.special_rules.as_ref().map(|rule| special_rule(rule, &ctx, savings));
     let bonus = map.score_bonuses.as_ref().map(|bonus| score_bonus(bonus, &ctx));
     let crowns = crown.saturating_add(1);
     let chapter = treasure::chapter(&stage.category, stage.map_id);

@@ -2369,7 +2369,7 @@ impl HaganeApp {
             Page::Home => self.home_state.view(self.settings.general.enable_nightly).map(Message::Home),
             Page::Cats => self.cat_state.view(&self.settings, &self.app_state, GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names }).map(Message::Cat),
             Page::Enemies => self.enemy_state.view(&self.settings, &self.app_state, GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names }).map(Message::Enemy),
-            Page::Stages => self.stage_state.view(&self.settings, GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names }).map(Message::Stage),
+            Page::Stages => self.stage_state.view(&self.settings, GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names }, false).map(Message::Stage),
             Page::Mods => self.mods_state.view().map(Message::Mod),
             Page::Files => self.files_state.view().map(Message::Files),
             Page::Import => self.import_state.view(&self.app_state).map(Message::Import),
@@ -2381,7 +2381,7 @@ impl HaganeApp {
                 .map(Message::Studio),
             Page::Sandbox => {
                 let staged = (self.app_state.sandbox.tab == crate::app::state::SandboxTab::Stage).then(|| {
-                    self.stage_state.view(&self.settings, GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.sandbox_treasure, names: &self.names })
+                    self.stage_state.view(&self.settings, GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.sandbox_treasure, names: &self.names }, true)
                 });
                 let playable = self.sandbox_state.playable(&self.app_state, self.staged_entry().is_some());
 
@@ -2469,6 +2469,10 @@ impl HaganeApp {
     }
 
     fn sync_sandbox_rules(&mut self) -> Task<Message> {
+        let savings = self.app_state.sandbox.config.savings();
+
+        self.stage_state.set_savings(savings, GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names });
+
         let data = &self.stage_state.data;
         let rules = data.selected_stage.as_ref().and_then(|picked| {
             let stage = data.registry.stages.get(picked)?;

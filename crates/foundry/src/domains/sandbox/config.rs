@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::domains::cat::level as cat_level;
+use crate::domains::stage::sheet::Savings;
 use crate::systems::tech::TechCaps;
 use crate::systems::treasure;
 
@@ -160,6 +161,10 @@ impl Config {
 
     pub fn expenses(&self) -> i32 {
         fund(&self.expenses)
+    }
+
+    pub fn savings(&self) -> Savings {
+        Savings { war_funds: self.war_funds(), expenses: self.expenses() }
     }
 
     pub fn castle(&self, highest: i32) -> i32 {

@@ -38,7 +38,7 @@ pub use roguelikebonus::{
 };
 pub use roguelikemapsettings::{RoguelikeEvent, RoguelikeMapEntry, RoguelikeMapSettings, RoguelikeMapSettingsError};
 pub use scorebonusmap::{BonusType, ScoreBonusMap, ScoreBonusMapEntry, ScoreBonusMapError};
-pub use specialrulesmap::{RuleType, SpecialRulesMap, SpecialRulesMapEntry, SpecialRulesMapError};
+pub use specialrulesmap::{Growth, Pace, RARITY_COUNT, RuleEffect, RuleType, SpecialRulesMap, SpecialRulesMapEntry, SpecialRulesMapError};
 pub use specialrulesmapoption::{SpecialRulesMapOption, SpecialRulesMapOptionEntry, SpecialRulesMapOptionError};
 
 #[derive(Default, Debug, Clone, Serialize, Deserialize, PartialEq)]

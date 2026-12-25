@@ -454,6 +454,7 @@ fn rule_name(rule: RuleType) -> Option<&'static str> {
         RuleType::MegaCatCannon(_) => Some("Mega Cat Cannon"),
         RuleType::UniformMotion(_) => Some("Uniform Motion"),
         RuleType::CompoundingCost(_) => Some("Compounding Cost"),
+        RuleType::Fever(_) => Some("Fever"),
         RuleType::Unknown(..) => None,
     }
 }

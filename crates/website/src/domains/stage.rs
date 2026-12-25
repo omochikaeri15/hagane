@@ -21,12 +21,12 @@ use foundry::domains::stage::filter::StageFilterState;
 use foundry::domains::stage::filter::enemy::EnemyFilter;
 use foundry::domains::stage::fixedlineup as core_fixedlineup;
 use foundry::domains::stage::scanner::StageBundle;
-use foundry::domains::stage::sheet::{self, Subject};
+use foundry::domains::stage::sheet::{self, Savings, Subject};
 use foundry::domains::stage::{GlobalMapId, GlobalStageId, StageDataState, navigate};
 use foundry::systems::statblock::StageSheet;
 
 use crate::app::{self, Route};
-use crate::domains::enemy;
+use crate::domains::{enemy, sandbox};
 use crate::platform::Platform;
 use crate::systems::catalog::{self, Load};
 use crate::systems::context::{self, Shared};
@@ -193,6 +193,8 @@ pub(crate) fn Browser(#[props(default)] routed: bool) -> Element {
     let mut state = state();
     let mut enemy_state = enemy::state();
     let drawers = drawer::drawers();
+    let sandbox = sandbox::state();
+    let savings = use_memo(move || if routed { Savings::default() } else { sandbox.read().config.savings() });
 
     use_hook(move || {
         let config = settings.read().scanner_config(None);
@@ -294,7 +296,7 @@ pub(crate) fn Browser(#[props(default)] routed: bool) -> Element {
             div { class: "{main_class}", style: "left: {shift}px;",
                 Hold { stamp: stamp.clone().unwrap_or_default(),
                     match stamp {
-                        Some(_) => rsx! { StageView { data: data.clone(), globals: globals.clone(), stage_id: stage_id.clone(), crown: (state.crown)() } },
+                        Some(_) => rsx! { StageView { data: data.clone(), globals: globals.clone(), stage_id: stage_id.clone(), crown: (state.crown)(), savings: savings() } },
                         None => {
                             let label = if registry.stages.is_empty() { "No Stage Data" } else { "Select a stage to view details" };
 
@@ -520,7 +522,7 @@ struct Matching {
 }
 
 #[component]
-fn StageView(data: Loaded, globals: Shared, stage_id: Option<GlobalStageId>, crown: u8) -> Element {
+fn StageView(data: Loaded, globals: Shared, stage_id: Option<GlobalStageId>, crown: u8, savings: Savings) -> Element {
     let Some(stage) = stage_id.as_ref().and_then(|stage_id| data.0.state.registry.stages.get(stage_id)) else {
         return rsx! {};
     };
@@ -547,7 +549,7 @@ fn StageView(data: Loaded, globals: Shared, stage_id: Option<GlobalStageId>, cro
             if let (Some(preset), Some(lineup)) = (preset, lineup.as_ref()) {
                 {fixedlineup::view(lineup, preset, &globals)}
             }
-            {battleground::view(stage, map, crown, &data.0.state, &globals)}
+            {battleground::view(stage, map, crown, savings, &data.0.state, &globals)}
         }
     }
 }

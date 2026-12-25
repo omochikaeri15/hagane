@@ -6,15 +6,13 @@ use iced::widget::image::Handle;
 use iced::widget::text::Wrapping;
 use iced::widget::{button, column, container, image as iced_image, row, text, tooltip};
 use iced::{Alignment, Element, Font, Length, Theme};
-use codex::chapter::map::{BonusType, RuleType, ScoreBonusMapEntry, SpecialRulesMapEntry};
+use codex::chapter::map::{BonusType, ScoreBonusMapEntry};
 use codex::chapter::stage::{BossType, EnemyAmount};
 use codex::common::{strip_html_tags, BreakHandling};
-use tracing::warn;
 
 use foundry::common::context::GlobalContext;
-use foundry::domains::enemy::scanner::EnemyEntry;
-use foundry::domains::stage::sheet::stacked;
-use foundry::domains::stage::{restrictions, Map, Stage};
+use foundry::domains::stage::sheet::{special_rule, stacked, Savings};
+use foundry::domains::stage::{restrictions, Map, Stage, StageDataState};
 use foundry::systems::combat::registry::Magnification;
 use foundry::systems::treasure::{self, Bonus};
 use foundry::Source;
@@ -154,76 +152,6 @@ fn format_base_hp_percentage(base_hp_perc: u32, is_dojo_mechanic: bool) -> Strin
     format!("{}%", base_hp_perc)
 }
 
-fn format_special_rule(rule: &SpecialRulesMapEntry, global_ctx: &GlobalContext) -> String {
-    let explanation_key = if !rule.explanation_label.is_empty() {
-        rule.explanation_label.clone()
-    } else if let Some(prefix) = rule.name_label.trim().strip_suffix("Name") {
-        format!("{prefix}Explanation")
-    } else {
-        String::new()
-    };
-
-    let raw_description = if !explanation_key.is_empty() {
-        global_ctx.localizable.lookup(&explanation_key).unwrap_or_default()
-    } else {
-        &String::new()
-    };
-
-    let mut description = strip_html_tags(raw_description, BreakHandling::Space);
-
-    if description.is_empty() {
-        if !explanation_key.is_empty() {
-            warn!(key = %explanation_key, name_label = %rule.name_label, "missing localization for special rule explanation, falling back to raw enum parsing");
-        }
-
-        let mut fallback = String::new();
-        for target_rule in &rule.rules {
-            let formatted_rule = match target_rule {
-                RuleType::TrustFund(params) => format!("Trust Fund {:?}", params),
-                RuleType::CooldownEquality(params) => format!("Cooldown Equality {:?}", params),
-                RuleType::LineupLimit(params) => format!("Lineup Limit {:?}", params),
-                RuleType::RarityLimit(params) => format!("Rarity Limit {:?}", params),
-                RuleType::CheapLabor(params) => format!("Cheap Labor {:?}", params),
-                RuleType::CatCost(params) => format!("Cat Cost {:?}", params),
-                RuleType::CatProduction(params) => format!("Cat Production {:?}", params),
-                RuleType::TotalDeployLimit(params) => format!("Total Deploy Limit {:?}", params),
-                RuleType::MoreThanOne(params) => format!("More Than One {:?}", params),
-                RuleType::MegaCatCannon(params) => format!("Mega Cat Cannon {:?}", params),
-                RuleType::UniformMotion(params) => format!("Uniform Motion {:?}", params),
-                RuleType::CompoundingCost(params) => format!("Compounding Cost {:?}", params),
-                RuleType::Unknown(id, params) => format!("Unknown Rule {} {:?}", id, params),
-            };
-            fallback.push_str(&formatted_rule);
-            fallback.push('\n');
-        }
-        description = fallback.trim().to_string();
-    } else {
-        for target_rule in &rule.rules {
-            let parameters = match target_rule {
-                RuleType::TrustFund(params) => params,
-                RuleType::CooldownEquality(params) => params,
-                RuleType::LineupLimit(params) => params,
-                RuleType::RarityLimit(params) => params,
-                RuleType::CheapLabor(params) => params,
-                RuleType::CatCost(params) => params,
-                RuleType::CatProduction(params) => params,
-                RuleType::TotalDeployLimit(params) => params,
-                RuleType::MoreThanOne(params) => params,
-                RuleType::MegaCatCannon(params) => params,
-                RuleType::UniformMotion(params) => params,
-                RuleType::CompoundingCost(params) => params,
-                RuleType::Unknown(_, params) => params,
-            };
-
-            for param in parameters {
-                description = description.replacen("%d", &param.to_string(), 1);
-            }
-        }
-    }
-
-    description
-}
-
 fn format_score_bonus(score_bonus: &ScoreBonusMapEntry, global_ctx: &GlobalContext) -> String {
     let lookup_key = if !score_bonus.explanation_label.is_empty() {
         &score_bonus.explanation_label
@@ -274,6 +202,7 @@ fn value_cell<'a>(label: impl ToString, portion: u16) -> Element<'a, super::Mess
 struct Summary {
     restrictions: Vec<String>,
     rule: Option<String>,
+    funded_rule: Option<String>,
     score_bonus: Option<String>,
 }
 
@@ -292,10 +221,11 @@ pub struct State {
 }
 
 impl State {
-    pub fn refresh(&mut self, selected: Option<(&Stage, &Map)>, selected_crown: u8, global_ctx: &GlobalContext) {
+    pub fn refresh(&mut self, selected: Option<(&Stage, &Map)>, selected_crown: u8, savings: Savings, global_ctx: &GlobalContext) {
         self.summary = selected.map_or_else(Summary::default, |(stage, map)| Summary {
             restrictions: restrictions::parse_restrictions(stage, selected_crown as i8, *global_ctx),
-            rule: map.special_rules.as_ref().map(|rule| format_special_rule(rule, global_ctx)),
+            rule: map.special_rules.as_ref().map(|rule| special_rule(rule, global_ctx, Savings::default())),
+            funded_rule: map.special_rules.as_ref().map(|rule| special_rule(rule, global_ctx, savings)),
             score_bonus: map.score_bonuses.as_ref().map(|score_bonus| format_score_bonus(score_bonus, global_ctx)),
         });
     }
@@ -340,10 +270,11 @@ impl State {
         stage: &'a Stage,
         map: &'a Map,
         selected_crown: u8,
-        enemy_registry: &'a HashMap<u32, EnemyEntry>,
-        enemy_name_registry: &'a [String],
+        data: &'a StageDataState,
         bonus: &Bonus,
+        sandboxed: bool,
     ) -> Element<'a, super::Message> {
+        let (enemy_registry, enemy_name_registry) = (&data.enemy_registry, &data.enemy_name_registry);
         let id_width = enemy_registry.values().next().map_or(0, |entry| entry.id_width);
         let mut content = column![].spacing(BODY_SPACING);
 
@@ -355,7 +286,7 @@ impl State {
             content = content.push(subsection("Restrictions", restriction_col));
         }
 
-        if let Some(rule) = &self.summary.rule {
+        if let Some(rule) = if sandboxed { &self.summary.funded_rule } else { &self.summary.rule } {
             let mut rules_col = column![text(rule.as_str())].spacing(LINE_SPACING);
             if !map.invalid_combos.is_empty() {
                 rules_col = rules_col.push(text(format!("Disabled Combos: {} total", map.invalid_combos.len())));

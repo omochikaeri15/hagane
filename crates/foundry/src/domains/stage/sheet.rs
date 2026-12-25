@@ -3,9 +3,10 @@ use std::path::PathBuf;
 
 use codex::cat::unit::UnitBuy;
 use codex::chapter::Category;
-use codex::chapter::map::{BonusType, LockSkipDataEntry, RuleType, ScoreBonusMapEntry, SpecialRulesMapEntry};
+use codex::chapter::map::{BonusType, Growth, LockSkipDataEntry, Pace, RARITY_COUNT, RuleEffect, RuleType, ScoreBonusMapEntry, SpecialRulesMapEntry};
 use codex::chapter::stage::{BossType, EnemyAmount, RewardStructure, ScatCpuSetting};
 use codex::common::{BreakHandling, strip_html_tags};
+use tracing::warn;
 
 use crate::Vfs;
 use crate::common::context::GlobalContext;
@@ -31,6 +32,7 @@ const MATERIAL_ROW: usize = 4;
 const MATERIAL_HALF: usize = 8;
 const UNLIMITED_RULE: i32 = -2;
 const SILENT_SWITCH: u32 = 100;
+const RARITY_NAMES: [&str; RARITY_COUNT] = ["Normal", "Special", "Rare", "Super Rare", "Uber Rare", "Legend Rare"];
 
 pub struct Subject<'a> {
     pub stage: &'a Stage,
@@ -43,6 +45,12 @@ pub struct Subject<'a> {
     pub lock_skips: &'a HashMap<u32, LockSkipDataEntry>,
     pub cpu: &'a ScatCpuSetting,
     pub ctx: GlobalContext<'a>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Savings {
+    pub war_funds: i32,
+    pub expenses: i32,
 }
 
 pub fn stacked(name: &str) -> String {
@@ -120,6 +128,7 @@ fn rule_parameters(rule: &RuleType) -> &[u32] {
         | RuleType::MegaCatCannon(parameters)
         | RuleType::UniformMotion(parameters)
         | RuleType::CompoundingCost(parameters)
+        | RuleType::Fever(parameters)
         | RuleType::Unknown(_, parameters) => parameters,
     }
 }
@@ -138,7 +147,90 @@ fn bonus_parameters(bonus: &BonusType) -> &[u32] {
     }
 }
 
-fn special_rule(rule: &SpecialRulesMapEntry, ctx: &GlobalContext<'_>) -> String {
+fn rule_title(rule: &RuleType) -> String {
+    match rule {
+        RuleType::TrustFund(parameters) => format!("Trust Fund {parameters:?}"),
+        RuleType::CooldownEquality(parameters) => format!("Cooldown Equality {parameters:?}"),
+        RuleType::LineupLimit(parameters) => format!("Lineup Limit {parameters:?}"),
+        RuleType::RarityLimit(parameters) => format!("Rarity Limit {parameters:?}"),
+        RuleType::CheapLabor(parameters) => format!("Cheap Labor {parameters:?}"),
+        RuleType::CatCost(parameters) => format!("Cat Cost {parameters:?}"),
+        RuleType::CatProduction(parameters) => format!("Cat Production {parameters:?}"),
+        RuleType::TotalDeployLimit(parameters) => format!("Total Deploy Limit {parameters:?}"),
+        RuleType::MoreThanOne(parameters) => format!("More Than One {parameters:?}"),
+        RuleType::MegaCatCannon(parameters) => format!("Mega Cat Cannon {parameters:?}"),
+        RuleType::UniformMotion(parameters) => format!("Uniform Motion {parameters:?}"),
+        RuleType::CompoundingCost(parameters) => format!("Compounding Cost {parameters:?}"),
+        RuleType::Fever(parameters) => format!("Fever {parameters:?}"),
+        RuleType::Unknown(id, parameters) => format!("Unknown Rule {id} {parameters:?}"),
+    }
+}
+
+fn by_rarity(values: &[u32; RARITY_COUNT], idle: Option<u32>, suffix: &str) -> String {
+    let [first, rest @ ..] = values;
+
+    if rest.iter().all(|value| value == first) {
+        return format!("{first}{suffix} for every rarity");
+    }
+
+    RARITY_NAMES.iter().zip(values).filter(|(_, value)| Some(**value) != idle).map(|(name, value)| format!("{name} {value}{suffix}")).collect::<Vec<_>>().join(", ")
+}
+
+fn rarities(mask: u32) -> String {
+    let held: Vec<&str> = RARITY_NAMES.iter().enumerate().filter(|(bit, _)| mask >> bit & 1 != 0).map(|(_, name)| *name).collect();
+
+    match held.len() {
+        0 => "no rarity".to_owned(),
+        RARITY_COUNT => "every rarity".to_owned(),
+        _ => held.join(", "),
+    }
+}
+
+fn pace(pace: Pace) -> Option<String> {
+    match pace {
+        Pace::Unchanged => None,
+        Pace::Fixed(speed) => Some(speed.to_string()),
+        Pace::Scaled(percent) => Some(format!("{percent}%")),
+    }
+}
+
+fn speed(cats: Pace, enemies: Pace) -> String {
+    match (pace(cats), pace(enemies)) {
+        (Some(cats), Some(enemies)) if cats == enemies => format!("Speed: {cats} for cats and enemies"),
+        (None, None) => "Speed: unchanged".to_owned(),
+        (cats, enemies) => cats.map(|cats| format!("Cat Speed: {cats}")).into_iter().chain(enemies.map(|enemies| format!("Enemy Speed: {enemies}"))).collect::<Vec<_>>().join("\n"),
+    }
+}
+
+fn rule_line(rule: &RuleType, funds: Option<i32>) -> String {
+    match rule.effect() {
+        RuleEffect::TrustFund => funds.map_or_else(|| rule_title(rule), |funds| format!("Trust Funds: {funds}")),
+        RuleEffect::Cooldown(frames) => format!("Cooldown: {frames}f for every unit"),
+        RuleEffect::LineupCaps(caps) => format!("Lineup Limit: {}", by_rarity(&caps, None, "")),
+        RuleEffect::DeployCaps(caps) if caps == [0; RARITY_COUNT] => "Deploy Limit: none".to_owned(),
+        RuleEffect::DeployCaps(caps) => format!("Deploy Limit: {} at once", by_rarity(&caps, Some(0), "")),
+        RuleEffect::FlatCost(cost) => format!("Deploy Cost: {cost}¢ for every unit"),
+        RuleEffect::CostPercent(percents) => format!("Deploy Cost: {}", by_rarity(&percents, Some(100), "%")),
+        RuleEffect::CooldownPercent(percents) => format!("Cooldown: {}", by_rarity(&percents, Some(100), "%")),
+        RuleEffect::TotalDeploys(cap) => format!("Total Deploys: {cap}"),
+        RuleEffect::ExtraDeploys { rarity_mask, extra, gap } => format!("Extra Deploys: +{extra} for {}, {gap}f apart", rarities(rarity_mask)),
+        RuleEffect::CannonPercent(percent) => format!("Cat Cannon Damage: {percent}%"),
+        RuleEffect::Speed { cats, enemies } => speed(cats, enemies),
+        RuleEffect::CompoundingCost { growth: Growth::OfCost, percent, cap } => format!("Deploy Cost: +{percent}% of its cost per deploy, up to {cap}¢"),
+        RuleEffect::CompoundingCost { growth: Growth::OfLast, percent, cap } => format!("Deploy Cost: +{percent}% of its last cost per deploy, up to {cap}¢"),
+        RuleEffect::CompoundingCost { growth: Growth::Held, cap, .. } => format!("Deploy Cost: up to {cap}¢"),
+        RuleEffect::Fever { points, length, rule } => format!("Fever: every {points} points, for {length}f\nDuring Fever, {}", rule_line(&rule, None)),
+        RuleEffect::Unread => rule_title(rule),
+    }
+}
+
+fn rule_lines(rule: &SpecialRulesMapEntry, savings: Savings) -> String {
+    let funds = rule.trust_fund(savings.war_funds, savings.expenses);
+
+    rule.rules.iter().map(|held| rule_line(held, funds)).collect::<Vec<_>>().join("\n")
+}
+
+pub fn special_rule(rule: &SpecialRulesMapEntry, ctx: &GlobalContext<'_>, savings: Savings) -> String {
     let key = if rule.explanation_label.is_empty() {
         rule.name_label.trim().strip_suffix("Name").map(|prefix| format!("{prefix}Explanation")).unwrap_or_default()
     } else {
@@ -148,7 +240,11 @@ fn special_rule(rule: &SpecialRulesMapEntry, ctx: &GlobalContext<'_>) -> String 
     let description = strip_html_tags(raw, BreakHandling::Space);
 
     if description.is_empty() {
-        return rule.rules.iter().map(|held| format!("{held:?}")).collect::<Vec<_>>().join("\n");
+        if !key.is_empty() {
+            warn!(key = %key, name_label = %rule.name_label, "missing localization for special rule explanation, falling back to raw enum parsing");
+        }
+
+        return rule_lines(rule, savings);
     }
 
     filled(description, rule.rules.iter().flat_map(|held| rule_parameters(held).iter().copied()))
@@ -286,7 +382,7 @@ fn notes(subject: &Subject<'_>) -> Vec<StageNote> {
     }
 
     if let Some(rule) = &subject.map.special_rules {
-        let mut lines = vec![special_rule(rule, &subject.ctx)];
+        let mut lines = vec![special_rule(rule, &subject.ctx, Savings::default())];
 
         if !subject.map.invalid_combos.is_empty() {
             lines.push(format!("Disabled Combos: {} total", subject.map.invalid_combos.len()));
@@ -411,5 +507,41 @@ pub fn build(subject: Subject<'_>) -> StageSheet {
         continuations: continuations(&subject),
         notes: notes(&subject),
         ground: ground(&subject),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A fund with no text of its own reads as the money the battle starts with, saved balance included.
+    #[test]
+    fn a_bare_trust_fund_lists_its_starting_money() {
+        let rule = SpecialRulesMapEntry { contents_type: 2, rules: vec![RuleType::TrustFund(vec![4500]), RuleType::CatProduction(vec![50])], ..SpecialRulesMapEntry::default() };
+
+        assert_eq!(rule_lines(&rule, Savings::default()), "Trust Funds: 4500\nCat Production [50]");
+        assert_eq!(rule_lines(&rule, Savings { war_funds: 900, expenses: 700 }), "Trust Funds: 5200\nCat Production [50]");
+    }
+
+    // With no text from the game, a rule says what it changes, and only the rarities it touches.
+    #[test]
+    fn a_rule_without_text_says_what_it_changes() {
+        let line = |id, parameters: &[u32]| rule_line(&RuleType::from_parts(id, parameters.to_vec()), None);
+
+        assert_eq!(line(1, &[500]), "Cooldown: 500f for every unit");
+        assert_eq!(line(2, &[1, 1, 1, 1, 1, 1]), "Lineup Limit: 1 for every rarity");
+        assert_eq!(line(3, &[0, 0, 0, 0, 2, 0]), "Deploy Limit: Uber Rare 2 at once");
+        assert_eq!(line(4, &[10]), "Deploy Cost: 10¢ for every unit");
+        assert_eq!(line(5, &[100, 30, 100, 50, 100, 100]), "Deploy Cost: Special 30%, Super Rare 50%");
+        assert_eq!(line(6, &[70, 70, 70, 70, 70, 70]), "Cooldown: 70% for every rarity");
+        assert_eq!(line(7, &[60]), "Total Deploys: 60");
+        assert_eq!(line(8, &[16, 2, 60]), "Extra Deploys: +2 for Uber Rare, 60f apart");
+        assert_eq!(line(8, &[63, 1, 60]), "Extra Deploys: +1 for every rarity, 60f apart");
+        assert_eq!(line(9, &[10_000]), "Cat Cannon Damage: 10000%");
+        assert_eq!(line(10, &[1, 12, 1, 12]), "Speed: 12 for cats and enemies");
+        assert_eq!(line(10, &[2, 200, 0, 0]), "Cat Speed: 200%");
+        assert_eq!(line(11, &[0, 200, 99_999]), "Deploy Cost: +200% of its cost per deploy, up to 99999¢");
+        assert_eq!(line(12, &[0, 25_000, 600, 6, 0, 0, 0, 0, 0, 0]), "Fever: every 25000 points, for 600f\nDuring Fever, Cooldown: 0% for every rarity");
+        assert_eq!(line(13, &[7]), "Unknown Rule 13 [7]");
     }
 }

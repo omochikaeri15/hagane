@@ -7,6 +7,10 @@ use crate::common::file::scrub;
 
 const WAR_FUNDS_CONTENTS: u8 = 1;
 const EXPENSES_CONTENTS: u8 = 2;
+const FUND_LIMIT: i32 = 9_999_999;
+const FEVER_RULE: u8 = 12;
+
+pub const RARITY_COUNT: usize = 6;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -36,7 +40,50 @@ pub enum RuleType {
     MegaCatCannon(Vec<u32>),
     UniformMotion(Vec<u32>),
     CompoundingCost(Vec<u32>),
+    Fever(Vec<u32>),
     Unknown(u8, Vec<u32>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pace {
+    Unchanged,
+    Fixed(u32),
+    Scaled(u32),
+}
+
+impl Pace {
+    fn of(mode: u32, value: u32) -> Self {
+        match mode {
+            1 => Self::Fixed(value),
+            2 => Self::Scaled(value),
+            _ => Self::Unchanged,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Growth {
+    OfCost,
+    OfLast,
+    Held,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RuleEffect {
+    TrustFund,
+    Cooldown(u32),
+    LineupCaps([u32; RARITY_COUNT]),
+    DeployCaps([u32; RARITY_COUNT]),
+    FlatCost(u32),
+    CostPercent([u32; RARITY_COUNT]),
+    CooldownPercent([u32; RARITY_COUNT]),
+    TotalDeploys(u32),
+    ExtraDeploys { rarity_mask: u32, extra: u32, gap: u32 },
+    CannonPercent(u32),
+    Speed { cats: Pace, enemies: Pace },
+    CompoundingCost { growth: Growth, percent: u32, cap: u32 },
+    Fever { points: u32, length: u32, rule: Box<RuleType> },
+    Unread,
 }
 
 impl RuleType {
@@ -54,7 +101,44 @@ impl RuleType {
             9 => Self::MegaCatCannon(params),
             10 => Self::UniformMotion(params),
             11 => Self::CompoundingCost(params),
+            FEVER_RULE => Self::Fever(params),
             _ => Self::Unknown(id, params),
+        }
+    }
+
+    pub fn effect(&self) -> RuleEffect {
+        let leading = |params: &[u32], effect: fn(u32) -> RuleEffect| params.first().map_or(RuleEffect::Unread, |value| effect(*value));
+        let by_rarity = |params: &[u32], effect: fn([u32; RARITY_COUNT]) -> RuleEffect| <[u32; RARITY_COUNT]>::try_from(params).map_or(RuleEffect::Unread, effect);
+
+        match self {
+            Self::TrustFund(_) => RuleEffect::TrustFund,
+            Self::CooldownEquality(params) => leading(params, RuleEffect::Cooldown),
+            Self::LineupLimit(params) => by_rarity(params, RuleEffect::LineupCaps),
+            Self::RarityLimit(params) => by_rarity(params, RuleEffect::DeployCaps),
+            Self::CheapLabor(params) => leading(params, RuleEffect::FlatCost),
+            Self::CatCost(params) => by_rarity(params, RuleEffect::CostPercent),
+            Self::CatProduction(params) => by_rarity(params, RuleEffect::CooldownPercent),
+            Self::TotalDeployLimit(params) => leading(params, RuleEffect::TotalDeploys),
+            Self::MoreThanOne(params) => match params.as_slice() {
+                [rarity_mask, extra, gap, ..] => RuleEffect::ExtraDeploys { rarity_mask: *rarity_mask, extra: *extra, gap: *gap },
+                _ => RuleEffect::Unread,
+            },
+            Self::MegaCatCannon(params) => leading(params, RuleEffect::CannonPercent),
+            Self::UniformMotion(params) => match params.as_slice() {
+                [cat_mode, cat_value, enemy_mode, enemy_value, ..] => RuleEffect::Speed { cats: Pace::of(*cat_mode, *cat_value), enemies: Pace::of(*enemy_mode, *enemy_value) },
+                _ => RuleEffect::Unread,
+            },
+            Self::CompoundingCost(params) => match params.as_slice() {
+                [0, percent, cap, ..] => RuleEffect::CompoundingCost { growth: Growth::OfCost, percent: *percent, cap: *cap },
+                [1, percent, cap, ..] => RuleEffect::CompoundingCost { growth: Growth::OfLast, percent: *percent, cap: *cap },
+                [_, percent, cap, ..] => RuleEffect::CompoundingCost { growth: Growth::Held, percent: *percent, cap: *cap },
+                _ => RuleEffect::Unread,
+            },
+            Self::Fever(params) => match params.as_slice() {
+                [0, points, length, rule, held @ ..] if !held.is_empty() => u8::try_from(*rule).map_or(RuleEffect::Unread, |rule| RuleEffect::Fever { points: *points, length: *length, rule: Box::new(Self::from_parts(rule, held.to_vec())) }),
+                _ => RuleEffect::Unread,
+            },
+            Self::Unknown(..) => RuleEffect::Unread,
         }
     }
 }
@@ -68,8 +152,25 @@ pub struct SpecialRulesMapEntry {
 }
 
 impl SpecialRulesMapEntry {
+    fn fund_base(&self) -> Option<i32> {
+        self.rules.iter().find_map(|rule| match rule {
+            RuleType::TrustFund(params) => params.first().map(|base| *base as i32),
+            _ => None,
+        })
+    }
+
     fn has_trust_fund(&self) -> bool {
-        self.rules.iter().any(|rule| matches!(rule, RuleType::TrustFund(_)))
+        self.fund_base().is_some()
+    }
+
+    pub fn trust_fund(&self, war_funds: i32, expenses: i32) -> Option<i32> {
+        let saved = match self.contents_type {
+            WAR_FUNDS_CONTENTS => war_funds,
+            EXPENSES_CONTENTS => expenses,
+            _ => 0,
+        };
+
+        self.fund_base().map(|base| base.wrapping_add(saved).min(FUND_LIMIT))
     }
 
     pub fn draws_war_funds(&self) -> bool {
@@ -155,5 +256,36 @@ mod tests {
         assert!(!entry(1, fund()).draws_expenses());
         assert!(!entry(3, fund()).draws_expenses());
         assert!(!entry(2, vec![RuleType::CatProduction(vec![50])]).draws_expenses());
+    }
+
+    // The money a trust fund battle starts with is its own amount plus the one balance its contents type names.
+    #[test]
+    fn a_trust_fund_adds_only_the_balance_it_draws_on() {
+        let entry = |contents_type, rules| SpecialRulesMapEntry { contents_type, rules, ..SpecialRulesMapEntry::default() };
+        let fund = || vec![RuleType::TrustFund(vec![4500])];
+
+        assert_eq!(entry(0, fund()).trust_fund(300, 700), Some(4500));
+        assert_eq!(entry(1, fund()).trust_fund(300, 700), Some(4800));
+        assert_eq!(entry(2, fund()).trust_fund(300, 700), Some(5200));
+        assert_eq!(entry(3, vec![RuleType::TrustFund(vec![1_000_000, 75])]).trust_fund(300, 700), Some(1_000_000));
+        assert_eq!(entry(2, vec![RuleType::TrustFund(vec![9_999_900])]).trust_fund(0, 999_999), Some(9_999_999), "the wallet stops at its limit");
+        assert_eq!(entry(1, vec![RuleType::CatProduction(vec![50])]).trust_fund(300, 700), None);
+        assert_eq!(entry(1, vec![RuleType::TrustFund(Vec::new())]).trust_fund(300, 700), None, "a fund with no amount is no fund");
+    }
+
+    // Each rule's parameters mean what the battle does with them, and a list the battle would not take reads as nothing.
+    #[test]
+    fn a_rule_reads_its_parameters_the_way_the_battle_does() {
+        assert_eq!(RuleType::from_parts(6, vec![100, 100, 100, 100, 20, 100]).effect(), RuleEffect::CooldownPercent([100, 100, 100, 100, 20, 100]));
+        assert_eq!(RuleType::from_parts(6, vec![100, 100]).effect(), RuleEffect::Unread, "a rarity list needs all six rarities");
+        assert_eq!(RuleType::from_parts(8, vec![16, 2, 60]).effect(), RuleEffect::ExtraDeploys { rarity_mask: 16, extra: 2, gap: 60 });
+        assert_eq!(RuleType::from_parts(10, vec![1, 12, 2, 200]).effect(), RuleEffect::Speed { cats: Pace::Fixed(12), enemies: Pace::Scaled(200) });
+        assert_eq!(RuleType::from_parts(11, vec![0, 200, 99_999]).effect(), RuleEffect::CompoundingCost { growth: Growth::OfCost, percent: 200, cap: 99_999 });
+        assert_eq!(
+            RuleType::from_parts(12, vec![0, 25_000, 600, 6, 0, 0, 0, 0, 0, 0]).effect(),
+            RuleEffect::Fever { points: 25_000, length: 600, rule: Box::new(RuleType::CatProduction(vec![0; 6])) },
+            "the rule a fever switches on rides behind its own three values",
+        );
+        assert_eq!(RuleType::from_parts(13, vec![1]).effect(), RuleEffect::Unread);
     }
 }

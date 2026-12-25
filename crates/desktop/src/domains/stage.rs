@@ -26,7 +26,7 @@ use foundry::domains::settings::{Settings, SidebarBehavior};
 use foundry::domains::stage::filter::enemy::EnemyFilter;
 use foundry::domains::stage::filter::StageFilterState;
 use foundry::domains::stage::scanner::{self, StageBundle};
-use foundry::domains::stage::sheet::{self, Subject};
+use foundry::domains::stage::sheet::{self, Savings, Subject};
 use foundry::domains::stage::{fixedlineup as core_fixedlineup, GlobalMapId, GlobalStageId, StageDataState};
 use foundry::systems::statblock::{StageFonts, build_stage_image, save_stage_to_disk};
 use foundry::systems::treasure::Bonus;
@@ -96,6 +96,7 @@ pub struct State {
     cached_key: Option<u64>,
     scan_generation: u64,
     bonus: Bonus,
+    savings: Savings,
     filter: filter::State,
     list: list::State,
     info: info::State,
@@ -119,6 +120,7 @@ impl Default for State {
             cached_key: None,
             scan_generation: 0,
             bonus: Bonus::default(),
+            savings: Savings::default(),
             filter: filter::State::default(),
             list: list::State::default(),
             info: info::State::default(),
@@ -398,6 +400,15 @@ impl State {
         task
     }
 
+    pub(crate) fn set_savings(&mut self, savings: Savings, global_ctx: GlobalContext<'_>) {
+        if self.savings == savings {
+            return;
+        }
+
+        self.savings = savings;
+        self.refresh_summary(global_ctx);
+    }
+
     pub(crate) fn refresh_summary(&mut self, global_ctx: GlobalContext<'_>) {
         let selected = self.data.selected_stage.as_ref().and_then(|id| self.data.registry.stages.get(id)).and_then(|stage| {
             let map_key = GlobalMapId { category: stage.category.clone(), map: stage.map_id };
@@ -405,12 +416,12 @@ impl State {
             self.data.registry.maps.get(&map_key).map(|map| (stage, map))
         });
 
-        self.battleground.refresh(selected, self.selected_crown, &global_ctx);
+        self.battleground.refresh(selected, self.selected_crown, self.savings, &global_ctx);
         self.continuation.refresh(selected.map(|(stage, _)| stage), &self.data.registry.stages, &global_ctx.vault.vfs);
     }
 
-    pub fn view<'a>(&'a self, settings: &Settings, global_ctx: GlobalContext<'a>) -> Element<'a, Message> {
-        let mut base = self.view_main_panel(global_ctx);
+    pub fn view<'a>(&'a self, settings: &Settings, global_ctx: GlobalContext<'a>, sandboxed: bool) -> Element<'a, Message> {
+        let mut base = self.view_main_panel(global_ctx, sandboxed);
 
         if settings.stages.sidebar_behavior == SidebarBehavior::Push {
             let push_spacer = space()
@@ -538,7 +549,7 @@ impl State {
         Some(status("Scanning Stages...", Some(format!("{} / {}", done, total))))
     }
 
-    fn view_main_panel<'a>(&'a self, global_ctx: GlobalContext<'a>) -> Element<'a, Message> {
+    fn view_main_panel<'a>(&'a self, global_ctx: GlobalContext<'a>, sandboxed: bool) -> Element<'a, Message> {
         if let Some(progress) = self.scan_status() {
             return progress;
         }
@@ -604,7 +615,7 @@ impl State {
             content = content.push(self.fixedlineup.view(&resolved, preset, vfs, global_ctx.names, cat_scanner::vault_width(global_ctx.vault)));
         }
 
-        content = content.push(self.battleground.view(stage, map, self.selected_crown, &self.data.enemy_registry, &self.data.enemy_name_registry, global_ctx.treasure));
+        content = content.push(self.battleground.view(stage, map, self.selected_crown, &self.data, global_ctx.treasure, sandboxed));
 
         smooth_scroll(
             scrollable(content)

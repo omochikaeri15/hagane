@@ -7,10 +7,9 @@ use std::time::Instant;
 use std::sync::Arc;
 
 use slint::{Color, ComponentHandle, ModelRc, SharedString, VecModel};
-use tracing::warn;
 
 use codex::chapter::Category;
-use codex::chapter::map::{BonusType, LockSkipDataEntry, RuleType, ScoreBonusMapEntry, SpecialRulesMapEntry};
+use codex::chapter::map::{BonusType, LockSkipDataEntry, ScoreBonusMapEntry};
 use codex::chapter::stage::{AbilityType, BossType, CannonType, CataminGrade, CertificationPreset, CostType, EnemyAmount, EvolutionForm, RewardStructure, ScatCpuSetting, TreasureType};
 use codex::combat::Identity;
 use codex::common::{BreakHandling, strip_html_tags};
@@ -28,7 +27,7 @@ use foundry::domains::stage::filter::treasure::TreasureFilter;
 use foundry::domains::stage::filter::{StageFilterState, StageLookupContext};
 use foundry::domains::stage::fixedlineup::{self as core_fixedlineup, ResolvedSlot};
 use foundry::domains::stage::scanner::StageBundle;
-use foundry::domains::stage::sheet::{self, Subject};
+use foundry::domains::stage::sheet::{self, Savings, Subject};
 use foundry::domains::stage::{GlobalMapId, GlobalStageId, Map, Stage, StageDataState, continuation, cost, files as stage_files, materials, names, navigate, restrictions, treasure as stage_treasure};
 use foundry::systems::combat::registry::Magnification;
 use foundry::systems::combat::{NameBook, present_identities};
@@ -500,70 +499,6 @@ fn format_base_hp(base_hp_perc: u32, dojo: bool) -> String {
     }
 
     if base_hp_perc == 100 { "-".to_owned() } else { format!("{base_hp_perc}%") }
-}
-
-fn rule_parameters(rule: &RuleType) -> &[u32] {
-    match rule {
-        RuleType::TrustFund(params)
-        | RuleType::CooldownEquality(params)
-        | RuleType::LineupLimit(params)
-        | RuleType::RarityLimit(params)
-        | RuleType::CheapLabor(params)
-        | RuleType::CatCost(params)
-        | RuleType::CatProduction(params)
-        | RuleType::TotalDeployLimit(params)
-        | RuleType::MoreThanOne(params)
-        | RuleType::MegaCatCannon(params)
-        | RuleType::UniformMotion(params)
-        | RuleType::CompoundingCost(params)
-        | RuleType::Unknown(_, params) => params,
-    }
-}
-
-fn rule_name(rule: &RuleType) -> String {
-    match rule {
-        RuleType::TrustFund(params) => format!("Trust Fund {params:?}"),
-        RuleType::CooldownEquality(params) => format!("Cooldown Equality {params:?}"),
-        RuleType::LineupLimit(params) => format!("Lineup Limit {params:?}"),
-        RuleType::RarityLimit(params) => format!("Rarity Limit {params:?}"),
-        RuleType::CheapLabor(params) => format!("Cheap Labor {params:?}"),
-        RuleType::CatCost(params) => format!("Cat Cost {params:?}"),
-        RuleType::CatProduction(params) => format!("Cat Production {params:?}"),
-        RuleType::TotalDeployLimit(params) => format!("Total Deploy Limit {params:?}"),
-        RuleType::MoreThanOne(params) => format!("More Than One {params:?}"),
-        RuleType::MegaCatCannon(params) => format!("Mega Cat Cannon {params:?}"),
-        RuleType::UniformMotion(params) => format!("Uniform Motion {params:?}"),
-        RuleType::CompoundingCost(params) => format!("Compounding Cost {params:?}"),
-        RuleType::Unknown(id, params) => format!("Unknown Rule {id} {params:?}"),
-    }
-}
-
-fn special_rule(rule: &SpecialRulesMapEntry, ctx: &GlobalContext<'_>) -> String {
-    let key = if !rule.explanation_label.is_empty() {
-        rule.explanation_label.clone()
-    } else if let Some(prefix) = rule.name_label.trim().strip_suffix("Name") {
-        format!("{prefix}Explanation")
-    } else {
-        String::new()
-    };
-    let raw = if key.is_empty() { "" } else { ctx.localizable.lookup(&key).unwrap_or("") };
-    let mut description = strip_html_tags(raw, BreakHandling::Space);
-
-    if description.is_empty() {
-        if !key.is_empty() {
-            warn!(key = %key, name_label = %rule.name_label, "missing localization for special rule explanation, falling back to raw enum parsing");
-        }
-
-        return rule.rules.iter().map(rule_name).collect::<Vec<_>>().join("\n");
-    }
-
-    for target in &rule.rules {
-        for param in rule_parameters(target) {
-            description = description.replacen("%d", &param.to_string(), 1);
-        }
-    }
-
-    description
 }
 
 fn bonus_parameters(bonus: &BonusType) -> &[u32] {
@@ -1752,7 +1687,7 @@ fn refresh_battleground(ui: &AppWindow, images: &Images, vault: &Arc<Vault>, glo
     let stages = ui.global::<Stages>();
     let id_width = data.enemy_registry.values().next().map_or(0, |entry| entry.id_width);
     let restrictions = restrictions::parse_restrictions(stage, crown as i8, *ctx);
-    let rule = map.special_rules.as_ref().map(|rule| special_rule(rule, ctx));
+    let rule = map.special_rules.as_ref().map(|rule| sheet::special_rule(rule, ctx, Savings::default()));
     let bonus = map.score_bonuses.as_ref().map(|bonus| score_bonus(bonus, ctx));
     let crowns = crown.saturating_add(1);
     let chapter = treasure::chapter(&stage.category, stage.map_id);

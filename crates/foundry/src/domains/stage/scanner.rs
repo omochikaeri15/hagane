@@ -280,6 +280,7 @@ fn rule_id(rule: &RuleType) -> u8 {
         RuleType::MegaCatCannon(_) => 9,
         RuleType::UniformMotion(_) => 10,
         RuleType::CompoundingCost(_) => 11,
+        RuleType::Fever(_) => 12,
         RuleType::Unknown(id, _) => *id,
     }
 }
