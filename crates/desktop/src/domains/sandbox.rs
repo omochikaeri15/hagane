@@ -132,6 +132,7 @@ pub struct State {
     purpose: popup::State,
     notice: Vec<markdown::Item>,
     noticed: Option<std::time::Instant>,
+    landing: purpose::Landing,
     unlocks_in: u32,
     snag: popup::State,
     snag_saved: popup::State,
@@ -177,6 +178,7 @@ impl Default for State {
             purpose: popup::State::default(),
             notice: Vec::new(),
             noticed: None,
+            landing: purpose::Landing::default(),
             unlocks_in: purpose::WAIT_SECONDS,
             snag: popup::State::default(),
             snag_saved: popup::State::default(),
@@ -399,6 +401,14 @@ impl State {
 
     pub(crate) fn set_settled(&mut self, settled: bool) {
         self.settled = settled;
+    }
+
+    pub(crate) fn set_landing(&mut self, landing: purpose::Landing) {
+        self.landing = landing;
+    }
+
+    pub(crate) fn landing(&self) -> purpose::Landing {
+        self.landing
     }
 
     pub(crate) fn set_modded(&mut self, modded: Option<String>) {
@@ -1129,7 +1139,7 @@ impl State {
                     match session.purpose() {
                         Some(reason) => {
                             if self.noticed.is_none() {
-                                self.notice = crate::common::markdown::parse(&reason.text());
+                                self.notice = crate::common::markdown::parse(&reason.text(self.landing));
                                 self.noticed = Some(std::time::Instant::now());
                             }
 

@@ -15,10 +15,12 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
-use slint::{ComponentHandle, Timer, TimerMode};
+use slint::{ComponentHandle, StyledText, Timer, TimerMode};
 use tracing::info;
 
 use foundry::common::architecture;
+use foundry::domains::mods::{NOTICE_TITLE, barred, notice};
+use foundry::domains::sandbox::purpose;
 use foundry::systems::treasure::Bonus;
 
 use crate::catalog::Catalogs;
@@ -28,7 +30,7 @@ use crate::images::Images;
 use crate::memory::Memory;
 use crate::settings::State;
 use crate::{picker, update, viewer};
-use crate::{AppWindow, Page, Shell, bridge};
+use crate::{AppWindow, DialogKind, Page, Shell, bridge};
 
 const TOAST_MS: u64 = 3000;
 
@@ -52,6 +54,7 @@ pub struct Context {
     pub viewer: viewer::Shared,
     pub appearances: Cell<Option<u32>>,
     pub picker: picker::Shared,
+    barred: Cell<Option<&'static str>>,
     pages: RefCell<Option<Rc<Pages>>>,
     globals: RefCell<Option<Rc<Globals>>>,
     timers: RefCell<Vec<Timer>>,
@@ -62,6 +65,12 @@ pub struct Context {
 
 impl Context {
     pub fn new(window: &AppWindow, state: Rc<State>, memory: Rc<Memory>, engine: Rc<Engine>) -> Rc<Self> {
+        let reason = barred();
+
+        if reason.is_some() && state.settings().files.unlock_game_mount {
+            state.apply(|settings| settings.files.unlock_game_mount = false);
+        }
+
         let context = Rc::new(Self {
             state,
             memory,
@@ -71,6 +80,7 @@ impl Context {
             viewer: viewer::State::shared(),
             appearances: Cell::new(None),
             picker: picker::Shared::default(),
+            barred: Cell::new(reason),
             pages: RefCell::new(None),
             globals: RefCell::new(None),
             timers: RefCell::new(Vec::new()),
@@ -112,6 +122,39 @@ impl Context {
 
     pub fn pages(&self) -> Option<Rc<Pages>> {
         self.pages.borrow().clone()
+    }
+
+    pub fn barred(&self) -> Option<&'static str> {
+        self.barred.get()
+    }
+
+    pub fn refuse(&self, ui: &AppWindow) {
+        let shell = ui.global::<Shell>();
+
+        shell.set_notice_open(true);
+        shell.invoke_summon(DialogKind::Notice);
+    }
+
+    pub fn landing(&self) -> purpose::Landing {
+        purpose::Landing::of(self.barred().is_some())
+    }
+
+    pub fn rekey(self: &Rc<Self>, ui: &AppWindow) {
+        let reason = barred();
+
+        self.barred.set(reason);
+
+        if reason.is_none() {
+            return ui.global::<Shell>().set_notice_open(false);
+        }
+
+        if self.state.settings().files.unlock_game_mount {
+            self.state.apply(|settings| settings.files.unlock_game_mount = false);
+        }
+
+        if let Some(pages) = self.pages() {
+            mods::lock(ui, &pages.mods, self);
+        }
     }
 
     pub fn keep_timer(&self, timer: Timer) {
@@ -215,6 +258,8 @@ impl Context {
     fn entered(self: &Rc<Self>, ui: &AppWindow, page: Page) {
         let config = self.state.settings().scanner_config(self.engine.mounted());
 
+        ui.global::<Shell>().set_notice_open(false);
+
         if let Some(pages) = self.pages() {
             if page != Page::Files {
                 files::leave(ui, &pages.files, self);
@@ -259,6 +304,10 @@ impl Context {
                 if let Some(pages) = self.pages() {
                     mods::entered(ui, &pages.mods, self);
                 }
+
+                if self.barred().is_some() {
+                    self.refuse(ui);
+                }
             }
             Page::Files => {
                 if let Some(pages) = self.pages() {
@@ -285,6 +334,21 @@ impl Context {
 
 pub fn wire(window: &AppWindow, context: &Rc<Context>) {
     let shell = window.global::<Shell>();
+    let told = notice();
+
+    shell.set_notice_title(NOTICE_TITLE.into());
+    shell.set_notice_text(StyledText::from_markdown(&told).unwrap_or_else(|_| StyledText::from_plain_text(&told)));
+    shell.set_notice_okay(purpose::OKAY.into());
+
+    {
+        let weak = window.as_weak();
+
+        shell.on_notice_closed(move || {
+            if let Some(ui) = weak.upgrade().filter(|ui| ui.global::<Shell>().get_page() == Page::Mods) {
+                ui.global::<Shell>().invoke_navigate(Page::Home);
+            }
+        });
+    }
 
     {
         let (weak, context) = (window.as_weak(), Rc::clone(context));

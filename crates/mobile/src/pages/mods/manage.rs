@@ -293,6 +293,10 @@ fn start(ui: &AppWindow, hub: &Hub, action: Action) {
         return;
     };
 
+    if let Some(reason) = hub.ctx.barred() {
+        return conclude(ui, hub, action, Verdict::refused(reason));
+    }
+
     if action == Action::Restore {
         if !backup::held(&name) {
             return;

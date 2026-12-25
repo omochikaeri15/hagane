@@ -11,7 +11,7 @@ use crate::common::job::JobEvent;
 use crate::common::solid;
 use crate::domains::import::engine::keys;
 
-use super::{taken, ModMetadata, ASSETS, METADATA};
+use super::{barred, taken, ModMetadata, ASSETS, METADATA};
 
 #[derive(Clone, PartialEq, Default, Debug)]
 pub enum ModImportTab {
@@ -39,6 +39,8 @@ pub struct ModImportState {
 
 pub fn run_new(name: String, emit: impl Fn(JobEvent) + Sync) -> Result<(), String> {
     let log = |line: String| emit(JobEvent::Log(line));
+
+    barred().map_or(Ok(()), |reason| Err(reason.to_owned()))?;
 
     let safe_name = name.replace(&['<', '>', ':', '"', '/', '\\', '|', '?', '*'][..], "").trim().to_string();
 

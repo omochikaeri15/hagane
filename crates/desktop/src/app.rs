@@ -289,6 +289,7 @@ enum ActivePopup {
     ModsMerge,
     ModsPassword,
     ModsRig,
+    ModsNotice,
     SettingsKeys,
     SettingsExceptions,
     SettingsBackups,
@@ -333,7 +334,7 @@ enum ActivePopup {
 
 impl ActivePopup {
     #[cfg(test)]
-    const ALL: [Self; 58] = [
+    const ALL: [Self; 59] = [
         Self::InitErrors,
         Self::Updater,
         Self::VersionNotice,
@@ -352,6 +353,7 @@ impl ActivePopup {
         Self::ModsMerge,
         Self::ModsPassword,
         Self::ModsRig,
+        Self::ModsNotice,
         Self::SettingsKeys,
         Self::SettingsExceptions,
         Self::SettingsBackups,
@@ -415,6 +417,7 @@ impl ActivePopup {
             Self::ModsMerge => popup::Kind::ModMerge,
             Self::ModsPassword => popup::Kind::ModPassword,
             Self::ModsRig => popup::Kind::ModRig,
+            Self::ModsNotice => popup::Kind::ModNotice,
             Self::SettingsKeys => popup::Kind::Keys,
             Self::SettingsExceptions => popup::Kind::Exceptions,
             Self::SettingsBackups => popup::Kind::Backups,
@@ -751,6 +754,8 @@ impl HaganeApp {
         }
 
         self.current_page = page;
+        self.mods_state.heed(page == Page::Mods);
+        self.sync_popup(ActivePopup::ModsNotice, self.mods_state.notice_open());
 
         let task = match page {
             Page::Home => {
@@ -1284,6 +1289,22 @@ impl HaganeApp {
         self.mark_finder();
 
         debug!(ms = started.elapsed().as_millis(), "Edit Mod list rebuilt");
+    }
+
+    fn bar(&mut self) -> Option<&'static str> {
+        self.mods_state.rekey();
+
+        let reason = self.mods_state.barred();
+
+        self.settings_state.bar(reason.is_some());
+        self.sandbox_state.set_landing(purpose::Landing::of(reason.is_some()));
+        self.sync_popup(ActivePopup::ModsNotice, self.mods_state.notice_open());
+
+        if reason.is_some() {
+            self.settings.files.unlock_game_mount = false;
+        }
+
+        reason
     }
 
     fn mark_finder(&mut self) {
@@ -1921,8 +1942,10 @@ impl HaganeApp {
                     self.editor.flush_mod(&self.vault.vfs);
                 }
 
+                let dismissed = matches!(msg, mods::Message::Dismiss) && self.current_page == Page::Mods;
                 let mounted = self.mods_state.active_mod();
                 let task = self.mods_state.update(msg, &self.settings, &self.vault, &self.stage_state.data.registry).map(Message::Mod);
+                let task = if dismissed { Task::batch([task, self.navigate(Page::Home)]) } else { task };
                 self.mods_state.sync_state(&mut self.app_state.mods);
                 self.editor.follow_mod(self.mods_state.editable_mod().as_deref(), &self.vault.vfs);
 
@@ -1947,6 +1970,7 @@ impl HaganeApp {
                 self.sync_popup(ActivePopup::ModsMerge, self.mods_state.merge_popup_open());
                 self.sync_popup(ActivePopup::ModsPassword, self.mods_state.password_popup_open());
                 self.sync_popup(ActivePopup::ModsRig, self.mods_state.rig_popup_open());
+                self.sync_popup(ActivePopup::ModsNotice, self.mods_state.notice_open());
 
                 let task = Task::batch([task, self.author_stages()]);
 
@@ -2198,7 +2222,12 @@ impl HaganeApp {
                 }
 
                 if redirected {
-                    return Task::batch([task, self.navigate(Page::Mods)]);
+                    let page = match self.sandbox_state.landing() {
+                        purpose::Landing::Mods => Page::Mods,
+                        purpose::Landing::Home => Page::Home,
+                    };
+
+                    return Task::batch([task, self.navigate(page)]);
                 }
 
                 task
@@ -2300,7 +2329,20 @@ impl HaganeApp {
                 let scanned_with = self.scanner_fingerprint();
                 let treasures_before = self.settings.general.treasures.clone();
                 let forced_before = self.settings.mods.force_name_fallbacks;
+                let keyed = matches!(msg, gui_settings::Message::Keys(_));
+                let pried = matches!(msg, gui_settings::Message::ToggleUnlockGameMount(true));
                 let task = self.settings_state.update(msg, &mut self.settings, &mut self.app_state).map(Message::Settings);
+
+                let unmounted = keyed
+                    .then(|| self.bar())
+                    .flatten()
+                    .and_then(|_| self.mods_state.active_mod())
+                    .map(|active| self.update(Message::Mod(mods::Message::ToggleModStatus(active))));
+
+                if pried {
+                    self.mods_state.notify();
+                    self.sync_popup(ActivePopup::ModsNotice, self.mods_state.notice_open());
+                }
 
                 if self.settings.general.treasures != treasures_before || self.settings.mods.force_name_fallbacks != forced_before {
                     self.refresh_treasure();
@@ -2343,7 +2385,7 @@ impl HaganeApp {
 
                 let restored = self.settings_state.take_restored().map(|name| self.restored_backup(&name));
 
-                Task::batch(iter::once(task).chain(relocalize).chain(rescan).chain(left_nightly).chain(reloaded).chain(restored))
+                Task::batch(iter::once(task).chain(unmounted).chain(relocalize).chain(rescan).chain(left_nightly).chain(reloaded).chain(restored))
             }
         }
     }
@@ -2427,7 +2469,7 @@ impl HaganeApp {
 
         let popups = popup::layered(popups.into_iter().map(|(_, kind, view)| (kind, view)).collect());
 
-        let modal = self.active_popups.iter().any(|popup| matches!(popup, ActivePopup::SandboxAcknowledge | ActivePopup::SettingsProvider));
+        let modal = self.active_popups.iter().any(|popup| matches!(popup, ActivePopup::SandboxAcknowledge | ActivePopup::SettingsProvider | ActivePopup::ModsNotice));
 
         let layers = match (expanded, modal) {
             (Some(expanded), true) => stack![content_container, sidebar_overlay, expanded, crate::widget::scrim(), popups],
@@ -2821,6 +2863,7 @@ impl HaganeApp {
                             .attributes_popup_view(self.enemy_state.filter_art(), self.window_size, &self.names)
                             .map(|view| view.map(Message::Stage))
                     }
+                    ActivePopup::ModsNotice => self.mods_state.notice_view(self.window_size, self.theme()).map(|view| view.map(Message::Mod)),
                     ActivePopup::ModsImport => {
                         if !matches!(self.current_page, Page::Mods) {
                             return None;

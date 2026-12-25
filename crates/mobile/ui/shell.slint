@@ -1,6 +1,6 @@
 export enum Page { home, cats, enemies, stages, sandbox, mods, files, import, utilities, help, settings }
 
-export enum DialogKind { none, changelog, cat-filter, enemy-filter, stage-filter, stage-attributes, mods-add, mods-export, finder, form, animation-settings, sandbox-filter, lineups, unit, orb, jail-bonuses, version, keys, cloud, exceptions, languages, update, picker, source, terms, export, lineup-manage, backups, mods-manage, mods-audit, mods-merge, mods-password, mods-board, nameplate }
+export enum DialogKind { none, changelog, cat-filter, enemy-filter, stage-filter, stage-attributes, mods-add, mods-export, finder, form, animation-settings, sandbox-filter, lineups, unit, orb, jail-bonuses, version, keys, cloud, exceptions, languages, update, picker, source, terms, export, lineup-manage, backups, mods-manage, mods-audit, mods-merge, mods-password, mods-board, nameplate, notice }
 
 export struct Tab {
     title: string,
@@ -39,6 +39,11 @@ export global Shell {
     callback navigate(Page);
     callback engine-landed();
     callback back();
+    in-out property <bool> notice-open;
+    in property <string> notice-title;
+    in property <styled-text> notice-text;
+    in property <string> notice-okay;
+    callback notice-closed();
     in-out property <length> press-x;
     in-out property <length> press-y;
     in-out property <bool> press-edge;

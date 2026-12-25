@@ -67,6 +67,19 @@ pub fn touched(ui: &AppWindow, state: &Shared) {
     }
 }
 
+pub fn lock(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
+    let active = {
+        let held = state.borrow();
+
+        (!held.mounting).then(|| held.data.active_mod()).flatten()
+    };
+
+    if let Some(folder) = active {
+        warn!(mod_name = %folder, "Proprietary information went missing, disabling the mounted mod");
+        mount(ui, state, context, Some(folder.clone()), None, folder);
+    }
+}
+
 pub fn entered(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
     if let Some(rows) = &state.borrow().finder {
         finder::sync(ui, rows, context);
@@ -672,6 +685,11 @@ fn toggle(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
         (previous, enabling.then(|| folder.clone()), folder)
     };
 
+    if plan.1.is_some() && context.barred().is_some() {
+        warn!(mod_name = %plan.2, "Refusing to enable a mod, proprietary information is missing");
+        return context.refuse(ui);
+    }
+
     mount(ui, state, context, plan.0, plan.1, plan.2);
 }
 
@@ -708,6 +726,8 @@ fn mount(ui: &AppWindow, state: &Shared, context: &Rc<Context>, previous: Option
 }
 
 fn mount_finished(ui: &AppWindow, state: &Shared, context: &Rc<Context>, folder: String, enabled: bool, error: Option<String>) {
+    let rebarred = enabled && error.is_none() && context.barred().is_some();
+
     {
         let mut held = state.borrow_mut();
 
@@ -730,6 +750,10 @@ fn mount_finished(ui: &AppWindow, state: &Shared, context: &Rc<Context>, folder:
                 }
             }
         }
+    }
+
+    if rebarred {
+        return lock(ui, state, context);
     }
 
     refresh(ui, state, context);

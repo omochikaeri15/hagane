@@ -1390,6 +1390,30 @@ impl UserKeys {
             (check_hash(&self.ko.key, EXPECTED_HASHES[3].0), check_hash(&self.ko.iv, EXPECTED_HASHES[3].1)),
         ]
     }
+
+    pub fn proven(&self) -> bool {
+        [Region::Ja, Region::En, Region::Tw, Region::Ko]
+            .iter()
+            .zip(self.validate())
+            .any(|(&region, (key, iv))| self.has_key_for(region) && key && iv)
+    }
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::*;
+
+    // Mods open on a region whose Key and IV both match their hash. Nothing typed, or anything
+    // typed that is not the real pair, has to stay locked whatever else is filled in.
+    #[test]
+    fn only_a_real_pair_proves_the_keys() {
+        assert!(!UserKeys::default().proven());
+
+        let junk = RegionKey { key: "0123456789abcdef0123456789abcdef".to_owned(), iv: "fedcba9876543210fedcba9876543210".to_owned() };
+        let filled = UserKeys { ja: junk.clone(), en: junk.clone(), tw: junk.clone(), ko: junk };
+
+        assert!(!filled.proven());
+    }
 }
 #[cfg(test)]
 mod onion_tests {

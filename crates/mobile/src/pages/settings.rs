@@ -405,6 +405,7 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
         }
 
         if let Some(ui) = weak.upgrade() {
+            ctx.rekey(&ui);
             refresh(&ui, &held, &ctx);
         }
     });
@@ -420,6 +421,7 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
         }
 
         if let Some(ui) = weak.upgrade() {
+            ctx.rekey(&ui);
             refresh(&ui, &held, &ctx);
         }
     });
@@ -453,6 +455,7 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
                         })
                         .is_some();
 
+                    ctx.rekey(ui);
                     landing.borrow_mut().keys_load = Some(success);
                     later(&landing, ui, ctx, FEEDBACK_MS, |state| state.keys_load = None);
                     ui.global::<Settings>().set_keys_open(true);
@@ -512,6 +515,7 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
             later(&held, &ui, &ctx, CONFIRM_MS, |state| state.keys_confirm = false);
         }
 
+        ctx.rekey(&ui);
         refresh(&ui, &held, &ctx);
     });
 
@@ -676,6 +680,21 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
         }
     });
 
+    let (held, ctx, weak) = on(&state, context, window);
+    settings.on_toggle_unlock_game(move |value| {
+        let reason = ctx.barred().filter(|_| value);
+
+        ctx.state.apply(|settings| settings.files.unlock_game_mount = value && reason.is_none());
+
+        if let Some(ui) = weak.upgrade() {
+            if reason.is_some() {
+                ctx.refuse(&ui);
+            }
+
+            refresh(&ui, &held, &ctx);
+        }
+    });
+
     macro_rules! toggle {
         ($callback:ident, $field:expr) => {{
             let (held, ctx, weak) = on(&state, context, window);
@@ -700,7 +719,6 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
     toggle!(on_toggle_invalid_enemies, |settings: &mut foundry::domains::settings::Settings, value| settings.enemy_data.show_invalid_enemies = value);
     toggle!(on_toggle_invalid_stages, |settings: &mut foundry::domains::settings::Settings, value| settings.stages.show_invalid_stages = value);
     toggle!(on_toggle_force_names, |settings: &mut foundry::domains::settings::Settings, value| settings.mods.force_name_fallbacks = value);
-    toggle!(on_toggle_unlock_game, |settings: &mut foundry::domains::settings::Settings, value| settings.files.unlock_game_mount = value);
     toggle!(on_toggle_ignore_modified, |settings: &mut foundry::domains::settings::Settings, value| settings.game_data.ignore_modified_app = value);
     toggle!(on_toggle_auto_camera, |settings: &mut foundry::domains::settings::Settings, value| settings.animation.auto_set_camera_region = value);
 

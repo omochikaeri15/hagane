@@ -168,7 +168,7 @@ fn adopt_walk(vault: &Vault, index: u64) {
 impl Engine {
     pub fn start(window: &AppWindow, state: &Rc<State>, memory: &Rc<Memory>) -> Rc<Self> {
         let (jobs, inbox) = mpsc::channel::<Job>();
-        let mounted = memory.mounted();
+        let mounted = memory.mounted().filter(|_| mods::barred().is_none());
         let shared = Arc::new(Shared {
             vault: RwLock::new(Arc::new(Vault::with_priority(&state.settings().general.language_priority))),
             mounted: Mutex::new(mounted.clone()),

@@ -131,6 +131,7 @@ impl HaganeApp {
         app.enemy_state.restore_state(&app.app_state.enemy);
         app.stage_state.restore_state(&app.app_state.stage);
         app.mods_state.restore_state(&app.app_state.mods);
+        app.bar();
         app.files_state.restore_state(&app.app_state.files);
         app.help_state.restore_state(&app.app_state.help);
         app.seedtrack_state.restore_state(&app.app_state.seedtrack);

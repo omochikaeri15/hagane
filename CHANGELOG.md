@@ -1,5 +1,6 @@
 Changes:
 - Colosseum gimmicks that have no localized text are now written in words.
+- Made "Mods" feature access consistent across all platforms.
 
 Bug Fixes:
 - Fixed a bug that caused certain letters to sit too high for generated nameplates.

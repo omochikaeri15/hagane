@@ -269,9 +269,10 @@ pub enum Kind {
     ModMerge,
     ModPassword,
     ModRig,
+    ModNotice,
 }
 
-pub(crate) const KIND_COUNT: usize = 194;
+pub(crate) const KIND_COUNT: usize = 195;
 
 const KINDS: [Kind; KIND_COUNT] = [
     Kind::CatFilter,
@@ -468,6 +469,7 @@ const KINDS: [Kind; KIND_COUNT] = [
     Kind::ModMerge,
     Kind::ModPassword,
     Kind::ModRig,
+    Kind::ModNotice,
 ];
 
 impl Kind {
@@ -667,6 +669,7 @@ impl Kind {
             Self::ModMerge => "mod_merge",
             Self::ModPassword => "mod_password",
             Self::ModRig => "mod_rig",
+            Self::ModNotice => "mod_notice",
         }
     }
 

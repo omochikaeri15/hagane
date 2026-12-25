@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use tracing::error;
 
 #[cfg(feature = "mods")]
-use crate::domains::settings::UserKeys;
+use crate::domains::{sandbox::purpose, settings::UserKeys};
 
 #[cfg(feature = "mods")]
 pub use disk::{ModData, ModDataState, adopt, adopt_as, assets_root, create, disable, enable, ensure, ensure_as, find, find_all, locate, place, reserved, taken};
@@ -41,6 +41,12 @@ pub(crate) const FILES: &str = ".files";
 #[cfg(feature = "mods")]
 pub(crate) const CACHE: &str = ".cache";
 
+#[cfg(feature = "mods")]
+pub const NOTICE_TITLE: &str = "Proprietary Information Required";
+
+#[cfg(feature = "mods")]
+pub const NOTICE: &str = "Hagane requires proprietary information before it can be used to create mods. Return when you provide this information to Hagane and you will gain access to the modding feature.";
+
 const PACK_PARTS: [&str; 2] = ["assets/DownloadLocal.list", "assets/DownloadLocal.pack"];
 
 #[cfg(feature = "mods")]
@@ -52,6 +58,16 @@ pub(crate) fn ciphers(user_keys: &UserKeys) -> Result<Keys, String> {
         error!(reason = %reason, "The decryption keys cannot be read");
         reason.to_string()
     })
+}
+
+#[cfg(feature = "mods")]
+pub fn barred() -> Option<&'static str> {
+    (!UserKeys::load().proven()).then_some(NOTICE)
+}
+
+#[cfg(feature = "mods")]
+pub fn notice() -> String {
+    format!("{NOTICE}\n\n**{}**{}", purpose::OKAY, purpose::HOMEWARD)
 }
 
 pub fn kept_placement(name: &str) -> Option<(String, bool)> {

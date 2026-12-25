@@ -150,6 +150,7 @@ pub struct State {
     backups: backups::State,
     snapshot: snapshot::State,
     source: source::State,
+    barred: bool,
 }
 
 const LICENSES: &str = concat!(
@@ -205,6 +206,7 @@ impl Default for State {
             backups: backups::State::default(),
             snapshot: snapshot::State::default(),
             source: source::State::default(),
+            barred: false,
         }
     }
 }
@@ -410,7 +412,7 @@ impl State {
                 Task::none()
             }
             Message::ToggleUnlockGameMount(val) => {
-                core_settings.files.unlock_game_mount = val;
+                core_settings.files.unlock_game_mount = val && !self.barred;
                 Task::none()
             }
             Message::ToggleAutoCamera(val) => {
@@ -491,6 +493,10 @@ impl State {
 
     pub fn keys_popup_open(&self) -> bool {
         self.keys.is_open
+    }
+
+    pub(crate) fn bar(&mut self, barred: bool) {
+        self.barred = barred;
     }
 
     pub fn open_account(&mut self, creatable: bool, region: Region) {
