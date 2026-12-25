@@ -196,6 +196,7 @@ struct Outcome {
     dupe: Option<Hit>,
     pulled: Option<Pulled>,
     pulled_dupe: Option<Pulled>,
+    doubles: bool,
 }
 
 struct Table {
@@ -298,6 +299,18 @@ struct Search<'a> {
     limited: AtomicBool,
     capped: AtomicBool,
     prize: bool,
+}
+
+fn repeats(banner: &Banner, state: u32, unit: u32) -> bool {
+    draw(banner, state, Some(unit), None).is_some_and(|next| next.rerolls > 0)
+}
+
+pub fn doubles(banner: &Banner, state: u32, last: Option<u32>) -> bool {
+    draw(banner, state, last, None).is_some_and(|rolled| rolled.rerolls > 0 || repeats(banner, rolled.end, rolled.unit))
+}
+
+pub fn switches(markets: &[Market], state: u32, last: Option<u32>, at: i64) -> bool {
+    markets.iter().any(|market| matches!(market.venue, Venue::Rare { .. }) && market.starts <= at && at < market.ends && doubles(market.banner, state, last))
 }
 
 fn pay(count: u32, halves: &mut u32) -> u32 {
@@ -446,7 +459,8 @@ impl Search<'_> {
                 };
 
                 let dupe = draw(market.banner, start, Some(plain.unit), None).filter(|rolled| rolled.rerolls > 0);
-                let guaranteed = matches!(market.venue, Venue::Rare { .. }) && market.banner.guaranteed.is_some();
+                let rare = matches!(market.venue, Venue::Rare { .. });
+                let guaranteed = rare && market.banner.guaranteed.is_some();
                 let pulled = |last: Option<u32>| {
                     pull(market.banner, start, Spot(spot), last).map(|pulled| Pulled { units: pulled.rolls.iter().map(|(_, unit)| *unit).collect(), next: pulled.next.0 })
                 };
@@ -457,6 +471,7 @@ impl Search<'_> {
                     dupe: dupe.map(|rolled| Hit { unit: rolled.unit, tier: rolled.tier, next: spot + rolled.spent }),
                     pulled: if guaranteed { pulled(None) } else { None },
                     pulled_dupe: if guaranteed && dupe.is_some() { pulled(Some(plain.unit)) } else { None },
+                    doubles: rare && repeats(market.banner, plain.end, plain.unit),
                 }
             })
             .collect();
@@ -467,6 +482,14 @@ impl Search<'_> {
         risky.dedup();
 
         Table { outcomes, risky }
+    }
+
+    fn switching(&self, table: &Table, last: Option<u32>, time: usize) -> bool {
+        self.markets.iter().zip(&self.windows).zip(&table.outcomes).any(|((market, window), outcome)| {
+            matches!(market.venue, Venue::Rare { .. })
+                && window.is_some_and(|(first, closing)| first <= time && time <= closing)
+                && (outcome.doubles || (outcome.dupe.is_some() && last.is_some() && last == outcome.first))
+        })
     }
 
     fn rolls(&self, market: usize, pull_kind: Pull, from: usize, last: Option<u32>) -> Option<(Vec<(usize, u32)>, usize)> {
@@ -850,7 +873,7 @@ impl Frontier<'_> {
                         continue;
                     }
 
-                    if !useful && dodged >= dodges {
+                    if !useful && (dodged >= dodges || !search.switching(table, cand.last, time)) {
                         continue;
                     }
 
@@ -928,9 +951,14 @@ fn spent(steps: &[Step], markets: &[Market], search: &Search) -> (Spend, Vec<u32
     let mut spend = Spend::default();
     let mut got = vec![0u8; search.wanted.len()];
     let mut seen = HashSet::new();
+    let mut last = search.goal.last;
 
     for step in steps {
         let mut fresh = false;
+        let ticketed = matches!(step.pull, Pull::Platinum | Pull::Legend);
+        let switch = ticketed && step.rolls.first().and_then(|(spot, _)| search.seeds.get(*spot)).is_some_and(|state| switches(markets, *state, last, step.at));
+
+        last = step.rolls.last().map(|(_, unit)| *unit).or(last);
 
         for (_, unit) in &step.rolls {
             if let Some(slot) = search.slot(*unit)
@@ -956,11 +984,11 @@ fn spent(steps: &[Step], markets: &[Market], search: &Search) -> (Spend, Vec<u32
             Pull::Fifteen => spend.fifteens += 1,
             Pull::Platinum => {
                 spend.platinum += 1;
-                spend.platinum_dodges += u32::from(!fresh);
+                spend.platinum_dodges += u32::from(!fresh && switch);
             }
             Pull::Legend => {
                 spend.legend += 1;
-                spend.legend_dodges += u32::from(!fresh);
+                spend.legend_dodges += u32::from(!fresh && switch);
             }
         }
     }
@@ -1257,6 +1285,28 @@ mod tests {
         let planned = run(&framed, &markets, &AtomicBool::new(false));
 
         assert!(planned.steps.is_empty());
+    }
+
+    // Two of the same rare in a row is a switch whichever of the two rolls is asked about, and only on an open banner.
+    #[test]
+    fn a_double_rare_reads_as_a_switch_from_either_roll() {
+        let banner = rare_only(&[1, 2, 3]);
+        let (state, first) = (1u32..)
+            .find_map(|state| {
+                let first = draw(&banner, state, None, None)?;
+
+                repeats(&banner, first.end, first.unit).then_some((state, first))
+            })
+            .unwrap();
+        let calm = (1u32..).find(|state| !doubles(&banner, *state, None)).unwrap();
+        let open = [Market { banner: &banner, starts: 0, ends: 10, venue: Venue::Rare { tickets: true } }];
+
+        assert!(doubles(&banner, state, None));
+        assert!(doubles(&banner, first.end, Some(first.unit)));
+        assert!(!doubles(&banner, first.end, None), "the second rare only switches after the first");
+        assert!(switches(&open, state, None, 5));
+        assert!(!switches(&open, state, None, 10), "a closed banner has no switch to dodge");
+        assert!(!switches(&open, calm, None, 5));
     }
 
     // A Platinum Ticket is worth more than a roll's cat food, so it is never spent just to move along.

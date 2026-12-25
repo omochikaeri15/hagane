@@ -22,6 +22,7 @@ pub struct Charge<'a> {
     pub pull: Pull,
     pub rolls: &'a [(usize, u32)],
     pub paid: Option<Resource>,
+    pub switch: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -118,11 +119,11 @@ pub fn tally(charges: &[Charge<'_>], targets: &[(u32, u32)], budget: &Budget, pr
             Resource::RareTicket => bill.tickets += 1,
             Resource::Platinum => {
                 bill.platinum += 1;
-                bill.platinum_dodges += u32::from(!fresh);
+                bill.platinum_dodges += u32::from(!fresh && charge.switch);
             }
             Resource::Legend => {
                 bill.legend += 1;
-                bill.legend_dodges += u32::from(!fresh);
+                bill.legend_dodges += u32::from(!fresh && charge.switch);
             }
             Resource::CatFood | Resource::Guaranteed => (),
         }
@@ -137,16 +138,24 @@ pub fn tally(charges: &[Charge<'_>], targets: &[(u32, u32)], budget: &Budget, pr
 mod tests {
     use std::sync::atomic::AtomicBool;
 
-    use codex::gacha::{Banner, LEGEND};
+    use codex::gacha::{seed_at, Banner, Spot, LEGEND};
 
-    use super::super::plan::{run, Aim, Goal, Market, Reserve};
+    use super::super::plan::{run, switches, Aim, Goal, Market, Reserve};
     use super::*;
 
-    fn charges<'a>(planned: &'a super::super::plan::Planned, markets: &[Market<'_>]) -> Vec<Charge<'a>> {
+    fn charges<'a>(planned: &'a super::super::plan::Planned, markets: &[Market<'_>], goal: &Goal) -> Vec<Charge<'a>> {
+        let mut last = goal.last;
+
         planned
             .steps
             .iter()
-            .map(|step| Charge { venue: markets[step.market].venue, guaranteed: markets[step.market].banner.guaranteed.is_some(), pull: step.pull, rolls: &step.rolls, paid: None })
+            .map(|step| {
+                let switch = step.rolls.first().is_some_and(|(spot, _)| switches(markets, seed_at(goal.seed, Spot(*spot)), last, step.at));
+
+                last = step.rolls.last().map(|(_, unit)| *unit).or(last);
+
+                Charge { venue: markets[step.market].venue, guaranteed: markets[step.market].banner.guaranteed.is_some(), pull: step.pull, rolls: &step.rolls, paid: None, switch }
+            })
             .collect()
     }
 
@@ -174,7 +183,7 @@ mod tests {
             for seed in [12_345, 777, 90_210] {
                 let goal = Goal { seed, last: None, rows: 300, from: 0, until: i64::MAX, targets: vec![(51, 2), (6, 1), (70, 1), (53, 1)], priority, reserve: Reserve::Legend, aim: Aim::Targets, limit: 0, budget, worth: Vec::new(), owned: Vec::new(), rarity: Vec::new() };
                 let planned = run(&goal, &markets, &AtomicBool::new(false));
-                let tallied = tally(&charges(&planned, &markets), &goal.targets, &budget, priority);
+                let tallied = tally(&charges(&planned, &markets, &goal), &goal.targets, &budget, priority);
 
                 assert_eq!(tallied.bill, Bill { np: 0, novelty: 0, ..planned.bill });
                 assert_eq!(tallied.complete, planned.complete);
@@ -186,7 +195,7 @@ mod tests {
     #[test]
     fn rolls_past_the_budget_follow_the_priority() {
         let rolls = [(0, 1)];
-        let single = Charge { venue: Venue::Rare { tickets: true }, guaranteed: false, pull: Pull::Single, rolls: &rolls, paid: None };
+        let single = Charge { venue: Venue::Rare { tickets: true }, guaranteed: false, pull: Pull::Single, rolls: &rolls, paid: None, switch: false };
         let budget = Budget { cat_food: SINGLE, tickets: 1, ..Budget::default() };
 
         let tickets = tally(&[single; 4], &[], &budget, Priority::Tickets);
@@ -202,7 +211,7 @@ mod tests {
     #[test]
     fn a_switched_roll_hands_its_ticket_on() {
         let rolls = [(0, 1)];
-        let single = |paid| Charge { venue: Venue::Rare { tickets: true }, guaranteed: false, pull: Pull::Single, rolls: &rolls, paid };
+        let single = |paid| Charge { venue: Venue::Rare { tickets: true }, guaranteed: false, pull: Pull::Single, rolls: &rolls, paid, switch: false };
         let budget = Budget { cat_food: 1_000, tickets: 1, ..Budget::default() };
 
         let guessed = tally(&[single(None), single(None)], &[], &budget, Priority::Tickets);
@@ -217,10 +226,26 @@ mod tests {
     #[test]
     fn a_choice_the_banner_refuses_is_ignored() {
         let rolls = [(0, 1)];
-        let charge = Charge { venue: Venue::Rare { tickets: false }, guaranteed: false, pull: Pull::Single, rolls: &rolls, paid: Some(Resource::RareTicket) };
+        let charge = Charge { venue: Venue::Rare { tickets: false }, guaranteed: false, pull: Pull::Single, rolls: &rolls, paid: Some(Resource::RareTicket), switch: false };
         let tallied = tally(&[charge], &[], &Budget { tickets: 5, ..Budget::default() }, Priority::Tickets);
 
         assert_eq!(tallied.paid, [Resource::CatFood]);
         assert_eq!(tallied.bill.cat_food, SINGLE);
+    }
+
+    // A ticket is only a dodge when it takes a track switch away, and never when it lands a target.
+    #[test]
+    fn a_ticket_that_avoids_no_switch_is_not_a_dodge() {
+        let rolls = [(0, 50)];
+        let ticket = |switch| Charge { venue: Venue::Platinum, guaranteed: false, pull: Pull::Platinum, rolls: &rolls, paid: None, switch };
+        let budget = Budget { platinum: 2, platinum_dodges: 1, ..Budget::default() };
+
+        let plain = tally(&[ticket(false)], &[], &budget, Priority::Tickets);
+        let dodging = tally(&[ticket(true)], &[], &budget, Priority::Tickets);
+        let wanted = tally(&[ticket(true)], &[(50, 1)], &budget, Priority::Tickets);
+
+        assert_eq!((plain.bill.platinum, plain.bill.platinum_dodges), (1, 0));
+        assert_eq!((dodging.bill.platinum, dodging.bill.platinum_dodges), (1, 1));
+        assert_eq!((wanted.bill.platinum, wanted.bill.platinum_dodges), (1, 0));
     }
 }

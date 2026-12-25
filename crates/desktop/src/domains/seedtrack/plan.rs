@@ -962,17 +962,31 @@ impl Planner {
 
         let keyed = keyed(listings);
         let steps = plan.result.as_ref().map_or(&[][..], |result| result.steps.as_slice());
+        let seed = plan.result.as_ref().map_or(0, |result| result.seed);
+        let markets: Vec<Market<'_>> = listings.iter().map(|listing| Market { banner: &listing.banner, starts: listing.starts, ends: listing.ends, venue: venue(listing) }).collect();
+        let mut last = plan.result.as_ref().and_then(|result| result.last);
         let charges: Vec<Charge<'_>> = steps
             .iter()
             .map(|step| {
                 let rolled = rolled_on(step, &keyed, listings);
+                let pull = rolled.map_or(step.pull, |(_, kind)| kind);
+                let home = keyed.get(&step.banner).filter(|home| home.special.is_none());
+                let switch = matches!(pull, Pull::Platinum | Pull::Legend)
+                    && step.rolls.first().is_some_and(|(spot, _)| {
+                        let state = seed_at(seed, Spot(*spot));
+
+                        home.map_or_else(|| seedtrack::switches(&markets, state, last, step.at), |home| seedtrack::doubles(&home.banner, state, last))
+                    });
+
+                last = step.rolls.last().map(|(_, unit)| *unit).or(last);
 
                 Charge {
                     venue: rolled.map_or(Venue::Rare { tickets: false }, |(listing, _)| venue(listing)),
                     guaranteed: rolled.is_some_and(|(listing, _)| listing.banner.guaranteed.is_some()),
-                    pull: rolled.map_or(step.pull, |(_, kind)| kind),
+                    pull,
                     rolls: &step.rolls,
                     paid: step.paid,
+                    switch,
                 }
             })
             .collect();
