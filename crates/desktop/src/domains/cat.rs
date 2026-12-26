@@ -394,6 +394,15 @@ impl State {
         ])
     }
 
+    pub(crate) fn retable(&mut self, vault: &Vault) -> Task<Message> {
+        self.details.clear_combos();
+        self.dynamic_stats.replace(None);
+
+        let available = filter::Available::of(&self.data.cats, vault);
+
+        Task::batch([self.filter.refresh_available(available).map(Message::Filter), self.orbs.retable(vault).map(Message::Orbs)])
+    }
+
     pub(crate) fn inspect(&mut self, id: u32, form: usize, level: &str, talents: &HashMap<u8, u8>, orbs: &[Option<u32>]) {
         self.selected_cat = Some(id);
         self.selected_form = form;

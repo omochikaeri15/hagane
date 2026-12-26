@@ -386,6 +386,7 @@ pub struct Vfs {
     cache: RwLock<FxHashMap<MountKey, Arc<[u8]>>>,
     priority: RwLock<Vec<String>>,
     generation: AtomicU64,
+    shape: AtomicU64,
     sorted: RwLock<Sorted>,
     printed: RwLock<Printed>,
     trace: Option<Mutex<BTreeSet<PathBuf>>>,
@@ -396,6 +397,8 @@ pub struct Vfs {
 struct Mutation<'a> {
     mounts: RwLockWriteGuard<'a, Index>,
     generation: &'a AtomicU64,
+    shape: &'a AtomicU64,
+    steady: bool,
 }
 
 impl Deref for Mutation<'_> {
@@ -415,6 +418,10 @@ impl DerefMut for Mutation<'_> {
 impl Drop for Mutation<'_> {
     fn drop(&mut self) {
         self.generation.fetch_add(1, Ordering::Relaxed);
+
+        if !self.steady {
+            self.shape.fetch_add(1, Ordering::Relaxed);
+        }
     }
 }
 
@@ -432,6 +439,7 @@ impl Vfs {
             cache: RwLock::new(FxHashMap::default()),
             priority: RwLock::new(complete),
             generation: AtomicU64::new(0),
+            shape: AtomicU64::new(0),
             sorted: RwLock::new(None),
             printed: RwLock::new(None),
             trace: None,
@@ -451,6 +459,7 @@ impl Vfs {
             cache: RwLock::new(FxHashMap::default()),
             priority: RwLock::new(priority),
             generation: AtomicU64::new(0),
+            shape: AtomicU64::new(0),
             sorted: RwLock::new(None),
             printed: RwLock::new(None),
             trace: Some(Mutex::new(BTreeSet::new())),
@@ -587,7 +596,7 @@ impl Vfs {
         self.mounts
             .write()
             .ok()
-            .map(|mounts| Mutation { mounts, generation: &self.generation })
+            .map(|mounts| Mutation { mounts, generation: &self.generation, shape: &self.shape, steady: false })
     }
 
     #[cfg(feature = "mods")]
@@ -878,7 +887,7 @@ impl Vfs {
     }
 
     fn catalog(&self) -> Arc<[MountKey]> {
-        let generation = self.generation.load(Ordering::Relaxed);
+        let generation = self.shape.load(Ordering::Relaxed);
 
         if let Ok(cached) = self.sorted.read()
             && let Some((stamp, names)) = cached.as_ref()
@@ -1317,7 +1326,9 @@ impl Mount for (&str, &Path) {
         let shadowed = mount.files.get(name).filter(|entry| entry.path != relative).map(|entry| mount.root.join(&entry.path));
 
         let Some(previous) = shadowed else {
-            mount.files.insert(name.into(), Entry { path: relative, mtime, len });
+            let known = mount.files.insert(name.into(), Entry { path: relative, mtime, len }).is_some();
+
+            mounts.steady = known;
 
             return Ok(Vec::new());
         };
@@ -1539,6 +1550,36 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn a_rewritten_file_keeps_the_name_list_and_a_new_file_rebuilds_it() {
+        // Every keystroke in an editor rewrites one mod file. The sorted list of every name
+        // only depends on which names exist, so a rewrite must not throw it away; in an
+        // unoptimized build rebuilding it cost over 100 ms per write.
+        let scratch = Scratch::new("steady");
+        let patch = scratch.0.join("patch");
+
+        fs::write(patch.join("held.csv"), "0\n").expect("seed file");
+
+        let vfs = Vfs::with_priority(&[String::new()]);
+        vfs.create(scratch.0.as_path()).expect("mount the scratch dir");
+
+        let mount = vfs.mounted().first().cloned().expect("one mount");
+        let before = vfs.catalog();
+        let print = vfs.fingerprint();
+
+        fs::write(patch.join("held.csv"), "a longer line\n").expect("rewrite");
+        vfs.create((mount.as_ref(), patch.join("held.csv").as_path())).expect("re-index the rewrite");
+
+        assert!(Arc::ptr_eq(&before, &vfs.catalog()), "the same names, so the same list");
+        assert_ne!(print, vfs.fingerprint(), "the file itself still counts as changed");
+
+        fs::write(patch.join("fresh.csv"), "0\n").expect("new file");
+        vfs.create((mount.as_ref(), patch.join("fresh.csv").as_path())).expect("index the new file");
+
+        assert_eq!(vfs.glob("fresh"), [Box::from("fresh.csv")]);
+        assert!(!Arc::ptr_eq(&before, &vfs.catalog()));
     }
 
     #[test]

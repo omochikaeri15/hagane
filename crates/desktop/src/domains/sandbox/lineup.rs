@@ -495,6 +495,18 @@ impl State {
         adopted
     }
 
+    pub fn retable(&mut self, app_state: &AppState, ctx: GlobalContext<'_>) -> Task<Message> {
+        let started = Instant::now();
+        let refreshed = self.inspector.retable(ctx.vault).map(Message::Cat);
+
+        self.combos.invalidate();
+        self.settle(app_state, ctx);
+
+        debug!(total_ms = started.elapsed().as_millis(), "Sandbox lineup took the changed cat tables");
+
+        refreshed
+    }
+
     pub fn set_banner_form(&mut self, banner_form: usize) {
         self.banner_form = banner_form;
         self.inspector.set_banner_form(banner_form);

@@ -2213,7 +2213,7 @@ pub(crate) fn context(app: &HaganeApp, target: Option<Target>) -> Context {
         levels: level_payloads(&sources(app), focus, reached(Target::CatLevels), reached(Target::CatForms))
             .into_iter()
             .chain(talent_payloads(app, focus, reached(Target::CatTalents)))
-            .chain(combo_payloads(app, focus, target))
+            .chain(combo_payloads(app, focus, target, broad))
             .chain(stage_data_payloads(app, focus, reached(Target::StageData) || reached(Target::StageDrops)))
             .chain(map_drop_payloads(app, focus, reached(Target::MapDrops)))
             .chain(drop_chara_payloads(app, focus, reached(Target::StageDrops)))
@@ -2651,7 +2651,7 @@ fn icon_subject(focus: &Focus, target: Option<Target>, broad: bool) -> Option<Ic
 }
 
 fn prose_payloads(app: &HaganeApp, focus: &Focus, target: Option<Target>, broad: bool) -> Vec<ProseTarget> {
-    if let Some(Target::CatCombo(line)) = target {
+    if let Some(Target::CatCombo(line)) = target.filter(|_| !broad) {
         return combo_name_target(&sources(app), focus, Some(line)).into_iter().collect();
     }
 
@@ -2690,8 +2690,8 @@ fn prose_payloads(app: &HaganeApp, focus: &Focus, target: Option<Target>, broad:
         .collect()
 }
 
-fn combo_payloads(app: &HaganeApp, focus: &Focus, target: Option<Target>) -> Vec<LevelTarget> {
-    if !figures_tab(app, figures::Subject::Combo) {
+fn combo_payloads(app: &HaganeApp, focus: &Focus, target: Option<Target>, broad: bool) -> Vec<LevelTarget> {
+    if broad || !figures_tab(app, figures::Subject::Combo) {
         return Vec::new();
     }
 
@@ -2703,7 +2703,7 @@ fn combo_payloads(app: &HaganeApp, focus: &Focus, target: Option<Target>) -> Vec
 }
 
 fn combo_list(app: &HaganeApp, focus: &Focus, target: Option<Target>, broad: bool) -> Option<ComboList> {
-    let carded = matches!(target, Some(Target::CatCombo(_)));
+    let carded = !broad && matches!(target, Some(Target::CatCombo(_)));
 
     if carded || focus.page != Page::Cats || !figures_tab(app, figures::Subject::Combo) || !(broad || !combo_joined(app, focus)) {
         return None;

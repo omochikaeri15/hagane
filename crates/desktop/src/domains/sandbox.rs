@@ -436,6 +436,11 @@ impl State {
         self.lineup.adopt_cats(cats, app_state, ctx).map(Message::Lineup)
     }
 
+    pub(crate) fn retable(&mut self, app_state: &AppState, ctx: GlobalContext<'_>) -> Task<Message> {
+        self.config.reload(&ctx.vault.vfs, ctx.names);
+        self.lineup.retable(app_state, ctx).map(Message::Lineup)
+    }
+
     pub(crate) fn set_banner_form(&mut self, banner_form: usize) {
         self.lineup.set_banner_form(banner_form);
     }

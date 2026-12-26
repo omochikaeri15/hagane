@@ -281,13 +281,6 @@ fn sighted(unit: Unit) -> Sight {
     }
 }
 
-fn eclipsed(pressed: &Target, other: &Target) -> bool {
-    match (pressed, other) {
-        (Target::Edit(Aimed::CatCombo(_), near), Target::Edit(Aimed::CatCombos | Aimed::CatExplanation, far)) => near == far,
-        _ => false,
-    }
-}
-
 fn crafted(makes: Vec<Made>, mount: &str) -> Vec<Item> {
     makes
         .into_iter()
@@ -406,7 +399,7 @@ impl Menu {
         let broad = context::settings().peek().files.context_scope == ContextScope::Broad;
         let carded = matches!(target, Target::Edit(Aimed::CatCombo(_), _));
         let mut held: Vec<Target> = match broad {
-            true => self.reach.peek().iter().chain(self.aside.peek().iter()).filter(|other| !eclipsed(target, other)).cloned().collect(),
+            true => self.reach.peek().iter().chain(self.aside.peek().iter()).cloned().collect(),
             false => self
                 .reach
                 .peek()
@@ -418,7 +411,7 @@ impl Menu {
                 .collect(),
         };
 
-        if *target != Target::Page && !held.contains(target) {
+        if *target != Target::Page && !(broad && carded) && !held.contains(target) {
             held.push(target.clone());
         }
 
@@ -961,19 +954,6 @@ mod tests {
         assert_eq!(listed.children.len(), 3);
         assert_eq!(listed.children[0].children[2].asks, Some(CONFIRM_SHORT_LABEL), "deleting the mod's sheet asks first");
         assert!(listed.children[1].children[2].deed.is_none(), "nothing to delete where the mod has no copy");
-    }
-
-    // a right-click on a combo card is about that combo: the tab's own combo and description entries step aside
-    #[test]
-    fn a_combo_card_hides_the_tabs_combo_and_description_entries() {
-        let sight = Sight { cat: Some(44), ..Sight::default() };
-        let card = Target::Edit(Aimed::CatCombo(7), sight.clone());
-
-        assert!(eclipsed(&card, &Target::Edit(Aimed::CatCombos, sight.clone())));
-        assert!(eclipsed(&card, &Target::Edit(Aimed::CatExplanation, sight.clone())));
-        assert!(!eclipsed(&card, &Target::Edit(Aimed::CatIcon, sight.clone())));
-        assert!(!eclipsed(&card, &Target::Edit(Aimed::CatCombos, Sight { cat: Some(45), ..Sight::default() })));
-        assert!(!eclipsed(&Target::Edit(Aimed::CatIcon, sight.clone()), &Target::Edit(Aimed::CatCombos, sight)));
     }
 
     // a menu that would run off the right or the bottom opens to the other side of the cursor

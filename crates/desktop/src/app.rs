@@ -866,6 +866,8 @@ impl HaganeApp {
             return Task::none();
         }
 
+        let started = Instant::now();
+
         if self.rebuild_running {
             self.replay.extend(paths.iter().cloned());
         }
@@ -995,6 +997,7 @@ impl HaganeApp {
             return self.rebuild_content();
         }
 
+        let indexed = started.elapsed();
         let cat_config = self.settings.scanner_config(None);
         let touched_cats = evicted.cats.then(|| cat_scanner::touched(&self.cat_state.data.cats, &self.vault, &tables));
 
@@ -1019,13 +1022,19 @@ impl HaganeApp {
         self.cat_state.invalidate_assets(&changed, &self.vault, &cat_config);
         self.enemy_state.invalidate_assets(&enemies, &enemy_data, &self.vault, self.settings.show_invalid_enemies());
 
-        if touched_cats.is_some_and(|touched| touched.shared) {
+        let reshared = touched_cats.is_some_and(|touched| touched.shared);
+
+        if reshared {
             self.cat_state.reshare(&self.vault);
         }
+
+        let rescanned = started.elapsed();
 
         self.cat_state.reload_selected(&self.vault, &cat_config);
         self.enemy_state.reload_selected(&self.vault, self.settings.show_invalid_enemies());
         self.stage_state.reload_selected(&self.vault, self.settings.stages.show_invalid_stages);
+
+        let reselected = started.elapsed();
 
         if !enemy_data.is_empty() {
             self.stage_state.sync_enemies(&self.enemy_state.data.enemies, &self.vault);
@@ -1043,6 +1052,7 @@ impl HaganeApp {
             other: evicted.other || !items.is_empty(),
         };
 
+        let refreshed = started.elapsed();
         let finder_task = match renamed || pruned || !remounted_mods.is_empty() || editor::retouch(self, &edited, shift) {
             true => self.outdate_finder(),
             false => {
@@ -1055,11 +1065,29 @@ impl HaganeApp {
         self.index_dirty = true;
         self.last_change_at = Some(Instant::now());
 
-        if units.is_empty() && cat_data.is_empty() && !evicted.cats {
-            return Task::batch([files_task, stage_rescan, finder_task]);
-        }
+        let found = started.elapsed();
+        let relisted = !units.is_empty() || !cat_data.is_empty() || reshared;
+        let sandbox_task = match (relisted, evicted.cats) {
+            (true, _) => self.adopt_sandbox_cats(),
+            (false, true) => self.retable_sandbox(),
+            (false, false) => Task::none(),
+        };
+        let total = started.elapsed();
 
-        Task::batch([files_task, stage_rescan, finder_task, self.adopt_sandbox_cats()])
+        debug!(
+            files = paths.len(),
+            indexed_ms = indexed.as_millis(),
+            rescanned_ms = (rescanned - indexed).as_millis(),
+            reselected_ms = (reselected - rescanned).as_millis(),
+            refreshed_ms = (refreshed - reselected).as_millis(),
+            finder_ms = (found - refreshed).as_millis(),
+            sandbox_ms = (total - found).as_millis(),
+            total_ms = total.as_millis(),
+            relisted,
+            "File changes applied"
+        );
+
+        Task::batch([files_task, stage_rescan, finder_task, sandbox_task])
     }
 
     fn refresh_stages(&mut self, before: &StageStore, tables: &[&str], relist: bool) -> Task<Message> {
@@ -2712,6 +2740,12 @@ impl HaganeApp {
         self.sync_popup(ActivePopup::SandboxJailbreakExport, self.sandbox_state.jailbreak_export_open());
         self.sync_popup(ActivePopup::SandboxJailbreakFilter, self.sandbox_state.jailbreak_filter_open());
         self.sync_popup(ActivePopup::SandboxLineupManage, self.sandbox_state.lineup_manage_open());
+    }
+
+    fn retable_sandbox(&mut self) -> Task<Message> {
+        let global_ctx = GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.sandbox_treasure, names: &self.names };
+
+        self.sandbox_state.retable(&self.app_state, global_ctx).map(Message::Sandbox)
     }
 
     fn adopt_sandbox_cats(&mut self) -> Task<Message> {

@@ -114,6 +114,14 @@ pub struct State {
 }
 
 impl State {
+    pub fn retable(&mut self, vault: &Vault) -> Task<Message> {
+        if Arc::ptr_eq(&self.orbs, &vault.vds.cats.orbs(&vault.vfs)) {
+            return Task::none();
+        }
+
+        self.load(vault)
+    }
+
     pub fn load(&mut self, vault: &Vault) -> Task<Message> {
         let vfs = &vault.vfs;
         let effects = effect_names(vfs);
