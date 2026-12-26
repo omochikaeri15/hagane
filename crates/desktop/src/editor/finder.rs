@@ -235,12 +235,12 @@ impl State {
         self.frame.raised()
     }
 
-    pub(super) fn take_choice(&mut self, target: Option<String>) -> Option<Pick> {
+    pub(super) fn take_choice(&mut self, target: Option<String>, values: EditorMode) -> Option<Pick> {
         if !std::mem::take(&mut self.choosing) {
             return None;
         }
 
-        Some(super::adopted(self.catalog.pick(self.picked?)?, target?))
+        Some(super::adopted(self.catalog.headed(self.picked?, values)?, target?))
     }
 
     pub(super) fn failed(&mut self) -> Task<Message> {

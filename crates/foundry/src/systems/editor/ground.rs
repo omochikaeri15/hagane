@@ -21,6 +21,13 @@ pub const TITLE: &str = "Setup & Spawns";
 
 pub const BUFFER_MARK: char = '!';
 pub const ENEMY_CEILING: usize = 11;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Crowd {
+    Roomy,
+    Full,
+    Crowded,
+}
 pub const COMMON_WIDTH: usize = 10;
 pub const FIRST_ENEMY: i32 = 0;
 pub const SEEDS: [(usize, i32); 7] = [
@@ -44,6 +51,11 @@ pub const SCORE_COLUMN: usize = 10;
 pub const TIME_COLUMN: usize = 12;
 pub const KILLS_COLUMN: usize = 13;
 pub const ADD_LABEL: &str = "Add Enemy";
+pub const FULL_LABEL: &str = "Max Enemy IDs Reached!";
+pub const FULL_TIP: &str = concat!(
+    "The max amount of Enemy IDs are present on the battlefield!\n",
+    "The game faults when 11 or more Enemy IDs are defined",
+);
 pub const CROWDED_LABEL: &str = "Too Many Enemy IDs!";
 pub const CROWDED_TIP: &str = concat!(
     "There are too many Enemy IDs present on the battlefield!\n",
@@ -603,16 +615,51 @@ impl Draft {
         self.dirty = true;
     }
 
-    pub fn crowded(&self) -> bool {
+    pub fn crowd(&self) -> Crowd {
         if self.plan.values == EditorMode::Raw {
-            return false;
+            return Crowd::Roomy;
         }
 
-        (self.chrome..self.rows.len())
+        let held = (self.chrome..self.rows.len())
             .map(|row| self.reads(row, ENEMY_ID))
             .collect::<std::collections::BTreeSet<i32>>()
-            .len()
-            >= ENEMY_CEILING
+            .len();
+
+        match held {
+            held if held >= ENEMY_CEILING => Crowd::Crowded,
+            held if held + 1 == ENEMY_CEILING => Crowd::Full,
+            _ => Crowd::Roomy,
+        }
+    }
+
+    pub fn crowded(&self) -> bool {
+        self.crowd() == Crowd::Crowded
+    }
+
+    pub fn admits(&self, row: usize, raw: i32) -> bool {
+        if self.plan.values == EditorMode::Raw {
+            return true;
+        }
+
+        let mut held: std::collections::BTreeSet<i32> = (self.chrome..self.rows.len()).filter(|at| *at != row).map(|at| self.reads(at, ENEMY_ID)).collect();
+
+        held.insert(raw);
+        held.len() < ENEMY_CEILING
+    }
+
+    fn fielded(&self) -> std::collections::BTreeSet<i32> {
+        (self.chrome..self.rows.len()).map(|row| self.reads(row, ENEMY_ID)).collect()
+    }
+
+    pub fn spare(&self, pictured: impl Fn(u32) -> bool) -> Option<i32> {
+        if self.crowd() == Crowd::Roomy {
+            return None;
+        }
+
+        let held = self.fielded();
+        let shown = |raw: &i32| u32::try_from(raw.saturating_add(ENEMY_OFFSET)).is_ok_and(&pictured);
+
+        held.iter().copied().find(shown).or_else(|| held.first().copied())
     }
 
     pub fn shift(&mut self, row: usize, onto: usize) {
@@ -633,10 +680,12 @@ impl Draft {
         self.restock();
     }
 
-    pub fn add(&mut self) {
-        if self.crowded() {
-            return;
-        }
+    pub fn add(&mut self, spare: Option<i32>) {
+        let reused = match (self.crowd(), spare) {
+            (Crowd::Roomy, _) => None,
+            (Crowd::Full | Crowd::Crowded, Some(raw)) if self.fielded().contains(&raw) => Some(raw),
+            (Crowd::Full | Crowd::Crowded, _) => return,
+        };
 
         let width = self
             .rows
@@ -661,6 +710,10 @@ impl Draft {
         self.lines.insert(at.min(self.lines.len()), fields.join(&self.delimiter.to_string()));
 
         self.restock();
+
+        if let Some(raw) = reused {
+            self.set(self.rows.len().saturating_sub(1), ENEMY_ID, raw);
+        }
     }
 
     pub fn drop(&mut self, row: usize) {
@@ -916,7 +969,11 @@ pub fn planned(sources: &Sources<'_>, pick: &Pick, target: &str, values: EditorM
 
     let chapter = registry.maps.get(&GlobalMapId { category: chosen.category.clone(), map: chosen.map }).map(|map| map.name.trim()).filter(|name| !name.is_empty());
     let named = registry.stages.get(chosen).map(|stage| stage.name.trim()).filter(|name| !name.is_empty());
-    let label = chapter.into_iter().chain(named).chain(std::iter::once(file.as_str())).collect::<Vec<&str>>().join(super::SEPARATOR);
+    let held = match values {
+        EditorMode::Raw => file.as_str(),
+        EditorMode::Resolved => TITLE,
+    };
+    let label = chapter.into_iter().chain(named).chain(std::iter::once(held)).collect::<Vec<&str>>().join(super::SEPARATOR);
 
     Some(plan(label, file, game, Some(target.to_owned()), values))
 }
@@ -987,6 +1044,10 @@ impl Bench {
             Some(held) => Node::pick(Self::id(row, column), offered.iter().map(|word| (*word).to_owned()).collect(), Some(held)).tag("cell fill"),
             None => self.field(row, column),
         }
+    }
+
+    fn admitted(&self, held: &Foe) -> bool {
+        self.picking.is_none_or(|row| self.draft.admits(row, i32::from(u16::try_from(held.id).unwrap_or_default()) - ENEMY_OFFSET))
     }
 
     fn marked(&self, id: u32) -> String {
@@ -1126,7 +1187,11 @@ impl Bench {
         let body = Node::column(vec![
             Node::input(HUNT, self.hunt.clone()).hinted(PICK_HINT).submits(CONFIRM).tag("seat"),
             landing,
-            Node::button(CONFIRM, PICK_CONFIRM, Paint::Primary).live(found.is_some()).tag("seat"),
+            match (found.is_none_or(|held| self.admitted(held)), self.draft.crowd()) {
+                (true, _) => Node::button(CONFIRM, PICK_CONFIRM, Paint::Primary).live(found.is_some()).tag("seat"),
+                (false, Crowd::Crowded) => Node::button(IDLE, CROWDED_LABEL, Paint::Danger).live(false).noted(CROWDED_TIP).tag("seat barred"),
+                (false, _) => Node::button(IDLE, FULL_LABEL, Paint::Inert).live(false).noted(FULL_TIP).tag("seat"),
+            },
         ]);
 
         View { title: PICK_TITLE.to_owned(), family: "enemy-pick".to_owned(), body: Some(body.tag("hunt")), ..View::default() }
@@ -1143,10 +1208,7 @@ impl Panel for Bench {
         heading.extend(seats.iter().map(|(title, span, _)| Node::label(title.clone()).tag("seat").tag(span)));
         heading.push(Node::label(DROP_HEADING).tag("drop"));
 
-        let adding = match draft.crowded() {
-            false => Node::button(ADD, ADD_LABEL, Paint::Primary).tag("add"),
-            true => Node::button(IDLE, CROWDED_LABEL, Paint::Danger).live(false).noted(CROWDED_TIP).tag("add barred"),
-        };
+        let adding = Node::button(ADD, ADD_LABEL, Paint::Primary).tag("add");
         let grid = Node::column(vec![
             Node::row(heading).tag("zhead"),
             Node::haul(HAUL, GRIP_MARK, (draft.chrome()..draft.len()).map(|row| self.spawn(&seats, row)).collect()),
@@ -1219,9 +1281,18 @@ impl Panel for Bench {
 
                 self.draft.set(row, column, i32::try_from(at).unwrap_or_default());
             }
-            Action::Pressed(ADD) => self.draft.add(),
+            Action::Pressed(ADD) => {
+                let spare = self.draft.spare(|id| self.enemies.iter().any(|held| held.id == id && held.icon.is_some()));
+
+                self.draft.add(spare);
+            }
             Action::Pressed(CONFIRM) => {
-                let found = self.resolve(&self.hunt).map(|held| held.id);
+                let found = self.resolve(&self.hunt).filter(|held| self.admitted(held)).map(|held| held.id);
+
+                if found.is_none() && self.resolve(&self.hunt).is_some() {
+                    return;
+                }
+
                 let aimed = self.picking.take();
 
                 self.hunt.clear();

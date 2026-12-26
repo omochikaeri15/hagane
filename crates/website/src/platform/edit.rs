@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use foundry::domains::cat::scanner::CatEntry;
 use foundry::domains::enemy::scanner::EnemyEntry;
-use foundry::domains::settings::{EditorMode, ScannerConfig};
+use foundry::domains::settings::ScannerConfig;
 use foundry::domains::stage::{GlobalMapId, GlobalStageId, StageRegistry};
 use foundry::systems::editor::panel::View;
 
@@ -10,7 +10,7 @@ use super::mods::Mounted;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum EditCommand {
-    Open { config: ScannerConfig, values: EditorMode },
+    Open { config: ScannerConfig },
     Search(String),
     Activate(u32),
     Window { from: u32, count: u32 },

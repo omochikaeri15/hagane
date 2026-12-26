@@ -88,7 +88,6 @@ pub(super) fn Finder(caches: Caches) -> Element {
     let open = (editing.finder_open)();
     let view = (editing.finder)();
     let building = (editing.building)();
-    let values = settings.read().files.editor_mode;
     let enabled = (mods.enabled)();
     let selected = (mods.selected)();
     let facing = enabled.is_some() && enabled == selected;
@@ -97,29 +96,12 @@ pub(super) fn Finder(caches: Caches) -> Element {
 
         move |command: EditCommand| editing.send(mods, &platform, &caches, settings, command)
     });
-    let opener = Callback::new({
-        let (platform, caches) = (platform.clone(), caches.clone());
-
-        move |()| editing.begin(mods, &platform, &caches, settings)
-    });
 
     use_effect(use_reactive!(|open| {
         if !open && editing.finder.peek().is_some() {
             query.set(String::new());
             first.set(0);
             sender.call(EditCommand::Close);
-        }
-    }));
-
-    let mut worded = use_signal(|| values);
-
-    use_effect(use_reactive!(|values| {
-        if *worded.peek() != values {
-            worded.set(values);
-
-            if *editing.finder_open.peek() && editing.finder.peek().is_some() {
-                opener.call(());
-            }
         }
     }));
 

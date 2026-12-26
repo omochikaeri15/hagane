@@ -314,7 +314,7 @@ fn Detail(enemy: SelectedEnemy, globals: Shared) -> Element {
                                     },
                                     "Appearances"
                                 }
-                                div { class: "vrule tall even" }
+                                div { class: "vrule tall snug" }
                                 export::ExportButtons { request: shot }
                             },
                         }

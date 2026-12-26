@@ -263,11 +263,11 @@ pub fn current_plan(sources: &Sources<'_>, focus: &Focus, subject: figures::Subj
 }
 
 pub fn cat_plan(cat: &CatTarget, target_mod: Option<String>, values: EditorMode) -> figures::Plan {
-    figures::plan(figures::Subject::Cat, figures::Address::Line(cat.form), cat.title(), &cat.source, target_mod, values)
+    figures::plan(figures::Subject::Cat, figures::Address::Line(cat.form), cat.title(values), &cat.source, target_mod, values)
 }
 
 pub fn enemy_plan(enemy: &EnemyTarget, target_mod: Option<String>, values: EditorMode) -> figures::Plan {
-    figures::plan(figures::Subject::Enemy, figures::Address::Line(enemy.row), enemy.title(), &enemy.source, target_mod, values)
+    figures::plan(figures::Subject::Enemy, figures::Address::Line(enemy.row), enemy.title(values), &enemy.source, target_mod, values)
 }
 
 pub fn level_plan(
@@ -278,7 +278,8 @@ pub fn level_plan(
 ) -> Option<figures::Plan> {
     let source = scope.source.or(scope.present)?;
 
-    let made = figures::plan(level.subject, level.address, level.label.clone(), source, target_mod, values);
+    let label = super::headed(&level.label, level.subject.title(), scope.name, values);
+    let made = figures::plan(level.subject, level.address, label, source, target_mod, values);
     let made = made.anchored(level.anchor);
 
     Some(match level.columns.is_empty() {
@@ -323,10 +324,15 @@ pub struct EnemyTarget {
 }
 
 impl EnemyTarget {
-    pub fn title(&self) -> String {
+    pub fn title(&self, values: EditorMode) -> String {
+        let held = match values {
+            EditorMode::Raw => self.file.as_str(),
+            EditorMode::Resolved => figures::Subject::Enemy.title(),
+        };
+
         match self.name.as_deref() {
-            Some(name) if !name.is_empty() => [name, self.file.as_str()].join(SEPARATOR),
-            _ => self.file.clone(),
+            Some(name) if !name.is_empty() => [name, held].join(SEPARATOR),
+            _ => held.to_owned(),
         }
     }
 }
@@ -342,12 +348,16 @@ pub struct CatTarget {
 }
 
 impl CatTarget {
-    pub fn title(&self) -> String {
+    pub fn title(&self, values: EditorMode) -> String {
         let form = figures::FORMS.get(self.form).copied().unwrap_or("Unknown");
+        let held = match values {
+            EditorMode::Raw => self.file.as_str(),
+            EditorMode::Resolved => figures::Subject::Cat.title(),
+        };
 
         match self.name.as_deref() {
-            Some(name) => [name, form, self.file.as_str()].join(SEPARATOR),
-            None => [self.file.as_str(), form].join(SEPARATOR),
+            Some(name) => [name, form, held].join(SEPARATOR),
+            None => [held, form].join(SEPARATOR),
         }
     }
 }
@@ -1211,7 +1221,7 @@ pub fn figures_plan(sources: &Sources<'_>, pick: &Pick, target: Option<String>, 
     current_plan(sources, &focus(pick, target), subject, aim, values)
 }
 
-pub fn prose_plan(sources: &Sources<'_>, pick: &Pick, target: Option<String>) -> Option<prose::Plan> {
+pub fn prose_plan(sources: &Sources<'_>, pick: &Pick, target: Option<String>, values: EditorMode) -> Option<prose::Plan> {
     let Pane::Prose(subject) = pick.pane else {
         return None;
     };
@@ -1229,7 +1239,7 @@ pub fn prose_plan(sources: &Sources<'_>, pick: &Pick, target: Option<String>) ->
         _ => prose_target(sources, &focus, subject),
     }?;
 
-    let mut plans = prose_plans(&sources.vault.vfs, &held);
+    let mut plans = prose_plans(&sources.vault.vfs, &held, values);
     let at = plans.iter().position(|plan| plan.file() == pick.file)?;
 
     Some(plans.swap_remove(at))
@@ -1327,10 +1337,10 @@ pub fn combo_name_target(sources: &Sources<'_>, focus: &Focus, line: Option<usiz
     })
 }
 
-pub fn prose_plans(vfs: &Vfs, target: &ProseTarget) -> Vec<prose::Plan> {
+pub fn prose_plans(vfs: &Vfs, target: &ProseTarget, values: EditorMode) -> Vec<prose::Plan> {
     let mount = mount(target.active_mod.as_deref(), target.unlocked);
 
-    plans(vfs, target, &target.asset.scopes(mount.target.is_some()), mount.target).into_iter().flatten().collect()
+    plans(vfs, target, &target.asset.scopes(mount.target.is_some()), mount.target, values).into_iter().flatten().collect()
 }
 
 pub fn exception(sources: &Sources<'_>, focus: &Focus, wanted: String) -> Option<Exception> {
@@ -1545,16 +1555,26 @@ pub fn mount<'a>(active_mod: Option<&'a str>, unlocked: bool) -> Mount<'a> {
     }
 }
 
-pub fn plans(vfs: &Vfs, target: &ProseTarget, scopes: &[Scope<'_>], target_mod: Option<&str>) -> Vec<Option<prose::Plan>> {
+pub fn plans(vfs: &Vfs, target: &ProseTarget, scopes: &[Scope<'_>], target_mod: Option<&str>, values: EditorMode) -> Vec<Option<prose::Plan>> {
+    let tabled = [SEPARATOR, target.asset.key()].concat();
+    let head = match values {
+        EditorMode::Raw => target.label.as_str(),
+        EditorMode::Resolved => target.label.strip_suffix(tabled.as_str()).unwrap_or(&target.label),
+    };
+
     scopes
         .iter()
         .map(|scope| {
             let source = scope.source.or(scope.present)?;
+            let held = match values {
+                EditorMode::Raw => scope.name.to_owned(),
+                EditorMode::Resolved => super::domain(target.subject.title(), scope.name),
+            };
 
             let made = prose::plan(
                 target.subject,
                 target.row,
-                [target.label.as_str(), scope.name].join(SEPARATOR),
+                [head, held.as_str()].join(SEPARATOR),
                 scope.name.to_owned(),
                 source,
                 target_mod.map(str::to_owned),

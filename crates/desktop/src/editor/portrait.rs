@@ -144,15 +144,16 @@ impl Place {
 pub(super) struct Plan {
     sitter: Sitter,
     place: Place,
+    heading: String,
 }
 
 impl Plan {
     fn title(&self) -> String {
-        [self.sitter.name().as_str(), self.place.file.as_str()].join(SEPARATOR)
+        [self.sitter.name().as_str(), self.heading.as_str()].join(SEPARATOR)
     }
 }
 
-pub(super) fn plan(sitter: Sitter, scope: &Scope<'_>, mount: &Mount<'_>) -> Option<Plan> {
+pub(super) fn plan(sitter: Sitter, scope: &Scope<'_>, mount: &Mount<'_>, heading: &str) -> Option<Plan> {
     let game = scope.present.filter(|_| mount.target.is_none());
 
     if mount.locked || (mount.target.is_none() && game.is_none()) {
@@ -161,7 +162,7 @@ pub(super) fn plan(sitter: Sitter, scope: &Scope<'_>, mount: &Mount<'_>) -> Opti
 
     let place = Place { file: scope.name.to_owned(), target_mod: mount.target.map(str::to_owned), game: game.map(Path::to_path_buf) };
 
-    Some(Plan { sitter, place })
+    Some(Plan { sitter, place, heading: heading.to_owned() })
 }
 
 #[derive(Debug, Clone)]

@@ -49,6 +49,7 @@ const HEADER_BUTTON_WIDTH: f32 = 65.0;
 const HEADER_BUTTON_HEIGHT: f32 = 26.0;
 const HEADER_BUTTON_TOP_PADDING: f32 = 5.0;
 const EXPORT_BUTTON_RULE_GAP: f32 = 2.0;
+const ACTION_RULE_GAP: f32 = 14.0;
 const DETAIL_RULE_GAP: f32 = 15.0;
 const DETAIL_RULE_HEIGHT: f32 = 96.0;
 const DIALS_GAP: f32 = 6.0;
@@ -742,6 +743,7 @@ impl EnemyState {
 
         let ruled = || container(rule::vertical(1)).height(Length::Fixed(DETAIL_RULE_HEIGHT));
         let gap = || Space::new().width(Length::Fixed(EXPORT_BUTTON_RULE_GAP));
+        let split = || Space::new().width(Length::Fixed(ACTION_RULE_GAP));
 
         let flow = match self.selected_tab {
             DetailTab::Abilities => row![
@@ -751,17 +753,17 @@ impl EnemyState {
                     self.dials.mode_card(!self.versus).map(Message::Dials),
                     dials::block_card(self.versus, Message::ToggleVersus),
                 ].spacing(DIALS_GAP),
-                gap(),
+                split(),
                 ruled(),
-                gap(),
+                split(),
                 self.export.view().map(Message::Export),
             ],
             DetailTab::Details => row![
                 gap(),
                 self.view_appearances_button(enemy.id),
-                Space::new().width(Length::Fixed(DETAIL_RULE_GAP)),
+                split(),
                 ruled(),
-                gap(),
+                split(),
                 self.export.view().map(Message::Export),
             ],
             DetailTab::Animation => row![
@@ -775,7 +777,7 @@ impl EnemyState {
             self.view_info_box(enemy),
             Space::new().width(Length::Fixed(DETAIL_RULE_GAP)),
             ruled(),
-            sideways(flow.spacing(12).align_y(Vertical::Center)),
+            sideways(flow.align_y(Vertical::Center)),
         ].spacing(12).align_y(Vertical::Center);
 
         column![

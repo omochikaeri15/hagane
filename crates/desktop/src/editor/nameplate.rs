@@ -61,18 +61,19 @@ impl Place {
 pub(super) struct Plan {
     brief: Brief,
     place: Place,
+    heading: String,
 }
 
 impl Plan {
     fn title(&self) -> String {
         match self.brief.name.is_empty() {
-            true => self.place.file.clone(),
-            false => [self.brief.name.as_str(), self.place.file.as_str()].join(SEPARATOR),
+            true => self.heading.clone(),
+            false => [self.brief.name.as_str(), self.heading.as_str()].join(SEPARATOR),
         }
     }
 }
 
-pub(super) fn plan(brief: &Brief, scope: &Scope<'_>, mount: &Mount<'_>) -> Option<Plan> {
+pub(super) fn plan(brief: &Brief, scope: &Scope<'_>, mount: &Mount<'_>, heading: &str) -> Option<Plan> {
     let game = scope.present.filter(|_| mount.target.is_none());
 
     if mount.locked || (mount.target.is_none() && game.is_none()) {
@@ -81,7 +82,7 @@ pub(super) fn plan(brief: &Brief, scope: &Scope<'_>, mount: &Mount<'_>) -> Optio
 
     let place = Place { file: scope.name.to_owned(), target_mod: mount.target.map(str::to_owned), game: game.map(Path::to_path_buf) };
 
-    Some(Plan { brief: brief.clone(), place })
+    Some(Plan { brief: brief.clone(), place, heading: heading.to_owned() })
 }
 
 #[derive(Debug, Clone)]

@@ -2264,7 +2264,7 @@ impl HaganeApp {
 
                 let target = self.editor.choosing().then(|| self.mods_state.editable_mod()).flatten();
 
-                let task = match self.editor.take_choice(target) {
+                let task = match self.editor.take_choice(target, self.settings.files.editor_mode) {
                     Some(pick) => Task::batch([task, self.open_pick(pick)]),
                     None => task,
                 };

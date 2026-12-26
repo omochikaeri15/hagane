@@ -47,6 +47,7 @@ use crate::domains::cat::scanner::CatEntry;
 use crate::domains::mods;
 use crate::domains::enemy::scanner::EnemyEntry;
 use crate::domains::cat::orbs;
+use crate::domains::settings::EditorMode;
 use crate::domains::stage::{GlobalMapId, GlobalStageId, Stage, StageRegistry};
 use crate::systems::combat::names::NameBook;
 use crate::{Vault, Vfs};
@@ -54,6 +55,23 @@ use crate::{Vault, Vfs};
 use tables::*;
 
 pub const SEPARATOR: &str = " :: ";
+
+pub fn domain(title: &str, file: &str) -> String {
+    registry::language(file).map_or_else(|| title.to_owned(), |language| format!("{title} ({language})"))
+}
+
+pub fn headed(label: &str, title: &str, file: &str, values: EditorMode) -> String {
+    if values == EditorMode::Raw {
+        return label.to_owned();
+    }
+
+    let named = domain(title, file);
+
+    match label.rsplit_once(SEPARATOR) {
+        Some((head, _)) if head != named => [head, named.as_str()].join(SEPARATOR),
+        _ => named,
+    }
+}
 
 const FILE_TITLE: &str = "File";
 
@@ -363,3 +381,23 @@ impl Pane {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Resolved mode names what is being edited, never the file it sits in
+    #[test]
+    fn a_resolved_header_names_the_domain_in_place_of_the_file() {
+        let shown = |label: &str, title: &str, file: &str| headed(label, title, file, EditorMode::Resolved);
+
+        assert_eq!(shown("Tathagata Cat :: unit044.csv", "Abilities", "unit044.csv"), "Tathagata Cat :: Abilities");
+        assert_eq!(shown("Baron Seal Strikes! :: Red Alert 1 :: MapStageDataA_000.csv", "Stage Settings", "MapStageDataA_000.csv"), "Baron Seal Strikes! :: Red Alert 1 :: Stage Settings");
+        assert_eq!(shown("Cat :: Unit_Explanation1_en.csv", "Name & Description", "Unit_Explanation1_en.csv"), "Cat :: Name & Description (English)");
+        assert_eq!(shown("unitlevel.csv", "Level Curve", "unitlevel.csv"), "Level Curve");
+    }
+
+    #[test]
+    fn a_raw_header_keeps_the_file_name() {
+        assert_eq!(headed("Tathagata Cat :: unit044.csv", "Abilities", "unit044.csv", EditorMode::Raw), "Tathagata Cat :: unit044.csv");
+    }
+}

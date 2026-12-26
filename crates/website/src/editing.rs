@@ -43,6 +43,7 @@ const UNMOUNTED: &str = "Enable this mod to edit it";
 const UNOPENED: &str = "This entry could not be opened";
 const UNWRITTEN: &str = "The change could not be saved";
 const UNSYNCED: &str = "This entry could not be synced";
+const VALUES: EditorMode = EditorMode::Resolved;
 const UNREMOVED: &str = "This file could not be deleted";
 const GAME_KEY: &str = "game";
 const PROSE_AIM: u32 = u32::MAX;
@@ -193,7 +194,6 @@ struct Desk {
     expanded: HashSet<u32>,
     collapsed: HashSet<u32>,
     picked: Option<u32>,
-    values: EditorMode,
     marks: HashMap<u32, Mark>,
     window: (usize, usize),
     form: Option<Draft>,
@@ -237,7 +237,7 @@ impl Desk {
         }
     }
 
-    fn fresh(engine: &Engine, config: ScannerConfig, values: EditorMode, call: u32) -> Self {
+    fn fresh(engine: &Engine, config: ScannerConfig, call: u32) -> Self {
         let scans = worker::scanned(engine, &config, call);
         let (names, localizable) = spoken(engine);
         let mut desk = Self {
@@ -253,7 +253,6 @@ impl Desk {
             expanded: HashSet::new(),
             collapsed: HashSet::new(),
             picked: None,
-            values,
             marks: HashMap::new(),
             window: (0, FIRST_WINDOW),
             form: None,
@@ -427,7 +426,7 @@ impl Desk {
         let sources = self.sources(engine);
         let target = Some(MOD_KEY.to_owned());
 
-        plans::figures_plan(&sources, pick, target.clone(), self.values).map(Plan::Figures).or_else(|| plans::prose_plan(&sources, pick, target).map(Plan::Prose))
+        plans::figures_plan(&sources, pick, target.clone(), VALUES).map(Plan::Figures).or_else(|| plans::prose_plan(&sources, pick, target, VALUES).map(Plan::Prose))
     }
 
     fn marked(&self, engine: &Engine, leaf: u32, reader: &mut Reader) -> Mark {
@@ -440,7 +439,7 @@ impl Desk {
             Some(Plan::Figures(plan)) => shared::mark(&plan, vfs, reader),
             Some(Plan::Prose(plan)) => prose::mark(&plan, vfs, reader),
             None if pick.pane == Pane::Unused => Mark::Same,
-            None => panel::mark(&self.sources(engine), &pick, MOD_KEY, self.values, reader).unwrap_or_else(|| file_mark(vfs, MOD_KEY, &pick.file)),
+            None => panel::mark(&self.sources(engine), &pick, MOD_KEY, VALUES, reader).unwrap_or_else(|| file_mark(vfs, MOD_KEY, &pick.file)),
         }
     }
 
@@ -467,7 +466,7 @@ impl Desk {
     fn view(&mut self, engine: &Engine) -> FinderView {
         self.mark(engine);
 
-        let words = words(self.values);
+        let words = words(VALUES);
         let (from, count) = self.window;
         let tint = |leaf: u32| match self.marks.get(&leaf) {
             Some(Mark::Changed) => Tint::Changed,
@@ -484,7 +483,7 @@ impl Desk {
                 trunks: self.guides.get(at).map_or(0, |guide| guide.trunks),
                 last: self.guides.get(at).is_some_and(|guide| guide.last),
                 first: self.guides.get(at).is_some_and(|guide| guide.first),
-                label: Box::from(self.catalog.label(line.entry, self.values)),
+                label: Box::from(self.catalog.label(line.entry, VALUES)),
                 depth: line.depth,
                 folder: matches!(line.entry, Entry::Folder(_)),
                 open: line.open,
@@ -511,7 +510,7 @@ impl Desk {
     }
 
     fn open(&mut self, engine: &Engine) -> bool {
-        self.picked.and_then(|leaf| self.catalog.pick(leaf)).is_some_and(|pick| self.load(engine, pick))
+        self.picked.and_then(|leaf| self.catalog.headed(leaf, VALUES)).is_some_and(|pick| self.load(engine, pick))
     }
 
     fn load(&mut self, engine: &Engine, pick: Pick) -> bool {
@@ -519,7 +518,7 @@ impl Desk {
         self.form = match self.planned(engine, &pick) {
             Some(plan) => Draft::load(plan, pick.cat, &engine.vault.vfs),
             None if pick.pane == Pane::Unused => Some(Draft::Panel(unused::panel(unused::plan(pick.label.clone(), &pick.file), VERSION))),
-            None => panel::open(&self.sources(engine), &pick, MOD_KEY, self.values).map(Draft::Panel),
+            None => panel::open(&self.sources(engine), &pick, MOD_KEY, VALUES).map(Draft::Panel),
         };
         self.formed = self.form.is_some().then_some(pick);
 
@@ -536,7 +535,7 @@ impl Desk {
             Some(Plan::Figures(plan)) => shared::reset(plan, vfs),
             Some(Plan::Prose(plan)) => prose::reset(plan, vfs),
             None if pick.pane == Pane::Unused => false,
-            None => panel::reset(&self.sources(engine), &pick, MOD_KEY, self.values).unwrap_or_else(|| file_reset(vfs, MOD_KEY, &pick.file)),
+            None => panel::reset(&self.sources(engine), &pick, MOD_KEY, VALUES).unwrap_or_else(|| file_reset(vfs, MOD_KEY, &pick.file)),
         }
     }
 
@@ -1128,20 +1127,15 @@ pub(crate) async fn command(engine: &Rc<Engine>, call: u32, command: EditCommand
     let mut state = EditState::default();
 
     match command {
-        EditCommand::Open { config, values } => {
+        EditCommand::Open { config } => {
             let stale = held.as_ref().is_none_or(|desk| desk.config != config || !desk.scans.same(&worker::scanned(engine, &config, call)));
 
             if stale {
-                held = Some(Desk::fresh(engine, config, values, call));
+                held = Some(Desk::fresh(engine, config, call));
             }
 
             if let Some(desk) = held.as_mut() {
                 desk.catch_up(engine, call);
-            }
-
-            if let Some(desk) = held.as_mut().filter(|desk| desk.values != values) {
-                desk.values = values;
-                desk.marks.clear();
             }
         }
         EditCommand::Stored { name, bytes } => {

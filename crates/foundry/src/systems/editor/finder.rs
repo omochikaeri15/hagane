@@ -836,6 +836,35 @@ impl Catalog {
     }
 }
 
+impl Catalog {
+    pub fn headed(&self, row: u32, values: EditorMode) -> Option<Pick> {
+        let mut pick = self.pick(row)?;
+
+        if values == EditorMode::Raw {
+            return Some(pick);
+        }
+
+        let held = self.rows.get(row as usize)?;
+        let unit = self.units.get(held.unit as usize)?;
+        let titled = match held.face {
+            Face::Unit => None,
+            Face::File | Face::Title => self.titles.get(held.title as usize).map(AsRef::as_ref).filter(|title| *title != pick.file),
+        };
+        let named = match registry::language(&pick.file) {
+            Some(language) if unit.named.as_ref() == pick.pane.title() => language.to_owned(),
+            Some(language) => format!("{} ({language})", pick.pane.title()),
+            None => titled.unwrap_or(pick.pane.title()).to_owned(),
+        };
+
+        pick.label = match unit.named.is_empty() || unit.named.as_ref() == named {
+            true => named,
+            false => [unit.named.as_ref(), named.as_str()].join(SEPARATOR),
+        };
+
+        Some(pick)
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Source {
     Single,

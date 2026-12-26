@@ -15,7 +15,7 @@ pub enum Message {
     Changed(usize, usize, String),
     Picked(usize, usize, i32),
     Focused(Option<usize>),
-    Added,
+    Added(Option<i32>),
     Dropped(usize),
     Grabbed(usize),
     Hauled(iced::Point),
@@ -408,6 +408,10 @@ impl State {
                 }
             }
             Message::Confirmed(id) => {
+                if !self.admits(id) {
+                    return iced::Task::none();
+                }
+
                 let aimed = self.picking.take();
                 self.hunt.clear();
 
@@ -415,9 +419,9 @@ impl State {
                     draft.set(row, ENEMY_ID, i32::from(u16::try_from(id).unwrap_or_default()) - ENEMY_OFFSET);
                 }
             }
-            Message::Added => {
+            Message::Added(spare) => {
                 if let Some(draft) = self.draft.as_mut() {
-                    draft.add();
+                    draft.add(spare);
                 }
             }
             Message::Dropped(row) => {
@@ -475,6 +479,12 @@ impl State {
         ))
     }
 
+    fn admits(&self, id: u32) -> bool {
+        let raw = i32::from(u16::try_from(id).unwrap_or_default()) - ENEMY_OFFSET;
+
+        self.picking.zip(self.draft.as_ref()).is_none_or(|(row, draft)| draft.admits(row, raw))
+    }
+
     pub(super) fn picker_view<'a>(
         &'a self,
         window: iced::Size,
@@ -501,13 +511,15 @@ impl State {
         use iced::{Length, Theme};
 
         let found = resolve(&self.hunt, enemies);
+        let admitted = found.as_ref().is_none_or(|(id, _)| self.admits(*id));
+        let landed = found.as_ref().filter(|_| admitted).map(|(id, _)| Message::Confirmed(*id));
 
         let field = text_input(PICK_HINT, &self.hunt)
             .size(PICK_LABEL)
             .padding(crate::widget::picker::COMBO_PADDING)
             .width(Length::Fixed(PICK_SEAT))
             .on_input(Message::Hunted)
-            .on_submit_maybe(found.as_ref().map(|(id, _)| Message::Confirmed(*id)))
+            .on_submit_maybe(landed.clone())
             .style(crate::app::theme::rounded_input);
 
         let faded = |held: String| {
@@ -528,11 +540,13 @@ impl State {
             None => faded(PICK_MISSING.to_owned()).into(),
         };
 
-        let confirm = button(crate::app::theme::centered_text(PICK_CONFIRM).size(PICK_LABEL).width(Length::Fill))
-            .width(Length::Fixed(PICK_SEAT))
-            .padding([3, 6])
-            .on_press_maybe(found.as_ref().map(|(id, _)| Message::Confirmed(*id)))
-            .style(crate::app::theme::primary_button);
+        let seat = |label: &'static str| button(crate::app::theme::centered_text(label).size(PICK_LABEL).width(Length::Fill)).width(Length::Fixed(PICK_SEAT)).padding([3, 6]);
+        let crowded = self.draft.as_ref().is_some_and(Draft::crowded);
+        let confirm: iced::Element<'a, Message> = match (admitted, crowded) {
+            (true, _) => seat(PICK_CONFIRM).on_press_maybe(landed).style(crate::app::theme::primary_button).into(),
+            (false, true) => explained(seat(CROWDED_LABEL).style(crate::app::theme::danger_status), CROWDED_TIP, PICK_LABEL),
+            (false, false) => explained(seat(FULL_LABEL).style(crate::app::theme::inert_button), FULL_TIP, PICK_LABEL),
+        };
 
         let body = column![field, landing, confirm].spacing(PICK_STEP).align_x(Horizontal::Center);
 
@@ -561,7 +575,7 @@ impl State {
             grid = grid.push(self.spawn_row(draft, enemies, &shown, row, fixed));
         }
 
-        grid = grid.push(adding(draft.crowded()));
+        grid = grid.push(adding(draft.spare(|id| enemies.get(&id).is_some_and(|held| held.icon_path.is_some()))));
 
         let spread = match fixed {
             true => Length::Fixed(
@@ -836,25 +850,22 @@ fn band_fields<'a>(
         .into()
 }
 
-fn adding<'a>(crowded: bool) -> iced::Element<'a, Message> {
-    use iced::widget::{button, container, tooltip};
+fn adding<'a>(spare: Option<i32>) -> iced::Element<'a, Message> {
+    use iced::widget::button;
     use iced::Length;
 
-    if !crowded {
-        return button(crate::app::theme::centered_text(ADD_LABEL).size(CELL_SIZE).width(Length::Fill))
-            .width(Length::Fill)
-            .padding(CELL_PADDING)
-            .on_press(Message::Added)
-            .style(crate::app::theme::primary_button)
-            .into();
-    }
-
-    let barred = button(crate::app::theme::centered_text(CROWDED_LABEL).size(CELL_SIZE).width(Length::Fill))
+    button(crate::app::theme::centered_text(ADD_LABEL).size(CELL_SIZE).width(Length::Fill))
         .width(Length::Fill)
         .padding(CELL_PADDING)
-        .style(crate::app::theme::danger_status);
+        .on_press(Message::Added(spare))
+        .style(crate::app::theme::primary_button)
+        .into()
+}
 
-    let bubble = container(crate::app::theme::centered_text(CROWDED_TIP).size(CELL_SIZE))
+fn explained<'a>(barred: iced::widget::Button<'a, Message>, words: &'static str, size: f32) -> iced::Element<'a, Message> {
+    use iced::widget::{container, tooltip};
+
+    let bubble = container(crate::app::theme::centered_text(words).size(size))
         .padding(TIP_PADDING)
         .style(container::bordered_box);
 
@@ -1306,43 +1317,57 @@ mod tests {
         assert_eq!(written.lines().nth(2), Some("7,1,2,2,2,100,9,9,0,200"), "the edit landed in the mod's own file");
     }
 
-    // Eleven distinct ids is where the engine faults, and duplicates do not count towards
-    // it, so a battleground of ten ids stays open however many rows it spreads them over.
+    // Eleven distinct ids is where the engine faults. A new row never brings one: once the
+    // field holds ten it repeats the lowest id already there. Only the picker can add an id,
+    // so the picker is what refuses the eleventh.
     #[test]
-    fn the_add_button_bars_an_eleventh_enemy_id_but_not_a_repeat() {
+    fn a_full_field_adds_a_repeat_and_the_picker_refuses_an_eleventh_id() {
         let mut body = String::from("0,0\n300,1000,30,90,0,100,9,9,0,100\n");
 
         for id in 0..10 {
-            body.push_str(&format!("{},1,2,2,2,100,9,9,0,100\n", id + 2));
+            body.push_str(&format!("{},1,2,2,2,100,9,9,0,100\n", id + 5));
         }
 
         body.push_str("0\n");
 
         let (_, mut state, vfs) = seeded("ceiling", &body);
 
-        let crowded = |state: &super::State| state.draft.as_ref().is_some_and(super::Draft::crowded);
+        let crowd = |state: &super::State| state.draft.as_ref().map(super::Draft::crowd);
+        let rows = |state: &super::State| state.draft.as_ref().map_or(0, super::Draft::len);
+        let spare = |state: &super::State, pictured: fn(u32) -> bool| state.draft.as_ref().and_then(|draft| draft.spare(pictured));
 
-        assert!(!crowded(&state), "ten distinct ids is still under the ceiling");
+        assert_eq!(crowd(&state), Some(super::Crowd::Full), "ten distinct ids fills the field");
+        assert_eq!(spare(&state, |_| true), Some(5), "the lowest id on the field is the one a new row repeats");
+        assert_eq!(spare(&state, |id| id == 9), Some(11), "an id with no icon is passed over");
+        assert_eq!(spare(&state, |_| false), Some(5), "with no icon anywhere the lowest still stands in");
 
-        let _ = state.update(super::Message::Added, &vfs);
+        let before = rows(&state);
+        let _ = state.update(super::Message::Added(spare(&state, |_| true)), &vfs);
 
-        assert!(!crowded(&state), "a seeded row repeats an id already on the field");
+        assert_eq!(rows(&state), before + 1, "the row is added");
+        assert_eq!(crowd(&state), Some(super::Crowd::Full), "and it brought no new id");
 
-        if let Some(draft) = state.draft.as_mut() {
-            let row = draft.len() - 1;
-            draft.set(row, super::ENEMY_ID, 99);
-        }
+        let _ = state.update(super::Message::Added(Some(77)), &vfs);
 
-        assert!(crowded(&state), "the eleventh distinct id closes the button");
+        assert_eq!(rows(&state), before + 1, "an id that is not on the field is never seeded");
 
-        let before = state.draft.as_ref().map_or(0, super::Draft::len);
-        let _ = state.update(super::Message::Added, &vfs);
+        let draft = state.draft.as_mut().expect("the draft is loaded");
+        let (first, last) = (draft.chrome(), draft.len() - 1);
 
-        assert_eq!(
-            state.draft.as_ref().map_or(0, super::Draft::len),
-            before,
-            "a barred press adds nothing",
-        );
+        assert!(draft.admits(last, 9), "an id already on the field is always welcome");
+        assert!(!draft.admits(last, 99), "the repeat row cannot take an eleventh id");
+        assert!(draft.admits(first + 3, 99), "a row that alone holds its id may trade it for another");
+
+        draft.set(last, super::ENEMY_ID, 99);
+
+        assert_eq!(draft.crowd(), super::Crowd::Crowded, "an eleventh id set some other way is still the fault");
+        assert!(!draft.admits(first, 98), "and a crowded field takes no new id");
+        assert!(draft.admits(last, 5), "but it lets a row go back to one that is there");
+
+        let _ = state.update(super::Message::Added(spare(&state, |_| true)), &vfs);
+
+        assert_eq!(rows(&state), before + 2, "a crowded field still takes a repeat row");
+        assert_eq!(crowd(&state), Some(super::Crowd::Crowded));
     }
 
     // The seat is a function of how far the cursor has traveled from the grab, not a

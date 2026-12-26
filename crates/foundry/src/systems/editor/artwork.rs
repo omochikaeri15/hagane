@@ -12,7 +12,7 @@ use crate::{Source, Vfs};
 use super::nameplate::{self, Kind};
 use super::portrait::{self, Plate, Pose, Preview, Sitting, Square, Style, Subject};
 use super::panel::{Action, Guard, Lens, Node, Paint, Panel, Shell, Tone, View, CONFIRM_LABEL, FAILURE_LABEL, STAGE_GRAIN, SYNC_LABEL};
-use super::{Art, Mark, Pane, Pick, Sources, SEPARATOR};
+use super::{Art, Mark, Pane, Pick, Sources};
 
 pub const UPLOAD_LABEL: &str = "Upload New PNG";
 pub const MISSING_LABEL: &str = "No image yet";
@@ -159,13 +159,6 @@ impl Lettering {
         self.write(&name);
         self.name = name;
     }
-
-    fn title(&self, file: &str) -> String {
-        match self.name.is_empty() {
-            true => file.to_owned(),
-            false => [self.name.as_str(), file].join(SEPARATOR),
-        }
-    }
 }
 
 struct Shown {
@@ -178,7 +171,6 @@ struct Shown {
 
 pub struct Sprite {
     style: Style,
-    name: String,
     set: MotionSet,
     seats: Vec<Option<usize>>,
     chosen: Option<usize>,
@@ -253,22 +245,21 @@ pub fn sprite(sources: &Sources<'_>, pick: &Pick) -> Option<Sprite> {
     let vfs = &sources.vault.vfs;
     let form = pick.form;
     let cat = || sources.cats.iter().find(|held| Some(held.id) == pick.cat);
-    let (style, name, set) = match pick.pane {
-        Pane::Artwork(Art::DeployIcon) => cat().map(|held| (Style::Deploy(form), held.display_name(form), cat::animation::motions(held, form, vfs)))?,
-        Pane::Artwork(Art::Banner) => cat().map(|held| (Style::Banner(form), held.display_name(form), cat::animation::motions(held, form, vfs)))?,
-        Pane::Artwork(Art::EnemyIcon) => sources.enemies.iter().find(|held| Some(held.id) == pick.enemy).map(|held| (Style::Enemy, held.display_name(), enemy::animation::motions(held, vfs)))?,
+    let (style, set) = match pick.pane {
+        Pane::Artwork(Art::DeployIcon) => cat().map(|held| (Style::Deploy(form), cat::animation::motions(held, form, vfs)))?,
+        Pane::Artwork(Art::Banner) => cat().map(|held| (Style::Banner(form), cat::animation::motions(held, form, vfs)))?,
+        Pane::Artwork(Art::EnemyIcon) => sources.enemies.iter().find(|held| Some(held.id) == pick.enemy).map(|held| (Style::Enemy, enemy::animation::motions(held, vfs)))?,
         _ => return None,
     };
     let set = portrait::poses(set);
 
-    (!set.motions.is_empty()).then(|| Sprite::fresh(style, name, set))
+    (!set.motions.is_empty()).then(|| Sprite::fresh(style, set))
 }
 
 impl Sprite {
-    fn fresh(style: Style, name: String, set: MotionSet) -> Sprite {
+    fn fresh(style: Style, set: MotionSet) -> Sprite {
         Sprite {
             style,
-            name,
             seats: seats(&set),
             set,
             chosen: None,
@@ -599,7 +590,7 @@ impl Sprite {
         Node::row(vec![self.deck(), Node::column(side).tag("fill loose")]).tag("strip")
     }
 
-    fn view(&self, file: &str, failed: bool, made: bool, taken: bool) -> View {
+    fn view(&self, title: &str, failed: bool, made: bool, taken: bool) -> View {
         let kind = match self.style {
             Style::Deploy(_) => "deploy",
             Style::Banner(_) => "banner",
@@ -614,7 +605,7 @@ impl Sprite {
             None => Node::column(vec![Node::text(MISSING_NOTICE)]).tag("stage-void"),
         };
 
-        View { title: [self.name.as_str(), file].join(SEPARATOR), family: "portrait".to_owned(), body: Some(Node::column(vec![stage, self.strip(failed, made, taken)]).tag("body")), ..View::default() }
+        View { title: title.to_owned(), family: "portrait".to_owned(), body: Some(Node::column(vec![stage, self.strip(failed, made, taken)]).tag("body")), ..View::default() }
     }
 
     fn act(&mut self, vfs: &Vfs, action: &Action) -> bool {
@@ -712,7 +703,7 @@ impl Bench {
         let stage = Node::shell(Shell::Muted, held.shown.iter().map(|bytes| Node::picture(bytes.clone()).tag("plate")).collect()).tag("stand");
 
         View {
-            title: held.title(&self.plan.file),
+            title: self.plan.label.clone(),
             family: "nameplate".to_owned(),
             body: Some(Node::column(vec![stage, Node::input(WORDS, held.text.clone()).hinted(INPUT_HINT).submits(SUBMIT).tag("tall"), generate]).tag("body")),
             ..View::default()
@@ -785,7 +776,7 @@ impl Panel for Bench {
         body.push(Node::card(vec![surface]).tag("frame"));
 
         let over = match (self.making, &self.sprite, &self.lettering) {
-            (true, Some(sprite), _) => Some(Box::new(sprite.view(&plan.file, self.failed, self.made, self.owned))),
+            (true, Some(sprite), _) => Some(Box::new(sprite.view(&plan.label, self.failed, self.made, self.owned))),
             (true, None, Some(held)) => Some(Box::new(self.lettered(held))),
             _ => None,
         };
@@ -965,7 +956,7 @@ mod tests {
     // The slider, the box and the wheel all drive one zoom, so each has to show what the others did.
     #[test]
     fn the_zoom_slider_and_box_agree() {
-        let mut sprite = Sprite::fresh(Style::Banner(1), String::new(), set(&[(Some(7), false)]));
+        let mut sprite = Sprite::fresh(Style::Banner(1), set(&[(Some(7), false)]));
         let near = |sprite: &Sprite, percent: f32| (sprite.percent(sprite.zoom) - percent).abs() < 0.01;
         let shown = |sprite: &Sprite| sprite.typed.clone().unwrap_or_else(|| sprite.zoom_hint());
 
@@ -986,7 +977,7 @@ mod tests {
     // A banner is drawn at twice its size, so its outline is too, measured from the middle of the stage.
     #[test]
     fn the_shroud_follows_the_plate() {
-        let sprite = Sprite::fresh(Style::Banner(0), String::new(), set(&[(Some(7), false)]));
+        let sprite = Sprite::fresh(Style::Banner(0), set(&[(Some(7), false)]));
         let window = Style::Banner(0).window();
         let (across, down) = (window.width as i32 * STAGE_GRAIN, window.height as i32 * STAGE_GRAIN);
         let corners = sprite.outline(None);

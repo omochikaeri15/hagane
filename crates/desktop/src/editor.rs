@@ -1696,8 +1696,8 @@ impl State {
         self.finder.due()
     }
 
-    pub(crate) fn take_choice(&mut self, target: Option<String>) -> Option<Pick> {
-        self.finder.take_choice(target)
+    pub(crate) fn take_choice(&mut self, target: Option<String>, values: EditorMode) -> Option<Pick> {
+        self.finder.take_choice(target, values)
     }
 
     pub(crate) fn choice_failed(&mut self) -> Task<Message> {
@@ -2432,10 +2432,15 @@ fn ground_source(app: &HaganeApp, focus: &Focus) -> Option<GroundTarget> {
     let named =
         registry.stages.get(chosen).map(|stage| stage.name.trim()).filter(|name| !name.is_empty());
 
+    let held = match app.settings.files.editor_mode {
+        EditorMode::Raw => file.as_str(),
+        EditorMode::Resolved => ground::TITLE,
+    };
+
     let label = chapter
         .into_iter()
         .chain(named)
-        .chain(std::iter::once(file.as_str()))
+        .chain(std::iter::once(held))
         .collect::<Vec<&str>>()
         .join(theme::HEADER_SEPARATOR);
 
@@ -3048,7 +3053,7 @@ fn snapshot(app: &HaganeApp, editor: &State) -> Snapshot {
                 _ => prose_target(&sources(app), focus, subject),
             };
 
-            target.map(|target| prose_plans(&app.vault.vfs, &target)).unwrap_or_default()
+            target.map(|target| prose_plans(&app.vault.vfs, &target, app.settings.files.editor_mode)).unwrap_or_default()
         }),
         ground: current_ground(app, focus),
         artwork: None,
@@ -3095,8 +3100,23 @@ fn portrait_turn(app: &HaganeApp, focus: &Focus, held: &portrait::State) -> port
 
     let seat = mount(focus.active_mod.as_deref(), focus.unlocked);
 
+    let titled = match style {
+        portrait::Style::Deploy(_) => Art::DeployIcon,
+        portrait::Style::Banner(_) => Art::Banner,
+        portrait::Style::Enemy => Art::EnemyIcon,
+    };
+
     found
-        .and_then(|(asset, sitter)| portrait::plan(sitter, asset.scopes(seat.target.is_some()).first()?, &seat))
+        .and_then(|(asset, sitter)| {
+            let scopes = asset.scopes(seat.target.is_some());
+            let scope = scopes.first()?;
+            let heading = match app.settings.files.editor_mode {
+                EditorMode::Raw => scope.name.to_owned(),
+                EditorMode::Resolved => foundry::systems::editor::domain(titled.title(), scope.name),
+            };
+
+            portrait::plan(sitter, scope, &seat, &heading)
+        })
         .map_or(portrait::Turn::Close, portrait::Turn::Take)
 }
 
@@ -3412,7 +3432,7 @@ fn pick_plan(app: &HaganeApp, pick: &Pick, values: EditorMode) -> Option<Planned
                 _ => prose_target(&sources(app), focus, subject),
             }?;
 
-            let mut plans = prose_plans(&app.vault.vfs, &target);
+            let mut plans = prose_plans(&app.vault.vfs, &target, app.settings.files.editor_mode);
             let at = plans.iter().position(|plan| plan.file() == pick.file)?;
 
             Some(Planned::Prose(plans.swap_remove(at)))

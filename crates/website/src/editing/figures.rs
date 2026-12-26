@@ -8,7 +8,6 @@ use codex::combat::{Faction, Identity, get_ability};
 use foundry::Vfs;
 use foundry::domains::cat::scanner as roster;
 use foundry::domains::cat::{combo, files};
-use foundry::domains::settings::EditorMode;
 use foundry::systems::editor::figures::cards::{DISABLED_LABEL, OPAQUE_HINT, WIDE_SPAN};
 use foundry::systems::editor::figures::resolved::Face;
 use foundry::systems::editor::figures::schema::{self, BRACKET, COMBO_SLOTS, COST_HEAD, COST_LEVELS, TALENT_HEAD, TALENT_SLOTS, TALENT_STRIDE, combo_form, combo_unit};
@@ -252,25 +251,20 @@ impl Figured {
             })
             .collect();
         let head = header(vec![notice(costs::NOTICE), Node::wrap(keys).tag("keys")]);
-        let body = match draft.values() == EditorMode::Resolved {
-            false => self.grid(&(0..draft.len()).collect::<Vec<usize>>(), costs::unstored(draft)),
-            true => {
-                let stored = draft.stored();
-                let mut total: i32 = 0;
-                let mut rows = vec![Node::row(COST_HEADINGS.iter().enumerate().map(|(at, label)| Node::label(*label).tag(["clevel", "cfield", "ctotal"][at])).collect()).tag("zhead crow")];
+        let stored = draft.stored();
+        let mut total: i32 = 0;
+        let mut rows = vec![Node::row(COST_HEADINGS.iter().enumerate().map(|(at, label)| Node::label(*label).tag(["clevel", "cfield", "ctotal"][at])).collect()).tag("zhead crow")];
 
-                rows.extend((0..COST_LEVELS).map(|level| {
-                    let index = COST_HEAD + level;
-                    let tone = if index >= stored { Tone::Faint } else { Tone::Label };
+        rows.extend((0..COST_LEVELS).map(|level| {
+            let index = COST_HEAD + level;
+            let tone = if index >= stored { Tone::Faint } else { Tone::Label };
 
-                    total = total.saturating_add(draft.reads_at(index).unwrap_or_default());
+            total = total.saturating_add(draft.reads_at(index).unwrap_or_default());
 
-                    Node::row(vec![Node::toned(format!("Level {}", level + 1), tone).tag("clevel"), self.number(index).tag("cfield"), Node::toned(total.to_string(), tone).tag("ctotal")]).tag("crow").tag(stripe(level))
-                }));
+            Node::row(vec![Node::toned(format!("Level {}", level + 1), tone).tag("clevel"), self.number(index).tag("cfield"), Node::toned(total.to_string(), tone).tag("ctotal")]).tag("crow").tag(stripe(level))
+        }));
 
-                Node::scroll(vec![Node::column(rows).tag("ctable")]).tag("carea")
-            }
-        };
+        let body = Node::scroll(vec![Node::column(rows).tag("ctable")]).tag("carea");
 
         shell(Some(head), body, footer(vec![sync()]))
     }
@@ -278,12 +272,6 @@ impl Figured {
     fn skilled(&self, sources: &Sources<'_>) -> Node {
         let draft = &self.draft;
 
-        if draft.values() != EditorMode::Resolved {
-            let needle = self.query.trim().to_lowercase();
-            let shown: Vec<usize> = (0..draft.len()).filter(|index| needle.is_empty() || draft.schema().label(*index).to_lowercase().contains(&needle)).collect();
-
-            return shell(Some(header(vec![self.search(talents::SEARCH_PLACEHOLDER)])), self.grid(&shown, talents::dim_from(talents::spare(draft), &shown)), footer(vec![sync()]));
-        }
 
         let vault = sources.vault;
         let glossary = sources.names;
@@ -426,10 +414,6 @@ impl Figured {
         };
         let footing = footer(vec![Node::row(vec![removal, sync()]).tag("snugger")]);
         let heading = header(vec![self.listed(sources)]);
-
-        if draft.values() != EditorMode::Resolved {
-            return shell(Some(heading), self.grid(&(0..draft.len()).collect::<Vec<usize>>(), None), footing);
-        }
 
         let effects = Node::row(vec![self.effect(sources, combos::EFFECT).tag("span2"), self.effect(sources, combos::POWER).tag("span1")]).tag("snugger");
         let anchor = draft.anchor();

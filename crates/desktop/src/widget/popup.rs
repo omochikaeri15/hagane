@@ -28,6 +28,7 @@ const GRIP_INSET: f32 = FRAME_BORDER_WIDTH;
 const GRIP_BAND: f32 = GRIP_OUTSET + GRIP_INSET;
 const GRIP_CORNER: f32 = 14.0;
 const HIGHLIGHT_CORNER: f32 = 26.0;
+const HIGHLIGHT_SLOTS: usize = 2;
 const TITLE_SIZE: f32 = 14.0;
 const TITLE_RESERVE: f32 = 34.0;
 const ELLIPSIS: char = '…';
@@ -1071,9 +1072,10 @@ impl State {
             Drag::Pressed | Drag::Moving { .. } => None,
         };
 
-        if let Some(edge) = lit {
-            layers.extend(highlight(edge, position, size));
-        }
+        let mut bars = lit.map_or_else(Vec::new, |edge| highlight(edge, position, size));
+
+        bars.resize_with(HIGHLIGHT_SLOTS, || anchored(bar(Size::ZERO), position));
+        layers.extend(bars);
 
         layers.extend(EDGES.map(|edge| grip(edge, position, size, to_message)));
 

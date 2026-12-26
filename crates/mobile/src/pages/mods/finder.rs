@@ -178,7 +178,7 @@ fn planned(context: &Rc<Context>, pick: &Pick, target: &str) -> Option<form::Pla
     sourced(context, &scans(context)?, |sources| {
         plans::figures_plan(sources, pick, Some(target.to_owned()), values)
             .map(form::Plan::Figures)
-            .or_else(|| plans::prose_plan(sources, pick, Some(target.to_owned())).map(form::Plan::Prose))
+            .or_else(|| plans::prose_plan(sources, pick, Some(target.to_owned()), values).map(form::Plan::Prose))
     })
     .flatten()
 }
@@ -533,7 +533,7 @@ fn write(ui: &AppWindow, rows: &Shared, context: &Rc<Context>, plates: &nameplat
     let picked = {
         let state = rows.state.borrow();
 
-        state.picked.and_then(|leaf| state.catalog.pick(leaf))
+        state.picked.and_then(|leaf| state.catalog.headed(leaf, state.values))
     };
 
     let Some((pick, target)) = picked.zip(context.engine.mounted()) else {

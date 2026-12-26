@@ -1,10 +1,8 @@
-use std::path::Path;
-
 use dioxus::core::spawn_forever;
 use dioxus::prelude::*;
 use tracing::warn;
 
-use foundry::domains::settings::{ContextScope, EditorMode};
+use foundry::domains::settings::ContextScope;
 use foundry::systems::editor::{artwork, registry};
 
 use crate::app::Route;
@@ -123,7 +121,6 @@ impl Scope {
 struct Payload {
     title: String,
     scopes: Vec<Scope>,
-    values: EditorMode,
 }
 
 impl Payload {
@@ -132,26 +129,23 @@ impl Payload {
     }
 
     fn short<'a>(&'a self, scope: &'a Scope) -> &'a str {
-        match (self.values, self.shared()) {
-            (EditorMode::Raw, _) => &scope.name,
-            (EditorMode::Resolved, false) => &self.title,
-            (EditorMode::Resolved, true) => registry::language(&scope.name).unwrap_or(&scope.name),
+        match self.shared() {
+            false => &self.title,
+            true => registry::language(&scope.name).unwrap_or(&scope.name),
         }
     }
 
     fn full(&self, scope: &Scope) -> String {
-        match (self.values, self.shared()) {
-            (EditorMode::Raw, _) => scope.name.clone(),
-            (EditorMode::Resolved, false) => self.title.clone(),
-            (EditorMode::Resolved, true) => registry::language(&scope.name).map_or_else(|| scope.name.clone(), |language| format!("{} ({language})", self.title)),
+        match self.shared() {
+            false => self.title.clone(),
+            true => registry::language(&scope.name).map_or_else(|| scope.name.clone(), |language| format!("{} ({language})", self.title)),
         }
     }
 
     fn subject(&self) -> String {
-        match (self.scopes.as_slice(), self.values) {
-            ([only], _) => self.full(only),
-            (_, EditorMode::Resolved) => self.title.clone(),
-            (scopes, EditorMode::Raw) => scopes.first().map_or_else(String::new, |first| Path::new(&first.name).file_stem().map_or_else(|| first.name.clone(), |stem| stem.to_string_lossy().into_owned())),
+        match self.scopes.as_slice() {
+            [only] => self.full(only),
+            _ => self.title.clone(),
         }
     }
 
@@ -203,7 +197,7 @@ impl Payload {
     }
 }
 
-fn gathered(offers: Vec<Offered>, values: EditorMode) -> Vec<Payload> {
+fn gathered(offers: Vec<Offered>) -> Vec<Payload> {
     let mut payloads: Vec<Payload> = Vec::new();
 
     for offer in offers {
@@ -228,7 +222,7 @@ fn gathered(offers: Vec<Offered>, values: EditorMode) -> Vec<Payload> {
 
         match payloads.iter_mut().find(|payload| *payload.title == *offer.title) {
             Some(payload) => payload.scopes.push(scope),
-            None => payloads.push(Payload { title: offer.title.into_string(), scopes: vec![scope], values }),
+            None => payloads.push(Payload { title: offer.title.into_string(), scopes: vec![scope] }),
         }
     }
 
@@ -343,7 +337,7 @@ impl Menu {
         let animated: Vec<Payload> = wanted
             .iter()
             .filter_map(|target| match target {
-                Target::Animation(unit, name) => Some(Payload { title: name.clone(), scopes: vec![Scope { name: name.clone(), verbs: vec![(Verb::Edit, Deed::Studio(*unit))], owned: false }], values: EditorMode::Resolved }),
+                Target::Animation(unit, name) => Some(Payload { title: name.clone(), scopes: vec![Scope { name: name.clone(), verbs: vec![(Verb::Edit, Deed::Studio(*unit))], owned: false }] }),
                 _ => None,
             })
             .collect();
@@ -373,12 +367,8 @@ impl Menu {
         let platform = platform.clone();
 
         spawn_forever(async move {
-            let (config, values) = {
-                let held = settings.peek();
-
-                (held.scanner_config(None), held.files.editor_mode)
-            };
-            let opened = platform.host().edit(EditCommand::Open { config, values }, Box::new(|_| {})).await;
+            let config = settings.peek().scanner_config(None);
+            let opened = platform.host().edit(EditCommand::Open { config }, Box::new(|_| {})).await;
             let offered = match opened {
                 Ok(_) => platform.host().edit(EditCommand::Offer { aimed, sight }, Box::new(|_| {})).await,
                 Err(fault) => Err(fault),
@@ -386,7 +376,7 @@ impl Menu {
             let mut payloads = animated;
 
             match offered {
-                Ok(state) => payloads.extend(gathered(state.offers.unwrap_or_default(), values)),
+                Ok(state) => payloads.extend(gathered(state.offers.unwrap_or_default())),
                 Err(fault) => warn!("The context menu could not be filled: {fault}"),
             }
 
@@ -598,7 +588,7 @@ mod tests {
             offer(3, "Stage Name", "StageName0_ja.csv", Maker::None),
             offer(4, "Stage Banner", "mapsn000_00_n_en.png", Maker::Text),
         ];
-        let items = rendered(&gathered(offers, EditorMode::Resolved), "mine");
+        let items = rendered(&gathered(offers), "mine");
 
         // several things on the page: each is managed under its own name, as on desktop
         assert_eq!(labels(&items), ["Manage \"Stage Settings\" in \"mine\"", "Manage \"Stage Name\" in \"mine\"", "Manage \"Stage Banner\" in \"mine\""]);
@@ -615,7 +605,7 @@ mod tests {
     // the mod has no copy yet: nothing to delete and nothing to ask about
     #[test]
     fn a_file_the_mod_lacks_cannot_be_deleted_and_overwrites_nothing() {
-        let items = rendered(&gathered(vec![offer(1, "Abilities", "unit045.csv", Maker::None)], EditorMode::Resolved), "mine");
+        let items = rendered(&gathered(vec![offer(1, "Abilities", "unit045.csv", Maker::None)]), "mine");
 
         assert_eq!(labels(&items), ["Edit \"Abilities\" in \"mine\"", "Sync \"Abilities\" with game in \"mine\"", "Delete \"Abilities\" from \"mine\""]);
         assert!(items[1].deed.is_some() && items[1].asks.is_none());
@@ -627,7 +617,7 @@ mod tests {
     #[test]
     fn a_file_the_mod_holds_asks_before_it_is_overwritten_or_deleted() {
         let held = Offered { owned: true, ..offer(8, "Deploy Icon", "uni044_f00.png", Maker::Sprite) };
-        let items = rendered(&gathered(vec![held], EditorMode::Resolved), "mine");
+        let items = rendered(&gathered(vec![held]), "mine");
 
         assert_eq!(labels(&items), ["Replace \"Deploy Icon\" in \"mine\"", "Create \"Deploy Icon\" with sprite in \"mine\"", "Sync \"Deploy Icon\" with game in \"mine\"", "Delete \"Deploy Icon\" from \"mine\""]);
         assert_eq!(items.iter().map(|item| item.asks).collect::<Vec<_>>(), [Some(CONFIRM_LABEL), None, Some(CONFIRM_LABEL), Some(CONFIRM_LABEL)]);
@@ -637,17 +627,8 @@ mod tests {
     #[test]
     fn a_file_only_the_mod_has_offers_no_sync() {
         let fresh = Offered { owned: true, sourced: false, ..offer(9, "Abilities", "unit999.csv", Maker::None) };
-        let items = rendered(&gathered(vec![fresh], EditorMode::Resolved), "mine");
+        let items = rendered(&gathered(vec![fresh]), "mine");
 
         assert_eq!(labels(&items), ["Edit \"Abilities\" in \"mine\"", "Delete \"Abilities\" from \"mine\""]);
-    }
-
-    #[test]
-    fn raw_mode_lists_file_names() {
-        let offers = vec![offer(2, "Stage Name", "StageName0_en.csv", Maker::None), offer(3, "Stage Name", "StageName0_ja.csv", Maker::None)];
-        let items = rendered(&gathered(offers, EditorMode::Raw), "mine");
-
-        assert_eq!(items[0].label, "Edit \"StageName0_en\" in \"mine\"");
-        assert_eq!(items[0].children[1].label, "StageName0_ja.csv");
     }
 }

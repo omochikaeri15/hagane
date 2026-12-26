@@ -57,6 +57,7 @@ const HEADER_BUTTON_WIDTH: f32 = 65.0;
 const HEADER_BUTTON_HEIGHT: f32 = 26.0;
 const HEADER_BUTTON_TOP_PADDING: f32 = 5.0;
 const EXPORT_BUTTON_RULE_GAP: f32 = 2.0;
+const ACTION_RULE_GAP: f32 = 14.0;
 const TALENT_HISTORY_CAP: usize = 3;
 const EMPTY_CAT_ICON: &str = "uni.png";
 const ICON_BOX_WIDTH: f32 = 110.0;
@@ -1398,14 +1399,14 @@ impl State {
             groups.push(cards);
 
             if let Some(orbs) = self.orb_header(cat, global_ctx) {
-                groups.push(Self::divided(EXPORT_BUTTON_RULE_GAP, orbs));
+                groups.push(Self::divided(orbs));
             }
 
-            groups.push(Self::divided(EXPORT_BUTTON_RULE_GAP, self.export.view_picked().map(Message::Export)));
+            groups.push(Self::divided(self.export.view_picked().map(Message::Export)));
         } else if self.selected_tab == DetailTab::Talents
             && let Some(talent_data) = cat.talent_data.as_ref() {
             groups.push(self.talents.header_view(talent_data, self.talent_levels.get(&cat.id), &cat.talent_costs, &self.img022_sheets).map(Message::Talents));
-            groups.push(Self::divided(EXPORT_BUTTON_RULE_GAP, self.export.view_picked().map(Message::Export)));
+            groups.push(Self::divided(self.export.view_picked().map(Message::Export)));
         } else if self.selected_tab == DetailTab::Details {
             groups.push(self.export.view_picked().map(Message::Export));
         } else if self.selected_tab == DetailTab::Animation {
@@ -1419,19 +1420,18 @@ impl State {
         groups.insert(0, Space::new().width(Length::Fixed(EXPORT_BUTTON_RULE_GAP)).into());
 
         let lead = row![Space::new().width(Length::Fixed(15.0)), container(rule::vertical(1)).height(Length::Fixed(96.0))].spacing(12).align_y(Vertical::Center);
-        let flow = Row::with_children(groups).spacing(12).align_y(Vertical::Center);
+        let flow = Row::with_children(groups).align_y(Vertical::Center);
 
         row![identity, lead, sideways(flow)].spacing(12).align_y(Vertical::Center).into()
     }
 
-    fn divided<'a>(lead: f32, body: Element<'a, Message>) -> Element<'a, Message> {
+    fn divided<'a>(body: Element<'a, Message>) -> Element<'a, Message> {
         row![
-            Space::new().width(Length::Fixed(lead)),
+            Space::new().width(Length::Fixed(ACTION_RULE_GAP)),
             container(rule::vertical(1)).height(Length::Fixed(96.0)),
-            Space::new().width(Length::Fixed(EXPORT_BUTTON_RULE_GAP)),
+            Space::new().width(Length::Fixed(ACTION_RULE_GAP)),
             body,
         ]
-        .spacing(12)
         .align_y(Vertical::Center)
         .into()
     }

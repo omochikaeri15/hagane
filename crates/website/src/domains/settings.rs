@@ -9,7 +9,7 @@ use foundry::domains::cat::files as cat_files;
 use foundry::domains::sandbox::keybind::Bind;
 use foundry::domains::sandbox::{TERMS, purpose};
 use foundry::domains::settings::Settings as GameSettings;
-use foundry::domains::settings::{AnimSettings, COMBAT_HEIGHT_FLOOR, CatDataSettings, COMBAT_OPACITY_CEILING, CombatLayer, ContextScope, EditorMode, HitPositions, ReplaySource, SidebarBehavior, lang};
+use foundry::domains::settings::{AnimSettings, COMBAT_HEIGHT_FLOOR, CatDataSettings, COMBAT_OPACITY_CEILING, CombatLayer, ContextScope, HitPositions, ReplaySource, SidebarBehavior, lang};
 use foundry::systems::treasure::{ARCS, Catalog, Config as TreasureConfig, FULL_PERCENT};
 
 use crate::app::{Route, remember_settings};
@@ -829,7 +829,6 @@ const UNLOCK_HINT: &str = "Allows editing vanilla game files in place\nPrefer cr
 
 #[component]
 fn ModsTab(platform: Platform, settings: Signal<GameSettings>) -> Element {
-    let mode = settings.read().files.editor_mode;
     let scope = settings.read().files.context_scope;
     let scoping = platform.clone();
 
@@ -847,19 +846,6 @@ fn ModsTab(platform: Platform, settings: Signal<GameSettings>) -> Element {
                         },
                         for held in ContextScope::ALL {
                             option { value: "{held}", selected: held == scope, "{held}" }
-                        }
-                    }
-                }
-                label { class: "setting-row inline", title: mode.hint(),
-                    span { "Editor Mode" }
-                    select { class: "combo", value: "{mode}",
-                        onchange: move |event: FormEvent| {
-                            if let Some(picked) = EditorMode::ALL.into_iter().find(|held| held.to_string() == event.value()) {
-                                apply(&platform, settings, |next| next.files.editor_mode = picked);
-                            }
-                        },
-                        for held in EditorMode::ALL {
-                            option { value: "{held}", selected: held == mode, "{held}" }
                         }
                     }
                 }

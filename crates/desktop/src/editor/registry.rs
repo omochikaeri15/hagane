@@ -513,7 +513,7 @@ impl<'a> Payload<'a> {
         }
 
         let mut plans = match self.primary {
-            Primary::Prose(target) => plans(vfs, target, &self.scopes, self.mount.target),
+            Primary::Prose(target) => plans(vfs, target, &self.scopes, self.mount.target, self.values),
             _ => Vec::new(),
         };
 
@@ -729,11 +729,11 @@ impl<'a> Payload<'a> {
         }
 
         if let Some(sitter) = self.sitters.get(at) {
-            items.push((Verb::Create, create(sitter, scope, &name, &self.mount, labeling)));
+            items.push((Verb::Create, create(sitter, scope, &name, &self.full(scope), &self.mount, labeling)));
         }
 
         if let Some(brief) = self.scribe {
-            items.push((Verb::Write, write(brief, scope, &name, &self.mount, labeling)));
+            items.push((Verb::Write, write(brief, scope, &name, &self.full(scope), &self.mount, labeling)));
         }
 
         items.push((Verb::Open, open(scope, &name, &self.mount, labeling)));
@@ -793,27 +793,27 @@ fn replace(scope: &Scope<'_>, name: &str, mount: &Mount<'_>, labeling: Labeling)
     if scope.present.is_some() { item.confirming() } else { item }
 }
 
-fn create(sitter: &portrait::Sitter, scope: &Scope<'_>, name: &str, mount: &Mount<'_>, labeling: Labeling) -> Item {
+fn create(sitter: &portrait::Sitter, scope: &Scope<'_>, name: &str, heading: &str, mount: &Mount<'_>, labeling: Labeling) -> Item {
     let label = Verb::Create.label(name, mount, labeling);
 
     if mount.locked {
         return Item::disabled(label, LOCKED_NOTICE);
     }
 
-    match portrait::plan(sitter.clone(), scope, mount) {
+    match portrait::plan(sitter.clone(), scope, mount, heading) {
         Some(plan) => mount.item(label, Action::CreatePortrait(plan), Confirm::Never),
         None => Item::disabled(label, absent(mount)),
     }
 }
 
-fn write(brief: &nameplate::Brief, scope: &Scope<'_>, name: &str, mount: &Mount<'_>, labeling: Labeling) -> Item {
+fn write(brief: &nameplate::Brief, scope: &Scope<'_>, name: &str, heading: &str, mount: &Mount<'_>, labeling: Labeling) -> Item {
     let label = Verb::Write.label(name, mount, labeling);
 
     if mount.locked {
         return Item::disabled(label, LOCKED_NOTICE);
     }
 
-    match nameplate::plan(brief, scope, mount) {
+    match nameplate::plan(brief, scope, mount, heading) {
         Some(plan) => mount.item(label, Action::CreateNameplate(plan), Confirm::Never),
         None => Item::disabled(label, absent(mount)),
     }

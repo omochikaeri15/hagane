@@ -737,7 +737,7 @@ pub(crate) fn Detail(cat: SelectedCat, globals: Shared, #[props(default)] extra:
                                         BlockToggle { versus: state.versus, store: BLOCK_KEY }
                                     }
                                     if let Some(extra) = extra {
-                                        div { class: "vrule tall even" }
+                                        div { class: "vrule tall snug" }
                                         {extra}
                                     }
                                     div { class: "vrule tall snug" }
@@ -746,7 +746,7 @@ pub(crate) fn Detail(cat: SelectedCat, globals: Shared, #[props(default)] extra:
                                 DetailTab::Details => rsx! { {picker} },
                                 DetailTab::Talents => rsx! {
                                     talents::Header { cat: SelectedCat(Rc::clone(&cat)), globals: globals.clone() }
-                                    div { class: "vrule tall even" }
+                                    div { class: "vrule tall snug" }
                                     {picker}
                                 },
                             }

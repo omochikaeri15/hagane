@@ -548,12 +548,8 @@ fn Detail(info: Shown, caches: Caches) -> Element {
                             match outcome {
                                 Err(reason) => state.notify(platform, format!("Failed | {reason}")),
                                 Ok(()) if !enabled && !lock.barred() => {
-                                    let (config, values) = {
-                                        let held = settings.peek();
-
-                                        (held.scanner_config(None), held.files.editor_mode)
-                                    };
-                                    let warming = platform.host().edit(EditCommand::Open { config, values }, Box::new(|_| {}));
+                                    let config = settings.peek().scanner_config(None);
+                                    let warming = platform.host().edit(EditCommand::Open { config }, Box::new(|_| {}));
 
                                     spawn_forever(async move {
                                         if let Err(fault) = warming.await {

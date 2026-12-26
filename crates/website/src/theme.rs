@@ -9,6 +9,7 @@ const CONTROLS_PANEL_SHADE: f32 = 0.15;
 const CONTROLS_PANEL_ALPHA: f32 = 160.0 / 255.0;
 const VIEWER_SHADE: f32 = 0.6;
 const POPUP_CHROME_SHADE: f32 = 0.7;
+const MENU_SHADE: f32 = 0.35;
 pub const WEAK_TEXT_ALPHA: f32 = 0.4;
 pub const TEXT_SIZE: f32 = 16.0;
 
@@ -282,6 +283,7 @@ fn variables(theme: AppTheme) -> String {
         ("controls-bg", p.background.shade(CONTROLS_PANEL_SHADE).alpha(CONTROLS_PANEL_ALPHA)),
         ("viewer-missing", p.background.shade(VIEWER_SHADE).css()),
         ("popup-chrome", p.background.shade(POPUP_CHROME_SHADE).css()),
+        ("menu-bg", p.background.darken(MENU_SHADE).css()),
     ];
     let mut block = format!(".{} {{\n", theme.class());
 

@@ -46,7 +46,7 @@ impl Editing {
     pub(super) fn begin(self, mods: ModsState, platform: &Platform, caches: &Caches, settings: Signal<GameSettings>) {
         let (mut open, mut building) = (self.finder_open, self.building);
         let held = settings.peek();
-        let command = EditCommand::Open { config: held.scanner_config(None), values: held.files.editor_mode };
+        let command = EditCommand::Open { config: held.scanner_config(None) };
 
         open.set(true);
         building.set(true);
