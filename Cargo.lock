@@ -10257,6 +10257,7 @@ dependencies = [
  "serde_json",
  "structured-zstd",
  "tracing",
+ "tracing-subscriber",
  "tracing-wasm",
  "wasm-bindgen",
  "wasm-bindgen-futures",

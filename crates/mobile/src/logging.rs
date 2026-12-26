@@ -1,7 +1,7 @@
 use std::fs::{self, File};
 use std::io;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::fmt::MakeWriter;
@@ -10,6 +10,8 @@ const LOG_FILE: &str = "log.txt";
 const LOG_LIMIT: u64 = 4 * 1024 * 1024;
 const FILTER: &str = "warn,mobile=info,foundry=info,codex=warn";
 const VERBOSE: &str = "info,mobile=debug,foundry=debug,codex=info";
+
+static LAUNCHED: OnceLock<bool> = OnceLock::new();
 
 struct Mirror {
     file: Mutex<Option<File>>,
@@ -49,7 +51,12 @@ impl<'a> MakeWriter<'a> for Mirror {
     }
 }
 
+pub fn running() -> bool {
+    LAUNCHED.get().copied().unwrap_or(false)
+}
+
 pub fn init(verbose: bool) {
+    let _ = LAUNCHED.set(verbose);
     let path = Path::new(LOG_FILE);
     let oversized = fs::metadata(path).is_ok_and(|meta| meta.len() > LOG_LIMIT);
     let file = if oversized { File::create(path) } else { fs::OpenOptions::new().create(true).append(true).open(path) };

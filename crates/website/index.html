@@ -52,6 +52,134 @@ self.onmessage = (event) => {
 };
         </script>
         <script>(function(){var reason=null,mounted=function(){var main=document.getElementById("main");return !!(main&&main.firstElementChild)},show=function(){if(mounted()||document.getElementById("stalled")){return}var box=document.createElement("div"),title=document.createElement("div"),detail=document.createElement("div"),button=document.createElement("button");box.id="stalled";box.className="status";title.className="title";title.textContent="Hagane couldn't start";detail.className="detail";detail.textContent=reason;button.className="btn btn-primary";button.textContent="Reload";button.onclick=function(){location.reload()};box.append(title,detail,button);document.body.appendChild(box);var watch=setInterval(function(){if(mounted()){clearInterval(watch);box.remove()}},1000)},failed=function(found){if(reason!==null||mounted()){return}reason=found||"Something failed to load";setTimeout(show,3000)};window.addEventListener("error",function(event){var target=event.target;failed(target&&target!==window&&target.src?"Could not load "+target.src:event.message)},true);window.addEventListener("unhandledrejection",function(event){var why=event.reason;failed(why&&why.message?why.name+": "+why.message:String(why))})})()</script>
+        <script id="crash">
+(function () {
+  var KEPT = 400, KEPT_ACROSS = 50, KEPT_DOWN = 30, WIDTH = "420px";
+  var EDGES = [["top", 0, -1], ["bottom", 0, 1], ["left", -1, 0], ["right", 1, 0], ["top-left", -1, -1], ["top-right", 1, -1], ["bottom-left", -1, 1], ["bottom-right", 1, 1]];
+  var QUIET = ["pointerdown", "pointermove", "pointerup", "pointercancel", "mousedown", "mousemove", "mouseup", "click", "dblclick", "contextmenu", "wheel", "touchstart", "touchmove", "touchend", "keydown", "keyup", "keypress", "input", "change"];
+  var WASM_FRAME = /wasm-function|\[wasm code\]|wasm:\/\//;
+  var armed = null, lines = [], raised = false;
+  function make(tag, name, text) {
+    var made = document.createElement(tag);
+    made.className = name;
+    if (text) made.textContent = text;
+    return made;
+  }
+  function clamp(value, low, high) {
+    return Math.min(Math.max(value, low), high);
+  }
+  function themed() {
+    var app = document.querySelector(".app");
+    var found = app ? String(app.className).split(/\s+/).filter(function (name) { return name.indexOf(armed.prefix) === 0; })[0] : null;
+    return found || armed.theme;
+  }
+  function report(crash) {
+    return armed.head + "\nPage: " + location.pathname + "\nBrowser: " + navigator.userAgent + "\n\nHagane crashed!\n" + crash + "\n\nLog (" + lines.length + " lines):\n" + lines.join("\n") + (lines.length ? "\n" : "");
+  }
+  function raise(crash) {
+    if (raised || !armed || !document.body) return;
+    raised = true;
+    var scrim = make("div", "scrim modal crash " + themed()), popup = make("div", "popup"), header = make("div", "popup-header"), frame = make("div", "popup-body"), card = make("div", "crash-body"), choices = make("div", "sandbox-choices"), reload = make("button", "btn btn-success btn-popup-action", armed.reload), action;
+    var offset = [0, 0], held = null, floor = null, grip = null, pull = null;
+    function place() {
+      popup.style.left = offset[0] + "px";
+      popup.style.top = offset[1] + "px";
+      if (!held) return;
+      popup.style.maxWidth = "none";
+      popup.style.width = popup.style.minWidth = held[0] + "px";
+      popup.style.height = popup.style.minHeight = held[1] + "px";
+    }
+    popup.style.maxWidth = WIDTH;
+    header.appendChild(make("span", "popup-title", armed.title));
+    header.addEventListener("pointerdown", function (event) {
+      if (event.button !== 0) return;
+      var box = popup.getBoundingClientRect(), left = box.left - offset[0], top = box.top - offset[1];
+      header.setPointerCapture(event.pointerId);
+      grip = { from: [event.clientX, event.clientY], offset: offset.slice(), low: [KEPT_ACROSS - box.width - left, -top], high: [window.innerWidth - KEPT_ACROSS - left, window.innerHeight - KEPT_DOWN - top] };
+    });
+    header.addEventListener("pointermove", function (event) {
+      if (!grip) return;
+      if (!event.buttons) { grip = null; return; }
+      offset = [clamp(grip.offset[0] + event.clientX - grip.from[0], grip.low[0], grip.high[0]), clamp(grip.offset[1] + event.clientY - grip.from[1], grip.low[1], grip.high[1])];
+      place();
+    });
+    header.addEventListener("pointerup", function () { grip = null; });
+    header.addEventListener("pointercancel", function () { grip = null; });
+    if (armed.logged) {
+      action = make("a", "btn btn-neutral btn-popup-action", armed.report);
+      action.href = URL.createObjectURL(new Blob([report(crash)], { type: "text/plain" }));
+      action.download = armed.file;
+    } else {
+      action = make("button", "btn btn-neutral btn-popup-action crash-muted", armed.report);
+      action.disabled = true;
+    }
+    reload.addEventListener("click", function () { location.reload(); });
+    choices.appendChild(action);
+    choices.appendChild(reload);
+    card.appendChild(make("div", "crash-text", armed.logged ? armed.body : armed.logless));
+    card.appendChild(make("div", "crash-text", armed.restore));
+    card.appendChild(choices);
+    frame.appendChild(card);
+    popup.appendChild(header);
+    popup.appendChild(frame);
+    EDGES.forEach(function (edge) {
+      var bar = make("div", "popup-edge " + edge[0]);
+      var release = function () {
+        if (pull && pull.bar === bar) pull = null;
+        bar.className = "popup-edge " + edge[0];
+      };
+      bar.addEventListener("pointerdown", function (event) {
+        if (event.button !== 0) return;
+        event.stopPropagation();
+        var box = popup.getBoundingClientRect(), size = [box.width, box.height];
+        bar.setPointerCapture(event.pointerId);
+        floor = floor || size;
+        held = size;
+        pull = { bar: bar, from: [event.clientX, event.clientY], size: size, offset: offset.slice() };
+        bar.className = "popup-edge pulled " + edge[0];
+        popup.className = "popup resized";
+        place();
+      });
+      bar.addEventListener("pointermove", function (event) {
+        if (!pull || pull.bar !== bar) return;
+        if (!event.buttons) { release(); return; }
+        var wide = Math.max(pull.size[0] + edge[1] * (event.clientX - pull.from[0]), floor[0]), tall = Math.max(pull.size[1] + edge[2] * (event.clientY - pull.from[1]), floor[1]);
+        held = [wide, tall];
+        offset = [pull.offset[0] + edge[1] * (wide - pull.size[0]) / 2, pull.offset[1] + edge[2] * (tall - pull.size[1]) / 2];
+        place();
+      });
+      bar.addEventListener("pointerup", release);
+      bar.addEventListener("pointercancel", release);
+      popup.appendChild(bar);
+    });
+    scrim.appendChild(popup);
+    document.body.appendChild(scrim);
+    QUIET.forEach(function (kind) {
+      window.addEventListener(kind, function (event) {
+        if (!scrim.contains(event.target)) event.stopPropagation();
+      }, true);
+    });
+  }
+  function trapped(error) {
+    if (!error) return false;
+    if (typeof WebAssembly === "object" && WebAssembly.RuntimeError && error instanceof WebAssembly.RuntimeError) return true;
+    return (error.name === "RangeError" || error.name === "InternalError") && WASM_FRAME.test(String(error.stack));
+  }
+  function told(error) {
+    return error.name + ": " + error.message + (error.stack ? "\n" + error.stack : "");
+  }
+  window.haganeCrash = {
+    arm: function (config) { armed = config; },
+    note: function (line) {
+      lines.push(String(line));
+      if (lines.length > KEPT) lines.shift();
+    },
+    raise: function (crash) { raise(String(crash)); },
+  };
+  window.addEventListener("error", function (event) { if (trapped(event.error)) raise(told(event.error)); });
+  window.addEventListener("unhandledrejection", function (event) { if (trapped(event.reason)) raise(told(event.reason)); });
+})();
+        </script>
         <script>(function(){var real=window.fetch,wasm=new URL("/{base_path}/{wasm_path}",location.href).href,waits=[1000,3000,6000],compiled=null,pause=function(ms){return new Promise(function(done){setTimeout(done,ms)})},attempt=function(round){return WebAssembly.compileStreaming(real.call(window,wasm)).catch(function(reason){if(round>=waits.length||reason instanceof WebAssembly.CompileError){throw reason}return pause(waits[round]).then(function(){return attempt(round+1)})})};try{compiled=attempt(0)}catch(e){}if(compiled){window.fetch=function(input,init){if(typeof input==="string"&&new URL(input,location.href).href===wasm){window.fetch=real;return compiled.catch(function(){return real.call(window,wasm,init)})}return real.apply(window,arguments)}}try{var named="data";try{if(localStorage.getItem("logging")==="on"){named="data-logged"}}catch(e){}var source="const origin="+JSON.stringify(location.origin)+";"+document.getElementById("engine").textContent;var worker=new Worker(URL.createObjectURL(new Blob([source],{type:"text/javascript"})),{type:"module",name:named});var early={worker:worker,events:[],failed:false};var hand=function(module){try{worker.postMessage(module)}catch(e){worker.postMessage(null)}};worker.onmessage=function(event){early.events.push(event.data)};worker.onerror=function(){early.failed=true};if(compiled){compiled.then(hand,function(){hand(null)})}else{hand(null)}window.haganeEngine=early}catch(e){}})()</script>
     </head>
     <body>

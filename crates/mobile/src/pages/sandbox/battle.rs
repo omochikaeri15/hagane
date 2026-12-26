@@ -16,7 +16,7 @@ use foundry::domains::sandbox::vintage;
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
 use crate::picker;
-use crate::{paths, platform};
+use crate::{logging, paths, platform};
 use crate::host::{self, Canvas, Command, Diagnostics, Event, Launch, Occupant, Phase, Standing, Touch};
 use crate::pages::Context;
 use crate::settings::Orientation;
@@ -195,6 +195,10 @@ fn deliver(ui: &AppWindow, _context: &Rc<Context>, path: PathBuf) {
 }
 
 fn report_snag(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
+    if !logging::running() {
+        return notify(ui, snag::LOGLESS);
+    }
+
     let text = {
         let held = state.borrow();
         let Some(snag) = held.battle.snag.as_ref() else {

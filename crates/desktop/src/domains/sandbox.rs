@@ -34,6 +34,7 @@ use foundry::domains::stage::StageRegistry;
 use foundry::Vault;
 use codex::files::Localizable;
 
+use crate::app::logging;
 use crate::app::state::{AppState, SandboxDevice, SandboxState, SandboxTab, SandboxVolume};
 use crate::app::theme;
 use crate::domains::{cat, stage};
@@ -920,6 +921,13 @@ impl State {
                 let Some(held) = self.held_snag() else {
                     return Task::none();
                 };
+
+                if !logging::running() {
+                    self.saved = Some(snag::LOGLESS.to_owned());
+                    popup::raise(SNAG_SAVED_POPUP.kind());
+
+                    return Task::none();
+                }
                 let report = snag::Report {
                     platform: std::env::consts::OS,
                     replicated: VERSION,

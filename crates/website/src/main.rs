@@ -2,6 +2,7 @@ mod app;
 mod arena;
 mod battle;
 mod bridge;
+mod crash;
 mod domains;
 mod editing;
 mod exporter;
@@ -40,11 +41,11 @@ fn main() {
         return;
     }
 
-    console_error_panic_hook::set_once();
+    crash::watch();
     battle::hide_renderer_info();
 
     if bridge::logging() {
-        let _ = dioxus::logger::init(Level::INFO);
+        crash::journal(Level::INFO);
     }
 
     info!(ms = bridge::since_load() as u32, "The app is starting");

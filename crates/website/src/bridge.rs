@@ -31,6 +31,7 @@ use crate::platform::{LOGGING_KEY, LOGGING_ON};
 use crate::platform::{Bytes, Chosen, Fault, Fetched, Host, Kept, Listing, Pending, Phase, Picked, Picture, Prepared, Progress, Report, RigParts, Script, Surface, Watch};
 
 use crate::battle::{self, Screen, SharedScreen};
+use crate::crash;
 use crate::film;
 use crate::protocol::{self, Answer, Call, HELLO, PictureKind, Reply, Request, RigWire};
 use crate::{exporter, viewer, worker};
@@ -948,6 +949,10 @@ impl Host for WebHost {
 
     fn films(&self) -> bool {
         film::films()
+    }
+
+    fn logged(&self) -> bool {
+        crash::logged()
     }
 
     fn has_address_bar(&self) -> bool {

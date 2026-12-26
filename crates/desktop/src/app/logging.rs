@@ -10,6 +10,7 @@ use tracing_subscriber::{fmt, EnvFilter};
 use foundry::common::dirs;
 
 static LAUNCHED: OnceLock<bool> = OnceLock::new();
+static RUNNING: OnceLock<bool> = OnceLock::new();
 
 const LOG: &str = "log.txt";
 const PREVIOUS_LOG: &str = "log.prev.txt";
@@ -34,6 +35,10 @@ fn rotate(dir: &Path) -> PathBuf {
 
 pub(crate) fn launched() -> Option<bool> {
     LAUNCHED.get().copied()
+}
+
+pub(crate) fn running() -> bool {
+    RUNNING.get().copied().unwrap_or(false)
 }
 
 pub(crate) fn init_logging(enable_logging: bool) {
@@ -69,6 +74,7 @@ pub(crate) fn init_logging(enable_logging: bool) {
     };
 
     let filter = EnvFilter::new(filter_directive);
+    let _ = RUNNING.set(true);
 
     let _ = fmt::Subscriber::builder()
         .with_file(true)

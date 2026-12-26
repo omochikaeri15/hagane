@@ -7,6 +7,8 @@ Changes:
 - Overhauled website "Mods" feature, website can now make mods.
 - Ported "Studio" to desktop website.
 - Website has proper animation export, mobile can include debug.
+- Website now has a dedicated crash popup.
+- Logging setting is respected better.
 
 Bug Fixes:
 - Fixed a bug that caused certain letters to sit too high for generated nameplates.

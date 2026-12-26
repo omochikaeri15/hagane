@@ -23,6 +23,7 @@ use crate::widget::{Popup, Toggle};
 use super::{Held, Motions, Recipe, Region, ViewerState, file_name, offset_of, remember_settings, state};
 
 const TITLE: &str = "Export Animation";
+const AXES: [&str; 4] = ["X", "Y", "W", "H"];
 const WIDTH: f32 = 320.0;
 const KEPT_KEY: &str = "export";
 const DEFAULT_CULL: i32 = 100;
@@ -1085,29 +1086,25 @@ pub(super) fn Exporter(motions: Memo<Motions>, loaded: Memo<Held>) -> Element {
                                 "{bounds_label}"
                             }
                         }
-                        for pair in [[0usize, 1], [2, 3]] {
-                            div { key: "{pair[0]}", class: "export-row",
-                                for which in pair {
-                                    div { key: "{which}", class: "export-axis",
-                                        span { class: "export-axis-label", {["X", "Y", "W", "H"][which]} }
-                                        input { class: "input export-axis-input", r#type: "text", inputmode: "decimal", value: "{held.region_str[which]}",
-                                            oninput: move |event: FormEvent| form.with_mut(|form| {
-                                                let value = event.value();
+                        div { class: "export-axes",
+                            for (which, label) in AXES.into_iter().enumerate() {
+                                span { class: "export-axis-label", "{label}" }
+                                input { class: "input export-axis-input", r#type: "text", inputmode: "decimal", placeholder: "0", value: "{held.region_str[which]}",
+                                    oninput: move |event: FormEvent| form.with_mut(|form| {
+                                        let value = event.value();
 
-                                                if !typable(&value, which < 2, true) {
-                                                    return;
-                                                }
-
-                                                if value.trim().is_empty() {
-                                                    form.region[which] = 0.0;
-                                                } else if let Ok(parsed) = value.parse::<f32>() {
-                                                    form.region[which] = parsed;
-                                                }
-
-                                                form.region_str[which] = value;
-                                            }),
+                                        if !typable(&value, which < 2, true) {
+                                            return;
                                         }
-                                    }
+
+                                        if value.trim().is_empty() {
+                                            form.region[which] = 0.0;
+                                        } else if let Ok(parsed) = value.parse::<f32>() {
+                                            form.region[which] = parsed;
+                                        }
+
+                                        form.region_str[which] = value;
+                                    }),
                                 }
                             }
                         }

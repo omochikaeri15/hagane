@@ -8,6 +8,7 @@ pub const FILE: &str = "sandbox-error.txt";
 pub const MIME: &str = "text/plain";
 pub const SAVED: &str = "sandbox-error.txt downloaded. Please attach this file to a repository Issue.";
 pub const UNSAVED: &str = "sandbox-error.txt could not be saved";
+pub const LOGLESS: &str = "Cannot report this crash because logs are disabled. Toggle logs on through Settings > General > Enable Logging.";
 
 const STALLED_TITLE: &str = "Error Initializing Stage";
 const STALLED_LEAD: &str = "Failed to initialize the stage due to the following error:";

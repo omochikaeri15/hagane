@@ -751,12 +751,12 @@ fn PurposeNotice(reason: Reason) -> Element {
 #[component]
 fn SnagDialog(battle: Battle) -> Element {
     let platform = use_context::<Platform>();
-    let mut saved = use_signal(|| false);
+    let mut saved = use_signal(|| None::<&'static str>);
     let snagged = (battle.standing)().snagged;
 
     use_effect(move || {
         if !(battle.standing)().snagged && (battle.refused)().is_none() {
-            saved.set(false);
+            saved.set(None);
         }
     });
 
@@ -800,21 +800,25 @@ fn SnagDialog(battle: Battle) -> Element {
                 button {
                     class: "btn btn-neutral btn-popup-action",
                     onclick: move |_| {
+                        if !reporter.host().logged() {
+                            return saved.set(Some(snag::LOGLESS));
+                        }
+
                         let modded = crate::domains::mods::state().enabled();
                         let report = snag::Report { platform: WEB, replicated: emulator::runtime::VERSION, files: None, modded: modded.as_deref(), snag: &reported }.text();
 
                         reporter.host().download(snag::FILE, snag::MIME, Arc::from(report.into_bytes()));
-                        saved.set(true);
+                        saved.set(Some(snag::SAVED));
                     },
                     "{snag::REPORT}"
                 }
             }
         }
-        if saved() {
-            Dialog { title: snag::REPORT, width: SNAG_SAVED_WIDTH, over_battle: !paged, upright: !paged, onclose: move |()| saved.set(false),
-                div { class: "sandbox-notice center", "{snag::SAVED}" }
+        if let Some(notice) = saved() {
+            Dialog { title: snag::REPORT, width: SNAG_SAVED_WIDTH, over_battle: !paged, upright: !paged, onclose: move |()| saved.set(None),
+                div { class: "sandbox-notice center", "{notice}" }
                 div { class: "sandbox-choices",
-                    button { class: "btn btn-success btn-popup-action", onclick: move |_| saved.set(false), "{snag::OKAY}" }
+                    button { class: "btn btn-success btn-popup-action", onclick: move |_| saved.set(None), "{snag::OKAY}" }
                 }
             }
         }

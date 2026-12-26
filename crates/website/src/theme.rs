@@ -222,9 +222,11 @@ impl AppTheme {
     }
 
     pub fn class(self) -> String {
-        format!("theme-{}", self.key())
+        format!("{CLASS_PREFIX}{}", self.key())
     }
 }
+
+pub const CLASS_PREFIX: &str = "theme-";
 
 fn variables(theme: AppTheme) -> String {
     let p = theme.palette();
@@ -395,5 +397,25 @@ mod tests {
         for field in ["worker:worker", "events:[]", "failed:false"] {
             assert!(page.contains(field), "{field} is not on the early worker");
         }
+    }
+
+    // the crash popup lives in the template so it still works once the app's code is dead
+    #[test]
+    fn the_page_template_keeps_the_crash_popup_the_code_arms() {
+        use crate::crash::{ARM, FIELDS, KEEPER, NOTE, RAISE};
+
+        let page = include_str!("../index.html");
+
+        assert!(page.contains(&format!("window.{KEEPER} = {{")));
+
+        for method in [ARM, NOTE, RAISE] {
+            assert!(page.contains(&format!("\n    {method}: function (")), "{method} is not on the crash keeper");
+        }
+
+        for field in FIELDS {
+            assert!(page.contains(&format!("armed.{field}")), "the crash popup never reads {field}");
+        }
+
+        assert!(page.contains("\"scrim modal crash \" + themed()"), "the popup has to carry the app's theme class");
     }
 }
