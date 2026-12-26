@@ -4,28 +4,39 @@ pub mod bcu;
 mod disk;
 #[cfg(feature = "mods")]
 pub mod export;
+#[cfg(not(feature = "mods"))]
+mod flat;
 #[cfg(feature = "mods")]
 pub mod import;
 #[cfg(feature = "bcm")]
 mod package;
-#[cfg(feature = "mods")]
+#[cfg(feature = "bcm")]
+pub mod store;
+#[cfg(any(feature = "mods", feature = "editing"))]
 pub mod update;
 
-use std::path::{Component, Path};
+use std::ffi::OsStr;
+use std::io;
+use std::path::{Component, Path, PathBuf};
 
 #[cfg(feature = "mods")]
 use codex::common::Region;
 #[cfg(feature = "mods")]
 use codex::pack::cryptology::Keys;
+use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "mods")]
 use tracing::error;
+
+use crate::Vfs;
 
 #[cfg(feature = "mods")]
 use crate::domains::settings::UserKeys;
 
 #[cfg(feature = "mods")]
-pub use disk::{ModData, ModDataState, adopt, adopt_as, assets_root, create, disable, enable, ensure, ensure_as, find, find_all, locate, place, reserved, taken};
+pub use disk::{ModData, ModDataState, adopt, adopt_as, assets_root, create, disable, enable, ensure, ensure_as, locate, place, reserved, taken};
+#[cfg(not(feature = "mods"))]
+pub use flat::{ensure, ensure_as};
 #[cfg(feature = "bcm")]
 pub use package::Package;
 
@@ -41,10 +52,8 @@ pub(crate) const FILES: &str = ".files";
 #[cfg(feature = "mods")]
 pub(crate) const CACHE: &str = ".cache";
 
-#[cfg(feature = "mods")]
 pub const NOTICE_TITLE: &str = "Proprietary Information Required";
 
-#[cfg(feature = "mods")]
 pub const NOTICE: &str = "Hagane requires proprietary information before it can be used to create or edit mods. Return when you provide this information to Hagane and you will gain access to mod creation and editing.";
 
 const PACK_PARTS: [&str; 2] = ["assets/DownloadLocal.list", "assets/DownloadLocal.pack"];
@@ -76,6 +85,39 @@ pub(crate) fn permit(emit_log: &(dyn Fn(String) + Sync)) -> Result<(), String> {
 
     emit_log("Permission granted.".to_string());
     Ok(())
+}
+
+pub fn find(vfs: &Vfs, mod_name: &str, source: &Path) -> Option<PathBuf> {
+    let name = source.file_name().and_then(OsStr::to_str)?;
+
+    vfs.rooted(mod_name, name)
+}
+
+pub fn find_all<'a>(vfs: &Vfs, mod_name: &str, names: impl IntoIterator<Item = &'a str>) -> FxHashMap<&'a str, PathBuf> {
+    names
+        .into_iter()
+        .filter_map(|name| Some((name, vfs.rooted(mod_name, name)?)))
+        .collect()
+}
+
+pub fn lodge(vfs: &Vfs, mod_name: &str, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
+    let Some(path) = vfs.berth(mod_name, name) else {
+        return shelved(mod_name, name, bytes);
+    };
+
+    vfs.write(&path, bytes)?;
+
+    Ok(path)
+}
+
+#[cfg(feature = "mods")]
+fn shelved(mod_name: &str, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
+    create(mod_name, name, bytes)
+}
+
+#[cfg(not(feature = "mods"))]
+fn shelved(mod_name: &str, name: &str, _bytes: &[u8]) -> io::Result<PathBuf> {
+    Err(io::Error::new(io::ErrorKind::NotFound, format!("{mod_name} is not mounted, so {name} has nowhere to go")))
 }
 
 pub fn kept_placement(name: &str) -> Option<(String, bool)> {

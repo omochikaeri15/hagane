@@ -1,23 +1,16 @@
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use iced::alignment::Vertical;
 use iced::widget::{button, column, container, pick_list, row, scrollable, text, text_input, Column};
 use iced::{Element, Length, Padding, Size, Task};
-use tracing::warn;
 
-use codex::combat::Separator;
-use codex::common;
-use foundry::common::preview::{self, Stamp};
-use foundry::domains::mods;
+use foundry::common::preview;
 use foundry::domains::settings::EditorMode;
 use foundry::Vfs;
+
+pub(crate) use foundry::systems::editor::group::*;
 
 use crate::app::theme;
 use crate::common::feedback::{Slot, CONFIRM_LABEL, CONFIRM_SHORT_LABEL, FAILURE_LABEL};
 use crate::widget::{popup, smooth_scroll};
-
-use super::{Mark, Reader};
 
 const SIZE: Size = Size::new(420.0, 480.0);
 const POPUP: popup::Spec = popup::Spec::new(popup::Kind::Group, SIZE);
@@ -41,314 +34,7 @@ const FRAME_GAP: f32 = 3.0;
 const FRAME_INSET: f32 = theme::CARD_BORDER_WIDTH + FRAME_GAP;
 
 const SYNC_LABEL: &str = "Sync With \"game\"";
-const MISSING_LABEL: &str = "This group is no longer in the file";
-const KIND_LABEL: &str = "Group Type";
-const TEXT_LABEL: &str = "Description Text Key";
-const UNITS_HEADING: &str = "Cats";
-const EMPTY_UNITS: &str = "No cats in this group";
-const ADD_LABEL: &str = "Add Cat";
-const ADD_HINT: &str = "Cat ID";
 const REMOVE_LABEL: &str = "Remove";
-const UNKNOWN_CAT: &str = "Unknown Cat";
-const UNKNOWN_KIND: &str = "Unknown Type";
-const COLUMN_LABEL: &str = "Column";
-const LIST_JOINT: &str = ", ";
-const HEADER_MARK: &str = "//";
-
-const KEY: usize = 0;
-const TEXT: usize = 1;
-const KIND: usize = 2;
-const UNITS: usize = 3;
-
-const KINDS: [(i64, &str); 3] = [(0, "Only These Cats"), (2, "Every Cat But These"), (3, "Cat Combo Members")];
-
-#[derive(Clone, PartialEq)]
-pub(crate) struct Plan {
-    label: String,
-    file: String,
-    game: PathBuf,
-    target_mod: String,
-    values: EditorMode,
-    key: u32,
-    roster: Vec<(u32, String)>,
-    width: usize,
-    described: Option<(String, String)>,
-}
-
-pub(super) struct Seed {
-    pub(super) label: String,
-    pub(super) file: String,
-    pub(super) game: PathBuf,
-    pub(super) target_mod: String,
-    pub(super) values: EditorMode,
-    pub(super) key: u32,
-    pub(super) roster: Vec<(u32, String)>,
-    pub(super) width: usize,
-    pub(super) described: Option<(String, String)>,
-}
-
-pub(super) fn plan(seed: Seed) -> Plan {
-    let Seed { label, file, game, target_mod, values, key, mut roster, width, described } = seed;
-
-    roster.sort_unstable_by_key(|(id, _)| *id);
-
-    Plan { label, file, game, target_mod, values, key, roster, width, described }
-}
-
-impl Plan {
-    fn held(&self, vfs: &Vfs) -> Option<PathBuf> {
-        mods::find(vfs, &self.target_mod, Path::new(&self.file))
-    }
-
-    fn source(&self, vfs: &Vfs) -> PathBuf {
-        self.held(vfs).unwrap_or_else(|| self.game.clone())
-    }
-
-    fn known(&self, id: u32) -> Option<&str> {
-        self.roster.binary_search_by_key(&id, |(held, _)| *held).ok().and_then(|at| self.roster.get(at)).map(|(_, name)| name.as_str())
-    }
-
-    fn name(&self, id: u32) -> String {
-        let width = self.width;
-
-        self.known(id).map_or_else(|| format!("{UNKNOWN_CAT} {id:0width$}"), |name| format!("{name} ({id:0width$})"))
-    }
-}
-
-fn delimiter(body: &str) -> char {
-    Separator::detect(body).unwrap_or(Separator::Comma).char()
-}
-
-fn keyed(line: &str, delimiter: char) -> Option<u32> {
-    if line.trim_start().starts_with(HEADER_MARK) {
-        return None;
-    }
-
-    line.split(delimiter).next()?.trim().parse().ok()
-}
-
-fn located(lines: &[String], key: u32, delimiter: char) -> Option<usize> {
-    lines.iter().position(|line| keyed(line, delimiter) == Some(key))
-}
-
-fn entry(body: &str, key: u32) -> Option<String> {
-    let delimiter = delimiter(body);
-
-    body.lines().find(|line| keyed(line, delimiter) == Some(key)).map(str::to_owned)
-}
-
-struct Draft {
-    plan: Plan,
-    read_from: PathBuf,
-    stamp: Stamp,
-    delimiter: char,
-    lines: Vec<String>,
-    header: Vec<String>,
-    row: Option<usize>,
-    cells: Vec<String>,
-    tail: String,
-    trailing: bool,
-    failed: bool,
-}
-
-impl Draft {
-    fn load(plan: Plan, vfs: &Vfs) -> Option<Draft> {
-        let read_from = plan.source(vfs);
-
-        let bytes = fs::read(&read_from)
-            .inspect_err(|err| warn!(path = %read_from.display(), "Group editor could not read the file: {}", err))
-            .ok()?;
-
-        let stamp = preview::stamp(&read_from)?;
-        let body = common::scrub(&bytes);
-        let delimiter = delimiter(&body);
-        let lines: Vec<String> = body.lines().map(str::to_owned).collect();
-
-        let header = lines
-            .first()
-            .and_then(|line| line.trim_start().strip_prefix(HEADER_MARK))
-            .map(|names| names.split(delimiter).map(|name| name.trim().to_owned()).collect())
-            .unwrap_or_default();
-
-        let mut draft = Draft {
-            plan,
-            read_from,
-            stamp,
-            delimiter,
-            lines,
-            header,
-            row: None,
-            cells: Vec::new(),
-            tail: String::new(),
-            trailing: false,
-            failed: false,
-        };
-
-        draft.index();
-
-        Some(draft)
-    }
-
-    fn index(&mut self) {
-        self.row = located(&self.lines, self.plan.key, self.delimiter);
-
-        let line = self.row.and_then(|at| self.lines.get(at)).map_or("", String::as_str);
-
-        let (data, tail) = match line.find(HEADER_MARK) {
-            Some(at) => line.split_at(at),
-            None => (line, ""),
-        };
-
-        self.tail = tail.to_owned();
-        self.cells = data.split(self.delimiter).map(str::to_owned).collect();
-        self.trailing = self.cells.len() > UNITS && self.cells.last().is_some_and(|cell| cell.trim().is_empty());
-
-        if self.trailing {
-            self.cells.pop();
-        }
-
-        while self.cells.len() < UNITS {
-            self.cells.push(String::new());
-        }
-    }
-
-    fn drifted(&self) -> bool {
-        preview::stamp(&self.read_from) != Some(self.stamp)
-    }
-
-    fn cell(&self, column: usize) -> &str {
-        self.cells.get(column).map_or("", |cell| cell.trim())
-    }
-
-    fn kind(&self) -> Option<i64> {
-        self.cell(KIND).parse().ok()
-    }
-
-    fn units(&self) -> Vec<u32> {
-        self.cells.iter().skip(UNITS).filter_map(|cell| cell.trim().parse().ok()).collect()
-    }
-
-    fn stage(&mut self) -> bool {
-        let Some(at) = self.row else {
-            return false;
-        };
-
-        let mut line = self.cells.join(&self.delimiter.to_string());
-
-        if self.trailing {
-            line.push(self.delimiter);
-        }
-
-        line.push_str(&self.tail);
-
-        let Some(slot) = self.lines.get_mut(at) else {
-            return false;
-        };
-
-        if *slot == line {
-            return false;
-        }
-
-        *slot = line;
-
-        true
-    }
-
-    fn write(&mut self, column: usize, value: &str) -> bool {
-        if self.row.is_none() || column >= UNITS {
-            return false;
-        }
-
-        if let Some(cell) = self.cells.get_mut(column) {
-            value.clone_into(cell);
-        }
-
-        self.stage()
-    }
-
-    fn set_units(&mut self, units: &[u32]) -> bool {
-        if self.row.is_none() {
-            return false;
-        }
-
-        self.cells.truncate(UNITS);
-        self.cells.extend(units.iter().map(u32::to_string));
-
-        self.stage()
-    }
-
-    fn set_listed(&mut self, typed: &str) -> bool {
-        let parsed: Option<Vec<u32>> = typed.split(',').map(str::trim).filter(|cell| !cell.is_empty()).map(|cell| cell.parse().ok()).collect();
-
-        parsed.is_some_and(|units| self.set_units(&units))
-    }
-
-    fn restore(&mut self, vfs: &Vfs) -> bool {
-        let Ok(bytes) = fs::read(&self.plan.game) else {
-            warn!(path = %self.plan.game.display(), "Group editor could not read the vanilla file");
-
-            return false;
-        };
-
-        let Some(original) = entry(&common::scrub(&bytes), self.plan.key) else {
-            warn!(path = %self.plan.game.display(), "Group editor found no vanilla copy of this group");
-
-            return false;
-        };
-
-        let Some(slot) = self.row.and_then(|at| self.lines.get_mut(at)) else {
-            return false;
-        };
-
-        *slot = original;
-        self.index();
-
-        self.persist(vfs)
-    }
-
-    fn destination(&self, vfs: &Vfs) -> Option<(PathBuf, Stamp)> {
-        if self.read_from != self.plan.game {
-            return Some((self.read_from.clone(), self.stamp));
-        }
-
-        let path = mods::ensure_as(vfs, &self.plan.target_mod, &self.plan.game, &self.plan.file)
-            .inspect_err(|err| warn!(source = %self.plan.game.display(), "Group editor could not stage the file: {}", err))
-            .ok()?;
-
-        if let Err(err) = vfs.create((self.plan.target_mod.as_str(), path.as_path())) {
-            warn!(path = %path.display(), "Group editor staged a file the index would not take: {}", err);
-        }
-
-        preview::stamp(&path).map(|stamp| (path, stamp))
-    }
-
-    fn persist(&mut self, vfs: &Vfs) -> bool {
-        let Some((path, stamp)) = self.destination(vfs) else {
-            self.failed = true;
-
-            return false;
-        };
-
-        let mut body = self.lines.join("\n");
-        body.push('\n');
-
-        match preview::save(&path, body.as_bytes(), stamp) {
-            Ok(fresh) => {
-                self.read_from = path;
-                self.stamp = fresh;
-                self.failed = false;
-
-                true
-            }
-            Err(err) => {
-                warn!(path = %path.display(), "Group editor could not write the file: {}", err);
-                self.failed = true;
-
-                false
-            }
-        }
-    }
-}
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 struct Choice {
@@ -419,7 +105,7 @@ impl State {
     }
 
     pub(super) fn drifted(&self) -> bool {
-        self.draft.as_ref().is_some_and(Draft::drifted)
+        self.draft.as_ref().is_some_and(drifted)
     }
 
     pub(super) fn sync(&mut self, plan: Option<Plan>, vfs: &Vfs) {
@@ -435,7 +121,7 @@ impl State {
 
         let moved = current.plan.held(vfs).is_some() != (current.read_from != current.plan.game);
 
-        if current.plan != plan || current.drifted() || moved {
+        if current.plan != plan || drifted(current) || moved {
             self.typed = None;
             self.draft = Draft::load(plan, vfs);
         }
@@ -747,31 +433,6 @@ fn card(body: Element<'_, Message>) -> Element<'_, Message> {
     container(body).width(Length::Fill).padding(CARD_PADDING).style(theme::card_container_outlined).into()
 }
 
-pub(super) fn mark(plan: &Plan, vfs: &Vfs, reader: &mut Reader) -> Mark {
-    let Some(held) = plan.held(vfs) else {
-        return Mark::Same;
-    };
-
-    let ours = reader.text(&held).and_then(|body| entry(&body, plan.key));
-    let theirs = reader.text(&plan.game).and_then(|body| entry(&body, plan.key));
-
-    Mark::of(ours, theirs)
-}
-
-pub(super) fn reset(plan: Plan, vfs: &Vfs) -> bool {
-    Draft::load(plan, vfs).is_some_and(|mut draft| draft.restore(vfs))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{entry, keyed};
-
-    #[test]
-    fn a_group_is_found_by_its_leading_id_and_never_by_the_header() {
-        let body = "//group_id,text_id,group_type,chara_id\n1,key_1,0,249,250\n10,key_10,3,831\n";
-
-        assert_eq!(keyed("//1,a", ','), None);
-        assert_eq!(entry(body, 10).as_deref(), Some("10,key_10,3,831"));
-        assert_eq!(entry(body, 2), None);
-    }
+fn drifted(draft: &Draft) -> bool {
+    preview::stamp(&draft.read_from) != Some(draft.stamp)
 }

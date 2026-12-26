@@ -2,12 +2,14 @@ use std::rc::Rc;
 
 use dioxus::core::spawn_forever;
 use dioxus::prelude::*;
+use tracing::warn;
 
 use foundry::domains::cat::scanner::CatEntry;
 use foundry::domains::enemy::scanner::EnemyEntry;
 use foundry::domains::settings::ScannerConfig;
 use foundry::domains::stage::scanner::StageBundle;
 
+use crate::platform::edit::Patch;
 use crate::platform::{Fault, Pending, Platform, Progress, Report};
 
 #[derive(Clone)]
@@ -90,7 +92,51 @@ fn start<T: 'static>(mut slot: Signal<Load<T>>, generation: Signal<u32>, pending
     });
 }
 
+fn renew<T: 'static>(mut slot: Signal<Load<T>>, generation: Signal<u32>, wanted: bool, pending: impl FnOnce() -> Pending<Result<T, Fault>>) {
+    if !wanted || matches!(&*slot.peek(), Load::Idle) {
+        return;
+    }
+
+    let round = *generation.peek();
+    let outcome = pending();
+
+    spawn_forever(async move {
+        match outcome.await {
+            Ok(data) if *generation.peek() == round => slot.set(Load::Ready(Rc::new(data))),
+            Ok(_) => {}
+            Err(fault) => warn!("A list could not be scanned again after an edit: {fault}"),
+        }
+    });
+}
+
+fn mend<T: Clone + 'static>(mut slot: Signal<Load<T>>, wanted: bool, patch: impl FnOnce(&mut T)) {
+    if !wanted {
+        return;
+    }
+
+    let held = match &*slot.peek() {
+        Load::Ready(held) => Rc::clone(held),
+        _ => return,
+    };
+    let mut mended = T::clone(&held);
+
+    patch(&mut mended);
+    slot.set(Load::Ready(Rc::new(mended)));
+}
+
 impl Catalogs {
+    pub(crate) fn mend(&self, patch: &Patch) {
+        mend(self.cats, !patch.cats.is_empty(), |list| patch.cats(list));
+        mend(self.enemies, !patch.enemies.is_empty(), |list| patch.enemies(list));
+        mend(self.stages, !patch.maps.is_empty(), |bundle| patch.maps(&mut bundle.registry));
+    }
+
+    pub(crate) fn refresh(&self, platform: &Platform, config: &ScannerConfig, cats: bool, enemies: bool, stages: bool) {
+        renew(self.cats, self.generation, cats, || platform.host().cats(config.clone(), Box::new(|_| {})));
+        renew(self.enemies, self.generation, enemies, || platform.host().enemies(config.clone(), Box::new(|_| {})));
+        renew(self.stages, self.generation, stages, || platform.host().stages(config.clone(), Box::new(|_| {})));
+    }
+
     pub(crate) fn cats(&self) -> Load<Vec<CatEntry>> {
         (self.cats)()
     }

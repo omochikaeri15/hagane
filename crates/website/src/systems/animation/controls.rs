@@ -7,7 +7,7 @@ use foundry::systems::animation::Placement;
 use crate::platform::{Platform, Surface};
 use crate::systems::export::{self as feedback, Phase, class};
 
-use super::{COLUMNS, HOLD_DELAY_MS, Held, Motions, ViewerState, clamp_frame, export, offset_choices, offset_of, selected_index, state, step};
+use super::{COLUMNS, HOLD_DELAY_MS, Held, Motions, Staged, ViewerState, clamp_frame, export, offset_choices, offset_of, selected_index, state, step};
 
 const DISPLAY_CEILING: i32 = 999_999;
 const ANIM_TEXT_STEPS: [f32; 6] = [13.0, 12.0, 11.0, 10.0, 9.0, 8.0];
@@ -135,13 +135,20 @@ pub(super) fn Controls(motions: Memo<Motions>, loaded: Memo<Held>, slots: Memo<V
     let current_offset = offset_of(rig, (state.placement)());
     let current_label = choices.iter().find(|(_, choice)| matches(*choice, current_offset)).map_or_else(String::new, |(name, _)| name.clone());
     let picks = choices.clone();
+    let alarms = try_use_context::<Staged>().map(|staged| (staged.alarms)());
     let tiles = slots.iter().enumerate().map(|(at, slot)| {
         let Some(held) = slot.and_then(|index| motions.set.motions.get(index)) else {
             return rsx! { div { key: "{at}", class: "motion-tile vacant" } };
         };
         let tile_label = held.label();
         let size = fitted_size(&tile_label);
-        let class = if *slot == index { "motion-tile active" } else { "motion-tile" };
+        let alarmed = alarms.as_ref().is_some_and(|held| slot.is_some_and(|at| held.contains(&at)));
+        let class = match (*slot == index, alarmed) {
+            (true, true) => "motion-tile active alarmed",
+            (true, false) => "motion-tile active",
+            (false, true) => "motion-tile alarmed",
+            (false, false) => "motion-tile",
+        };
         let chosen = tile_label.clone();
 
         rsx! {

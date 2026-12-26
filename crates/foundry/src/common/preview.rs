@@ -8,6 +8,8 @@ use tracing::{error, warn};
 
 use crate::Source;
 
+pub use super::saving::{SaveError, Stamp};
+
 pub const MAX_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
 pub const MAX_TEXT_BYTES: u64 = 256 * 1024;
 
@@ -20,22 +22,6 @@ const DRAFT_EXTENSION: &str = "tmp";
 
 const REPLACE_ATTEMPTS: u32 = 12;
 const REPLACE_BACKOFF: Duration = Duration::from_millis(15);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Stamp {
-    pub mtime: u128,
-    pub len: u64,
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum SaveError {
-    #[error("{0} changed on disk since it was opened")]
-    Conflict(PathBuf),
-    #[error("failed to stage {path}: {source}")]
-    Staging { path: PathBuf, source: std::io::Error },
-    #[error("failed to replace {path}: {source}")]
-    Replace { path: PathBuf, source: std::io::Error },
-}
 
 pub enum Preview {
     Image { bytes: Vec<u8>, width: u32, height: u32, stamp: Stamp },

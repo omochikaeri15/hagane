@@ -23,9 +23,11 @@ use foundry::domains::stage::scanner::StageBundle;
 
 use crate::systems::host::Phase as BattlePhase;
 use crate::platform::battle::{BattleCommand, BattleEvent, BattleWatch};
+use crate::platform::edit::{BcuCommand, EditCommand, EditState};
+use crate::platform::studio::{StudioCommand, StudioShelf};
 use crate::platform::mods::{ModCommand, ModState};
 use crate::platform::{LOGGING_KEY, LOGGING_ON};
-use crate::platform::{Bytes, Fault, Fetched, Host, Kept, Listing, Pending, Phase, Picked, Picture, Prepared, Progress, Report, RigParts, Script, Surface, Watch};
+use crate::platform::{Bytes, Chosen, Fault, Fetched, Host, Kept, Listing, Pending, Phase, Picked, Picture, Prepared, Progress, Report, RigParts, Script, Surface, Watch};
 
 use crate::battle::{self, Screen, SharedScreen};
 use crate::film;
@@ -44,7 +46,7 @@ struct Link {
     handlers: RefCell<Option<(Function, Function)>>,
     restarts: Cell<u32>,
     ready: Cell<bool>,
-    outbox: RefCell<Vec<ArrayBuffer>>,
+    outbox: RefCell<Vec<(ArrayBuffer, Option<JsValue>)>>,
     broken: RefCell<Option<String>>,
     watch: RefCell<Option<Watch>>,
     phase: RefCell<Option<Phase>>,
@@ -58,24 +60,30 @@ struct Link {
 }
 
 impl Link {
-    fn post(&self, buffer: ArrayBuffer) -> Result<(), Fault> {
+    fn post(&self, buffer: ArrayBuffer, attachment: Option<JsValue>) -> Result<(), Fault> {
         if let Some(reason) = self.broken.borrow().as_ref() {
             return Err(Fault(reason.clone()));
         }
 
         if !self.ready.get() {
-            self.outbox.borrow_mut().push(buffer);
+            self.outbox.borrow_mut().push((buffer, attachment));
             return Ok(());
         }
 
-        self.worker.borrow().post_message_with_transfer(&buffer, &Array::of1(&buffer)).map_err(|err| Fault(format!("the request could not be posted: {}", describe(err))))
+        self.hand(&buffer, attachment.as_ref()).map_err(|err| Fault(format!("the request could not be posted: {}", describe(err))))
+    }
+
+    fn hand(&self, buffer: &ArrayBuffer, attachment: Option<&JsValue>) -> Result<(), JsValue> {
+        let message: JsValue = attachment.map_or_else(|| buffer.clone().into(), |attachment| Array::of2(buffer, attachment).into());
+
+        self.worker.borrow().post_message_with_transfer(&message, &Array::of1(buffer))
     }
 
     fn flush(&self) {
         self.ready.set(true);
 
-        for buffer in self.outbox.borrow_mut().drain(..) {
-            if let Err(err) = self.worker.borrow().post_message_with_transfer(&buffer, &Array::of1(&buffer)) {
+        for (buffer, attachment) in self.outbox.borrow_mut().drain(..) {
+            if let Err(err) = self.hand(&buffer, attachment.as_ref()) {
                 error!("A queued request could not be posted to the data worker: {:?}", err);
             }
         }
@@ -88,6 +96,8 @@ type AngleWatch = Rc<RefCell<Option<Box<dyn Fn(u16)>>>>;
 pub(crate) struct WebHost {
     link: Option<Rc<Link>>,
     calls: Calls,
+    chosen: Rc<RefCell<HashMap<u32, web_sys::File>>>,
+    choices: Rc<Cell<u32>>,
     listeners: Vec<Closure<dyn FnMut(JsValue)>>,
     fullscreen: FullscreenWatch,
     angle: AngleWatch,
@@ -122,7 +132,7 @@ fn angle_now() -> u16 {
 impl WebHost {
     pub(crate) fn spawn() -> Self {
         let calls: Calls = Rc::new(RefCell::new(HashMap::new()));
-        let mut host = Self { link: None, calls: Rc::clone(&calls), listeners: Vec::new(), fullscreen: Rc::default(), angle: Rc::default() };
+        let mut host = Self { link: None, calls: Rc::clone(&calls), chosen: Rc::default(), choices: Rc::default(), listeners: Vec::new(), fullscreen: Rc::default(), angle: Rc::default() };
         let on_fullscreen = {
             let watch = Rc::clone(&host.fullscreen);
 
@@ -249,6 +259,10 @@ impl WebHost {
     }
 
     fn call(&self, request: Request, report: Option<Report>) -> Pending<Result<Reply, Fault>> {
+        self.call_with(request, report, None)
+    }
+
+    fn call_with(&self, request: Request, report: Option<Report>, attachment: Option<JsValue>) -> Pending<Result<Reply, Fault>> {
         let Some(link) = &self.link else {
             return Box::pin(async { Err(Fault("the data worker is not running".to_owned())) });
         };
@@ -260,7 +274,7 @@ impl WebHost {
 
         let posted = protocol::encode(&Call { id, request })
             .ok_or_else(|| Fault("the request could not be encoded".to_owned()))
-            .and_then(|bytes| link.post(Uint8Array::from(&bytes[..]).buffer()));
+            .and_then(|bytes| link.post(Uint8Array::from(&bytes[..]).buffer(), attachment));
 
         if let Err(fault) = posted {
             self.calls.borrow_mut().remove(&id);
@@ -316,7 +330,11 @@ fn failed(calls: &Calls, link: &Link, event: JsValue) {
 }
 
 fn received(calls: &Calls, link: &Link, data: &JsValue) {
-    let bytes = Uint8Array::new(data).to_vec();
+    let (data, attachment) = match data.dyn_ref::<Array>() {
+        Some(parts) => (parts.get(0), Some(parts.get(1))),
+        None => (data.clone(), None),
+    };
+    let bytes = Uint8Array::new(&data).to_vec();
     let Some(answer) = protocol::decode::<Answer>(&bytes) else {
         warn!("A message from the data worker could not be decoded");
         return;
@@ -375,6 +393,15 @@ fn received(calls: &Calls, link: &Link, data: &JsValue) {
         return;
     }
 
+    if let (Reply::Mods(state), Some(bundle)) = (&answer.reply, attachment)
+        && let Some(name) = &state.download
+    {
+        match bundle.dyn_into::<Blob>() {
+            Ok(bundle) => deliver_blob(name, bundle),
+            Err(_) => error!("The download of {name} did not arrive as a file"),
+        }
+    }
+
     if let Some(waiting) = calls.borrow_mut().remove(&answer.id) {
         let _ = waiting.reply.send(answer.reply);
     }
@@ -430,6 +457,7 @@ fn start() -> Result<Worker, JsValue> {
 }
 
 pub(crate) const EARLY_ENGINE: &str = "haganeEngine";
+const FINE_POINTER: &str = "(hover: hover) and (pointer: fine)";
 const EARLY_WORKER: &str = "worker";
 const EARLY_EVENTS: &str = "events";
 const EARLY_FAILED: &str = "failed";
@@ -492,11 +520,14 @@ const SAVE_TYPE: &str = "application/octet-stream";
 const REVOKE_DELAY_MS: i32 = 60_000;
 
 fn save(name: &str, _mime: &str, bytes: &[u8]) -> Result<(), JsValue> {
+    save_blob(name, &blob(bytes, SAVE_TYPE)?)
+}
+
+fn save_blob(name: &str, blob: &Blob) -> Result<(), JsValue> {
     let window = web_sys::window().ok_or_else(|| JsValue::from_str("no window"))?;
     let document = window.document().ok_or_else(|| JsValue::from_str("no document"))?;
     let body = document.body().ok_or_else(|| JsValue::from_str("no body"))?;
-    let blob = blob(bytes, SAVE_TYPE)?;
-    let url = Url::create_object_url_with_blob(&blob)?;
+    let url = Url::create_object_url_with_blob(blob)?;
     let anchor: HtmlAnchorElement = document.create_element("a")?.dyn_into()?;
 
     anchor.set_href(&url);
@@ -518,6 +549,12 @@ fn save(name: &str, _mime: &str, bytes: &[u8]) -> Result<(), JsValue> {
 }
 
 async fn save_attachment(name: &str, bytes: &[u8]) -> Result<(), JsValue> {
+    let mut payload = bytes.to_vec();
+
+    attach(name, |init| Response::new_with_opt_u8_array_and_init(Some(&mut payload), init)).await
+}
+
+async fn attach(name: &str, respond: impl FnOnce(&ResponseInit) -> Result<Response, JsValue>) -> Result<(), JsValue> {
     let window = web_sys::window().ok_or_else(|| JsValue::from_str("no window"))?;
     let document = window.document().ok_or_else(|| JsValue::from_str("no document"))?;
     let body = document.body().ok_or_else(|| JsValue::from_str("no body"))?;
@@ -533,8 +570,7 @@ async fn save_attachment(name: &str, bytes: &[u8]) -> Result<(), JsValue> {
 
     init.set_headers(&headers);
 
-    let mut payload = bytes.to_vec();
-    let response = Response::new_with_opt_u8_array_and_init(Some(&mut payload), &init)?;
+    let response = respond(&init)?;
     let path = format!("{DOWNLOADS_ROOT}{name}");
 
     JsFuture::from(cache.put_with_str(&path, &response)).await?;
@@ -690,6 +726,10 @@ impl Host for WebHost {
         }
     }
 
+    fn fine_pointer(&self) -> bool {
+        web_sys::window().and_then(|window| window.match_media(FINE_POINTER).ok().flatten()).is_some_and(|query| query.matches())
+    }
+
     fn pixel_ratio(&self) -> f32 {
         web_sys::window().map_or(1.0, |window| window.device_pixel_ratio() as f32).max(0.5)
     }
@@ -785,7 +825,7 @@ impl Host for WebHost {
     }
 
     fn pick_file(&self, accept: &str, limit: u64) -> Pending<Result<Option<Picked>, Fault>> {
-        let opened = open_picker(accept);
+        let opened = open_picker(accept, false);
 
         Box::pin(async move {
             let (input, chosen) = opened?;
@@ -807,6 +847,81 @@ impl Host for WebHost {
 
             Ok(Some(Picked { name: file.name(), size, bytes: Some(Arc::from(Uint8Array::new(&buffer).to_vec())) }))
         })
+    }
+
+    fn pick_files(&self, accept: &str, limit: u64) -> Pending<Result<Vec<Picked>, Fault>> {
+        let opened = open_picker(accept, true);
+
+        Box::pin(async move {
+            let (input, chosen) = opened?;
+            let settled = JsFuture::from(chosen).await;
+
+            input.remove();
+            settled.map_err(describe)?;
+
+            let Some(files) = input.files() else {
+                return Ok(Vec::new());
+            };
+            let mut picked = Vec::with_capacity(files.length() as usize);
+
+            for file in (0..files.length()).filter_map(|at| files.get(at)) {
+                let size = file.size() as u64;
+
+                if size > limit {
+                    picked.push(Picked { name: file.name(), size, bytes: None });
+
+                    continue;
+                }
+
+                let buffer = JsFuture::from(file.array_buffer()).await.map_err(describe)?;
+
+                picked.push(Picked { name: file.name(), size, bytes: Some(Arc::from(Uint8Array::new(&buffer).to_vec())) });
+            }
+
+            Ok(picked)
+        })
+    }
+
+    fn choose_file(&self, accept: &str) -> Pending<Result<Option<Chosen>, Fault>> {
+        let opened = open_picker(accept, false);
+        let (chosen, choices) = (Rc::clone(&self.chosen), Rc::clone(&self.choices));
+
+        Box::pin(async move {
+            let (input, settled) = opened?;
+            let settled = JsFuture::from(settled).await;
+
+            input.remove();
+            settled.map_err(describe)?;
+
+            let Some(file) = input.files().and_then(|files| files.get(0)) else {
+                return Ok(None);
+            };
+            let token = choices.get().wrapping_add(1);
+            let picked = Chosen { name: file.name(), token };
+
+            choices.set(token);
+            chosen.borrow_mut().insert(token, file);
+
+            Ok(Some(picked))
+        })
+    }
+
+    fn persist_storage(&self) {
+        let Some(storage) = web_sys::window().map(|window| window.navigator().storage()) else {
+            return;
+        };
+
+        wasm_bindgen_futures::spawn_local(async move {
+            let asked = match storage.persist() {
+                Ok(asked) => JsFuture::from(asked).await,
+                Err(err) => Err(err),
+            };
+
+            match asked.map(|kept| kept.as_bool().unwrap_or(false)) {
+                Ok(kept) => info!(kept, "The browser was asked to keep its storage"),
+                Err(err) => warn!("The browser could not be asked to keep its storage: {:?}", err),
+            }
+        });
     }
 
     fn capture_pointer(&self, element: &str, pointer: i32) {
@@ -945,18 +1060,48 @@ impl Host for WebHost {
 
         Box::pin(async move {
             match pending.await? {
-                Reply::Cats(cats) => Ok(cats),
+                Reply::Cats(cats) => Ok(Rc::unwrap_or_clone(cats)),
                 other => Err(unexpected(other)),
             }
         })
     }
 
     fn mods(&self, command: ModCommand, report: Report) -> Pending<Result<ModState, Fault>> {
-        let pending = self.call(Request::Mods(command), Some(report));
+        let attachment = match &command {
+            ModCommand::Upload { file, .. } => self.chosen.borrow_mut().remove(file).map(JsValue::from),
+            _ => None,
+        };
+        let pending = self.call_with(Request::Mods(command), Some(report), attachment);
 
         Box::pin(async move {
             match pending.await? {
                 Reply::Mods(state) => Ok(state),
+                other => Err(unexpected(other)),
+            }
+        })
+    }
+
+    fn edit(&self, command: EditCommand, report: Report) -> Pending<Result<EditState, Fault>> {
+        let attachment = match &command {
+            EditCommand::Merge { file } | EditCommand::Upload { file, .. } | EditCommand::Bcu(BcuCommand::Open { file, .. }) => self.chosen.borrow_mut().remove(file).map(JsValue::from),
+            _ => None,
+        };
+        let pending = self.call_with(Request::Edit(command), Some(report), attachment);
+
+        Box::pin(async move {
+            match pending.await? {
+                Reply::Edit(state) => Ok(*state),
+                other => Err(unexpected(other)),
+            }
+        })
+    }
+
+    fn studio(&self, command: StudioCommand) -> Pending<Result<StudioShelf, Fault>> {
+        let pending = self.call(Request::Studio(command), None);
+
+        Box::pin(async move {
+            match pending.await? {
+                Reply::Studio(shelf) => Ok(shelf),
                 other => Err(unexpected(other)),
             }
         })
@@ -967,7 +1112,7 @@ impl Host for WebHost {
 
         Box::pin(async move {
             match pending.await? {
-                Reply::Enemies(enemies) => Ok(enemies),
+                Reply::Enemies(enemies) => Ok(Rc::unwrap_or_clone(enemies)),
                 other => Err(unexpected(other)),
             }
         })
@@ -978,7 +1123,7 @@ impl Host for WebHost {
 
         Box::pin(async move {
             match pending.await? {
-                Reply::Stages(bundle) => Ok(*bundle),
+                Reply::Stages(bundle) => Ok(Rc::unwrap_or_clone(bundle)),
                 other => Err(unexpected(other)),
             }
         })
@@ -1064,7 +1209,7 @@ impl Host for WebHost {
 
         let posted = protocol::encode(&Call { id, request: Request::Recheck(seconds) })
             .ok_or_else(|| Fault("the file check interval could not be encoded".to_owned()))
-            .and_then(|bytes| link.post(Uint8Array::from(&bytes[..]).buffer()));
+            .and_then(|bytes| link.post(Uint8Array::from(&bytes[..]).buffer(), None));
 
         if let Err(fault) = posted {
             warn!("The file check interval could not be posted: {fault}");
@@ -1110,13 +1255,14 @@ impl Host for WebHost {
     }
 }
 
-fn open_picker(accept: &str) -> Result<(HtmlInputElement, Promise), Fault> {
+fn open_picker(accept: &str, many: bool) -> Result<(HtmlInputElement, Promise), Fault> {
     let document = web_sys::window().and_then(|window| window.document()).ok_or_else(|| Fault("no document".to_owned()))?;
     let body = document.body().ok_or_else(|| Fault("the page has no body".to_owned()))?;
     let input: HtmlInputElement = document.create_element("input").map_err(describe)?.dyn_into().map_err(|element: web_sys::Element| describe(element.into()))?;
 
     input.set_type("file");
     input.set_accept(accept);
+    input.set_multiple(many);
     input.set_attribute("style", "display: none").map_err(describe)?;
     body.append_child(&input).map_err(describe)?;
 
@@ -1147,6 +1293,24 @@ fn wiring(link: &Rc<Link>) -> film::Wiring {
     }
 }
 
+fn deliver_blob(name: &str, bundle: Blob) {
+    let name = name.to_owned();
+
+    if controlled() {
+        wasm_bindgen_futures::spawn_local(async move {
+            if let Err(err) = attach(&name, |init| Response::new_with_opt_blob_and_init(Some(&bundle), init)).await {
+                error!("The download of {name} could not be started: {:?}", err);
+            }
+        });
+
+        return;
+    }
+
+    if let Err(err) = save_blob(&name, &bundle) {
+        error!("The download of {name} could not be started: {:?}", err);
+    }
+}
+
 fn deliver_file(name: &str, mime: &str, bytes: &[u8]) {
     let name = name.to_owned();
 
@@ -1174,7 +1338,7 @@ fn post_battle(link: &Rc<Link>, command: BattleCommand) {
 
     let posted = protocol::encode(&Call { id, request: Request::Battle(command) })
         .ok_or_else(|| Fault("the battle command could not be encoded".to_owned()))
-        .and_then(|bytes| link.post(Uint8Array::from(&bytes[..]).buffer()));
+        .and_then(|bytes| link.post(Uint8Array::from(&bytes[..]).buffer(), None));
 
     if let Err(fault) = posted {
         warn!("A battle command could not be posted: {fault}");

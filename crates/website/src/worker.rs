@@ -26,9 +26,15 @@ use codex::graphics::rig::SpriteSheet as SheetRig;
 use foundry::common::formats::{self, SpriteSheet};
 use foundry::common::gfx;
 use foundry::common::payload::{MANIFEST, Manifest};
+use foundry::domains::mods::store::Entry;
+use foundry::domains::cat::scanner::CatEntry;
+use foundry::domains::enemy::scanner::EnemyEntry;
+use foundry::domains::settings::ScannerConfig;
+use foundry::domains::stage::scanner::StageBundle;
 use foundry::domains::{cat, enemy, stage};
-use foundry::{Lazy, Loader, Vault};
+use foundry::{Evicted, Lazy, Loader, Scribe, Vault};
 
+use crate::platform::edit::{EditCommand, Patch};
 use crate::protocol::{self, Answer, Call, HELLO, PictureKind, Prepared, Reply, Request, RigWire};
 
 pub(crate) const HOST: &str = "https://hagane.cloud";
@@ -104,7 +110,7 @@ pub(crate) struct Engine {
     pub(crate) vault: Arc<Vault>,
     pub(crate) loader: Arc<ChunkLoader>,
     cache: Option<FileSystemDirectoryHandle>,
-    root: Option<FileSystemDirectoryHandle>,
+    pub(crate) root: Option<FileSystemDirectoryHandle>,
 }
 
 struct ChunkRef {
@@ -164,9 +170,41 @@ struct Placement {
     size: usize,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
+pub(crate) struct Scans {
+    config: Option<ScannerConfig>,
+    cats: Option<Rc<Vec<CatEntry>>>,
+    enemies: Option<Rc<Vec<EnemyEntry>>>,
+    stages: Option<Rc<StageBundle>>,
+}
+
+pub(crate) struct Scanned {
+    pub(crate) cats: Rc<Vec<CatEntry>>,
+    pub(crate) enemies: Rc<Vec<EnemyEntry>>,
+    pub(crate) stages: Rc<StageBundle>,
+}
+
+impl Scanned {
+    pub(crate) fn same(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.cats, &other.cats) && Rc::ptr_eq(&self.enemies, &other.enemies) && Rc::ptr_eq(&self.stages, &other.stages)
+    }
+}
+
+struct Quill;
+
+impl Scribe for Quill {
+    fn write(&self, mount: &str, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+        crate::mods::write(mount, name, bytes)
+    }
+
+    fn remove(&self, mount: &str, name: &str) -> std::io::Result<()> {
+        crate::mods::erase(mount, name)
+    }
+}
+
+#[derive(Clone, Default)]
 pub(crate) struct Layer {
-    pub(crate) files: HashMap<Box<str>, Arc<[u8]>>,
+    pub(crate) files: HashMap<Box<str>, Entry>,
     pub(crate) withheld: HashSet<Box<str>>,
 }
 
@@ -241,6 +279,8 @@ thread_local! {
     static MISSES: Cell<u64> = const { Cell::new(0) };
     static RECHECK: Cell<Option<u32>> = const { Cell::new(Some(RECHECK_SECONDS)) };
     static IDLE: RefCell<Vec<oneshot::Sender<()>>> = const { RefCell::new(Vec::new()) };
+    static ATTACHED: RefCell<HashMap<u32, JsValue>> = RefCell::new(HashMap::new());
+    static HELD: RefCell<Scans> = RefCell::default();
 }
 
 pub(crate) fn run(scope: DedicatedWorkerGlobalScope) {
@@ -526,6 +566,7 @@ async fn boot(scope: DedicatedWorkerGlobalScope) {
     let loader = Arc::new(ChunkLoader { catalog, frames, index, sorted, pools, heads, sides: Mutex::new(HashMap::new()), layer: RwLock::new(Arc::default()) });
 
     vault.vfs.install(Arc::clone(&loader) as Arc<dyn Loader>);
+    vault.vfs.inscribe(Arc::new(Quill));
 
     let engine = Rc::new(Engine { vault: Arc::new(vault), loader, cache, root: root.clone() });
 
@@ -605,11 +646,20 @@ fn drain() {
 }
 
 fn received(event: MessageEvent) {
-    let bytes = Uint8Array::new(&event.data()).to_vec();
+    let data = event.data();
+    let (data, attachment) = match data.dyn_into::<Array>() {
+        Ok(parts) => (parts.get(0), Some(parts.get(1))),
+        Err(plain) => (plain, None),
+    };
+    let bytes = Uint8Array::new(&data).to_vec();
     let Some(call) = protocol::decode::<Call>(&bytes) else {
         warn!("A message from the page could not be decoded");
         return;
     };
+
+    if let Some(attachment) = attachment {
+        ATTACHED.with(|held| held.borrow_mut().insert(call.id, attachment));
+    }
 
     if let Request::Recheck(seconds) = call.request {
         RECHECK.with(|held| held.set(seconds));
@@ -646,8 +696,30 @@ async fn serve(call: Call) {
 
             return;
         }
+        Request::Edit(command) => {
+            if let EditCommand::Open { config, .. } = &command
+                && crate::mods::enabled()
+            {
+                ready(&engine, call.id, config).await;
+            }
+
+            let reply = crate::editing::command(&engine, call.id, command).await;
+
+            ATTACHED.with(|held| held.borrow_mut().remove(&call.id));
+            post(Answer { id: call.id, reply });
+
+            return;
+        }
+        Request::Studio(command) => {
+            post(Answer { id: call.id, reply: crate::sets::command(&engine, command).await });
+
+            return;
+        }
         Request::Mods(command) => {
-            post(Answer { id: call.id, reply: crate::mods::command(&engine, command).await });
+            let (reply, attachment) = crate::mods::command(&engine, call.id, command).await;
+
+            ATTACHED.with(|held| held.borrow_mut().remove(&call.id));
+            send(&Answer { id: call.id, reply }, attachment.as_ref());
 
             return;
         }
@@ -671,39 +743,8 @@ async fn serve(call: Call) {
     let needs = needs(&engine, &call.request);
     let afterwards = afterwards(&engine.loader, &call.request);
     let reported = matches!(call.request, Request::Cats(_) | Request::Enemies(_) | Request::Stages(_) | Request::Fetch(_));
-    let total = if reported { outstanding(&engine, &needs) } else { 0 };
-    let done = Cell::new(0u64);
-    let id = call.id;
-    let advance = |bytes: u64| {
-        if total > 0 {
-            done.set((done.get() + bytes).min(total));
-            loading(id, done.get(), total);
-        }
-    };
 
-    if total > 0 {
-        loading(id, 0, total);
-    }
-
-    let sides = async {
-        for kind in &needs.sides {
-            let loaded = engine.loader.sides.lock().unwrap_or_else(PoisonError::into_inner).contains_key(*kind);
-            let streamed = Cell::new(0u64);
-
-            ensure_side(&engine, kind, &|bytes| {
-                streamed.set(streamed.get() + bytes);
-                advance(bytes);
-            })
-            .await;
-
-            if !loaded {
-                advance(engine.loader.side_size(kind).saturating_sub(streamed.get()));
-            }
-        }
-    };
-    let frames = warm_frames(&engine, needs.frames, false, |frame, _, _| advance(engine.loader.frame_size(frame)));
-
-    join(sides, frames).await;
+    gather(&engine, call.id, needs, reported).await;
 
     let (reply, kept) = answer(&engine, call.id, call.request);
     let answered = Answer { id: call.id, reply };
@@ -726,6 +767,54 @@ async fn serve(call: Call) {
     }
 }
 
+async fn gather(engine: &Rc<Engine>, id: u32, needs: Needs, reported: bool) {
+    let total = if reported { outstanding(engine, &needs) } else { 0 };
+    let done = Cell::new(0u64);
+    let advance = |bytes: u64| {
+        if total > 0 {
+            done.set((done.get() + bytes).min(total));
+            loading(id, done.get(), total);
+        }
+    };
+
+    if total > 0 {
+        loading(id, 0, total);
+    }
+
+    let sides = async {
+        for kind in &needs.sides {
+            let loaded = engine.loader.sides.lock().unwrap_or_else(PoisonError::into_inner).contains_key(*kind);
+            let streamed = Cell::new(0u64);
+
+            ensure_side(engine, kind, &|bytes| {
+                streamed.set(streamed.get() + bytes);
+                advance(bytes);
+            })
+            .await;
+
+            if !loaded {
+                advance(engine.loader.side_size(kind).saturating_sub(streamed.get()));
+            }
+        }
+    };
+    let frames = warm_frames(engine, needs.frames, false, |frame, _, _| advance(engine.loader.frame_size(frame)));
+
+    join(sides, frames).await;
+}
+
+async fn ready(engine: &Rc<Engine>, id: u32, config: &ScannerConfig) {
+    gather(engine, id, opening(engine, config), true).await;
+
+    for request in [Request::Cats(config.clone()), Request::Stages(config.clone()), Request::Enemies(config.clone())] {
+        if !crate::mods::enabled() {
+            return;
+        }
+
+        answer(engine, id, request);
+        breathe().await;
+    }
+}
+
 fn outstanding(engine: &Engine, needs: &Needs) -> u64 {
     let loaded: HashSet<Box<str>> = engine.loader.sides.lock().unwrap_or_else(PoisonError::into_inner).keys().cloned().collect();
     let sides: u64 = needs.sides.iter().filter(|kind| !loaded.contains(**kind)).map(|kind| engine.loader.side_size(kind)).sum();
@@ -734,11 +823,43 @@ fn outstanding(engine: &Engine, needs: &Needs) -> u64 {
     sides + frames
 }
 
+fn opening(engine: &Engine, config: &ScannerConfig) -> Needs {
+    let loader = &engine.loader;
+
+    localize(engine, &config.language_priority);
+
+    let held = HELD.with(|held| Some(held.borrow().clone()).filter(|held| held.config.as_ref() == Some(config))).unwrap_or_default();
+    let mut frames = Vec::new();
+    let mut sides = Vec::new();
+
+    if held.cats.is_none() {
+        frames.extend(loader.pooled(|pool| TABLE_POOLS.contains(&pool) || pool == STATS_POOL));
+        frames.extend(foreseen(engine, cat_attack, CATS));
+        sides.push(CATS);
+    }
+
+    if held.enemies.is_none() {
+        frames.extend(loader.pooled(|pool| TABLE_POOLS.contains(&pool)));
+        frames.extend(foreseen(engine, enemy_attack, ENEMIES));
+        frames.extend(foreseen(engine, enemy_icon, HEADS));
+        sides.push(ENEMIES);
+    }
+
+    if held.stages.is_none() {
+        frames.extend(loader.pooled(|pool| TABLE_POOLS.contains(&pool) || STAGE_NEEDS.contains(&pool)));
+    }
+
+    frames.sort_unstable();
+    frames.dedup();
+
+    Needs { frames, sides }
+}
+
 fn needs(engine: &Engine, request: &Request) -> Needs {
     let loader = &engine.loader;
 
     match request {
-        Request::Battle(_) | Request::Mods(_) | Request::Recheck(_) | Request::Names => Needs::default(),
+        Request::Battle(_) | Request::Mods(_) | Request::Edit(_) | Request::Studio(_) | Request::Recheck(_) | Request::Names => Needs::default(),
         Request::Fetch(names) | Request::Warm(names) => Needs { frames: loader.frames_of(names.iter().map(Box::as_ref)), sides: Vec::new() },
         Request::Picture { kind, name } => Needs {
             frames: match kind {
@@ -1099,7 +1220,7 @@ fn answer(engine: &Engine, id: u32, request: Request) -> (Reply, Option<Kept>) {
     let kept = |name: &'static str, key: Option<u64>| key.filter(|_| keep).map(|key| (name, key));
 
     match request {
-        Request::Battle(_) | Request::Mods(_) | Request::Recheck(_) | Request::Names => (Reply::Names { id: engine.loader.catalog.id.clone(), names: engine.loader.sorted.clone() }, None),
+        Request::Battle(_) | Request::Mods(_) | Request::Edit(_) | Request::Studio(_) | Request::Recheck(_) | Request::Names => (Reply::Names { id: engine.loader.catalog.id.clone(), names: engine.loader.sorted.clone() }, None),
         Request::Fetch(names) => {
             (Reply::Files(names.into_iter().filter_map(|name| engine.loader.load(&name).map(|bytes| (name, bytes))).collect()), None)
         }
@@ -1122,23 +1243,44 @@ fn answer(engine: &Engine, id: u32, request: Request) -> (Reply, Option<Kept>) {
         Request::Cats(config) => {
             localize(engine, &config.language_priority);
 
-            let scan = cat::scanner::load(config, Arc::clone(&engine.vault), move |done, total| progress(id, done, total));
+            if let Some(data) = held(&config, |held| held.cats.clone()) {
+                return (Reply::Cats(data), None);
+            }
 
-            (Reply::Cats(scan.data), kept(CAT_SCAN, scan.key))
+            let scan = cat::scanner::load(config.clone(), Arc::clone(&engine.vault), move |done, total| progress(id, done, total));
+            let data = Rc::new(scan.data);
+
+            retain(&config, |held| held.cats = Some(Rc::clone(&data)));
+
+            (Reply::Cats(data), kept(CAT_SCAN, scan.key))
         }
         Request::Enemies(config) => {
             localize(engine, &config.language_priority);
 
-            let scan = enemy::scanner::load(config, Arc::clone(&engine.vault), move |done, total| progress(id, done, total));
+            if let Some(data) = held(&config, |held| held.enemies.clone()) {
+                return (Reply::Enemies(data), None);
+            }
 
-            (Reply::Enemies(scan.data), kept(ENEMY_SCAN, scan.key))
+            let scan = enemy::scanner::load(config.clone(), Arc::clone(&engine.vault), move |done, total| progress(id, done, total));
+            let data = Rc::new(scan.data);
+
+            retain(&config, |held| held.enemies = Some(Rc::clone(&data)));
+
+            (Reply::Enemies(data), kept(ENEMY_SCAN, scan.key))
         }
         Request::Stages(config) => {
             localize(engine, &config.language_priority);
 
-            let scan = stage::scanner::load(config, Arc::clone(&engine.vault), move |done, total| progress(id, done, total));
+            if let Some(data) = held(&config, |held| held.stages.clone()) {
+                return (Reply::Stages(data), None);
+            }
 
-            (Reply::Stages(Box::new(scan.data)), kept(STAGE_SCAN, scan.key))
+            let scan = stage::scanner::load(config.clone(), Arc::clone(&engine.vault), move |done, total| progress(id, done, total));
+            let data = Rc::new(scan.data);
+
+            retain(&config, |held| held.stages = Some(Rc::clone(&data)));
+
+            (Reply::Stages(data), kept(STAGE_SCAN, scan.key))
         }
     }
 }
@@ -1173,10 +1315,25 @@ async fn recalled(engine: &Rc<Engine>, request: &Request) -> Option<Reply> {
     let reply = match request {
         Request::Cats(_) => {
             warm_frames(engine, engine.loader.pooled(|pool| TABLE_POOLS.contains(&pool)), false, |_, _, _| {}).await;
-            cat::scanner::restore(&bytes, &engine.vault).filter(|(hash, _)| *hash == key).map(|(_, cats)| Reply::Cats(cats))
+            cat::scanner::restore(&bytes, &engine.vault).filter(|(hash, _)| *hash == key).map(|(_, cats)| {
+                let data = Rc::new(cats);
+
+                retain(config, |held| held.cats = Some(Rc::clone(&data)));
+                Reply::Cats(data)
+            })
         }
-        Request::Enemies(_) => enemy::scanner::restore(&bytes).filter(|(hash, _)| *hash == key).map(|(_, enemies)| Reply::Enemies(enemies)),
-        _ => stage::scanner::restore(&bytes).filter(|(hash, _)| *hash == key).map(|(_, bundle)| Reply::Stages(Box::new(bundle))),
+        Request::Enemies(_) => enemy::scanner::restore(&bytes).filter(|(hash, _)| *hash == key).map(|(_, enemies)| {
+            let data = Rc::new(enemies);
+
+            retain(config, |held| held.enemies = Some(Rc::clone(&data)));
+            Reply::Enemies(data)
+        }),
+        _ => stage::scanner::restore(&bytes).filter(|(hash, _)| *hash == key).map(|(_, bundle)| {
+            let data = Rc::new(bundle);
+
+            retain(config, |held| held.stages = Some(Rc::clone(&data)));
+            Reply::Stages(data)
+        }),
     };
 
     match &reply {
@@ -1195,6 +1352,94 @@ async fn keep_scan(name: &'static str, bytes: Vec<u8>) {
     if let Err(err) = write_root(&dir, name, &bytes).await {
         warn!("A scan could not be kept in browser storage: {:?}", err);
     }
+}
+
+fn held<T>(config: &ScannerConfig, pick: impl FnOnce(&Scans) -> Option<Rc<T>>) -> Option<Rc<T>> {
+    HELD.with(|held| {
+        let held = held.borrow();
+
+        (held.config.as_ref() == Some(config)).then(|| pick(&held)).flatten()
+    })
+}
+
+fn retain(config: &ScannerConfig, keep: impl FnOnce(&mut Scans)) {
+    HELD.with(|held| {
+        let mut held = held.borrow_mut();
+
+        if held.config.as_ref() != Some(config) {
+            *held = Scans { config: Some(config.clone()), ..Scans::default() };
+        }
+
+        keep(&mut held);
+    });
+}
+
+fn mended<T: Clone>(slot: &mut Option<Rc<T>>, mine: &mut Rc<T>, wanted: bool, mend: impl FnOnce(&mut T)) -> bool {
+    if !wanted {
+        return true;
+    }
+
+    if !slot.as_ref().is_some_and(|held| Rc::ptr_eq(held, mine)) {
+        return false;
+    }
+
+    *slot = None;
+    mend(Rc::make_mut(mine));
+    *slot = Some(Rc::clone(mine));
+
+    true
+}
+
+pub(crate) fn amend(scans: &mut Scanned, patch: &Patch) -> Evicted {
+    HELD.with(|held| {
+        let mut held = held.borrow_mut();
+
+        Evicted {
+            cats: !mended(&mut held.cats, &mut scans.cats, !patch.cats.is_empty(), |list| patch.cats(list)),
+            enemies: !mended(&mut held.enemies, &mut scans.enemies, !patch.enemies.is_empty(), |list| patch.enemies(list)),
+            stages: !mended(&mut held.stages, &mut scans.stages, !patch.maps.is_empty(), |bundle| patch.maps(&mut bundle.registry)),
+            other: false,
+        }
+    })
+}
+
+pub(crate) fn forget_scans(evicted: Evicted) {
+    HELD.with(|held| {
+        let mut held = held.borrow_mut();
+
+        if evicted.cats {
+            held.cats = None;
+        }
+
+        if evicted.enemies {
+            held.enemies = None;
+        }
+
+        if evicted.stages {
+            held.stages = None;
+        }
+    });
+}
+
+pub(crate) fn scanned(engine: &Engine, config: &ScannerConfig, id: u32) -> Scanned {
+    localize(engine, &config.language_priority);
+
+    let held = HELD.with(|held| Some(held.borrow().clone()).filter(|held| held.config.as_ref() == Some(config))).unwrap_or_default();
+    let cats = held.cats.unwrap_or_else(|| Rc::new(cat::scanner::load(config.clone(), Arc::clone(&engine.vault), move |done, total| progress(id, done, total)).data));
+    let enemies = held.enemies.unwrap_or_else(|| Rc::new(enemy::scanner::load(config.clone(), Arc::clone(&engine.vault), move |done, total| progress(id, done, total)).data));
+    let stages = held.stages.unwrap_or_else(|| Rc::new(stage::scanner::load(config.clone(), Arc::clone(&engine.vault), move |done, total| progress(id, done, total)).data));
+
+    retain(config, |held| {
+        held.cats = Some(Rc::clone(&cats));
+        held.enemies = Some(Rc::clone(&enemies));
+        held.stages = Some(Rc::clone(&stages));
+    });
+
+    Scanned { cats, enemies, stages }
+}
+
+pub(crate) fn engine() -> Option<Rc<Engine>> {
+    ENGINE.with(|slot| slot.borrow().clone())
 }
 
 fn localize(engine: &Engine, priority: &[String]) {
@@ -1306,7 +1551,15 @@ pub(crate) fn post(answer: Answer) {
     deliver(&answer);
 }
 
+pub(crate) fn attached(call: u32) -> Option<JsValue> {
+    ATTACHED.with(|held| held.borrow_mut().remove(&call))
+}
+
 fn deliver(answer: &Answer) {
+    send(answer, None);
+}
+
+fn send(answer: &Answer, attachment: Option<&JsValue>) {
     let id = answer.id;
     let Some(bytes) = protocol::encode(answer).or_else(|| {
         error!("A reply to the page could not be encoded");
@@ -1317,10 +1570,11 @@ fn deliver(answer: &Answer) {
     };
     let array = Uint8Array::from(&bytes[..]);
     let buffer = array.buffer();
+    let message: JsValue = attachment.map_or_else(|| buffer.clone().into(), |attachment| Array::of2(&buffer, attachment).into());
 
     SCOPE.with(|slot| {
         if let Some(scope) = slot.borrow().as_ref()
-            && let Err(err) = scope.post_message_with_transfer(&buffer, &Array::of1(&buffer))
+            && let Err(err) = scope.post_message_with_transfer(&message, &Array::of1(&buffer))
         {
             error!("A reply to the page could not be posted: {:?}", err);
         }
@@ -1333,10 +1587,36 @@ impl Loader for ChunkLoader {
     }
 
     fn head(&self, name: &str, len: usize) -> Option<Vec<u8>> {
-        if let Some(layered) = self.layered(name) {
-            return layered.map(|bytes| bytes.get(..len).unwrap_or(&bytes).to_vec());
+        let layer = self.layer();
+
+        if layer.withheld.contains(name) {
+            return None;
         }
 
+        if let Some(entry) = layer.files.get(name) {
+            return crate::mods::read(Entry { at: entry.at, size: entry.size.min(len as u64) }).map(|bytes| bytes.to_vec());
+        }
+
+        self.plain_head(name, len)
+    }
+
+    fn load_in(&self, mount: &str, name: &str) -> Option<Arc<[u8]>> {
+        if mount == GAME { self.vanilla(name) } else { self.layered(name).flatten() }
+    }
+
+    fn head_in(&self, mount: &str, name: &str, len: usize) -> Option<Vec<u8>> {
+        if mount == GAME {
+            return self.plain_head(name, len);
+        }
+
+        let entry = self.layer().files.get(name).copied()?;
+
+        crate::mods::read(Entry { at: entry.at, size: entry.size.min(len as u64) }).map(|bytes| bytes.to_vec())
+    }
+}
+
+impl ChunkLoader {
+    fn plain_head(&self, name: &str, len: usize) -> Option<Vec<u8>> {
         if let Some(heads) = &self.heads
             && let Some(&(offset, size)) = heads.index.get(name)
             && let Some(head) = heads.raw.get(offset..offset + size)
@@ -1344,11 +1624,23 @@ impl Loader for ChunkLoader {
             return Some(head.get(..len).unwrap_or(head).to_vec());
         }
 
-        self.load(name).map(|bytes| bytes.get(..len).unwrap_or(&bytes).to_vec())
+        self.vanilla(name).map(|bytes| bytes.get(..len).unwrap_or(&bytes).to_vec())
     }
-}
 
-impl ChunkLoader {
+    pub(crate) fn patch(&self, name: &str, entry: Option<Entry>) {
+        let mut held = self.layer.write().unwrap_or_else(PoisonError::into_inner);
+        let layer = Arc::make_mut(&mut held);
+
+        match entry {
+            Some(entry) => {
+                layer.files.insert(Box::from(name), entry);
+            }
+            None => {
+                layer.files.remove(name);
+            }
+        }
+    }
+
     fn layer(&self) -> Arc<Layer> {
         self.layer.read().map_or_else(|poisoned| Arc::clone(&poisoned.into_inner()), |held| Arc::clone(&held))
     }
@@ -1360,7 +1652,7 @@ impl ChunkLoader {
             return Some(None);
         }
 
-        layer.files.get(name).map(|bytes| Some(Arc::clone(bytes)))
+        layer.files.get(name).map(|entry| crate::mods::read(*entry))
     }
 
     pub(crate) fn vanilla(&self, name: &str) -> Option<Arc<[u8]>> {
@@ -1389,7 +1681,7 @@ impl ChunkLoader {
     pub(crate) fn modded<'a>(&self, names: impl IntoIterator<Item = &'a str>) -> Vec<(Box<str>, Arc<[u8]>)> {
         let layer = self.layer();
 
-        names.into_iter().filter_map(|name| layer.files.get(name).map(|bytes| (Box::from(name), Arc::clone(bytes)))).collect()
+        names.into_iter().filter_map(|name| layer.files.get(name).and_then(|entry| crate::mods::read(*entry)).map(|bytes| (Box::from(name), bytes))).collect()
     }
 
     pub(crate) fn relayer(&self, layer: Layer) {
@@ -1863,7 +2155,7 @@ fn xhr_range(url: &str, offset: u64, size: u64) -> Result<Vec<u8>, String> {
     Err(reason)
 }
 
-fn describe(err: JsValue) -> String {
+pub(crate) fn describe(err: JsValue) -> String {
     match err.dyn_ref::<js_sys::Error>() {
         Some(error) => format!("{}: {}", String::from(error.name()), String::from(error.message())),
         None => err.as_string().unwrap_or_else(|| format!("{err:?}")),
@@ -1902,7 +2194,8 @@ fn kept(key: &str, catalog: &Catalog) -> bool {
     key == &*catalog.id
         || key == INDEX_FILE
         || [LATEST_FILE, LATEST_FILES, UPLOADED_FILE, UPLOADED_NAME].contains(&key)
-        || crate::mods::STORED.contains(&key)
+        || key == crate::mods::FOLDER
+        || key == crate::sets::FOLDER
         || catalog.sidecars.iter().any(|side| *side.address == *key)
 }
 
@@ -1955,7 +2248,7 @@ pub(crate) async fn discard(engine: &Engine, name: &str) -> Result<(), String> {
     JsFuture::from(root.remove_entry(name)).await.map(|_| ()).map_err(describe)
 }
 
-async fn read_root(dir: &FileSystemDirectoryHandle, name: &str) -> Option<Vec<u8>> {
+pub(crate) async fn read_root(dir: &FileSystemDirectoryHandle, name: &str) -> Option<Vec<u8>> {
     let file: FileSystemFileHandle = JsFuture::from(dir.get_file_handle(name)).await.ok()?.dyn_into().ok()?;
     let snapshot: web_sys::File = JsFuture::from(file.get_file()).await.ok()?.dyn_into().ok()?;
     let buffer = JsFuture::from(snapshot.array_buffer()).await.ok()?;
@@ -1963,7 +2256,7 @@ async fn read_root(dir: &FileSystemDirectoryHandle, name: &str) -> Option<Vec<u8
     Some(Uint8Array::new(&buffer).to_vec())
 }
 
-async fn write_root(dir: &FileSystemDirectoryHandle, name: &str, bytes: &[u8]) -> Result<(), JsValue> {
+pub(crate) async fn write_root(dir: &FileSystemDirectoryHandle, name: &str, bytes: &[u8]) -> Result<(), JsValue> {
     let options = FileSystemGetFileOptions::new();
 
     options.set_create(true);
@@ -1999,7 +2292,7 @@ async fn gathered(dir: &FileSystemDirectoryHandle) -> Option<Vec<String>> {
     Some(listed.iter().filter_map(|key| key.as_string()).collect())
 }
 
-async fn keys(dir: &FileSystemDirectoryHandle) -> Result<Vec<String>, JsValue> {
+pub(crate) async fn keys(dir: &FileSystemDirectoryHandle) -> Result<Vec<String>, JsValue> {
     if let Some(found) = gathered(dir).await {
         return Ok(found);
     }

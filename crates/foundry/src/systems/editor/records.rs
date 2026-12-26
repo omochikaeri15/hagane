@@ -1,6 +1,25 @@
+use std::path::{Path, PathBuf};
+
+use tracing::warn;
+
+use crate::common::saving::Stamp;
+use crate::domains::mods;
+use crate::domains::settings::EditorMode;
+use crate::Vfs;
+
+use super::panel::{Action, Node, Panel, View};
+use super::{item_label, orb_named, tables, Mark, Pick, Reader, Sources};
+
+pub const MISSING_LABEL: &str = "This record is no longer in the file";
+pub const LIST_JOINT: &str = ", ";
+pub const PATH_JOINT: &str = "/";
+pub const QUOTE: char = '"';
+
 use codex::chapter::map::{BonusType, RuleType};
 
-use crate::common::formats::json;
+use std::ops::Range;
+
+use crate::common::formats::json::{self, Record, Value};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Book {
@@ -476,3 +495,489 @@ pub fn prettify(key: &str) -> String {
 }
 
 pub(super) type Choices = &'static [(i32, &'static str)];
+
+#[derive(Clone, PartialEq)]
+pub struct Plan {
+    pub book: Book,
+    pub label: String,
+    pub file: String,
+    pub game: PathBuf,
+    pub target_mod: String,
+    pub path: Vec<String>,
+    pub values: EditorMode,
+    pub named: Named,
+}
+
+pub struct Seed {
+    pub book: Book,
+    pub label: String,
+    pub file: String,
+    pub game: PathBuf,
+    pub target_mod: String,
+    pub path: Vec<String>,
+    pub values: EditorMode,
+    pub named: Named,
+}
+
+pub fn plan(seed: Seed) -> Plan {
+    let Seed { book, label, file, game, target_mod, path, values, named } = seed;
+
+    Plan { book, label, file, game, target_mod, path, values, named }
+}
+
+impl Plan {
+    pub fn held(&self, vfs: &Vfs) -> Option<PathBuf> {
+        mods::find(vfs, &self.target_mod, Path::new(&self.file))
+    }
+
+    pub fn source(&self, vfs: &Vfs) -> PathBuf {
+        self.held(vfs).unwrap_or_else(|| self.game.clone())
+    }
+}
+
+pub fn subtree(text: &str, path: &[String], shallow: bool) -> (Vec<Record>, Option<Range<usize>>) {
+    let mut records: Vec<Record> = json::records(text)
+        .into_iter()
+        .filter(|record| match shallow {
+            true => record.path == path,
+            false => record.path.starts_with(path),
+        })
+        .collect();
+
+    records.sort_by_key(|record| record.span.start);
+
+    let span = json::objects(text).into_iter().find(|node| node.path == path).map(|node| node.span);
+
+    (records, span)
+}
+
+pub fn object<'a>(text: &'a str, path: &[String]) -> Option<&'a str> {
+    let (_, span) = subtree(text, path, false);
+
+    text.get(span?)
+}
+
+pub fn own_fields(text: &str, path: &[String]) -> Option<Vec<(String, String)>> {
+    let (records, _) = subtree(text, path, true);
+    let record = records.into_iter().next()?;
+
+    record.fields.iter().map(|field| Some((field.key.clone(), text.get(field.span.clone())?.to_owned()))).collect()
+}
+
+pub fn snapshot(text: &str, path: &[String], shallow: bool) -> Option<String> {
+    match shallow {
+        true => own_fields(text, path).map(|fields| fields.into_iter().map(|(key, value)| format!("{key}={value}")).collect::<Vec<_>>().join("\n")),
+        false => object(text, path).map(str::to_owned),
+    }
+}
+
+pub fn shown(value: &Value) -> String {
+    match value {
+        Value::Number(number) => number.clone(),
+        Value::Text(words) => words.clone(),
+        Value::Numbers(items) | Value::Texts(items) | Value::Tokens(items) => items.join(LIST_JOINT),
+        Value::Flag(held) => held.to_string(),
+        Value::Other => String::new(),
+    }
+}
+
+pub struct Draft {
+    pub plan: Plan,
+    pub read_from: PathBuf,
+    pub stamp: Stamp,
+    pub text: String,
+    pub records: Vec<Record>,
+    pub span: Option<Range<usize>>,
+    pub lines: Vec<(usize, usize)>,
+    pub inputs: Vec<String>,
+    pub failed: bool,
+}
+
+impl Draft {
+    pub fn load(plan: Plan, vfs: &Vfs) -> Option<Draft> {
+        let read_from = plan.source(vfs);
+
+        let text = vfs.read_string(&read_from)
+            .inspect_err(|err| warn!(path = %read_from.display(), "Record editor could not read the file: {}", err))
+            .ok()?;
+
+        let stamp = vfs.stamp(&read_from)?;
+        let mut draft = Draft {
+            plan,
+            read_from,
+            stamp,
+            text,
+            records: Vec::new(),
+            span: None,
+            lines: Vec::new(),
+            inputs: Vec::new(),
+            failed: false,
+        };
+
+        draft.index();
+
+        Some(draft)
+    }
+
+    pub fn index(&mut self) {
+        let (records, span) = subtree(&self.text, &self.plan.path, self.plan.book.shallow(&self.plan.path));
+
+        self.records = records;
+        self.span = span;
+        self.lines.clear();
+        self.inputs.clear();
+
+        for (at, record) in self.records.iter().enumerate() {
+            for (slot, field) in record.fields.iter().enumerate() {
+                self.lines.push((at, slot));
+                self.inputs.push(shown(&field.value));
+            }
+        }
+    }
+
+    pub fn field(&self, index: usize) -> Option<&json::Field> {
+        let (at, slot) = *self.lines.get(index)?;
+
+        self.records.get(at)?.fields.get(slot)
+    }
+
+    pub fn rule(&self, key: &str) -> Rule {
+        match self.plan.values {
+            EditorMode::Raw => Rule::Plain,
+            EditorMode::Resolved => self.plan.book.rule(key),
+        }
+    }
+
+    pub fn edit(&mut self, index: usize, typed: &str) -> bool {
+        let Some(field) = self.field(index).cloned() else {
+            return false;
+        };
+
+        if let Some(slot) = self.inputs.get_mut(index) {
+            typed.clone_into(slot);
+        }
+
+        let rendered = match &field.value {
+            Value::Number(_) => {
+                let digits = typed.strip_prefix('-').unwrap_or(typed);
+
+                if digits.is_empty() || !digits.chars().all(|glyph| glyph.is_ascii_digit()) {
+                    return false;
+                }
+
+                let Ok(number) = typed.parse::<i64>() else {
+                    return false;
+                };
+
+                let number = match self.rule(&field.key) {
+                    Rule::Floor(least) => number.max(i64::from(least)),
+                    Rule::Plain | Rule::Choice(_) => number,
+                };
+
+                number.to_string()
+            }
+            Value::Text(_) => json::quote(typed),
+            Value::Numbers(_) => {
+                let parsed: Option<Vec<i64>> = typed
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|item| !item.is_empty())
+                    .map(|item| item.parse::<i64>().ok())
+                    .collect();
+
+                match (parsed, typed.contains(QUOTE)) {
+                    (Some(items), _) => json::numbers(&self.text, &field.span, &items),
+                    (None, true) => match json::tokenize(typed) {
+                        Some(items) => json::tokens(&self.text, &field.span, &items),
+                        None => return false,
+                    },
+                    (None, false) => return false,
+                }
+            }
+            Value::Texts(_) if typed.contains(QUOTE) => match json::tokenize(typed) {
+                Some(items) => json::tokens(&self.text, &field.span, &items),
+                None => return false,
+            },
+            Value::Texts(_) => {
+                let items: Vec<String> = typed.split(',').map(str::trim).filter(|item| !item.is_empty()).map(str::to_owned).collect();
+
+                json::texts(&self.text, &field.span, &items)
+            }
+            Value::Tokens(_) => match json::tokenize(typed) {
+                Some(items) => json::tokens(&self.text, &field.span, &items),
+                None => return false,
+            },
+            Value::Flag(_) => match typed.trim() {
+                "true" => "true".to_owned(),
+                "false" => "false".to_owned(),
+                _ => return false,
+            },
+            Value::Other => return false,
+        };
+
+        let Some(text) = json::replace(&self.text, &field.span, &rendered) else {
+            return false;
+        };
+
+        if text == self.text {
+            return false;
+        }
+
+        self.text = text;
+        self.index();
+
+        if let Some(slot) = self.inputs.get_mut(index)
+            && !matches!(field.value, Value::Number(_) | Value::Other)
+        {
+            typed.clone_into(slot);
+        }
+
+        true
+    }
+
+    pub fn restore(&mut self, vfs: &Vfs) -> bool {
+        let Ok(vanilla) = vfs.read_string(&self.plan.game) else {
+            warn!(path = %self.plan.game.display(), "Record editor could not read the vanilla file");
+
+            return false;
+        };
+
+        if self.plan.book.shallow(&self.plan.path) {
+            let Some(fields) = own_fields(&vanilla, &self.plan.path) else {
+                warn!(path = %self.plan.game.display(), "Record editor found no vanilla copy of this record");
+
+                return false;
+            };
+
+            for (key, value) in fields {
+                let span = self.records.first().and_then(|record| record.field(&key)).map(|field| field.span.clone());
+
+                if let Some(text) = span.and_then(|span| json::replace(&self.text, &span, &value)) {
+                    self.text = text;
+                    self.index();
+                }
+            }
+
+            return self.persist(vfs);
+        }
+
+        let Some(original) = object(&vanilla, &self.plan.path).map(str::to_owned) else {
+            warn!(path = %self.plan.game.display(), "Record editor found no vanilla copy of this record");
+
+            return false;
+        };
+
+        let Some(span) = self.span.clone() else {
+            return false;
+        };
+
+        let Some(text) = json::replace(&self.text, &span, &original) else {
+            return false;
+        };
+
+        self.text = text;
+        self.index();
+
+        self.persist(vfs)
+    }
+
+    pub fn destination(&self, vfs: &Vfs) -> Option<(PathBuf, Stamp)> {
+        if self.read_from != self.plan.game {
+            return Some((self.read_from.clone(), self.stamp));
+        }
+
+        let path = mods::ensure_as(vfs, &self.plan.target_mod, &self.plan.game, &self.plan.file)
+            .inspect_err(|err| warn!(source = %self.plan.game.display(), "Record editor could not stage the file: {}", err))
+            .ok()?;
+
+        if let Err(err) = vfs.publish(&self.plan.target_mod, &path) {
+            warn!(path = %path.display(), "Record editor staged a file the index would not take: {}", err);
+        }
+
+        vfs.stamp(&path).map(|stamp| (path, stamp))
+    }
+
+    pub fn persist(&mut self, vfs: &Vfs) -> bool {
+        let Some((path, stamp)) = self.destination(vfs) else {
+            self.failed = true;
+
+            return false;
+        };
+
+        match vfs.save(&path, self.text.as_bytes(), stamp) {
+            Ok(fresh) => {
+                self.read_from = path;
+                self.stamp = fresh;
+                self.failed = false;
+
+                true
+            }
+            Err(err) => {
+                warn!(path = %path.display(), "Record editor could not write the file: {}", err);
+                self.failed = true;
+
+                false
+            }
+        }
+    }
+}
+
+pub fn mark(plan: &Plan, vfs: &Vfs, reader: &mut Reader) -> Mark {
+    let Some(held) = plan.held(vfs) else {
+        return Mark::Same;
+    };
+
+    let shallow = plan.book.shallow(&plan.path);
+    let found = |path: &Path, reader: &mut Reader| reader.text(vfs, path).and_then(|body| snapshot(&body, &plan.path, shallow));
+
+    let ours = found(&held, reader);
+    let theirs = found(&plan.game, reader);
+
+    Mark::of(ours, theirs)
+}
+
+pub fn reset(plan: Plan, vfs: &Vfs) -> bool {
+    Draft::load(plan, vfs).is_some_and(|mut draft| draft.restore(vfs))
+}
+
+pub fn planned(sources: &Sources<'_>, pick: &Pick, target: &str, book: Book, values: EditorMode) -> Option<Plan> {
+    let game = sources.vault.vfs.pristine(pick.file.as_str())?;
+
+    let path = match (pick.path.is_empty().then(|| book.map_root()).flatten(), pick.map.as_ref()) {
+        (Some(root), Some(map)) => {
+            let global = sources.registry.addresses.get(map)?.global?;
+
+            vec![root.to_owned(), global.to_string()]
+        }
+        _ => pick.path.clone(),
+    };
+
+    let named = match book {
+        Book::Orbs => orb_named(sources),
+        Book::ClearRewards => reward_named(sources),
+        _ => Vec::new(),
+    };
+
+    Some(plan(Seed { book, label: pick.label.clone(), file: pick.file.clone(), game, target_mod: target.to_owned(), path, values, named }))
+}
+
+fn reward_named(sources: &Sources<'_>) -> Named {
+    let catalog = sources.vault.vds.items.catalog(&sources.vault.vfs);
+    let mut ids: Vec<u32> = catalog.iter().filter_map(|row| u32::try_from(row.stage_drop_item_id).ok()).collect();
+
+    ids.sort_unstable();
+    ids.dedup();
+
+    let mut items = vec![(tables::NO_ITEM, tables::NO_ITEM_LABEL.to_owned())];
+
+    items.extend(ids.into_iter().filter_map(|id| Some((i32::try_from(id).ok()?, item_label(sources, id)))));
+
+    vec![(tables::REWARD_ITEM, items)]
+}
+
+impl Draft {
+    fn options(&self, key: &str, value: &Value) -> Option<(Vec<i32>, Vec<String>)> {
+        let Value::Number(number) = value else {
+            return None;
+        };
+
+        let current = number.parse::<i32>().ok()?;
+        let named = match self.plan.values {
+            EditorMode::Raw => None,
+            EditorMode::Resolved => self.plan.named.iter().find(|(held, _)| *held == key).map(|(_, options)| options),
+        };
+
+        let (raws, labels): (Vec<i32>, Vec<String>) = match (named, self.rule(key)) {
+            (Some(options), _) => options.iter().map(|(raw, label)| (*raw, label.clone())).unzip(),
+            (None, Rule::Choice(choices)) => choices.iter().map(|(raw, label)| (*raw, (*label).to_owned())).unzip(),
+            (None, _) => return None,
+        };
+
+        raws.contains(&current).then_some((raws, labels))
+    }
+}
+
+impl Panel for Draft {
+    fn view(&self) -> View {
+        let plan = &self.plan;
+
+        if self.records.is_empty() {
+            return View::framed(plan.label.clone(), "records", self.failed, Node::missing(MISSING_LABEL));
+        }
+
+        let depth = plan.path.len();
+        let mut index = 0;
+        let mut rows = Vec::new();
+
+        for record in &self.records {
+            if let Some(suffix) = record.path.get(depth..).filter(|suffix| !suffix.is_empty()) {
+                let heading = match plan.values {
+                    EditorMode::Raw => suffix.join(PATH_JOINT),
+                    EditorMode::Resolved => plan.book.section(suffix),
+                };
+
+                rows.push(Node::text(heading).tag("section"));
+            }
+
+            for field in &record.fields {
+                let id = index as u32;
+                let label = match plan.values {
+                    EditorMode::Raw => field.key.clone(),
+                    EditorMode::Resolved => plan.book.label(&field.key),
+                };
+                let input = self.inputs.get(index).map_or("", String::as_str);
+                let picked = match &field.value {
+                    Value::Number(number) => self.options(&field.key, &field.value).and_then(|(raws, labels)| {
+                        let current = number.parse::<i32>().ok();
+
+                        raws.iter().position(|raw| Some(*raw) == current).map(|at| (labels, at))
+                    }),
+                    _ => None,
+                };
+                let control = match (picked, &field.value) {
+                    (Some((labels, at)), _) => Node::pick(id, labels, Some(at)),
+                    (None, Value::Other) => Node::text(input),
+                    (None, _) => Node::input(id, input),
+                };
+
+                rows.push(Node::row(vec![Node::label(label).tag("fill"), control.tag("control")]));
+                index += 1;
+            }
+        }
+
+        View::framed(plan.label.clone(), "records", self.failed, Node::column(rows))
+    }
+
+    fn act(&mut self, vfs: &Vfs, action: Action) {
+        let changed = match action {
+            Action::Typed(id, typed) => self.edit(id as usize, &typed),
+            Action::Picked(id, at) => {
+                let raw = self.field(id as usize).and_then(|field| self.options(&field.key, &field.value)).and_then(|(raws, _)| raws.get(at).copied());
+
+                raw.is_some_and(|raw| self.edit(id as usize, &raw.to_string()))
+            }
+            _ => false,
+        };
+
+        if changed {
+            self.persist(vfs);
+        }
+    }
+
+    fn restore(&mut self, vfs: &Vfs) -> bool {
+        Draft::restore(self, vfs)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{prettify, tag};
+
+    #[test]
+    fn a_record_is_tagged_by_the_numbers_in_its_path() {
+        let path: Vec<String> = ["MapID", "39001", "-1", "BonusNum", "0"].iter().map(|segment| (*segment).to_owned()).collect();
+
+        assert_eq!(tag(&path), "39001/-1/0");
+        assert_eq!(prettify("BonusTargetID"), "Bonus Target ID");
+    }
+}

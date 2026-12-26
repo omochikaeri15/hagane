@@ -40,12 +40,10 @@ use tracing::{info, trace, warn};
 use foundry::domains::cat::animation as cat_animation;
 use codex::combat::{Faction, Identity};
 use foundry::domains::cat::files as cat_files;
-use foundry::domains::cat::scanner as cat_scanner;
 use foundry::domains::enemy::animation as enemy_animation;
 use foundry::common::architecture;
 use foundry::domains::import::engine::rules;
 use foundry::domains::mods;
-use foundry::domains::sandbox::base;
 use foundry::domains::stage::files as stage_files;
 use foundry::domains::stage::authoring as stage_authoring;
 
@@ -56,8 +54,6 @@ use foundry::systems::editor::plans::*;
 use foundry::systems::editor::maker::{self, Bar, Making};
 use foundry::systems::editor::{self as core};
 use foundry::Vfs;
-use codex::chapter::treasure::{data_file, STAGES as TREASURE_STAGES};
-use codex::common;
 use codex::graphics::tools::crash::Side;
 
 use crate::app::state::SandboxTab;
@@ -1130,8 +1126,8 @@ struct Open {
 }
 
 impl State {
-    pub(crate) fn open(&mut self, at: Point, context: &Context) {
-        let mut items = registry::items(context);
+    pub(crate) fn open(&mut self, at: Point, context: &Context, vfs: &Vfs) {
+        let mut items = registry::items(context, vfs);
 
         if items.is_empty() {
             trace!(
@@ -3052,7 +3048,7 @@ fn snapshot(app: &HaganeApp, editor: &State) -> Snapshot {
                 _ => prose_target(&sources(app), focus, subject),
             };
 
-            target.map(|target| prose_plans(&target)).unwrap_or_default()
+            target.map(|target| prose_plans(&app.vault.vfs, &target)).unwrap_or_default()
         }),
         ground: current_ground(app, focus),
         artwork: None,
@@ -3247,6 +3243,23 @@ impl Pick {
     pub(crate) fn file(&self) -> &str {
         &self.file
     }
+
+    fn core(&self) -> core::Pick {
+        core::Pick {
+            pane: self.pane,
+            cat: self.focus.cat,
+            form: self.focus.form,
+            enemy: self.focus.enemy,
+            map: self.focus.map.clone(),
+            stage: self.focus.stage.clone(),
+            key: self.key,
+            line: self.line,
+            aim: self.aim,
+            file: self.file.clone(),
+            label: self.label.clone(),
+            path: self.path.clone(),
+        }
+    }
 }
 
 pub(crate) enum Planned {
@@ -3399,7 +3412,7 @@ fn pick_plan(app: &HaganeApp, pick: &Pick, values: EditorMode) -> Option<Planned
                 _ => prose_target(&sources(app), focus, subject),
             }?;
 
-            let mut plans = prose_plans(&target);
+            let mut plans = prose_plans(&app.vault.vfs, &target);
             let at = plans.iter().position(|plan| plan.file() == pick.file)?;
 
             Some(Planned::Prose(plans.swap_remove(at)))
@@ -3415,12 +3428,7 @@ fn pick_plan(app: &HaganeApp, pick: &Pick, values: EditorMode) -> Option<Planned
 
             Some(Planned::Artwork(artwork::plan(pick.label.clone(), pick.file.clone(), game, target)))
         }
-        Pane::Sheet(kind) => {
-            let target = focus.active_mod.clone()?;
-            let game = app.vault.vfs.pristine(pick.file.as_str())?;
-
-            Some(Planned::Sheet(sheet::plan(kind, pick.label.clone(), pick.file.clone(), game, target, values)))
-        }
+        Pane::Sheet(kind) => sheet::planned(&sources(app), &pick.core(), focus.active_mod.as_deref()?, kind, values).map(Planned::Sheet),
         Pane::Ledger(kind) => ledger_plan(app, pick, kind, values),
         Pane::Preset => preset_plan(app, pick, values),
         Pane::Group => group_plan(app, pick, values),
@@ -3438,406 +3446,52 @@ fn pick_plan(app: &HaganeApp, pick: &Pick, values: EditorMode) -> Option<Planned
 
             Some(Planned::Audio(audio::plan(pick.label.clone(), pick.file.clone(), game, target)))
         }
-        Pane::Logins => {
-            let target = pick.focus.active_mod.clone()?;
-            let game = app.vault.vfs.pristine(pick.file.as_str())?;
-
-            Some(Planned::Logins(logins::plan(pick.label.clone(), pick.file.clone(), game, target, values, pick.line?)))
-        }
-        Pane::Cuts => {
-            let target = pick.focus.active_mod.clone()?;
-            let game = app.vault.vfs.pristine(pick.file.as_str())?;
-
-            Some(Planned::Cuts(cuts::plan(pick.label.clone(), pick.file.clone(), game, target)))
-        }
-        Pane::MapLayout => {
-            let target = pick.focus.active_mod.clone()?;
-            let game = app.vault.vfs.pristine(pick.file.as_str());
-
-            Some(Planned::MapLayout(maplayout::plan(pick.label.clone(), pick.file.clone(), game, target, values)))
-        }
-        Pane::Dungeon => {
-            let target = pick.focus.active_mod.clone()?;
-            let game = app.vault.vfs.pristine(pick.file.as_str())?;
-
-            Some(Planned::Dungeon(dungeon::plan(pick.label.clone(), pick.file.clone(), game, target, values)))
-        }
-        Pane::Records(book) => {
-            let target = focus.active_mod.clone()?;
-            let game = app.vault.vfs.pristine(pick.file.as_str())?;
-
-            let path = match (pick.path.is_empty().then(|| book.map_root()).flatten(), focus.map.as_ref()) {
-                (Some(root), Some(map)) => {
-                    let global = app.stage_state.data.registry.addresses.get(map)?.global?;
-
-                    vec![root.to_owned(), global.to_string()]
-                }
-                _ => pick.path.clone(),
-            };
-
-            Some(Planned::Records(records::plan(records::Seed {
-                book,
-                label: pick.label.clone(),
-                file: pick.file.clone(),
-                game,
-                target_mod: target,
-                path,
-                values,
-                named: match book {
-                    records::Book::Orbs => orb_named(app),
-                    records::Book::ClearRewards => reward_named(app),
-                    _ => Vec::new(),
-                },
-            })))
-        }
+        Pane::Logins => logins::planned(&sources(app), &pick.core(), pick.focus.active_mod.as_deref()?, values).map(Planned::Logins),
+        Pane::Cuts => cuts::planned(&sources(app), &pick.core(), pick.focus.active_mod.as_deref()?).map(Planned::Cuts),
+        Pane::MapLayout => Some(Planned::MapLayout(maplayout::planned(&sources(app), &pick.core(), pick.focus.active_mod.as_deref()?, values))),
+        Pane::Dungeon => dungeon::planned(&sources(app), &pick.core(), pick.focus.active_mod.as_deref()?, values).map(Planned::Dungeon),
+        Pane::Records(book) => records::planned(&sources(app), &pick.core(), focus.active_mod.as_deref()?, book, values).map(Planned::Records),
     }
 }
 
 fn ledger_plan(app: &HaganeApp, pick: &Pick, kind: ledger::Ledger, values: EditorMode) -> Option<Planned> {
-    let target = pick.focus.active_mod.clone()?;
-    let game = app.vault.vfs.pristine(pick.file.as_str())?;
-
-    let (key, stages) = match kind {
-        ledger::Ledger::Growth(_) => (pick.key?, Vec::new()),
-        ledger::Ledger::StageOption
-        | ledger::Ledger::FixedFormation
-        | ledger::Ledger::StageDraws
-        | ledger::Ledger::Checkpoints
-        | ledger::Ledger::StageLimits
-        | ledger::Ledger::ExDraws
-        | ledger::Ledger::CpuLocks => map_stages(app, pick)?,
-    };
-
-    let presets = match kind {
-        ledger::Ledger::FixedFormation => app
-            .vault
-            .vfs
-            .glob(PRESET_PREFIX)
-            .into_iter()
-            .filter(|name| name.ends_with(PRESET_EXTENSION))
-            .map(String::from)
-            .collect(),
-        ledger::Ledger::StageOption
-        | ledger::Ledger::StageDraws
-        | ledger::Ledger::Checkpoints
-        | ledger::Ledger::StageLimits
-        | ledger::Ledger::ExDraws
-        | ledger::Ledger::CpuLocks
-        | ledger::Ledger::Growth(_) => Vec::new(),
-    };
-
-    let effects = match kind {
-        ledger::Ledger::Growth(assembly) => growth_effects(app, assembly),
-        ledger::Ledger::ExDraws => ex_groups(app),
-        ledger::Ledger::StageOption
-        | ledger::Ledger::FixedFormation
-        | ledger::Ledger::StageDraws
-        | ledger::Ledger::Checkpoints
-        | ledger::Ledger::StageLimits
-        | ledger::Ledger::CpuLocks => Vec::new(),
-    };
-
-    Some(Planned::Ledger(ledger::plan(ledger::Seed {
-        ledger: kind,
-        label: pick.label.clone(),
-        file: pick.file.clone(),
-        game,
-        target_mod: target,
-        key,
-        stages,
-        presets,
-        effects,
-        values,
-    })))
-}
-
-fn map_stages(app: &HaganeApp, pick: &Pick) -> Option<(u32, Vec<(u32, String)>)> {
-    let map = pick.focus.map.as_ref()?;
-    let registry = &app.stage_state.data.registry;
-    let key = registry.addresses.get(map)?.global?;
-
-    let mut stages: Vec<(u32, String)> = registry
-        .stages
-        .iter()
-        .filter(|(id, _)| id.category == map.category && id.map == map.map)
-        .map(|(id, stage)| {
-            let named = stage.name.trim();
-            let label = if named.is_empty() { format!("Stage {:02}", id.stage) } else { format!("{:02} {named}", id.stage) };
-
-            (id.stage, label)
-        })
-        .collect();
-
-    stages.sort_unstable_by_key(|(stage, _)| *stage);
-
-    Some((key, stages))
-}
-
-fn ex_groups(app: &HaganeApp) -> Vec<(i32, String)> {
-    let Some(bytes) = app.vault.vfs.load(EX_LOTTERY_TABLE) else {
-        return Vec::new();
-    };
-
-    let mut groups = Vec::new();
-
-    for line in common::scrub(&bytes).lines() {
-        let mut cells = line.split(',').map(str::trim);
-
-        let (Some(map), Some(stage)) = (cells.next().and_then(|cell| cell.parse::<i32>().ok()), cells.next().and_then(|cell| cell.parse::<i32>().ok())) else {
-            break;
-        };
-
-        let group = i32::try_from(groups.len()).unwrap_or(i32::MAX);
-
-        groups.push((group, format!("{EX_GROUP} {group}: {EX_MAP} {map}, {EX_STAGE} {stage:02}")));
-    }
-
-    groups
-}
-
-fn growth_effects(app: &HaganeApp, assembly: ledger::Assembly) -> Vec<(i32, String)> {
-    let names = &app.names;
-    let numbered = |at: usize| i32::try_from(at).unwrap_or(i32::MAX);
-
-    let named = |kind: usize| match assembly {
-        ledger::Assembly::Cannon => base::CANNON_EFFECTS.get(kind).map(|name| (*name).to_owned()),
-        ledger::Assembly::Foundation => base::foundation_effect(kind, names).map(str::to_owned),
-        ledger::Assembly::Style => base::style_effect(kind, names).map(str::to_owned),
-    };
-
-    (0..).map_while(|kind| named(kind).map(|name| (numbered(kind), name))).collect()
+    ledger::planned(&sources(app), &pick.core(), pick.focus.active_mod.as_deref()?, kind, values).map(Planned::Ledger)
 }
 
 fn preset_plan(app: &HaganeApp, pick: &Pick, values: EditorMode) -> Option<Planned> {
-    let target = pick.focus.active_mod.clone()?;
-    let game = app.vault.vfs.pristine(pick.file.as_str())?;
-
-    let roster = app
-        .cat_state
-        .data
-        .cats
-        .iter()
-        .map(|cat| preset::Member {
-            id: cat.id,
-            forms: (0..cat.forms.len()).filter(|form| cat.forms[*form]).map(|form| cat.display_name(form)).collect(),
-            caps: cat.unitbuy.level_caps().map(|(base, plus)| (i64::from(base), i64::from(plus))),
-        })
-        .collect();
-
-    let cannons = (0..)
-        .zip(PRESET_CANNONS)
-        .map(|(part, fallback)| app.names.cannon(part).unwrap_or(fallback).to_owned())
-        .collect();
-
-    Some(Planned::Preset(preset::plan(preset::Seed {
-        label: pick.label.clone(),
-        file: pick.file.clone(),
-        game,
-        target_mod: target,
-        values,
-        roster,
-        width: cat_scanner::roster_width(&app.cat_state.data.cats),
-        cannons,
-    })))
-}
-
-fn reward_named(app: &HaganeApp) -> records::Named {
-    let catalog = app.vault.vds.items.catalog(&app.vault.vfs);
-    let mut ids: Vec<u32> = catalog.iter().filter_map(|row| u32::try_from(row.stage_drop_item_id).ok()).collect();
-
-    ids.sort_unstable();
-    ids.dedup();
-
-    let mut items = vec![(NO_ITEM, NO_ITEM_LABEL.to_owned())];
-
-    items.extend(ids.into_iter().filter_map(|id| Some((i32::try_from(id).ok()?, core::item_label(&sources(app), id)))));
-
-    vec![(REWARD_ITEM, items)]
-}
-
-fn orb_named(app: &HaganeApp) -> records::Named {
-    core::orb_named(&sources(app))
+    preset::planned(&sources(app), &pick.core(), pick.focus.active_mod.as_deref()?, values).map(Planned::Preset)
 }
 
 fn evolve_plan(app: &HaganeApp, pick: &Pick, values: EditorMode) -> Option<Planned> {
-    let target = pick.focus.active_mod.clone()?;
-    let line = usize::try_from(pick.focus.cat?).ok()?;
-    let game = app.vault.vfs.pristine(pick.file.as_str())?;
-
-    Some(Planned::Evolve(evolve::plan(evolve::Seed {
-        label: pick.label.clone(),
-        file: pick.file.clone(),
-        game,
-        target_mod: target,
-        values,
-        line,
-    })))
+    evolve::planned(&sources(app), &pick.core(), pick.focus.active_mod.as_deref()?, values).map(Planned::Evolve)
 }
 
 fn catfruit_plan(app: &HaganeApp, pick: &Pick, values: EditorMode) -> Option<Planned> {
-    let target = pick.focus.active_mod.clone()?;
-    let key = pick.key?;
-    let game = app.vault.vfs.pristine(pick.file.as_str())?;
-
-    let mut ids: Vec<u32> = app.vault.vds.items.catalog(&app.vault.vfs).iter().filter_map(|row| u32::try_from(row.stage_drop_item_id).ok()).collect();
-
-    ids.sort_unstable();
-    ids.dedup();
-
-    let items = ids.into_iter().filter_map(|id| Some((id, app.vault.vds.items.name(&app.vault.vfs, id)?))).collect();
-
-    Some(Planned::Catfruit(catfruit::plan(catfruit::Seed {
-        label: pick.label.clone(),
-        file: pick.file.clone(),
-        game,
-        target_mod: target,
-        values,
-        key,
-        items,
-    })))
+    catfruit::planned(&sources(app), &pick.core(), pick.focus.active_mod.as_deref()?, values).map(Planned::Catfruit)
 }
 
 fn captions_plan(app: &HaganeApp, pick: &Pick, layout: captions::Layout, values: EditorMode) -> Option<Planned> {
-    let target = pick.focus.active_mod.clone()?;
-    let game = app.vault.vfs.pristine(pick.file.as_str())?;
-
-    let key = match (layout.keyed(), pick.line) {
-        (true, _) => pick.key?,
-        (false, Some(line)) => u32::try_from(line).ok()?,
-        (false, None) => pick.focus.cat?,
-    };
-
-    Some(Planned::Captions(captions::plan(captions::Seed {
-        label: pick.label.clone(),
-        file: pick.file.clone(),
-        game,
-        target_mod: target,
-        values,
-        layout,
-        key,
-    })))
+    captions::planned(&sources(app), &pick.core(), pick.focus.active_mod.as_deref()?, layout, values).map(Planned::Captions)
 }
 
 fn roster_plan(app: &HaganeApp, pick: &Pick, tier: roster::Tier, values: EditorMode) -> Option<Planned> {
-    let target = pick.focus.active_mod.clone()?;
-    let line = pick.line?;
-    let game = app.vault.vfs.pristine(pick.file.as_str())?;
-    let roster = app.cat_state.data.cats.iter().map(|cat| (cat.id, cat.display_name(0))).collect();
-
-    Some(Planned::Roster(roster::plan(roster::Seed {
-        label: pick.label.clone(),
-        file: pick.file.clone(),
-        game,
-        target_mod: target,
-        values,
-        tier,
-        line,
-        roster,
-        width: cat_scanner::roster_width(&app.cat_state.data.cats),
-    })))
+    roster::planned(&sources(app), &pick.core(), pick.focus.active_mod.as_deref()?, tier, values).map(Planned::Roster)
 }
 
 fn filter_plan(app: &HaganeApp, pick: &Pick, values: EditorMode) -> Option<Planned> {
-    let target = pick.focus.active_mod.clone()?;
-    let line = pick.line?;
-    let game = app.vault.vfs.pristine(pick.file.as_str())?;
-
-    let effects = app
-        .vault
-        .vds
-        .cats
-        .combo_effects(&app.vault.vfs)
-        .iter()
-        .enumerate()
-        .filter_map(|(at, name)| {
-            let name = name.as_deref()?.trim();
-
-            (!name.is_empty()).then(|| (i64::try_from(at).unwrap_or(i64::MAX), name.to_owned()))
-        })
-        .collect();
-
-    Some(Planned::Filter(filter::plan(filter::Seed {
-        label: pick.label.clone(),
-        file: pick.file.clone(),
-        game,
-        target_mod: target,
-        values,
-        line,
-        effects,
-    })))
+    filter::planned(&sources(app), &pick.core(), pick.focus.active_mod.as_deref()?, values).map(Planned::Filter)
 }
 
 fn gift_plan(app: &HaganeApp, pick: &Pick, values: EditorMode) -> Option<Planned> {
-    let target = pick.focus.active_mod.clone()?;
-    let rank = pick.key?;
-    let game = app.vault.vfs.pristine(pick.file.as_str())?;
-    let catalog = app.vault.vds.items.catalog(&app.vault.vfs);
-
-    let mut ids: Vec<u32> = catalog.iter().filter_map(|row| u32::try_from(row.stage_drop_item_id).ok()).collect();
-
-    ids.sort_unstable();
-    ids.dedup();
-
-    let items = ids.into_iter().map(|id| (i64::from(id), core::item_label(&sources(app), id))).collect();
-
-    Some(Planned::Gift(gift::plan(gift::Seed {
-        label: pick.label.clone(),
-        file: pick.file.clone(),
-        game,
-        target_mod: target,
-        values,
-        rank,
-        items,
-    })))
+    gift::planned(&sources(app), &pick.core(), pick.focus.active_mod.as_deref()?, values).map(Planned::Gift)
 }
 
 fn treasure_plan(app: &HaganeApp, pick: &Pick, values: EditorMode) -> Option<Planned> {
-    let target = pick.focus.active_mod.clone()?;
-    let group = pick.line?;
-    let game = app.vault.vfs.pristine(pick.file.as_str())?;
-    let slot = treasure::ARCS.iter().map(|(slot, _)| *slot).find(|slot| data_file(*slot).as_deref() == Some(pick.file.as_str()))?;
-    let catalog = app.vault.vds.treasures.catalog(&app.vault.vfs);
-
-    let items = (0..TREASURE_STAGES)
-        .map(|stage| i32::try_from(stage).ok().and_then(|stage| catalog.item(slot, stage)).unwrap_or_default().to_owned())
-        .collect();
-
-    Some(Planned::Treasure(treasure::plan(treasure::Seed {
-        label: pick.label.clone(),
-        file: pick.file.clone(),
-        game,
-        target_mod: target,
-        values,
-        group,
-        items,
-    })))
+    treasure::planned(&sources(app), &pick.core(), pick.focus.active_mod.as_deref()?, values).map(Planned::Treasure)
 }
 
 fn group_plan(app: &HaganeApp, pick: &Pick, values: EditorMode) -> Option<Planned> {
-    let target = pick.focus.active_mod.clone()?;
-    let key = pick.key?;
-    let game = app.vault.vfs.pristine(pick.file.as_str())?;
-
-    let roster = app.cat_state.data.cats.iter().map(|cat| (cat.id, cat.display_name(0))).collect();
-
-    let described = app.vault.vds.stages.charagroups(&app.vault.vfs).get(&key).and_then(|group| {
-        let text_key = group.text_id.clone()?;
-        let words = app.localizable.lookup(&text_key)?.trim().to_owned();
-
-        Some((text_key, words))
-    });
-
-    Some(Planned::Group(group::plan(group::Seed {
-        label: pick.label.clone(),
-        file: pick.file.clone(),
-        game,
-        target_mod: target,
-        values,
-        key,
-        roster,
-        width: cat_scanner::roster_width(&app.cat_state.data.cats),
-        described,
-    })))
+    group::planned(&sources(app), &pick.core(), pick.focus.active_mod.as_deref()?, values).map(Planned::Group)
 }
 
 pub(crate) fn chosen(app: &HaganeApp, pick: &Pick) -> Option<Planned> {

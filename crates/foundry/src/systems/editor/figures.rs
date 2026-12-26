@@ -54,14 +54,15 @@ pub mod backgrounds;
 pub mod altar;
 use codex::cat::unit::NyancomboData;
 
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use codex::combat::Separator;
 use codex::common;
 use tracing::warn;
-use crate::common::preview::{self, Stamp};
+#[cfg(feature = "disk")]
+use crate::common::preview;
+use crate::common::saving::Stamp;
 use crate::domains::{mods, settings::EditorMode};
 use crate::Vfs;
 
@@ -882,8 +883,15 @@ pub struct Draft {
     pub token: u64,
 }
 
+#[cfg(feature = "disk")]
 pub fn write_now(path: &Path, body: &[u8], stamp: Stamp) -> Option<Stamp> {
     preview::save(path, body, stamp)
+        .inspect_err(|err| warn!(path = %path.display(), "Stats editor could not write the file: {}", err))
+        .ok()
+}
+
+fn saved(vfs: &Vfs, path: &Path, body: &[u8], stamp: Stamp) -> Option<Stamp> {
+    vfs.save(path, body, stamp)
         .inspect_err(|err| warn!(path = %path.display(), "Stats editor could not write the file: {}", err))
         .ok()
 }
@@ -912,7 +920,7 @@ pub fn reset(plan: Plan, vfs: &Vfs) -> bool {
         return false;
     };
 
-    draft.sync();
+    draft.sync(vfs);
 
     if draft.failed {
         return false;
@@ -927,11 +935,12 @@ impl Draft {
     pub fn load(plan: Plan, vfs: &Vfs) -> Option<Draft> {
         let read_from = plan.source(vfs);
 
-        let bytes = fs::read(&read_from)
+        let bytes = vfs
+            .read(&read_from)
             .inspect_err(|err| warn!(path = %read_from.display(), "Stats editor could not read the file: {}", err))
             .ok()?;
 
-        let Some(stamp) = preview::stamp(&read_from) else {
+        let Some(stamp) = vfs.stamp(&read_from) else {
             warn!(path = %read_from.display(), "Stats editor could not stamp the file");
 
             return None;
@@ -1196,8 +1205,8 @@ impl Draft {
         self.stage();
     }
 
-    pub fn sync(&mut self) {
-        let Ok(bytes) = fs::read(&self.plan.game) else {
+    pub fn sync(&mut self, vfs: &Vfs) {
+        let Ok(bytes) = vfs.read(&self.plan.game) else {
             warn!(path = %self.plan.game.display(), "Stats editor could not read the vanilla file");
             self.failed = true;
 
@@ -1311,7 +1320,7 @@ impl Draft {
             return;
         };
 
-        match write_now(&path, &body, stamp) {
+        match saved(vfs, &path, &body, stamp) {
             Some(stamp) => {
                 self.read_from = path;
                 self.stamp = stamp;
@@ -1348,7 +1357,7 @@ impl Draft {
             .inspect_err(|err| warn!(source = %self.plan.game.display(), "Stats editor could not stage the file: {}", err))
             .ok()?;
 
-        let stamp = preview::stamp(&path)?;
+        let stamp = vfs.stamp(&path)?;
 
         Some((path, stamp))
     }
@@ -1725,8 +1734,8 @@ pub fn mark(plan: &Plan, vfs: &Vfs, reader: &mut Reader) -> Mark {
         return Mark::Same;
     };
 
-    let ours = reader.text(&held).and_then(|body| entry(plan, &body));
-    let theirs = reader.text(&plan.game).and_then(|body| entry(plan, &body));
+    let ours = reader.text(vfs, &held).and_then(|body| entry(plan, &body));
+    let theirs = reader.text(vfs, &plan.game).and_then(|body| entry(plan, &body));
 
     Mark::of(ours, theirs)
 }

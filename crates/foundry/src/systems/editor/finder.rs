@@ -422,11 +422,12 @@ pub struct Lead {
 pub struct Filter {
     hits: Option<Vec<bool>>,
     counts: Vec<u32>,
+    sought: bool,
 }
 
 impl Filter {
     pub fn searching(&self) -> bool {
-        self.hits.is_some()
+        self.sought
     }
 
     pub fn keeps(&self, leaf: u32) -> bool {
@@ -639,6 +640,14 @@ impl Catalog {
     }
 
     pub fn filter(&self, query: &str) -> Filter {
+        self.sifted(query, None)
+    }
+
+    pub fn sift(&self, query: &str, keep: impl Fn(Pane) -> bool) -> Filter {
+        self.sifted(query, Some(&keep))
+    }
+
+    fn sifted(&self, query: &str, keep: Option<&dyn Fn(Pane) -> bool>) -> Filter {
         let lowered = query.to_lowercase();
 
         let tokens: Vec<&str> = lowered
@@ -647,10 +656,11 @@ impl Catalog {
             .filter(|token| !token.is_empty())
             .collect();
 
-        let hits: Option<Vec<bool>> = (!tokens.is_empty()).then(|| {
+        let sought = !tokens.is_empty();
+        let hits: Option<Vec<bool>> = (sought || keep.is_some()).then(|| {
             let found: Vec<Hits> = tokens.iter().map(|token| self.hits(token)).collect();
 
-            self.rows.iter().map(|row| found.iter().all(|hit| hit.reach(row))).collect()
+            self.rows.iter().map(|row| keep.is_none_or(|keep| keep(row.pane)) && found.iter().all(|hit| hit.reach(row))).collect()
         });
 
         let mut counts = vec![0u32; self.folders.len()];
@@ -677,7 +687,7 @@ impl Catalog {
             }
         }
 
-        Filter { hits, counts }
+        Filter { hits, counts, sought }
     }
 
     fn hits(&self, token: &str) -> Hits {

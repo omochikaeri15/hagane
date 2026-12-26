@@ -6,10 +6,10 @@ pub mod apk;
 #[cfg(feature = "mods")]
 pub mod backup;
 pub mod combat;
-#[cfg(feature = "editor")]
+#[cfg(feature = "editing")]
 pub mod editor;
 pub mod loadout;
-#[cfg(any(feature = "editor", feature = "export"))]
+#[cfg(any(feature = "editing", feature = "export"))]
 pub mod nameplate;
 pub mod raster;
 pub mod statblock;

@@ -1,21 +1,16 @@
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use iced::alignment::Vertical;
 use iced::widget::{button, column, container, row, scrollable, text, text_input, Column};
 use iced::{Element, Length, Padding, Size, Task};
-use tracing::warn;
 
-use foundry::common::preview::{self, Stamp};
-use foundry::domains::mods;
-use foundry::systems::animation::authoring::{Imgcut, CUT_FIELDS, CUT_NAME_FIELD};
+use foundry::common::preview;
+use foundry::systems::animation::authoring::{CUT_FIELDS, CUT_NAME_FIELD};
 use foundry::Vfs;
+
+pub(crate) use foundry::systems::editor::cuts::*;
 
 use crate::app::theme;
 use crate::common::feedback::{Slot, CONFIRM_LABEL, CONFIRM_SHORT_LABEL, FAILURE_LABEL};
 use crate::widget::{popup, smooth_scroll};
-
-use super::{Mark, Reader};
 
 const SIZE: Size = Size::new(520.0, 540.0);
 const POPUP: popup::Spec = popup::Spec::new(popup::Kind::Cuts, SIZE);
@@ -38,130 +33,7 @@ const FRAME_GAP: f32 = 3.0;
 const FRAME_INSET: f32 = theme::CARD_BORDER_WIDTH + FRAME_GAP;
 
 const SYNC_LABEL: &str = "Sync With \"game\"";
-const ADD_LABEL: &str = "Add Cut";
 const REMOVE_LABEL: &str = "Remove";
-const INDEX_LABEL: &str = "#";
-const NOTE: &str = "Each cut is a rectangle of the sheet, and models use cuts by their number\nRemoving a cut renumbers every cut after it";
-
-#[derive(Clone, PartialEq)]
-pub(crate) struct Plan {
-    label: String,
-    file: String,
-    game: PathBuf,
-    target_mod: String,
-}
-
-pub(super) fn plan(label: String, file: String, game: PathBuf, target_mod: String) -> Plan {
-    Plan { label, file, game, target_mod }
-}
-
-impl Plan {
-    fn held(&self, vfs: &Vfs) -> Option<PathBuf> {
-        mods::find(vfs, &self.target_mod, Path::new(&self.file))
-    }
-
-    fn source(&self, vfs: &Vfs) -> PathBuf {
-        self.held(vfs).unwrap_or_else(|| self.game.clone())
-    }
-}
-
-fn numeric(typed: &str) -> bool {
-    let digits = typed.strip_prefix('-').unwrap_or(typed);
-
-    !digits.is_empty() && digits.chars().all(|glyph| glyph.is_ascii_digit())
-}
-
-struct Draft {
-    plan: Plan,
-    read_from: PathBuf,
-    stamp: Stamp,
-    doc: Imgcut,
-    failed: bool,
-}
-
-impl Draft {
-    fn load(plan: Plan, vfs: &Vfs) -> Option<Draft> {
-        let read_from = plan.source(vfs);
-
-        let bytes = fs::read(&read_from)
-            .inspect_err(|err| warn!(path = %read_from.display(), "Cut editor could not read the file: {}", err))
-            .ok()?;
-
-        let stamp = preview::stamp(&read_from)?;
-        let doc = Imgcut::parse(&bytes)
-            .inspect_err(|err| warn!(path = %read_from.display(), "Cut editor could not parse the file: {}", err))
-            .ok()?;
-
-        Some(Draft { plan, read_from, stamp, doc, failed: false })
-    }
-
-    fn drifted(&self) -> bool {
-        preview::stamp(&self.read_from) != Some(self.stamp)
-    }
-
-    fn write(&mut self, at: usize, cell: usize, typed: &str) -> bool {
-        if cell == CUT_NAME_FIELD {
-            return self.doc.set_name(at, typed);
-        }
-
-        typed.parse::<i32>().is_ok_and(|value| self.doc.set_field(at, cell, value))
-    }
-
-    fn restore(&mut self, vfs: &Vfs) -> bool {
-        let parsed = fs::read(&self.plan.game)
-            .inspect_err(|err| warn!(path = %self.plan.game.display(), "Cut editor could not read the vanilla file: {}", err))
-            .ok()
-            .and_then(|bytes| Imgcut::parse(&bytes).ok());
-
-        let Some(doc) = parsed else {
-            return false;
-        };
-
-        self.doc = doc;
-
-        self.persist(vfs)
-    }
-
-    fn destination(&self, vfs: &Vfs) -> Option<(PathBuf, Stamp)> {
-        if self.read_from != self.plan.game {
-            return Some((self.read_from.clone(), self.stamp));
-        }
-
-        let path = mods::ensure_as(vfs, &self.plan.target_mod, &self.plan.game, &self.plan.file)
-            .inspect_err(|err| warn!(source = %self.plan.game.display(), "Cut editor could not stage the file: {}", err))
-            .ok()?;
-
-        if let Err(err) = vfs.create((self.plan.target_mod.as_str(), path.as_path())) {
-            warn!(path = %path.display(), "Cut editor staged a file the index would not take: {}", err);
-        }
-
-        preview::stamp(&path).map(|stamp| (path, stamp))
-    }
-
-    fn persist(&mut self, vfs: &Vfs) -> bool {
-        let Some((path, stamp)) = self.destination(vfs) else {
-            self.failed = true;
-
-            return false;
-        };
-
-        match preview::save(&path, &self.doc.write(), stamp) {
-            Ok(fresh) => {
-                self.read_from = path;
-                self.stamp = fresh;
-                self.failed = false;
-
-                true
-            }
-            Err(err) => {
-                warn!(path = %path.display(), "Cut editor could not write the file: {}", err);
-                self.failed = true;
-
-                false
-            }
-        }
-    }
-}
 
 #[derive(Clone, PartialEq, Eq)]
 enum Intent {
@@ -211,7 +83,7 @@ impl State {
     }
 
     pub(super) fn drifted(&self) -> bool {
-        self.draft.as_ref().is_some_and(Draft::drifted)
+        self.draft.as_ref().is_some_and(drifted)
     }
 
     pub(super) fn sync(&mut self, plan: Option<Plan>, vfs: &Vfs) {
@@ -227,7 +99,7 @@ impl State {
 
         let moved = current.plan.held(vfs).is_some() != (current.read_from != current.plan.game);
 
-        if current.plan != plan || current.drifted() || moved {
+        if current.plan != plan || drifted(current) || moved {
             self.typed = None;
             self.draft = Draft::load(plan, vfs);
         }
@@ -398,28 +270,6 @@ impl State {
     }
 }
 
-pub(super) fn mark(plan: &Plan, vfs: &Vfs, reader: &mut Reader) -> Mark {
-    let Some(held) = plan.held(vfs) else {
-        return Mark::Same;
-    };
-
-    let ours = reader.text(&held);
-    let theirs = reader.text(&plan.game);
-
-    Mark::of(ours, theirs)
-}
-
-pub(super) fn reset(plan: Plan, vfs: &Vfs) -> bool {
-    Draft::load(plan, vfs).is_some_and(|mut draft| draft.restore(vfs))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::numeric;
-
-    #[test]
-    fn a_coordinate_takes_whole_numbers_only() {
-        assert!(numeric("12") && numeric("-3"));
-        assert!(!numeric("") && !numeric("-") && !numeric("1.5") && !numeric("a"));
-    }
+fn drifted(draft: &Draft) -> bool {
+    preview::stamp(&draft.read_from) != Some(draft.stamp)
 }

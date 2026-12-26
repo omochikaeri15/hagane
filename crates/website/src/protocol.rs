@@ -1,3 +1,4 @@
+use std::rc::Rc;
 use std::sync::Arc;
 
 use serde::de::DeserializeOwned;
@@ -9,7 +10,9 @@ use foundry::domains::settings::ScannerConfig;
 use foundry::domains::stage::scanner::StageBundle;
 use crate::platform::battle::{BattleCommand, BattleEvent};
 use crate::platform::bulk;
+use crate::platform::edit::{EditCommand, EditState};
 use crate::platform::mods::{ModCommand, ModState};
+use crate::platform::studio::{StudioCommand, StudioShelf};
 
 pub(crate) const HELLO: u32 = 0;
 
@@ -63,6 +66,8 @@ pub(crate) enum Request {
     Enemies(ScannerConfig),
     Stages(ScannerConfig),
     Mods(ModCommand),
+    Edit(EditCommand),
+    Studio(StudioCommand),
     Recheck(Option<u32>),
 }
 
@@ -80,10 +85,12 @@ pub(crate) enum Reply {
     Picture(Option<Prepared>),
     Warmed,
     Rig(Option<RigWire>),
-    Cats(Vec<CatEntry>),
-    Enemies(Vec<EnemyEntry>),
-    Stages(Box<StageBundle>),
+    Cats(Rc<Vec<CatEntry>>),
+    Enemies(Rc<Vec<EnemyEntry>>),
+    Stages(Rc<StageBundle>),
     Mods(ModState),
+    Edit(Box<EditState>),
+    Studio(StudioShelf),
     Progress { done: usize, total: usize, scanning: bool },
     Phase { label: Box<str>, done: usize, total: usize, note: Option<Box<str>> },
     Battle(BattleEvent),

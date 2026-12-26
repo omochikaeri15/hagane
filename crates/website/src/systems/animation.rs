@@ -1,5 +1,6 @@
 mod controls;
 mod export;
+pub(crate) mod gizmo;
 mod overlay;
 
 use std::cell::{Cell, RefCell};
@@ -15,12 +16,13 @@ use tracing::warn;
 
 use codex::graphics::animate::{FrameData, resolve_frame};
 use codex::graphics::rig::{self, Animation, BoundingBox, Model, Rig};
+use codex::graphics::tools::{joint, part};
 use foundry::domains::cat::animation as cat_animation;
 use foundry::domains::enemy::animation as enemy_animation;
-use foundry::domains::settings::{CombatLayer, Settings};
+use foundry::domains::settings::{CombatLayer, Overlays, Scope, ScrubBehavior, Settings, StudioSettings};
 use foundry::{Source, Vfs};
 use foundry::systems::animation::collision::{self, Combatant};
-use foundry::systems::animation::{Loop, MotionSet, NO_OFFSET, Placement, Rigging, cycle};
+use foundry::systems::animation::{Loop, MotionSet, NO_OFFSET, Placement, Rigging, cycle, loop_frame};
 
 use crate::app::remember_settings;
 use crate::domains::cat::{self, SelectedCat};
@@ -32,6 +34,7 @@ use crate::theme::AppTheme;
 use crate::widget::{Live, Toggle, drawer};
 
 use controls::Controls;
+use gizmo::{Grip, Posed, Track, Turn};
 use overlay::{Pose, View};
 
 thread_local! {
@@ -156,6 +159,78 @@ fn state() -> ViewerState {
     use_context::<ViewerState>()
 }
 
+pub(crate) fn viewer() -> ViewerState {
+    state()
+}
+
+impl ViewerState {
+    pub(crate) fn chosen(&self) -> Option<String> {
+        (self.selected_label)()
+    }
+
+    pub(crate) fn seek(&mut self, frame: f32) {
+        self.playing.set(false);
+        self.frame.set(frame.max(0.0));
+    }
+
+    pub(crate) fn scrub(&mut self, frame: f32, behavior: ScrubBehavior) {
+        match behavior {
+            ScrubBehavior::Pause => self.seek(frame),
+            ScrubBehavior::Retain => self.frame.set(frame.max(0.0)),
+        }
+    }
+
+    pub(crate) fn bound(&mut self, start: f32, end: f32) {
+        let (start, end) = (start.max(0.0), end.max(0.0));
+        let (low, high) = (start.min(end), start.max(end));
+
+        self.loop_start.set(Some(low));
+        self.loop_end.set(Some(high));
+        self.range_inputs.set(((low.trunc() as i32).to_string(), (high.trunc() as i32).to_string()));
+        clamp_frame(*self);
+    }
+
+    pub(crate) fn pause(&mut self) {
+        self.playing.set(false);
+    }
+
+    pub(crate) fn seated(&self) -> i32 {
+        let frame = *self.frame.peek();
+
+        self.active.peek().as_ref().map_or(frame, |active| active.playback_frame(frame)).floor() as i32
+    }
+
+    pub(crate) fn playhead(&self) -> i32 {
+        let frame = (self.frame)();
+
+        self.active.peek().as_ref().map_or(frame, |active| active.playback_frame(frame)).floor() as i32
+    }
+
+    pub(crate) fn animated(&self) -> bool {
+        self.active.read().as_ref().is_some_and(|active| !active.model && active.anim.is_some())
+    }
+
+    pub(crate) fn zoom(&self) -> f32 {
+        *self.zoom.peek()
+    }
+
+    pub(crate) fn row(&self, rig: Option<&Rig>) -> Option<usize> {
+        offset_of(rig, *self.placement.peek())
+    }
+
+    pub(crate) fn placed(&self) -> Placement {
+        (self.placement)()
+    }
+
+    pub(crate) fn center(&mut self, at: (f32, f32)) {
+        self.pan.set((-at.0, -at.1));
+    }
+
+    pub(crate) fn choose(&mut self, label: Option<String>) {
+        self.selected_label.set(label);
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Motions {
     key: String,
@@ -164,10 +239,18 @@ pub(crate) struct Motions {
 }
 
 impl Motions {
-    fn of(key: String, build: impl FnOnce() -> MotionSet) -> Self {
+    pub(crate) fn of(key: String, build: impl FnOnce() -> MotionSet) -> Self {
         let (set, reads) = Vfs::witnessed(build);
 
         Self { key, set: Rc::new(set), reads: reads.into_iter().collect() }
+    }
+
+    pub(crate) fn set(&self) -> &MotionSet {
+        &self.set
+    }
+
+    pub(crate) fn chosen(&self, label: Option<&str>) -> Option<usize> {
+        selected_index(&self.set, &place(&self.set), label)
     }
 }
 
@@ -195,6 +278,69 @@ struct Loaded {
     rig: Option<Arc<Rig>>,
     anim: Option<Arc<Animation>>,
     failed: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Staged {
+    pub(crate) rig: Signal<Option<Arc<Rig>>>,
+    pub(crate) anims: Signal<HashMap<Box<str>, Arc<Animation>>>,
+    pub(crate) picked: Signal<Option<usize>>,
+    pub(crate) handled: Signal<Option<usize>>,
+    pub(crate) shown: Signal<bool>,
+    pub(crate) grip: Signal<Option<Grip>>,
+    pub(crate) posed: Signal<Rc<[Posed]>>,
+    pub(crate) turn: Signal<Option<Callback<Turn>>>,
+    pub(crate) alarms: Signal<Vec<usize>>,
+}
+
+pub(crate) fn shows(model: &Model, entity: Scope, picked: Option<usize>, part: usize) -> bool {
+    let parent_of = |part: usize| model.parts.get(part).and_then(|held| usize::try_from(held.parent).ok());
+
+    match entity {
+        Scope::Rig => true,
+        Scope::None => false,
+        Scope::Selected => picked == Some(part),
+        Scope::Hierarchy => picked == Some(part) || picked == parent_of(part),
+    }
+}
+
+impl Staged {
+    pub(crate) fn new() -> Self {
+        Self {
+            rig: Signal::new(None),
+            anims: Signal::new(HashMap::new()),
+            picked: Signal::new(None),
+            handled: Signal::new(None),
+            shown: Signal::new(false),
+            grip: Signal::new(None),
+            posed: Signal::new(Rc::from(Vec::new())),
+            turn: Signal::new(None),
+            alarms: Signal::new(Vec::new()),
+        }
+    }
+
+    pub(crate) fn placed(&self, entity: Scope) -> Vec<Posed> {
+        let picked = *self.picked.peek();
+        let rig = self.rig.peek();
+        let Some(rig) = rig.as_ref() else {
+            return Vec::new();
+        };
+
+        self.posed.peek().iter().filter(|entry| shows(&rig.model, entity, picked, entry.part)).copied().collect()
+    }
+
+    fn tell(&self, turn: Turn) {
+        if let Some(told) = *self.turn.peek() {
+            told.call(turn);
+        }
+    }
+
+    fn anim(&self, set: &MotionSet, index: Option<usize>) -> Option<Arc<Animation>> {
+        let file = index.and_then(|index| set.motions.get(index))?.file.as_ref()?;
+        let name = file.path.file_name()?.to_str()?;
+
+        self.anims.read().get(name).cloned()
+    }
 }
 
 #[derive(Clone)]
@@ -309,6 +455,7 @@ fn offset_choices(set: &MotionSet, rig: Option<&Rig>) -> Vec<(String, Placement)
 struct Kept {
     rig: Option<Arc<Rig>>,
     used: u64,
+    stale: bool,
 }
 
 impl Kept {
@@ -365,6 +512,14 @@ impl Rigs {
         tick += 1;
     }
 
+    pub(crate) fn renew_all(&self) {
+        self.held.borrow_mut().values_mut().for_each(|kept| kept.stale = true);
+
+        let mut tick = self.tick;
+
+        tick += 1;
+    }
+
     pub(crate) fn settled(&self) -> bool {
         self.inflight.borrow().is_empty()
     }
@@ -383,18 +538,24 @@ impl Rigs {
     fn lookup(&self, rigging: &Rigging) -> Sheet {
         let _ = (self.tick)();
 
-        if let Some(known) = self.held.borrow_mut().get_mut(&rigging.id) {
+        let known = self.held.borrow_mut().get_mut(&rigging.id).map(|known| {
             known.used = self.stamp();
 
-            return Sheet { rig: known.rig.clone(), deferred: false };
-        }
+            (known.rig.clone(), known.stale)
+        });
+        let waiting = match known {
+            Some((rig, false)) => return Sheet { rig, deferred: false },
+            Some((rig, true)) => Sheet { rig, deferred: false },
+            None => Sheet { rig: None, deferred: true },
+        };
 
         if !self.inflight.borrow_mut().insert(rigging.id.clone()) {
-            return Sheet { rig: None, deferred: true };
+            return waiting;
         }
 
         let (Some(png), Some(cut), Some(model)) = (file_name(&rigging.png), file_name(&rigging.cut), file_name(&rigging.model)) else {
-            self.held.borrow_mut().insert(rigging.id.clone(), Kept { rig: None, used: self.stamp() });
+            self.inflight.borrow_mut().remove(&rigging.id);
+            self.held.borrow_mut().insert(rigging.id.clone(), Kept { rig: None, used: self.stamp(), stale: false });
             return Sheet { rig: None, deferred: false };
         };
         let pending = self.platform.host().rig(png, cut, model);
@@ -415,7 +576,7 @@ impl Rigs {
             {
                 let mut held = rigs.held.borrow_mut();
 
-                held.insert(id.clone(), Kept { rig, used: rigs.stamp() });
+                held.insert(id.clone(), Kept { rig, used: rigs.stamp(), stale: false });
                 trim(&mut held, RIG_BUDGET);
             }
 
@@ -423,7 +584,7 @@ impl Rigs {
             tick += 1;
         });
 
-        Sheet { rig: None, deferred: true }
+        waiting
     }
 }
 
@@ -608,7 +769,7 @@ pub(crate) fn DebugToggles() -> Element {
 }
 
 #[component]
-fn Viewer(motions: Memo<Motions>) -> Element {
+pub(crate) fn Viewer(motions: Memo<Motions>) -> Element {
     let platform = use_context::<Platform>();
     let settings = context::settings();
     let theme = use_context::<Signal<AppTheme>>();
@@ -628,9 +789,14 @@ fn Viewer(motions: Memo<Motions>) -> Element {
         index().and_then(|index| motions.set.motions.get(index)).map(|motion| motion.rig.id.clone())
     });
     let rigs = rigs();
+    let staged = try_use_context::<Staged>();
     let sheet = use_memo(move || {
         let motions = motions.read();
         let id = rig_id();
+
+        if let Some(rig) = staged.and_then(|staged| (staged.rig)()) {
+            return Parsed(Rc::new(Sheet { rig: Some(rig), deferred: false }));
+        }
 
         Parsed(Rc::new(load_rig(&rigs, &motions.set, id.as_deref())))
     });
@@ -643,7 +809,7 @@ fn Viewer(motions: Memo<Motions>) -> Element {
         }
 
         let sheet = sheet();
-        let anim = load_anim(&motions.set, index());
+        let anim = staged.and_then(|staged| staged.anim(&motions.set, index())).or_else(|| load_anim(&motions.set, index()));
 
         Held(Rc::new(Loaded { rig: sheet.0.rig.clone(), anim, failed: !sheet.0.deferred && sheet.0.rig.is_none() }))
     });
@@ -686,7 +852,7 @@ fn Viewer(motions: Memo<Motions>) -> Element {
 
     use_hook(move || {
         if live {
-            spawn(async move { run(runner, settings, theme, state, surface, loaded).await });
+            spawn(async move { run(runner, settings, theme, state, surface, loaded, staged).await });
         }
     });
 
@@ -722,6 +888,15 @@ fn Viewer(motions: Memo<Motions>) -> Element {
         }
     };
     let captured_id = overlay_id.clone();
+    let mut track = use_signal(Track::default);
+    let mut idle: Signal<Option<(f32, f32)>> = use_signal(|| None);
+    let mut hover: Signal<Option<Grip>> = use_signal(|| None);
+    let lens = move || View { size: *state.size.peek(), pan: *state.pan.peek(), zoom: *state.zoom.peek() };
+    let reach = move |staged: &Staged| staged.placed(settings.peek().studio.entity);
+    let cursor = match (staged.as_ref().is_some_and(|staged| (staged.shown)()), hover()) {
+        (true, Some(grip)) => grip.cursor(),
+        _ => "",
+    };
 
     rsx! {
         if selecting {
@@ -771,14 +946,29 @@ fn Viewer(motions: Memo<Motions>) -> Element {
                     class: "viewer-overlay",
                     width: "{pixel_width}",
                     height: "{pixel_height}",
+                    style: "cursor: {cursor};",
                     onpointerdown: move |event| {
+                        let point = event.data().element_coordinates();
+                        let at = (point.x as f32, point.y as f32);
+
+                        if let Some(staged) = staged.as_ref().filter(|_| event.data().trigger_button() == Some(MouseButton::Secondary) && !*state.selecting.peek()) {
+                            drawers.claim(event.data().pointer_id());
+                            capturer.host().capture_pointer(&captured_id, event.data().pointer_id());
+                            state.drag.set(None);
+                            idle.set(None);
+
+                            let turn = gizmo::begun(&mut track.write(), &lens(), &reach(staged), *staged.handled.peek(), at);
+
+                            staged.tell(turn);
+
+                            return;
+                        }
+
                         if event.data().trigger_button() != Some(MouseButton::Primary) {
                             return;
                         }
 
-                        let point = event.data().element_coordinates();
-                        let at = (point.x as f32, point.y as f32);
-
+                        idle.set(Some(at));
                         drawers.claim(event.data().pointer_id());
                         capturer.host().capture_pointer(&captured_id, event.data().pointer_id());
 
@@ -837,6 +1027,24 @@ fn Viewer(motions: Memo<Motions>) -> Element {
                             return;
                         }
 
+                        if let Some(staged) = staged.as_ref() {
+                            if track.peek().grip.is_some() {
+                                let turn = gizmo::dragged(&mut track.write(), &lens(), &reach(staged), *staged.handled.peek(), (x, y));
+
+                                if let Some(turn) = turn {
+                                    staged.tell(turn);
+                                }
+
+                                return;
+                            }
+
+                            let over = (*staged.shown.peek()).then(|| gizmo::claimed(&lens(), &reach(staged), *staged.handled.peek(), (x, y))).flatten();
+
+                            if *hover.peek() != over {
+                                hover.set(over);
+                            }
+                        }
+
                         let Some((last_x, last_y)) = *state.drag.peek() else {
                             return;
                         };
@@ -852,6 +1060,19 @@ fn Viewer(motions: Memo<Motions>) -> Element {
                         lift(event.data().pointer_id());
                         state.drag.set(None);
 
+                        if let Some(staged) = staged.as_ref() {
+                            let point = event.data().element_coordinates();
+                            let at = (point.x as f32, point.y as f32);
+                            let pressed = idle.write().take();
+
+                            if track.write().grip.take().is_some() {
+                                staged.tell(Turn::Drop);
+                                hover.set(None);
+                            } else if pressed.is_some_and(|from| (at.0 - from.0).hypot(at.1 - from.1) <= gizmo::CLICK_SLOP) && !*state.selecting.peek() {
+                                staged.tell(gizmo::topmost(&lens(), &reach(staged), at).map_or(Turn::Halt, Turn::Pick));
+                            }
+                        }
+
                         if *state.selecting.peek() {
                             finish_selection(state);
                         }
@@ -859,6 +1080,13 @@ fn Viewer(motions: Memo<Motions>) -> Element {
                     onpointercancel: move |event| {
                         lift(event.data().pointer_id());
                         state.drag.set(None);
+                        idle.set(None);
+
+                        if let Some(staged) = staged.as_ref()
+                            && track.write().grip.take().is_some()
+                        {
+                            staged.tell(Turn::Drop);
+                        }
 
                         if *state.selecting.peek() {
                             cancel_selection(state);
@@ -868,11 +1096,22 @@ fn Viewer(motions: Memo<Motions>) -> Element {
                         lift(event.data().pointer_id());
                         state.drag.set(None);
 
+                        if let Some(staged) = staged.as_ref()
+                            && track.write().grip.take().is_some()
+                        {
+                            staged.tell(Turn::Drop);
+                        }
+
                         if *state.selecting.peek() && state.selection.peek().is_some() {
                             cancel_selection(state);
                         }
                     },
                     oncontextmenu: move |event| event.prevent_default(),
+                    onpointerleave: move |_| {
+                        if hover.peek().is_some() && track.peek().grip.is_none() {
+                            hover.set(None);
+                        }
+                    },
                     onwheel: move |event| {
                         event.prevent_default();
 
@@ -881,6 +1120,12 @@ fn Viewer(motions: Memo<Motions>) -> Element {
                             WheelDelta::Lines(vector) => vector.y as f32 / WHEEL_NOTCH_LINES * LINE_PIXELS,
                             WheelDelta::Pages(vector) => vector.y as f32 * LINE_PIXELS * PAGE_LINES,
                         };
+
+                        if let Some(staged) = staged.as_ref().filter(|staged| track.peek().grip.is_some() && staged.grip.peek().is_some()) {
+                            staged.tell(Turn::Fade(gizmo::fade(-pixels / LINE_PIXELS)));
+
+                            return;
+                        }
 
                         if pixels != 0.0 {
                             zoom_by(state, -pixels * ZOOM_SCROLL_STRENGTH);
@@ -915,6 +1160,75 @@ struct Reach {
 type Lit = (bool, u32, [i32; 4], u8, [bool; 12]);
 type Shown = (bool, bool, bool, Lit);
 type Stamp = (usize, usize, i32, (f32, f32), f32, (u32, u32), Shown, bool, Option<Drag>, Option<Region>);
+type Authored = ((Option<usize>, Option<usize>), bool, Option<Grip>, u32, [u8; 6], [String; 6]);
+
+fn authored(staged: &Staged, studio: &StudioSettings, played: f32) -> Authored {
+    let shown = studio.overlays();
+
+    (
+        (*staged.picked.peek(), *staged.handled.peek()),
+        *staged.shown.peek(),
+        *staged.grip.peek(),
+        if studio.onion_on() { played.to_bits() } else { 0 },
+        [shown.rig.rank(), shown.selected.rank(), shown.hierarchy.rank(), shown.origin.on() as u8, shown.world.on() as u8, studio.entity as u8 + if studio.onion_on() { 8 } else { 0 }],
+        [
+            studio.onion_before_life.clone(),
+            studio.onion_after_life.clone(),
+            studio.onion_before_color.clone(),
+            studio.onion_after_color.clone(),
+            studio.onion_gap.clone(),
+            studio.onion_alpha.clone(),
+        ],
+    )
+}
+
+fn midpoint(quad: &[f32; 8]) -> (f32, f32) {
+    ((quad[0] + quad[2] + quad[4] + quad[6]) / 4.0, (quad[1] + quad[3] + quad[5] + quad[7]) / 4.0)
+}
+
+fn scoped(rig: &Rig, anim: Option<&Animation>, frame: i32, offset: Option<usize>, entity: Scope, picked: Option<usize>) -> Vec<FrameData> {
+    match entity {
+        Scope::Rig => resolve_frame(rig, anim, frame, offset),
+        Scope::None => Vec::new(),
+        _ => match part::resolve(rig, anim, frame, offset) {
+            Ok(mapped) => mapped.into_iter().filter(|entry| shows(&rig.model, entity, picked, entry.part)).map(|entry| entry.frame).collect(),
+            Err(_) => resolve_frame(rig, anim, frame, offset),
+        },
+    }
+}
+
+fn skins(studio: &StudioSettings, now: f32, seat: i32, trailed: impl Fn(f32) -> Option<i32>, drawn: impl Fn(i32) -> Vec<FrameData>) -> Vec<Painted> {
+    let mut layered = Vec::new();
+    let Some(gap) = studio.onion_step().filter(|_| studio.onion_on()) else {
+        return layered;
+    };
+    let (behind, ahead) = (studio.onion_behind().unwrap_or(0), studio.onion_ahead().unwrap_or(0));
+    let gap = gap as f32;
+    let grid = (now / gap).floor() * gap;
+
+    for (life, way, first, tint) in [(behind, -1.0, 0, studio.onion_before_wash()), (ahead, 1.0, 1, studio.onion_after_wash())] {
+        for step in (first..first + studio.onion_skins(life)).rev() {
+            let laid = grid + way * (step as f32) * gap;
+            let fade = studio.onion_fade((laid - now) * way, life);
+
+            if fade <= 0.0 {
+                continue;
+            }
+
+            let Some(at) = trailed(laid).filter(|at| *at != seat) else {
+                continue;
+            };
+
+            layered.extend(drawn(at).into_iter().filter_map(|mut ghost| {
+                ghost.opacity *= fade;
+
+                (ghost.opacity > 0.0).then_some(Painted { frame: ghost, tint })
+            }));
+        }
+    }
+
+    layered
+}
 
 async fn run(
     platform: Platform,
@@ -923,9 +1237,11 @@ async fn run(
     mut state: ViewerState,
     surface: Signal<Option<Rc<dyn Surface>>>,
     loaded: Memo<Held>,
+    staged: Option<Staged>,
 ) {
     let mut last_time: Option<f64> = None;
     let mut last_drawn: Option<Stamp> = None;
+    let mut last_authored: Option<Authored> = None;
     let mut sized: Option<(u32, u32)> = None;
     let mut reach: Option<Reach> = None;
     let mut shown_rig = 0usize;
@@ -988,7 +1304,11 @@ async fn run(
         let selection = *state.selection.peek();
         let region = *state.region.peek();
         let played = *state.frame.peek();
-        let combat = active.as_ref().and_then(|active| active.combat.clone()).filter(|_| show.show_combat);
+        let combat = active.as_ref().and_then(|active| active.combat.clone()).filter(|_| show.show_combat && staged.is_none());
+        let studio = staged.map(|_| settings.peek().studio.clone());
+        let overlays: Option<Overlays> = studio.as_ref().map(StudioSettings::overlays);
+        let world = overlays.map_or(show.show_world, |shown| shown.world.on());
+        let marked = staged.as_ref().zip(studio.as_ref()).map(|(staged, studio)| authored(staged, studio, played));
         let look = show.combat_look();
         let lit: Lit = (
             combat.is_some(),
@@ -999,11 +1319,12 @@ async fn run(
         );
         let stamp: Stamp = (rig_key, anim_key, frame, pan, zoom, pixels, (show.show_rig, show.show_origin, show.show_world, lit), selecting, selection, region);
 
-        if last_drawn == Some(stamp) && reach.as_ref().is_none_or(|held| held.offset == offset) {
+        if last_drawn == Some(stamp) && last_authored == marked && reach.as_ref().is_none_or(|held| held.offset == offset) {
             continue;
         }
 
         last_drawn = Some(stamp);
+        last_authored = marked;
 
         let palette = theme.peek().palette();
         let [r, g, b] = palette.background.channels();
@@ -1023,9 +1344,44 @@ async fn run(
 
         shown_rig = rig_key;
 
-        let frames: Vec<FrameData> = resolve_frame(rig, anim, frame, offset);
-        let parts: Vec<Painted> = frames.iter().map(|frame| Painted { frame: frame.clone(), tint: NO_TINT }).collect();
-        let bounds = (show.show_world || combat.is_some()).then(|| {
+        let picked = staged.as_ref().and_then(|staged| *staged.picked.peek());
+        let entity = studio.as_ref().map_or(Scope::Rig, |studio| studio.entity);
+        let frames: Vec<FrameData> = scoped(rig, anim, frame, offset, entity, picked);
+        let mut parts: Vec<Painted> = match (studio.as_ref(), active.as_ref()) {
+            (Some(studio), Some(active)) => {
+                let trailed = |laid: f32| {
+                    let seated = active.playback_frame(laid);
+
+                    match seated >= 0.0 {
+                        true => Some(seated.floor() as i32),
+                        false => active.anim.as_deref().map(|anim| loop_frame(anim, seated).floor() as i32),
+                    }
+                };
+
+                skins(studio, played, frame, trailed, |at| scoped(rig, anim, at, offset, entity, picked))
+            }
+            _ => Vec::new(),
+        };
+
+        parts.extend(frames.iter().map(|frame| Painted { frame: frame.clone(), tint: NO_TINT }));
+
+        if let Some(mut staged) = staged {
+            let joints = joint::resolve(rig, anim, frame, offset);
+            let posed: Vec<Posed> = part::resolve(rig, anim, frame, offset)
+                .map(|mapped| {
+                    mapped
+                        .into_iter()
+                        .map(|entry| Posed { part: entry.part, quad: entry.frame.vertices, origin: joints.get(entry.part).and_then(|joint| joint.origin).unwrap_or_else(|| midpoint(&entry.frame.vertices)) })
+                        .collect()
+                })
+                .unwrap_or_default();
+
+            if **staged.posed.peek() != *posed {
+                staged.posed.set(Rc::from(posed));
+            }
+        }
+
+        let bounds = (world || combat.is_some()).then(|| {
             let stale = reach.as_ref().is_none_or(|held| held.rig != rig_key || held.anim != anim_key || held.offset != offset);
 
             if stale {
@@ -1055,7 +1411,16 @@ async fn run(
             shapes.extend(overlay::combat(collision::posed(&combatant.profile, look, &stance, |x, y| view.to_screen(x, y), glow)));
         }
 
-        shapes.extend(overlay::shapes(&pose, bounds.flatten(), &view, &show));
+        match (overlays, staged.as_ref()) {
+            (Some(shown), Some(staged)) => {
+                shapes.extend(overlay::tiered(&pose, bounds.flatten(), &view, shown, picked));
+
+                if *staged.shown.peek() {
+                    gizmo::shapes(&view, &staged.placed(entity), *staged.handled.peek(), *staged.grip.peek(), &mut shapes);
+                }
+            }
+            _ => shapes.extend(overlay::shapes(&pose, bounds.flatten(), &view, &show)),
+        }
 
         shapes.extend(camera);
         let atlas = rig.sheet.image_data.as_ref().map(|image| Atlas { key: Arc::as_ptr(image) as usize, width: image.width(), height: image.height(), pixels: image.as_raw() });
@@ -1074,7 +1439,7 @@ mod tests {
     fn kept(side: u32, used: u64) -> Kept {
         let sheet = SpriteSheet { image_data: Some(Arc::new(RgbaImage::new(side, side))), ..SpriteSheet::default() };
 
-        Kept { rig: Some(Arc::new(Rig { model: Model::default(), sheet })), used }
+        Kept { rig: Some(Arc::new(Rig { model: Model::default(), sheet })), used, stale: false }
     }
 
     // a long browse must not keep every sheet it opened, but a sheet a viewer still draws has to stay
@@ -1085,7 +1450,7 @@ mod tests {
         held.insert("old".to_owned(), kept(8, 1));
         held.insert("drawn".to_owned(), kept(8, 2));
         held.insert("new".to_owned(), kept(8, 3));
-        held.insert("missing".to_owned(), Kept { rig: None, used: 0 });
+        held.insert("missing".to_owned(), Kept { rig: None, used: 0, stale: false });
 
         let drawn = held["drawn"].rig.clone();
 

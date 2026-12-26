@@ -16,10 +16,19 @@ const BATTLE_CLEARANCE: usize = 12;
 pub(crate) struct Popups {
     order: Signal<Vec<u32>>,
     next: Signal<u32>,
+    scene: Signal<&'static str>,
 }
 
 pub(crate) fn provide() -> Popups {
-    use_context_provider(|| Popups { order: Signal::new(Vec::new()), next: Signal::new(0) })
+    use_context_provider(|| Popups { order: Signal::new(Vec::new()), next: Signal::new(0), scene: Signal::new("") })
+}
+
+pub(crate) fn stage(scene: &'static str) {
+    let mut held = use_context::<Popups>().scene;
+
+    if *held.peek() != scene {
+        held.set(scene);
+    }
 }
 
 impl Popups {
@@ -70,6 +79,36 @@ impl Summons {
     }
 }
 
+const EDGES: [(&str, f64, f64); 8] = [
+    ("top", 0.0, -1.0),
+    ("bottom", 0.0, 1.0),
+    ("left", -1.0, 0.0),
+    ("right", 1.0, 0.0),
+    ("top-left", -1.0, -1.0),
+    ("top-right", 1.0, -1.0),
+    ("bottom-left", -1.0, 1.0),
+    ("bottom-right", 1.0, 1.0),
+];
+
+#[derive(Clone, Copy, PartialEq)]
+struct Pull {
+    edge: usize,
+    from: (f64, f64),
+    size: (f64, f64),
+    offset: (f64, f64),
+    floor: (f64, f64),
+}
+
+impl Pull {
+    fn stretched(&self, at: (f64, f64), across: f64, down: f64) -> ((f64, f64), (f64, f64)) {
+        let wide = (self.size.0 + across * (at.0 - self.from.0)).max(self.floor.0);
+        let tall = (self.size.1 + down * (at.1 - self.from.1)).max(self.floor.1);
+        let shift = (across * (wide - self.size.0) / 2.0, down * (tall - self.size.1) / 2.0);
+
+        ((wide, tall), (self.offset.0 + shift.0, self.offset.1 + shift.1))
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 struct Grip {
     from: (f64, f64),
@@ -97,6 +136,17 @@ pub(crate) fn Popup(title: String, open: Signal<bool>, #[props(default)] over_ba
     let mut offset = use_signal(|| (0.0f64, 0.0f64));
     let mut grip: Signal<Option<Grip>> = use_signal(|| None);
     let mut frame: Signal<Option<MountedEvent>> = use_signal(|| None);
+    let mut held: Signal<Option<(f64, f64)>> = use_signal(|| None);
+    let mut floor: Signal<Option<(f64, f64)>> = use_signal(|| None);
+    let mut pull: Signal<Option<Pull>> = use_signal(|| None);
+    let mut fitted = use_signal(|| width);
+    let mut home: Signal<Option<&'static str>> = use_signal(|| None);
+
+    if *fitted.peek() != width {
+        fitted.set(width);
+        held.set(None);
+        floor.set(None);
+    }
 
     use_effect(move || {
         if let Some(Summons(asked)) = summons {
@@ -105,13 +155,17 @@ pub(crate) fn Popup(title: String, open: Signal<bool>, #[props(default)] over_ba
 
         if open() {
             stack.raise(id);
+            home.set(Some(*stack.scene.peek()));
         } else {
             stack.forget(id);
+            home.set(None);
         }
     });
     use_drop(move || stack.forget(id));
 
-    if !open() {
+    let away = !modal && !over_battle && home().is_some_and(|home| home != (stack.scene)());
+
+    if !open() || away {
         return rsx! {};
     }
 
@@ -125,6 +179,12 @@ pub(crate) fn Popup(title: String, open: Signal<bool>, #[props(default)] over_ba
     let place = move |x: f64, y: f64| if upright { (x, y) } else { turn.point(x, y) };
     let layer = stack.layer(id) + if over_battle { BATTLE_CLEARANCE } else { 0 };
     let (across, down) = offset();
+    let stretched = held();
+    let pulled = pull().map(|pull| pull.edge);
+    let placed = match stretched {
+        Some((wide, tall)) => format!("left: {across}px; top: {down}px; width: {wide}px; min-width: {wide}px; height: {tall}px; min-height: {tall}px;"),
+        None => format!("max-width: {width}px; left: {across}px; top: {down}px;"),
+    };
     let handle = format!("popup-handle-{id}");
     let gripped = handle.clone();
 
@@ -135,8 +195,8 @@ pub(crate) fn Popup(title: String, open: Signal<bool>, #[props(default)] over_ba
             onclick: move |_| open.set(false),
             onpointerdown: move |event| drawers.claim(event.data().pointer_id()),
             div {
-                class: "popup {class}",
-                style: "max-width: {width}px; left: {across}px; top: {down}px;",
+                class: if stretched.is_some() { "popup resized {class}" } else { "popup {class}" },
+                style: "{placed}",
                 onmounted: move |event| frame.set(Some(event)),
                 onclick: move |event| event.stop_propagation(),
                 onpointerdown: move |event| {
@@ -208,7 +268,121 @@ pub(crate) fn Popup(title: String, open: Signal<bool>, #[props(default)] over_ba
                     }, onclick: move |_| open.set(false), "\u{2715}" }
                 }
                 div { class: "popup-body", {children} }
+                for (at, (name, across, down)) in EDGES.into_iter().enumerate() {
+                    div {
+                        key: "{at}",
+                        id: "popup-edge-{id}-{at}",
+                        class: if pulled == Some(at) { "popup-edge pulled {name}" } else { "popup-edge {name}" },
+                        onpointerdown: {
+                            let platform = platform.clone();
+
+                            move |event| {
+                                if event.data().trigger_button() != Some(MouseButton::Primary) {
+                                    return;
+                                }
+
+                                event.stop_propagation();
+                                stack.raise(id);
+                                platform.host().capture_pointer(&format!("popup-edge-{id}-{at}"), event.data().pointer_id());
+
+                                let point = event.data().client_coordinates();
+                                let from = place(point.x, point.y);
+                                let Some(mounted) = frame.peek().clone() else {
+                                    return;
+                                };
+
+                                spawn(async move {
+                                    let Ok(rect) = mounted.get_client_rect().await else {
+                                        return;
+                                    };
+                                    let area = if upright {
+                                        Area { x: rect.origin.x, y: rect.origin.y, width: rect.size.width, height: rect.size.height }
+                                    } else {
+                                        turn.area(rect.origin.x, rect.origin.y, rect.size.width, rect.size.height)
+                                    };
+                                    let measured = (area.width, area.height);
+                                    let least = *floor.peek();
+
+                                    if least.is_none() {
+                                        floor.set(Some(measured));
+                                    }
+
+                                    held.set(Some(measured));
+                                    pull.set(Some(Pull { edge: at, from, size: measured, offset: *offset.peek(), floor: least.unwrap_or(measured) }));
+                                });
+                            }
+                        },
+                        onpointermove: move |event| {
+                            let Some(pulling) = *pull.peek() else {
+                                return;
+                            };
+
+                            if event.data().held_buttons().is_empty() {
+                                pull.set(None);
+
+                                return;
+                            }
+
+                            let point = event.data().client_coordinates();
+                            let (reached, moved) = pulling.stretched(place(point.x, point.y), across, down);
+
+                            if Some(reached) != *held.peek() {
+                                held.set(Some(reached));
+                            }
+
+                            if moved != *offset.peek() {
+                                offset.set(moved);
+                            }
+                        },
+                        onpointerup: move |_| pull.set(None),
+                        onpointercancel: move |_| pull.set(None),
+                        onlostpointercapture: move |_| pull.set(None),
+                    }
+                }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pull() -> Pull {
+        Pull { edge: 0, from: (500.0, 300.0), size: (440.0, 452.0), offset: (10.0, -20.0), floor: (440.0, 452.0) }
+    }
+
+    // the popup is centered, so growing one side means moving the middle by half of what was added
+    #[test]
+    fn the_right_edge_widens_and_the_left_edge_stays_put() {
+        let ((wide, tall), (across, down)) = pull().stretched((600.0, 300.0), 1.0, 0.0);
+        let left = |wide: f64, across: f64| across - wide / 2.0;
+
+        assert_eq!((wide, tall), (540.0, 452.0));
+        assert_eq!(left(wide, across), left(440.0, 10.0));
+        assert_eq!(down, -20.0);
+    }
+
+    #[test]
+    fn the_left_edge_widens_and_the_right_edge_stays_put() {
+        let ((wide, _), (across, _)) = pull().stretched((380.0, 300.0), -1.0, 0.0);
+        let right = |wide: f64, across: f64| across + wide / 2.0;
+
+        assert_eq!(wide, 560.0);
+        assert_eq!(right(wide, across), right(440.0, 10.0));
+    }
+
+    // the size a popup opens at is the smallest it goes, and pushing past it moves nothing
+    #[test]
+    fn a_pull_inward_stops_at_the_opening_size() {
+        assert_eq!(pull().stretched((300.0, 100.0), 1.0, 1.0), ((440.0, 452.0), (10.0, -20.0)));
+    }
+
+    #[test]
+    fn a_corner_grows_both_ways() {
+        let ((wide, tall), (across, down)) = pull().stretched((560.0, 340.0), 1.0, 1.0);
+
+        assert_eq!((wide, tall), (500.0, 492.0));
+        assert_eq!((across, down), (40.0, 0.0));
     }
 }

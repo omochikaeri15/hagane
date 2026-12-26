@@ -1,3 +1,4 @@
+pub mod artwork;
 pub mod audio;
 pub mod captions;
 pub mod cuts;
@@ -15,6 +16,7 @@ pub mod logins;
 pub mod maker;
 pub mod maplayout;
 pub mod nameplate;
+pub mod panel;
 pub mod plans;
 pub mod portrait;
 pub mod preset;
@@ -28,7 +30,6 @@ pub mod treasure;
 pub mod unused;
 
 use std::collections::HashMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -224,12 +225,12 @@ pub struct Reader {
 }
 
 impl Reader {
-    pub fn text(&mut self, path: &Path) -> Option<Rc<str>> {
+    pub fn text(&mut self, vfs: &Vfs, path: &Path) -> Option<Rc<str>> {
         if let Some(held) = self.held.get(path) {
             return held.clone();
         }
 
-        let read = fs::read(path).ok().map(|bytes| Rc::<str>::from(common::scrub(&bytes)));
+        let read = vfs.read(path).ok().map(|bytes| Rc::<str>::from(common::scrub(&bytes)));
 
         self.held.insert(path.to_path_buf(), read.clone());
 
@@ -242,15 +243,15 @@ pub fn file_mark(vfs: &Vfs, target: &str, file: &str) -> Mark {
         return Mark::Same;
     };
 
-    let ours = fs::read(&held).ok();
-    let theirs = vfs.rooted(architecture::GAME, file).and_then(|game| fs::read(game).ok());
+    let ours = vfs.read(&held).ok();
+    let theirs = vfs.rooted(architecture::GAME, file).and_then(|game| vfs.read(&game).ok());
 
     Mark::of(ours, theirs)
 }
 
 pub fn file_reset(vfs: &Vfs, target: &str, file: &str) -> bool {
     mods::find(vfs, target, Path::new(file)).is_some_and(|held| {
-        fs::remove_file(&held)
+        vfs.remove(&held)
             .inspect_err(|err| warn!(path = %held.display(), "The mod's copy could not be removed: {}", err))
             .is_ok()
     })

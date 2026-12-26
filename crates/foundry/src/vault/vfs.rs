@@ -4,6 +4,7 @@ mod disk;
 mod regional;
 #[cfg(feature = "disk")]
 mod walk;
+mod write;
 
 #[cfg(feature = "disk")]
 use std::env;
@@ -25,6 +26,8 @@ use serde::{Deserialize, Serialize};
 use tracing::{debug, warn};
 
 use crate::domains::settings::{Settings, lang};
+
+pub use write::Scribe;
 
 const MOUNT_GAME: &str = "game";
 const MEMORY_ROOT: &str = "::memory::";
@@ -249,6 +252,14 @@ pub trait Loader: Send + Sync {
     fn head(&self, name: &str, len: usize) -> Option<Vec<u8>> {
         self.load(name).map(|bytes| bytes.get(..len).unwrap_or(&bytes).to_vec())
     }
+
+    fn load_in(&self, _mount: &str, name: &str) -> Option<Arc<[u8]>> {
+        self.load(name)
+    }
+
+    fn head_in(&self, _mount: &str, name: &str, len: usize) -> Option<Vec<u8>> {
+        self.head(name, len)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -379,6 +390,7 @@ pub struct Vfs {
     printed: RwLock<Printed>,
     trace: Option<Mutex<BTreeSet<PathBuf>>>,
     loader: RwLock<Option<Arc<dyn Loader>>>,
+    scribe: RwLock<Option<Arc<dyn Scribe>>>,
 }
 
 struct Mutation<'a> {
@@ -424,6 +436,7 @@ impl Vfs {
             printed: RwLock::new(None),
             trace: None,
             loader: RwLock::new(None),
+            scribe: RwLock::new(None),
         }
     }
 
@@ -431,6 +444,7 @@ impl Vfs {
         let mounts = self.mounts.read().map(|mounts| mounts.clone()).unwrap_or_default();
         let priority = self.priority.read().map(|order| order.clone()).unwrap_or_default();
         let loader = self.loader.read().ok().and_then(|loader| loader.clone());
+        let scribe = self.scribe.read().ok().and_then(|scribe| scribe.clone());
 
         Self {
             mounts: RwLock::new(mounts),
@@ -441,6 +455,7 @@ impl Vfs {
             printed: RwLock::new(None),
             trace: Some(Mutex::new(BTreeSet::new())),
             loader: RwLock::new(loader),
+            scribe: RwLock::new(scribe),
         }
     }
 
@@ -458,9 +473,9 @@ impl Vfs {
 
     fn held(&self, path: &Path) -> (Option<Arc<[u8]>>, bool) {
         let held = self.mounts.read().ok().and_then(|mounts| {
-            mounts.values().filter(|mount| mount.lazy || !mount.blobs.is_empty()).find_map(|mount| {
+            mounts.iter().filter(|(_, mount)| mount.lazy || !mount.blobs.is_empty()).find_map(|(key, mount)| {
                 let name = path.strip_prefix(&mount.root).ok()?.to_str()?;
-                let blob = mount.blobs.get(name).map(Arc::clone).or_else(|| self.fetch(mount, name));
+                let blob = mount.blobs.get(name).map(Arc::clone).or_else(|| self.fetch(key, mount, name));
 
                 Some((blob, mount.lazy && mount.files.contains_key(name)))
             })
@@ -493,23 +508,42 @@ impl Vfs {
         true
     }
 
-    fn fetch(&self, mount: &MountedDir, name: &str) -> Option<Arc<[u8]>> {
+    pub fn unstock(&self, key: &str, names: &[Box<str>]) {
+        let held = self.mounts.read().is_ok_and(|mounts| mounts.get(key).is_some_and(|mount| names.iter().any(|name| mount.blobs.contains_key(name))));
+
+        if held
+            && let Some(mut mounts) = self.mutate()
+            && let Some(mount) = mounts.get_mut(key)
+        {
+            for name in names {
+                mount.blobs.remove(name);
+            }
+        }
+    }
+
+    fn fetch(&self, key: &str, mount: &MountedDir, name: &str) -> Option<Arc<[u8]>> {
         if !mount.lazy || !mount.files.contains_key(name) {
             return None;
         }
 
         let loader = self.loader.read().ok()?.clone()?;
 
-        loader.load(name)
+        loader.load_in(key, name)
     }
 
     pub fn read(&self, path: &Path) -> std::io::Result<Arc<[u8]>> {
         self.held(path).0.map_or_else(|| read_disk(path), Ok)
     }
 
+    pub fn read_string(&self, path: &Path) -> io::Result<String> {
+        let bytes = self.read(path)?;
+
+        std::str::from_utf8(&bytes).map(str::to_owned).map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))
+    }
+
     pub fn head(&self, path: &Path, len: usize) -> io::Result<Vec<u8>> {
         let held = self.mounts.read().ok().and_then(|mounts| {
-            mounts.values().filter(|mount| mount.lazy || !mount.blobs.is_empty()).find_map(|mount| {
+            mounts.iter().filter(|(_, mount)| mount.lazy || !mount.blobs.is_empty()).find_map(|(key, mount)| {
                 let name = path.strip_prefix(&mount.root).ok()?.to_str()?;
 
                 if let Some(blob) = mount.blobs.get(name) {
@@ -522,7 +556,7 @@ impl Vfs {
 
                 let loader = self.loader.read().ok()?.clone()?;
 
-                Some(loader.head(name, len).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "the file has not arrived yet")))
+                Some(loader.head_in(key, name, len).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "the file has not arrived yet")))
             })
         });
 

@@ -3,8 +3,10 @@ use dioxus::prelude::*;
 use foundry::common::io;
 use foundry::domains::cat::combo::{self, CatCombo, ComboMember};
 
+use crate::platform::edit::{Aimed, Sight};
 use crate::systems::context::Shared;
 use crate::systems::images::{self, Pictures};
+use crate::systems::menu::{Aim, Target};
 use crate::systems::picture::Pic;
 use crate::widget::{FitColumn, Tip, drawer};
 
@@ -55,7 +57,9 @@ pub(crate) fn Details(cat: SelectedCat, globals: Shared) -> Element {
                     div { class: "details-heading", "Cat Combo" }
                     div { class: "combo-cards",
                         for held in combos.iter() {
-                            {combo_card(held, cat.id, &pictures, phone)}
+                            Aim { key: "{held.line}", target: Target::Edit(Aimed::CatCombo(held.line as u32), Sight { cat: Some(cat.id), form: form as u32, ..Sight::default() }),
+                                {combo_card(held, cat.id, &pictures, phone)}
+                            }
                         }
                     }
                 }

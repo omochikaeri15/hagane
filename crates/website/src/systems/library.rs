@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -12,7 +12,7 @@ use foundry::domains::settings::lang;
 use foundry::{Lazy, Loader, Vault};
 
 use crate::platform::mods::Mounted;
-use crate::platform::{Fault, Phase, Platform, Progress};
+use crate::platform::{Bytes, Fault, Fetched, Phase, Platform, Progress};
 
 const GAME: &str = "game";
 const MOD: &str = "mod";
@@ -40,12 +40,30 @@ pub(crate) struct Core {
     deferred: Arc<Deferred>,
     pending: RefCell<HashSet<Box<str>>>,
     modded: RefCell<HashSet<Box<str>>>,
+    stocked: RefCell<HashMap<Box<str>, Bytes>>,
+    drawn: RefCell<HashSet<Box<str>>>,
     epoch: Cell<u64>,
 }
 
 impl Core {
     pub(crate) fn vault(&self) -> &Vault {
         &self.vault
+    }
+
+    fn shelve(&self, vanilla: Fetched, modded: Fetched) {
+        self.drawn.borrow_mut().extend(vanilla.iter().map(|(name, _)| name.clone()));
+        self.vault.vfs.stock(GAME, vanilla);
+
+        if !modded.is_empty() {
+            self.stocked.borrow_mut().extend(modded.iter().map(|(name, bytes)| (name.clone(), Arc::clone(bytes))));
+            self.vault.vfs.stock(MOD, modded);
+        }
+    }
+
+    fn sorted(&self, files: Fetched) -> (Fetched, Fetched) {
+        let held = self.modded.borrow();
+
+        files.into_iter().partition(|(name, _)| !held.contains(name))
     }
 }
 
@@ -124,7 +142,7 @@ impl Library {
 
         vault.vfs.install(Arc::clone(&deferred) as Arc<dyn Loader>);
 
-        let core = Rc::new(Core { vault, deferred, pending: RefCell::new(HashSet::new()), modded: RefCell::new(HashSet::new()), epoch: Cell::new(0) });
+        let core = Rc::new(Core { vault, deferred, pending: RefCell::default(), modded: RefCell::default(), stocked: RefCell::default(), drawn: RefCell::default(), epoch: Cell::new(0) });
 
         self.core.set(Some(Rc::clone(&core)));
         self.generation += 1;
@@ -184,17 +202,9 @@ impl Library {
             Ok(_) if core.epoch.get() != epoch => debug!("Fetched files were dropped because the mod changed while they were in flight"),
             Ok(files) => {
                 let names: Vec<Box<str>> = files.iter().map(|(name, _)| name.clone()).collect();
-                let (modded, vanilla): (Vec<_>, Vec<_>) = {
-                    let held = core.modded.borrow();
+                let (vanilla, modded) = core.sorted(files);
 
-                    files.into_iter().partition(|(name, _)| held.contains(name))
-                };
-
-                core.vault.vfs.stock(GAME, vanilla);
-
-                if !modded.is_empty() {
-                    core.vault.vfs.stock(MOD, modded);
-                }
+                core.shelve(vanilla, modded);
 
                 let mut tables = false;
 
@@ -225,6 +235,7 @@ impl Library {
         };
         let mut touched: Vec<Box<str>> = core.modded.borrow_mut().drain().collect();
 
+        core.stocked.borrow_mut().clear();
         core.epoch.set(core.epoch.get() + 1);
         self.modded.set(mounted.is_some());
         core.vault.vfs.destroy(Lazy { key: MOD, names: Vec::new(), withheld: Vec::new() });
@@ -240,6 +251,56 @@ impl Library {
         }
 
         core.vault.purge(&touched);
+        self.generation += 1;
+        self.data += 1;
+    }
+
+    pub(crate) fn holds(&self, names: &[Box<str>]) -> Vec<Box<str>> {
+        self.core.peek().as_ref().map_or_else(Vec::new, |core| {
+            let (stocked, drawn) = (core.stocked.borrow(), core.drawn.borrow());
+
+            names.iter().filter(|name| stocked.contains_key(*name) || drawn.contains(*name)).cloned().collect()
+        })
+    }
+
+    pub(crate) fn retouch(&mut self, mounted: Option<&Mounted>, kept: bool, names: &[Box<str>], fresh: Fetched) {
+        let Some(core) = self.core.peek().clone() else {
+            return;
+        };
+        let alike = kept || mounted.is_some_and(|mounted| {
+            let held = core.modded.borrow();
+
+            mounted.names.len() == held.len() && mounted.names.iter().all(|name| held.contains(name))
+        });
+
+        let written: HashSet<&str> = names.iter().map(AsRef::as_ref).collect();
+
+        if alike {
+            core.epoch.set(core.epoch.get() + 1);
+            core.vault.vfs.unstock(MOD, names);
+            core.stocked.borrow_mut().retain(|name, _| !written.contains(name.as_ref()));
+        } else {
+            let spared: Fetched = core.stocked.borrow_mut().drain().filter(|(name, _)| !written.contains(name.as_ref())).collect();
+
+            self.remount(mounted);
+
+            let surviving: Fetched = {
+                let held = core.modded.borrow();
+
+                spared.into_iter().filter(|(name, _)| held.contains(name)).collect()
+            };
+
+            core.shelve(Vec::new(), surviving);
+        }
+
+        let (vanilla, modded) = core.sorted(fresh);
+
+        core.shelve(vanilla, modded);
+
+        for name in names {
+            core.vault.evict(name);
+        }
+
         self.generation += 1;
         self.data += 1;
     }

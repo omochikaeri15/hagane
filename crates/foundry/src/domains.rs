@@ -13,7 +13,7 @@ pub mod sandbox;
 pub mod seedtrack;
 pub mod settings;
 pub mod stage;
-#[cfg(feature = "studio")]
+#[cfg(any(feature = "studio", feature = "editing"))]
 pub mod studio;
-#[cfg(any(feature = "studio", feature = "export"))]
+#[cfg(any(feature = "studio", feature = "export", feature = "editing"))]
 pub mod utilities;

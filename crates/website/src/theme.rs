@@ -66,6 +66,11 @@ pub static NOTO_TC: Asset = asset!("/assets/fonts/NotoSansTC-Regular.ttf");
 pub static NOTO_TH: Asset = asset!("/assets/fonts/NotoSansThai-Regular.ttf");
 pub const BOLD_FONT: usize = 1;
 pub const SYMBOL_FONT: usize = 5;
+pub(crate) const TRIANGLE_LEAD: f32 = 0.107;
+pub(crate) const TRIANGLE_MIDDLE: f32 = 0.301;
+pub(crate) const TRIANGLE_REACH: f32 = 0.194;
+pub(crate) const TRIANGLE_ROW: f32 = 6.0 / 7.0;
+pub(crate) const TRIANGLE_GAP: f32 = 0.125;
 pub static GAME_FONTS: [Asset; 6] = [
     asset!("/assets/fonts/Roboto-Bold.ttf"),
     asset!("/assets/fonts/NotoSansJP-Bold.otf"),

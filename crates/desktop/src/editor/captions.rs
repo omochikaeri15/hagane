@@ -1,14 +1,8 @@
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use iced::alignment::Vertical;
 use iced::widget::{button, column, container, row, scrollable, text, text_input, Column};
 use iced::{Element, Length, Padding, Size, Task};
-use tracing::warn;
 
-use codex::common;
-use foundry::common::preview::{self, Stamp};
-use foundry::domains::mods;
+use foundry::common::preview;
 use foundry::domains::settings::EditorMode;
 use foundry::Vfs;
 
@@ -17,8 +11,6 @@ pub(crate) use foundry::systems::editor::captions::*;
 use crate::app::theme;
 use crate::common::feedback::{Slot, CONFIRM_LABEL, FAILURE_LABEL};
 use crate::widget::{popup, smooth_scroll};
-
-use super::{Mark, Reader};
 
 const SIZE: Size = Size::new(460.0, 520.0);
 const POPUP: popup::Spec = popup::Spec::new(popup::Kind::Captions, SIZE);
@@ -41,254 +33,6 @@ const FRAME_GAP: f32 = 3.0;
 const FRAME_INSET: f32 = theme::CARD_BORDER_WIDTH + FRAME_GAP;
 
 const SYNC_LABEL: &str = "Sync With \"game\"";
-const MISSING_LABEL: &str = "This entry has no line in the file";
-const CELL_LABEL: &str = "Cell";
-const COMMENT: &str = "//";
-
-const SPAN_LABEL: &str = "Line";
-
-#[derive(Clone, PartialEq)]
-pub(crate) struct Plan {
-    label: String,
-    file: String,
-    game: PathBuf,
-    target_mod: String,
-    values: EditorMode,
-    layout: Layout,
-    key: u32,
-}
-
-pub(super) struct Seed {
-    pub(super) label: String,
-    pub(super) file: String,
-    pub(super) game: PathBuf,
-    pub(super) target_mod: String,
-    pub(super) values: EditorMode,
-    pub(super) layout: Layout,
-    pub(super) key: u32,
-}
-
-pub(super) fn plan(seed: Seed) -> Plan {
-    let Seed { label, file, game, target_mod, values, layout, key } = seed;
-
-    Plan { label, file, game, target_mod, values, layout, key }
-}
-
-impl Plan {
-    fn held(&self, vfs: &Vfs) -> Option<PathBuf> {
-        mods::find(vfs, &self.target_mod, Path::new(&self.file))
-    }
-
-    fn source(&self, vfs: &Vfs) -> PathBuf {
-        self.held(vfs).unwrap_or_else(|| self.game.clone())
-    }
-
-    fn delimiter(&self) -> char {
-        delimiter_of(&self.file)
-    }
-}
-
-fn located(lines: &[String], layout: Layout, key: u32, delimiter: char) -> Option<usize> {
-    match layout.keyed() {
-        true => lines.iter().position(|line| keyed(line, delimiter) == Some(key)),
-        false => usize::try_from(key).ok().filter(|at| *at < lines.len()),
-    }
-}
-
-fn entry(body: &str, layout: Layout, key: u32, delimiter: char) -> Option<String> {
-    match layout.keyed() {
-        true => body.lines().find(|line| keyed(line, delimiter) == Some(key)).map(str::to_owned),
-        false => body.lines().nth(usize::try_from(key).ok()?).map(str::to_owned),
-    }
-}
-
-#[derive(Clone, PartialEq, Debug, Default)]
-struct Line {
-    cells: Vec<String>,
-    trailing: bool,
-    tail: String,
-}
-
-impl Line {
-    fn split(raw: &str, delimiter: char, comments: bool) -> Line {
-        let (data, tail) = match raw.find(COMMENT).filter(|_| comments) {
-            Some(at) => {
-                let (data, comment) = raw.split_at(at);
-                let kept = data.trim_end();
-
-                (kept, format!("{}{comment}", &data[kept.len()..]))
-            }
-            None => (raw, String::new()),
-        };
-
-        let trailing = data.ends_with(delimiter);
-        let body = data.strip_suffix(delimiter).unwrap_or(data);
-
-        Line { cells: body.split(delimiter).map(str::to_owned).collect(), trailing, tail }
-    }
-
-    fn render(&self, delimiter: char) -> String {
-        let mut line = self.cells.join(&delimiter.to_string());
-
-        if self.trailing {
-            line.push(delimiter);
-        }
-
-        line.push_str(&self.tail);
-
-        line
-    }
-
-    fn cell(&self, at: usize) -> &str {
-        self.cells.get(at).map_or("", String::as_str)
-    }
-}
-
-struct Draft {
-    plan: Plan,
-    read_from: PathBuf,
-    stamp: Stamp,
-    lines: Vec<String>,
-    row: Option<usize>,
-    line: Line,
-    failed: bool,
-}
-
-impl Draft {
-    fn load(plan: Plan, vfs: &Vfs) -> Option<Draft> {
-        let read_from = plan.source(vfs);
-
-        let bytes = fs::read(&read_from)
-            .inspect_err(|err| warn!(path = %read_from.display(), "Caption editor could not read the file: {}", err))
-            .ok()?;
-
-        let stamp = preview::stamp(&read_from)?;
-        let lines: Vec<String> = common::scrub(&bytes).lines().map(str::to_owned).collect();
-
-        let mut draft = Draft { plan, read_from, stamp, lines, row: None, line: Line::default(), failed: false };
-
-        draft.index();
-
-        Some(draft)
-    }
-
-    fn index(&mut self) {
-        let delimiter = self.plan.delimiter();
-
-        let layout = self.plan.layout;
-
-        self.row = located(&self.lines, layout, self.plan.key, delimiter);
-        self.line = self.row.and_then(|at| self.lines.get(at)).map_or_else(Line::default, |raw| Line::split(raw, delimiter, layout.comments()));
-    }
-
-    fn drifted(&self) -> bool {
-        preview::stamp(&self.read_from) != Some(self.stamp)
-    }
-
-    fn write(&mut self, at: usize, typed: &str) -> bool {
-        let delimiter = self.plan.delimiter();
-
-        let layout = self.plan.layout;
-
-        if (layout.keyed() && at == KEY_CELL) || at >= layout.width().max(self.line.cells.len()) || typed.contains(delimiter) || typed.contains('\n') {
-            return false;
-        }
-
-        let Some(row) = self.row else {
-            return false;
-        };
-
-        while self.line.cells.len() <= at {
-            self.line.cells.push(String::new());
-        }
-
-        let Some(cell) = self.line.cells.get_mut(at) else {
-            return false;
-        };
-
-        typed.clone_into(cell);
-
-        let rendered = self.line.render(delimiter);
-
-        let Some(slot) = self.lines.get_mut(row) else {
-            return false;
-        };
-
-        if *slot == rendered {
-            return false;
-        }
-
-        *slot = rendered;
-
-        true
-    }
-
-    fn restore(&mut self, vfs: &Vfs) -> bool {
-        let Ok(bytes) = fs::read(&self.plan.game) else {
-            warn!(path = %self.plan.game.display(), "Caption editor could not read the vanilla file");
-
-            return false;
-        };
-
-        let Some(original) = entry(&common::scrub(&bytes), self.plan.layout, self.plan.key, self.plan.delimiter()) else {
-            warn!(path = %self.plan.game.display(), "Caption editor found no vanilla copy of this entry");
-
-            return false;
-        };
-
-        let Some(slot) = self.row.and_then(|at| self.lines.get_mut(at)) else {
-            return false;
-        };
-
-        *slot = original;
-        self.index();
-
-        self.persist(vfs)
-    }
-
-    fn destination(&self, vfs: &Vfs) -> Option<(PathBuf, Stamp)> {
-        if self.read_from != self.plan.game {
-            return Some((self.read_from.clone(), self.stamp));
-        }
-
-        let path = mods::ensure_as(vfs, &self.plan.target_mod, &self.plan.game, &self.plan.file)
-            .inspect_err(|err| warn!(source = %self.plan.game.display(), "Caption editor could not stage the file: {}", err))
-            .ok()?;
-
-        if let Err(err) = vfs.create((self.plan.target_mod.as_str(), path.as_path())) {
-            warn!(path = %path.display(), "Caption editor staged a file the index would not take: {}", err);
-        }
-
-        preview::stamp(&path).map(|stamp| (path, stamp))
-    }
-
-    fn persist(&mut self, vfs: &Vfs) -> bool {
-        let Some((path, stamp)) = self.destination(vfs) else {
-            self.failed = true;
-
-            return false;
-        };
-
-        let mut body = self.lines.join("\n");
-        body.push('\n');
-
-        match preview::save(&path, body.as_bytes(), stamp) {
-            Ok(fresh) => {
-                self.read_from = path;
-                self.stamp = fresh;
-                self.failed = false;
-
-                true
-            }
-            Err(err) => {
-                warn!(path = %path.display(), "Caption editor could not write the file: {}", err);
-                self.failed = true;
-
-                false
-            }
-        }
-    }
-}
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -330,7 +74,7 @@ impl State {
     }
 
     pub(super) fn drifted(&self) -> bool {
-        self.draft.as_ref().is_some_and(Draft::drifted)
+        self.draft.as_ref().is_some_and(drifted)
     }
 
     pub(super) fn sync(&mut self, plan: Option<Plan>, vfs: &Vfs) {
@@ -346,7 +90,7 @@ impl State {
 
         let moved = current.plan.held(vfs).is_some() != (current.read_from != current.plan.game);
 
-        if current.plan != plan || current.drifted() || moved {
+        if current.plan != plan || drifted(current) || moved {
             self.typed = None;
             self.draft = Draft::load(plan, vfs);
         }
@@ -526,47 +270,6 @@ impl State {
     }
 }
 
-pub(super) fn mark(plan: &Plan, vfs: &Vfs, reader: &mut Reader) -> Mark {
-    let Some(held) = plan.held(vfs) else {
-        return Mark::Same;
-    };
-
-    let delimiter = plan.delimiter();
-    let ours = reader.text(&held).and_then(|body| entry(&body, plan.layout, plan.key, delimiter));
-    let theirs = reader.text(&plan.game).and_then(|body| entry(&body, plan.layout, plan.key, delimiter));
-
-    Mark::of(ours, theirs)
-}
-
-pub(super) fn reset(plan: Plan, vfs: &Vfs) -> bool {
-    Draft::load(plan, vfs).is_some_and(|mut draft| draft.restore(vfs))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{keyed, Line};
-
-    #[test]
-    fn a_text_line_rewrites_one_cell_and_keeps_its_closing_divider() {
-        let raw = "1|Slow Beam||Style text|";
-        let mut line = Line::split(raw, '|', false);
-
-        assert_eq!(keyed(raw, '|'), Some(1));
-        assert_eq!(line.render('|'), raw);
-
-        line.cells[2] = "Foundation text".to_owned();
-        assert_eq!(line.render('|'), "1|Slow Beam|Foundation text|Style text|");
-    }
-
-    #[test]
-    fn a_note_after_the_cells_rides_along_untouched() {
-        let raw = "Tap here|to begin|\u{ff20}|\t\t\t//a note";
-        let mut line = Line::split(raw, '|', true);
-
-        assert_eq!(line.cells, ["Tap here", "to begin", "\u{ff20}"]);
-        assert_eq!(line.render('|'), raw);
-
-        line.cells[1] = "to start".to_owned();
-        assert_eq!(line.render('|'), "Tap here|to start|\u{ff20}|\t\t\t//a note");
-    }
+fn drifted(draft: &Draft) -> bool {
+    preview::stamp(&draft.read_from) != Some(draft.stamp)
 }

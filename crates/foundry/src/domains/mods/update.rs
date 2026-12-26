@@ -3,9 +3,12 @@ pub mod merge;
 mod row;
 
 use std::collections::HashSet;
+#[cfg(feature = "mods")]
 use std::fs;
 use std::hash::{Hash, Hasher};
+use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use codex::combat::Separator;
 use rayon::prelude::*;
@@ -237,13 +240,13 @@ fn compare(name: &str, path: &Path, ours: &[u8], vanilla: &[u8]) -> Option<Audit
     Some(Audit { name: name.to_owned(), tally, path: path.to_path_buf(), lines, stamp: stamp(ours), marked, closed, ending })
 }
 
-fn read(name: &str, path: &Path, game: &Path) -> Result<Option<Audit>, String> {
-    let ours = fs::read(path).map_err(|err| {
+fn read(name: &str, path: &Path, game: &Path, load: impl Fn(&Path) -> io::Result<Arc<[u8]>>) -> Result<Option<Audit>, String> {
+    let ours = load(path).map_err(|err| {
         warn!(path = %path.display(), "Failed to read a mod table: {}", err);
         err.to_string()
     })?;
 
-    let vanilla = fs::read(game).map_err(|err| {
+    let vanilla = load(game).map_err(|err| {
         warn!(path = %game.display(), "Failed to read a game table: {}", err);
         err.to_string()
     })?;
@@ -257,11 +260,12 @@ fn read(name: &str, path: &Path, game: &Path) -> Result<Option<Audit>, String> {
 
 type Pair = (String, PathBuf, PathBuf);
 
-fn differs(path: &Path, game: &Path) -> bool {
-    fs::read(path).ok().zip(fs::read(game).ok()).is_some_and(|(ours, vanilla)| ours != vanilla)
+fn differs(vfs: &Vfs, path: &Path, game: &Path) -> bool {
+    vfs.read(path).ok().zip(vfs.read(game).ok()).is_some_and(|(ours, vanilla)| ours != vanilla)
 }
 
-fn pairs(vfs: &Vfs, mod_name: &str, spared: &HashSet<Box<str>>) -> Result<(Vec<Pair>, usize), String> {
+#[cfg(feature = "mods")]
+fn indexed(mod_name: &str) -> Result<Vfs, String> {
     let root = Path::new(architecture::MODS).join(mod_name);
     let own = Vfs::detached();
 
@@ -269,6 +273,20 @@ fn pairs(vfs: &Vfs, mod_name: &str, spared: &HashSet<Box<str>>) -> Result<(Vec<P
         error!(mod_name, "Failed to index the mod: {}", err);
         err.to_string()
     })?;
+
+    Ok(own)
+}
+
+#[cfg(not(feature = "mods"))]
+fn indexed(mod_name: &str) -> Result<Vfs, String> {
+    error!(mod_name, "The mod is not mounted, so its tables cannot be listed");
+
+    Err(format!("{mod_name} is not mounted"))
+}
+
+fn pairs(vfs: &Vfs, mod_name: &str, spared: &HashSet<Box<str>>) -> Result<(Vec<Pair>, usize), String> {
+    let detached = if vfs.lazy(mod_name) { None } else { Some(indexed(mod_name)?) };
+    let own = detached.as_ref().unwrap_or(vfs);
 
     let (held, mut found): (Vec<Pair>, Vec<Pair>) = own
         .keys(mod_name)
@@ -282,7 +300,7 @@ fn pairs(vfs: &Vfs, mod_name: &str, spared: &HashSet<Box<str>>) -> Result<(Vec<P
         })
         .partition(|(name, _, _)| spared.contains(name.as_str()));
 
-    let left = held.par_iter().filter(|(_, path, game)| differs(path, game)).count();
+    let left = held.par_iter().filter(|(_, path, game)| differs(vfs, path, game)).count();
 
     found.sort();
 
@@ -297,7 +315,7 @@ pub fn survey(vfs: &Vfs, mod_name: &str, spared: &HashSet<Box<str>>) -> Result<S
     let entries: Vec<Entry> = found
         .into_par_iter()
         .filter_map(|(name, path, game)| {
-            let tally = read(&name, &path, &game).ok().flatten()?.tally;
+            let tally = read(&name, &path, &game, |path| vfs.read(path)).ok().flatten()?.tally;
 
             tally.any().then_some(Entry { name, path, game })
         })
@@ -308,8 +326,13 @@ pub fn survey(vfs: &Vfs, mod_name: &str, spared: &HashSet<Box<str>>) -> Result<S
     Ok(Survey { entries, spared: left })
 }
 
+#[cfg(feature = "mods")]
 pub fn audit(entry: &Entry) -> Result<Option<Audit>, String> {
-    read(&entry.name, &entry.path, &entry.game).map(|found| found.filter(|audit| audit.tally.any()))
+    read(&entry.name, &entry.path, &entry.game, |path| fs::read(path).map(Arc::from)).map(|found| found.filter(|audit| audit.tally.any()))
+}
+
+pub fn audit_in(vfs: &Vfs, entry: &Entry) -> Result<Option<Audit>, String> {
+    read(&entry.name, &entry.path, &entry.game, |path| vfs.read(path)).map(|found| found.filter(|audit| audit.tally.any()))
 }
 
 pub fn append(vfs: &Vfs, mod_name: &str, spared: &HashSet<Box<str>>) -> Result<Summary, String> {
@@ -318,9 +341,9 @@ pub fn append(vfs: &Vfs, mod_name: &str, spared: &HashSet<Box<str>>) -> Result<S
     let summary = found
         .into_par_iter()
         .filter_map(|(name, path, game)| {
-            let audit = read(&name, &path, &game).ok().flatten().filter(|audit| audit.tally.safe())?;
+            let audit = read(&name, &path, &game, |path| vfs.read(path)).ok().flatten().filter(|audit| audit.tally.safe())?;
 
-            Some(match audit.apply(Picks::SAFE) {
+            Some(match audit.apply_in(vfs, Picks::SAFE) {
                 Ok(()) => Summary { files: 1, added: audit.tally.added, suggested: audit.tally.suggested, ..Summary::default() },
                 Err(_) => Summary { failed: 1, ..Summary::default() },
             })
@@ -406,8 +429,17 @@ impl Audit {
         assemble(&kept, self.marked, self.closed, self.ending)
     }
 
+    #[cfg(feature = "mods")]
     pub fn apply(&self, picks: Picks) -> Result<(), String> {
-        let current = fs::read(&self.path).map_err(|err| {
+        self.written(picks, |path| fs::read(path).map(Arc::from), |path, body| fs::write(path, body))
+    }
+
+    pub fn apply_in(&self, vfs: &Vfs, picks: Picks) -> Result<(), String> {
+        self.written(picks, |path| vfs.read(path), |path, body| vfs.write(path, body.as_bytes()))
+    }
+
+    fn written(&self, picks: Picks, load: impl Fn(&Path) -> io::Result<Arc<[u8]>>, store: impl Fn(&Path, &str) -> io::Result<()>) -> Result<(), String> {
+        let current = load(&self.path).map_err(|err| {
             error!(path = %self.path.display(), "Failed to read the table before updating it: {}", err);
             err.to_string()
         })?;
@@ -417,7 +449,7 @@ impl Audit {
             return Err("The file changed on disk".to_string());
         }
 
-        fs::write(&self.path, self.merged(picks)).map_err(|err| {
+        store(&self.path, &self.merged(picks)).map_err(|err| {
             error!(path = %self.path.display(), "Failed to write the updated table: {}", err);
             err.to_string()
         })?;

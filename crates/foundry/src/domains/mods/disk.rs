@@ -3,7 +3,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
-use rustc_hash::FxHashMap;
 use tracing::debug;
 
 use crate::common::{architecture, junk, io::{self, json}};
@@ -11,7 +10,7 @@ use crate::{Conflict, Vault, Vfs, VfsError};
 
 use super::export::ExportState;
 use super::import::ModImportState;
-use super::{ASSETS, METADATA, ModMetadata};
+use super::{ASSETS, METADATA, ModMetadata, find};
 
 const MODS_ROOT: &str = "mods";
 
@@ -122,19 +121,6 @@ pub fn disable(vault: &Vault, name: &str) {
     debug!(mod_name = name, files = keys.len(), "mod unmounted, evicting stale mod content");
 
     vault.purge(&keys);
-}
-
-pub fn find(vfs: &Vfs, mod_name: &str, source: &Path) -> Option<PathBuf> {
-    let name = source.file_name().and_then(OsStr::to_str)?;
-
-    vfs.rooted(mod_name, name)
-}
-
-pub fn find_all<'a>(vfs: &Vfs, mod_name: &str, names: impl IntoIterator<Item = &'a str>) -> FxHashMap<&'a str, PathBuf> {
-    names
-        .into_iter()
-        .filter_map(|name| Some((name, vfs.rooted(mod_name, name)?)))
-        .collect()
 }
 
 pub fn assets_root(mod_name: &str) -> PathBuf {

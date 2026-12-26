@@ -33,6 +33,7 @@ struct Wanted {
 pub(crate) struct Pictures {
     platform: Platform,
     urls: Rc<RefCell<HashMap<String, Rc<str>>>>,
+    stale: Rc<RefCell<HashMap<String, Rc<str>>>>,
     sizes: Rc<RefCell<HashMap<String, (u32, u32)>>>,
     sheets: Rc<RefCell<HashMap<String, Rc<Vec<SpriteSheet>>>>>,
     banner_frame: Rc<RefCell<Option<Rc<RgbaImage>>>>,
@@ -85,6 +86,7 @@ pub(crate) fn provide(platform: &Platform) -> Pictures {
     use_context_provider(move || Pictures {
         platform,
         urls: Rc::default(),
+        stale: Rc::default(),
         sizes: Rc::default(),
         sheets: Rc::default(),
         banner_frame: Rc::default(),
@@ -127,11 +129,35 @@ impl Pictures {
     pub(crate) fn forget_all(&self) {
         self.session.set(self.session.get().wrapping_add(1));
         self.urls.borrow_mut().clear();
+        self.stale.borrow_mut().clear();
         self.sizes.borrow_mut().clear();
         self.sheets.borrow_mut().clear();
         self.wanted.borrow_mut().clear();
         self.failed.borrow_mut().clear();
         self.bump();
+    }
+
+    pub(crate) fn renew_all(&self) {
+        self.session.set(self.session.get().wrapping_add(1));
+        self.stale.borrow_mut().extend(self.urls.borrow_mut().drain());
+        self.sheets.borrow_mut().clear();
+        self.wanted.borrow_mut().clear();
+        self.failed.borrow_mut().clear();
+        self.bump();
+    }
+
+    fn land(&self, key: &str, url: Option<(Rc<str>, (u32, u32))>) {
+        self.stale.borrow_mut().remove(key);
+
+        match url {
+            Some((url, size)) => {
+                self.sizes.borrow_mut().insert(key.to_owned(), size);
+                self.urls.borrow_mut().insert(key.to_owned(), url);
+            }
+            None => {
+                self.failed.borrow_mut().insert(key.to_owned());
+            }
+        }
     }
 
     pub(crate) fn watch(&self) -> u32 {
@@ -165,8 +191,14 @@ impl Pictures {
             return Some(Rc::clone(url));
         }
 
-        if self.failed.borrow().contains(&key) || self.inflight.borrow().contains(&key) || self.wanted.borrow().iter().any(|held| held.key == key) {
+        if self.failed.borrow().contains(&key) {
             return None;
+        }
+
+        let stale = self.stale.borrow().get(&key).cloned();
+
+        if self.inflight.borrow().contains(&key) || self.wanted.borrow().iter().any(|held| held.key == key) {
+            return stale;
         }
 
         let held = Wanted { key, kind, name, folder };
@@ -179,7 +211,7 @@ impl Pictures {
             }
         }
 
-        None
+        stale
     }
 
     fn recall(&self, held: Wanted, epoch: String) {
@@ -194,13 +226,14 @@ impl Pictures {
             pictures.inflight.borrow_mut().remove(&held.key);
 
             if pictures.session.get() != session {
+                pictures.bump();
+
                 return;
             }
 
             match kept {
                 Some(kept) => {
-                    pictures.sizes.borrow_mut().insert(held.key.clone(), (kept.width, kept.height));
-                    pictures.urls.borrow_mut().insert(held.key, Rc::from(kept.url));
+                    pictures.land(&held.key, Some((Rc::from(kept.url), (kept.width, kept.height))));
                     pictures.bump();
                 }
                 None => {
@@ -265,6 +298,7 @@ impl Pictures {
 
             if pictures.session.get() != session {
                 pictures.inflight.borrow_mut().remove(&held.key);
+                pictures.bump();
 
                 return;
             }
@@ -283,17 +317,16 @@ impl Pictures {
                         None => data_url(&prepared.png),
                     };
 
-                    pictures.sizes.borrow_mut().insert(held.key.clone(), (prepared.width, prepared.height));
-                    pictures.urls.borrow_mut().insert(held.key.clone(), url);
+                    pictures.land(&held.key, Some((url, (prepared.width, prepared.height))));
                     debug!(key = %held.key, ms = (pictures.platform.host().now() - started) as u32, "A picture is ready");
                 }
                 Ok(None) => {
                     warn!("The host has no image for {}", held.key);
-                    pictures.failed.borrow_mut().insert(held.key.clone());
+                    pictures.land(&held.key, None);
                 }
                 Err(fault) => {
                     warn!("An image could not be prepared: {fault}");
-                    pictures.failed.borrow_mut().insert(held.key.clone());
+                    pictures.land(&held.key, None);
                 }
             }
 

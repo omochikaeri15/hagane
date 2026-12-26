@@ -1,20 +1,31 @@
 use std::fmt;
+#[cfg(feature = "mods")]
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use tracing::{debug, error, warn};
 
-use crate::common::architecture::{self, Workspace};
+use crate::common::architecture;
+#[cfg(feature = "mods")]
+use crate::common::architecture::Workspace;
+#[cfg(feature = "mods")]
 use crate::common::solid;
+#[cfg(feature = "mods")]
 use crate::domains::import::engine::keys;
+#[cfg(feature = "mods")]
 use crate::domains::mods::import::extract;
-use crate::domains::mods::{adopt_as, permit, ICON, METADATA};
+#[cfg(feature = "mods")]
+use crate::domains::mods::{adopt_as, permit};
+use crate::domains::mods::{lodge, ICON, METADATA};
 use crate::Vfs;
 
 use super::align::{self, Step};
 use super::row::Row;
 use super::{assemble, separator, split, stamp, table, unmarked, BREAK, MARK};
 
+#[cfg(feature = "mods")]
 const WORKSPACE: &str = "merge";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -178,7 +189,8 @@ pub struct Session {
     pub added: usize,
     pub same: usize,
     pub failed: usize,
-    _work: Workspace,
+    #[cfg(feature = "mods")]
+    _work: Option<Workspace>,
 }
 
 impl fmt::Debug for Session {
@@ -508,8 +520,24 @@ impl Merge {
         assemble(&kept, self.marked, self.closed, self.ending)
     }
 
+    #[cfg(feature = "mods")]
     pub fn apply(&self) -> Result<bool, String> {
-        let current = fs::read(&self.path).map_err(|err| {
+        let load = |path: &Path| fs::read(path).map(Arc::from);
+
+        self.written(load, load, |path, body| fs::write(path, body))
+    }
+
+    pub fn apply_in(&self, vfs: &Vfs, staged: &Vfs) -> Result<bool, String> {
+        self.written(|path| vfs.read(path), |path| staged.read(path), |path, body| vfs.write(path, body))
+    }
+
+    fn written(
+        &self,
+        load: impl Fn(&Path) -> io::Result<Arc<[u8]>>,
+        incoming: impl Fn(&Path) -> io::Result<Arc<[u8]>>,
+        store: impl Fn(&Path, &[u8]) -> io::Result<()>,
+    ) -> Result<bool, String> {
+        let current = load(&self.path).map_err(|err| {
             error!(path = %self.path.display(), "Failed to read the table before merging it: {}", err);
             err.to_string()
         })?;
@@ -523,19 +551,19 @@ impl Merge {
             return Ok(false);
         }
 
-        let merged = match self.whole(Side::Theirs) {
-            true => fs::read(&self.theirs).map_err(|err| {
+        let merged: Arc<[u8]> = match self.whole(Side::Theirs) {
+            true => incoming(&self.theirs).map_err(|err| {
                 error!(path = %self.theirs.display(), "Failed to read the incoming table: {}", err);
                 err.to_string()
             })?,
-            false => self.merged().into_bytes(),
+            false => Arc::from(self.merged().into_bytes()),
         };
 
         if merged == current {
             return Ok(false);
         }
 
-        fs::write(&self.path, merged).map_err(|err| {
+        store(&self.path, &merged).map_err(|err| {
             error!(path = %self.path.display(), "Failed to write the merged table: {}", err);
             err.to_string()
         })?;
@@ -547,8 +575,17 @@ impl Merge {
 }
 
 impl Whole {
+    #[cfg(feature = "mods")]
     pub fn take(&self) -> Result<(), String> {
-        let current = fs::read(&self.path).map_err(|err| {
+        self.taken(|path| fs::read(path).map(Arc::from), || fs::copy(&self.source, &self.path).map(|_| ()))
+    }
+
+    pub fn take_in(&self, vfs: &Vfs, staged: &Vfs) -> Result<(), String> {
+        self.taken(|path| vfs.read(path), || vfs.write(&self.path, &staged.read(&self.source)?))
+    }
+
+    fn taken(&self, load: impl Fn(&Path) -> io::Result<Arc<[u8]>>, replace: impl FnOnce() -> io::Result<()>) -> Result<(), String> {
+        let current = load(&self.path).map_err(|err| {
             error!(path = %self.path.display(), "Failed to read the file before replacing it: {}", err);
             err.to_string()
         })?;
@@ -558,7 +595,7 @@ impl Whole {
             return Err("The file changed on disk".to_string());
         }
 
-        fs::copy(&self.source, &self.path).map_err(|err| {
+        replace().map_err(|err| {
             error!(path = %self.path.display(), "Failed to replace a file with the incoming one: {}", err);
             err.to_string()
         })?;
@@ -573,6 +610,54 @@ fn own(name: &str) -> bool {
     name == ICON || name == METADATA
 }
 
+pub fn open_in(vfs: &Vfs, mod_name: &str, staged: &Vfs, staged_key: &str) -> Result<Session, String> {
+    let mut names: Vec<Box<str>> = staged.keys(staged_key).into_iter().filter(|name| !own(name)).collect();
+
+    names.sort();
+
+    let mut entries = Vec::new();
+    let (mut added, mut same, mut failed) = (0, 0, 0);
+
+    for name in names {
+        let Some(theirs) = staged.rooted(staged_key, &name) else {
+            continue;
+        };
+
+        let Some(mine) = vfs.rooted(mod_name, &name) else {
+            match staged.read(&theirs).and_then(|bytes| lodge(vfs, mod_name, &name, &bytes)) {
+                Ok(_) => added += 1,
+                Err(err) => {
+                    error!(mod_name, file = %name, "Failed to copy a new file into the mod: {}", err);
+                    failed += 1;
+                }
+            }
+
+            continue;
+        };
+
+        match vfs.read(&mine).and_then(|ours| staged.read(&theirs).map(|other| ours == other)) {
+            Ok(true) => same += 1,
+            Ok(false) => entries.push(Entry { game: vfs.rooted(architecture::GAME, &name), name: String::from(name), mine, theirs }),
+            Err(err) => {
+                error!(mod_name, file = %name, "Failed to compare a file with the incoming one: {}", err);
+                failed += 1;
+            }
+        }
+    }
+
+    debug!(mod_name, added, same, differing = entries.len(), failed, "Opened a mod to merge");
+
+    Ok(Session {
+        entries,
+        added,
+        same,
+        failed,
+        #[cfg(feature = "mods")]
+        _work: None,
+    })
+}
+
+#[cfg(feature = "mods")]
 pub fn open(vfs: &Vfs, mod_name: &str, archive: &Path, enforce_validation: bool) -> Result<Session, String> {
     let work = Workspace::claim(WORKSPACE).map_err(|err| {
         error!("Failed to prepare the work folder for a merge: {}", err);
@@ -643,25 +728,36 @@ pub fn open(vfs: &Vfs, mod_name: &str, archive: &Path, enforce_validation: bool)
 
     debug!(mod_name, added, same, differing = entries.len(), failed, "Opened a mod to merge");
 
-    Ok(Session { entries, added, same, failed, _work: work })
+    Ok(Session { entries, added, same, failed, _work: Some(work) })
 }
 
+#[cfg(feature = "mods")]
 pub fn compare(entry: &Entry) -> Result<Option<Conflict>, String> {
-    let read = |path: &Path| {
-        fs::read(path).map_err(|err| {
+    let load = |path: &Path| fs::read(path).map(Arc::from);
+
+    compared(entry, load, load)
+}
+
+pub fn compare_in(vfs: &Vfs, staged: &Vfs, entry: &Entry) -> Result<Option<Conflict>, String> {
+    compared(entry, |path| vfs.read(path), |path| staged.read(path))
+}
+
+fn compared(entry: &Entry, load: impl Fn(&Path) -> io::Result<Arc<[u8]>>, incoming: impl Fn(&Path) -> io::Result<Arc<[u8]>>) -> Result<Option<Conflict>, String> {
+    let heard = |read: io::Result<Arc<[u8]>>, path: &Path| {
+        read.map_err(|err| {
             warn!(path = %path.display(), "Failed to read a file to merge: {}", err);
             err.to_string()
         })
     };
 
-    let ours = read(&entry.mine)?;
-    let theirs = read(&entry.theirs)?;
+    let ours = heard(load(&entry.mine), &entry.mine)?;
+    let theirs = heard(incoming(&entry.theirs), &entry.theirs)?;
 
     if ours == theirs {
         return Ok(None);
     }
 
-    let base = entry.game.as_deref().and_then(|path| fs::read(path).ok());
+    let base = entry.game.as_deref().and_then(|path| load(path).ok());
 
     let merge = table(&entry.name)
         .then(|| build(&entry.name, &entry.mine, &entry.theirs, &ours, &theirs, base.as_deref()))
@@ -806,4 +902,85 @@ mod tests {
         assert_eq!(texts, [("1,", None, false), ("9", Some(1), true), (",1", None, false)]);
         assert!(matches!(&shown[1], Shown::Pair { side: Side::Theirs, number: None, .. }));
     }
+    struct Shelves(std::sync::Mutex<std::collections::HashMap<(String, String), Vec<u8>>>);
+
+    impl crate::Loader for Shelves {
+        fn load(&self, name: &str) -> Option<Arc<[u8]>> {
+            self.load_in("mod", name).or_else(|| self.load_in("game", name))
+        }
+
+        fn load_in(&self, mount: &str, name: &str) -> Option<Arc<[u8]>> {
+            self.0.lock().expect("shelves").get(&(mount.to_owned(), name.to_owned())).map(|bytes| Arc::from(bytes.as_slice()))
+        }
+    }
+
+    impl crate::Scribe for Shelves {
+        fn write(&self, mount: &str, name: &str, bytes: &[u8]) -> io::Result<()> {
+            self.0.lock().expect("shelves").insert((mount.to_owned(), name.to_owned()), bytes.to_vec());
+
+            Ok(())
+        }
+
+        fn remove(&self, mount: &str, name: &str) -> io::Result<()> {
+            self.0.lock().expect("shelves").remove(&(mount.to_owned(), name.to_owned()));
+
+            Ok(())
+        }
+    }
+
+    // The site has no folders: the mod, the game and the incoming mod are all mounts whose bytes
+    // someone else holds. A merge and an append have to read and write through them alone.
+    #[test]
+    fn a_mounted_mod_merges_and_appends_with_no_disk() {
+        use crate::Lazy;
+
+        let files: [(&str, &str, &str); 9] = [
+            ("game", "unit.csv", "1,1,1\n2,2,2\n3,3,3\n"),
+            ("game", "grow.csv", "1,1\n2,2\n3,3\n"),
+            ("mod", "unit.csv", "1,9,1\n2,2,2\n3,3,3\n"),
+            ("mod", "grow.csv", "1,1\n"),
+            ("mod", "art.png", "mine"),
+            ("mod", "same.csv", "x"),
+            ("guest", "unit.csv", "1,1,1\n2,2,8\n3,3,3\n"),
+            ("guest", "art.png", "theirs"),
+            ("guest", "same.csv", "x"),
+        ];
+        let shelves = Arc::new(Shelves(std::sync::Mutex::new(files.iter().map(|(mount, name, body)| (((*mount).to_owned(), (*name).to_owned()), body.as_bytes().to_vec())).collect())));
+
+        shelves.0.lock().expect("shelves").insert(("guest".to_owned(), "new.csv".to_owned()), b"fresh".to_vec());
+
+        let names = |mount: &str| -> Vec<Box<str>> { shelves.0.lock().expect("shelves").keys().filter(|(held, _)| held == mount).map(|(_, name)| Box::from(name.as_str())).collect() };
+        let vfs = Vfs::with_priority(&[]);
+        let guest = Vfs::with_priority(&[]);
+
+        vfs.create(Lazy { key: "game", names: names("game"), withheld: Vec::new() }).expect("game");
+        vfs.create(Lazy { key: "mod", names: names("mod"), withheld: Vec::new() }).expect("mod");
+        guest.create(Lazy { key: "guest", names: names("guest"), withheld: Vec::new() }).expect("guest");
+        vfs.install(Arc::clone(&shelves) as Arc<dyn crate::Loader>);
+        vfs.inscribe(Arc::clone(&shelves) as Arc<dyn crate::Scribe>);
+        guest.install(Arc::clone(&shelves) as Arc<dyn crate::Loader>);
+
+        let session = open_in(&vfs, "mod", &guest, "guest").expect("opened");
+        let held = |mount: &str, name: &str| shelves.0.lock().expect("shelves").get(&(mount.to_owned(), name.to_owned())).map(|bytes| String::from_utf8_lossy(bytes).into_owned());
+
+        assert_eq!((session.added, session.same, session.failed, session.entries.len()), (1, 1, 0, 2));
+        assert_eq!(held("mod", "new.csv").as_deref(), Some("fresh"));
+
+        for entry in &session.entries {
+            match compare_in(&vfs, &guest, entry).expect("compared").expect("differs") {
+                Conflict::Table(table) => assert!(table.apply_in(&vfs, &guest).expect("merged")),
+                Conflict::Whole(whole) => whole.take_in(&vfs, &guest).expect("taken"),
+            }
+        }
+
+        assert_eq!(held("mod", "unit.csv").as_deref(), Some("1,9,1\n2,2,8\n3,3,3\n"));
+        assert_eq!(held("mod", "art.png").as_deref(), Some("theirs"));
+        assert_eq!(held("game", "unit.csv").as_deref(), Some("1,1,1\n2,2,2\n3,3,3\n"));
+
+        let summary = super::super::append(&vfs, "mod", &std::collections::HashSet::new()).expect("appended");
+
+        assert_eq!((summary.files, summary.added, summary.failed), (1, 2, 0));
+        assert_eq!(held("mod", "grow.csv").as_deref(), Some("1,1\n2,2\n3,3\n"));
+    }
+
 }

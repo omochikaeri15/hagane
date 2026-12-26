@@ -553,7 +553,7 @@ impl State {
                 }
 
                 if let Some(draft) = self.draft.as_mut() {
-                    draft.sync();
+                    draft.sync(vfs);
                 }
             }
             Message::Removed => {

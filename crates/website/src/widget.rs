@@ -1,3 +1,4 @@
+mod console;
 pub(crate) mod drawer;
 mod fit_column;
 mod fit_width;
@@ -16,6 +17,7 @@ mod toggle;
 
 pub(crate) const LOADING: &str = "Loading...";
 
+pub(crate) use console::Console;
 pub(crate) use drawer::Drawer;
 pub(crate) use fit_column::FitColumn;
 pub(crate) use fit_width::{FitWidth, Fitted};

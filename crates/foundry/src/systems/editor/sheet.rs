@@ -1,3 +1,18 @@
+use std::path::{Path, PathBuf};
+
+use codex::common;
+use tracing::warn;
+
+use crate::common::saving::Stamp;
+use crate::domains::mods;
+use crate::domains::settings::EditorMode;
+use crate::Vfs;
+
+use super::panel::{Action, Entry, Node, Panel, View, SEARCH_HINT};
+use super::{Mark, Pick, Reader, Sources};
+
+pub const EMPTY_LABEL: &str = "No fields match";
+
 pub(super) const TREASURE_NAMES: [(usize, &str); 5] = [
     (0, "Treasure1_0.csv"),
     (4, "Treasure1_1.csv"),
@@ -521,3 +536,322 @@ pub(super) fn prettify(key: &str) -> String {
 }
 
 const COMMENT: &str = "//";
+
+#[derive(Clone, PartialEq)]
+pub struct Plan {
+    pub sheet: Sheet,
+    pub label: String,
+    pub file: String,
+    pub game: PathBuf,
+    pub target_mod: String,
+    pub values: EditorMode,
+}
+
+pub fn plan(sheet: Sheet, label: String, file: String, game: PathBuf, target_mod: String, values: EditorMode) -> Plan {
+    Plan { sheet, label, file, game, target_mod, values }
+}
+
+impl Plan {
+    pub fn held(&self, vfs: &Vfs) -> Option<PathBuf> {
+        mods::find(vfs, &self.target_mod, Path::new(&self.file))
+    }
+
+    pub fn source(&self, vfs: &Vfs) -> PathBuf {
+        self.held(vfs).unwrap_or_else(|| self.game.clone())
+    }
+}
+
+pub struct Draft {
+    pub plan: Plan,
+    pub read_from: PathBuf,
+    pub stamp: Stamp,
+    pub lines: Vec<String>,
+    pub fields: Vec<Field>,
+    pub inputs: Vec<String>,
+    pub labels: Vec<String>,
+    pub failed: bool,
+}
+
+impl Draft {
+    pub fn load(plan: Plan, vfs: &Vfs) -> Option<Draft> {
+        let read_from = plan.source(vfs);
+
+        let bytes = vfs.read(&read_from)
+            .inspect_err(|err| warn!(path = %read_from.display(), "Sheet editor could not read the file: {}", err))
+            .ok()?;
+
+        let stamp = vfs.stamp(&read_from)?;
+        let lines: Vec<String> = common::scrub(&bytes).lines().map(str::to_owned).collect();
+        let (fields, inputs) = plan.sheet.fields(&lines);
+        let labels = labels(&plan, &fields);
+
+        Some(Draft { plan, read_from, stamp, lines, fields, inputs, labels, failed: false })
+    }
+
+    pub fn bounds(&self, index: usize) -> Option<(i32, i32)> {
+        let field = self.fields.get(index)?;
+
+        (self.plan.values == EditorMode::Resolved).then(|| self.plan.sheet.limits(&field.key)).flatten()
+    }
+
+    pub fn edit(&mut self, index: usize, typed: &str) -> bool {
+        let textual = self.plan.sheet.textual();
+
+        if !textual && !typable(typed) {
+            return false;
+        }
+
+        let bounds = self.bounds(index);
+
+        let Some(slot) = self.inputs.get_mut(index) else {
+            return false;
+        };
+
+        let value = match textual {
+            true => typed.to_owned(),
+            false => {
+                let Ok(number) = typed.parse::<i32>() else {
+                    *slot = typed.to_owned();
+
+                    return false;
+                };
+
+                let number = bounds.map_or(number, |(least, most)| number.clamp(least, most));
+
+                number.to_string()
+            }
+        };
+
+        slot.clone_from(&value);
+
+        let Some(field) = self.fields.get(index) else {
+            return false;
+        };
+
+        let line = format!("{}{value}{}", field.head, field.tail);
+
+        let Some(held) = self.lines.get_mut(field.line) else {
+            return false;
+        };
+
+        if *held == line {
+            return false;
+        }
+
+        *held = line;
+
+        true
+    }
+
+    pub fn restore(&mut self, vfs: &Vfs) -> bool {
+        let Ok(bytes) = vfs.read(&self.plan.game) else {
+            warn!(path = %self.plan.game.display(), "Sheet editor could not read the vanilla file");
+
+            return false;
+        };
+
+        self.lines = common::scrub(&bytes).lines().map(str::to_owned).collect();
+
+        let (fields, inputs) = self.plan.sheet.fields(&self.lines);
+
+        self.labels = labels(&self.plan, &fields);
+        self.fields = fields;
+        self.inputs = inputs;
+
+        self.persist(vfs)
+    }
+
+    pub fn destination(&self, vfs: &Vfs) -> Option<(PathBuf, Stamp)> {
+        if self.read_from != self.plan.game {
+            return Some((self.read_from.clone(), self.stamp));
+        }
+
+        let path = mods::ensure_as(vfs, &self.plan.target_mod, &self.plan.game, &self.plan.file)
+            .inspect_err(|err| warn!(source = %self.plan.game.display(), "Sheet editor could not stage the file: {}", err))
+            .ok()?;
+
+        if let Err(err) = vfs.publish(&self.plan.target_mod, &path) {
+            warn!(path = %path.display(), "Sheet editor staged a file the index would not take: {}", err);
+        }
+
+        vfs.stamp(&path).map(|stamp| (path, stamp))
+    }
+
+    pub fn persist(&mut self, vfs: &Vfs) -> bool {
+        let Some((path, stamp)) = self.destination(vfs) else {
+            self.failed = true;
+
+            return false;
+        };
+
+        let mut body = self.lines.join("\n");
+        body.push('\n');
+
+        match vfs.save(&path, body.as_bytes(), stamp) {
+            Ok(fresh) => {
+                self.read_from = path;
+                self.stamp = fresh;
+                self.failed = false;
+
+                true
+            }
+            Err(err) => {
+                warn!(path = %path.display(), "Sheet editor could not write the file: {}", err);
+                self.failed = true;
+
+                false
+            }
+        }
+    }
+}
+
+pub fn labels(plan: &Plan, fields: &[Field]) -> Vec<String> {
+    fields
+        .iter()
+        .map(|field| match plan.values {
+            EditorMode::Raw => field.key.clone(),
+            EditorMode::Resolved => plan.sheet.resolved(&field.key),
+        })
+        .collect()
+}
+
+pub fn typable(typed: &str) -> bool {
+    let digits = typed.strip_prefix('-').unwrap_or(typed);
+
+    digits.chars().all(|glyph| glyph.is_ascii_digit())
+}
+
+pub fn mark(plan: &Plan, vfs: &Vfs, reader: &mut Reader) -> Mark {
+    let Some(held) = plan.held(vfs) else {
+        return Mark::Same;
+    };
+
+    Mark::of(reader.text(vfs, &held), reader.text(vfs, &plan.game))
+}
+
+pub fn reset(plan: Plan, vfs: &Vfs) -> bool {
+    Draft::load(plan, vfs).is_some_and(|mut draft| draft.restore(vfs))
+}
+
+pub fn planned(sources: &Sources<'_>, pick: &Pick, target: &str, kind: Sheet, values: EditorMode) -> Option<Plan> {
+    let game = sources.vault.vfs.pristine(pick.file.as_str())?;
+
+    Some(plan(kind, pick.label.clone(), pick.file.clone(), game, target.to_owned(), values))
+}
+
+impl Panel for Draft {
+    fn view(&self) -> View {
+        let textual = self.plan.sheet.textual();
+        let entries = (0..self.fields.len())
+            .map(|index| {
+                let label = self.labels.get(index).map_or("", String::as_str);
+                let input = Node::input(index as u32, self.inputs.get(index).map_or("", String::as_str));
+                let line = match textual {
+                    true => Node::column(vec![Node::label(label), input]).tag("tight stacked"),
+                    false => Node::row(vec![Node::label(label).tag("fill"), input.tag("control")]),
+                };
+
+                Entry::of(label, line)
+            })
+            .collect();
+        let frame = Node::card(vec![Node::list(entries, EMPTY_LABEL)]).tag("frame");
+
+        View {
+            title: self.plan.label.clone(),
+            family: "sheet".to_owned(),
+            failed: self.failed,
+            body: Some(Node::column(vec![Node::search(SEARCH_HINT), frame, Node::sync()]).tag("body")),
+            ..View::default()
+        }
+    }
+
+    fn act(&mut self, vfs: &Vfs, action: Action) {
+        if let Action::Typed(id, typed) = action
+            && self.edit(id as usize, &typed)
+        {
+            self.persist(vfs);
+        }
+    }
+
+    fn restore(&mut self, vfs: &Vfs) -> bool {
+        Draft::restore(self, vfs)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Sheet;
+
+    #[test]
+    fn a_value_is_rewritten_without_touching_the_rest_of_its_line() {
+        let (held, value) = Sheet::Param.field(3, "battle_zoom_y\t520 // camera").expect("a key and a value");
+
+        assert_eq!(held.key, "battle_zoom_y");
+        assert_eq!(value, "520");
+        assert_eq!(format!("{}{}{}", held.head, 640, held.tail), "battle_zoom_y\t640 // camera");
+
+        // a key with no value is not a field at all
+        assert!(Sheet::Param.field(0, "lonely_key").is_none());
+    }
+
+    #[test]
+    fn mission_text_splits_at_its_pipe() {
+        let (held, value) = Sheet::MissionText.field(2, "2|Raise your User Rank by %d!<br>(more)").expect("an id and a text");
+
+        assert_eq!((held.key.as_str(), value.as_str()), ("2", "Raise your User Rank by %d!<br>(more)"));
+        assert_eq!(format!("{}{}{}", held.head, value, held.tail), "2|Raise your User Rank by %d!<br>(more)");
+
+        // the Japanese file puts a comma where the others put a pipe
+        let (held, value) = Sheet::MissionText.field(0, "0,テスト,です").expect("a comma split");
+        assert_eq!((held.key.as_str(), value.as_str()), ("0", "テスト,です"));
+    }
+
+    #[test]
+    fn combo_text_keeps_its_trailing_separator() {
+        let (held, value) = Sheet::ComboBands.field(0, " (Sm)|").expect("a band name");
+
+        assert_eq!((held.key.as_str(), value.as_str()), ("0", " (Sm)"));
+        assert_eq!(format!("{}{}{}", held.head, "【小】", held.tail), "【小】|");
+        assert!(Sheet::ComboEffects.field(3, "no separator").is_none());
+    }
+
+    #[test]
+    fn a_medal_line_edits_its_name_and_description_apart() {
+        let line = "Builder\tCollect all Gold Treasures";
+        let (name, value) = Sheet::MedalNames.field(4, line).expect("a name");
+        let (description, rest) = Sheet::MedalDescriptions.field(4, line).expect("a description");
+
+        assert_eq!((value.as_str(), rest.as_str()), ("Builder", "Collect all Gold Treasures"));
+        assert_eq!(format!("{}{}{}", name.head, "Maker", name.tail), "Maker\tCollect all Gold Treasures");
+        assert_eq!(format!("{}{}{}", description.head, "Get them", description.tail), "Builder\tGet them");
+    }
+
+    #[test]
+    fn a_treasure_set_line_edits_one_cell_in_place() {
+        let line = "Energy Drink|Activated!|Worker Cat Efficiency increased!|";
+        let (field, value) = Sheet::TreasureEffects("Treasure3_0.csv").field(0, line).expect("the effect cell");
+
+        assert_eq!(value, "Worker Cat Efficiency increased!");
+        assert_eq!(format!("{}{}{}", field.head, "Faster workers!", field.tail), "Energy Drink|Activated!|Faster workers!|");
+
+        let (field, value) = Sheet::TreasureSets("Treasure3_0.csv").field(0, "九州 ,戦闘中に,発動中！,").expect("a comma line");
+        assert_eq!(value, "九州 ");
+        assert_eq!(field.tail, ",戦闘中に,発動中！,");
+    }
+
+    #[test]
+    fn a_weight_line_splits_at_its_comma() {
+        let (held, value) = Sheet::Weights.field(3, "3,30").expect("a tier and a weight");
+
+        assert_eq!((held.key.as_str(), value.as_str()), ("3", "30"));
+        assert_eq!(format!("{}{}{}", held.head, 45, held.tail), "3,45");
+    }
+
+    #[test]
+    fn text_keeps_everything_after_its_first_tab() {
+        let (held, value) = Sheet::Localizable.field(0, "help_url\thttps://example.com // not a comment").expect("a field");
+
+        assert_eq!(value, "https://example.com // not a comment");
+        assert_eq!(format!("{}{}{}", held.head, value, held.tail), "help_url\thttps://example.com // not a comment");
+    }
+}

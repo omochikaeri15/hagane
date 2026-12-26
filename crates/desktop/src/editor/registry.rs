@@ -4,6 +4,7 @@ use std::path::Path;
 use foundry::common::architecture;
 use foundry::domains::settings::EditorMode;
 use foundry::systems::editor::plans::{cat_plan, enemy_plan, level_plan, mount, plans, Mount};
+use foundry::Vfs;
 
 pub(crate) use foundry::systems::editor::registry::*;
 
@@ -168,7 +169,7 @@ struct Payload<'a> {
     scribe: Option<&'a nameplate::Brief>,
 }
 
-pub(super) fn items(context: &Context) -> Vec<Item> {
+pub(super) fn items(context: &Context, vfs: &Vfs) -> Vec<Item> {
     let mut items = Vec::new();
 
     if context.page == Page::Files
@@ -199,7 +200,7 @@ pub(super) fn items(context: &Context) -> Vec<Item> {
     let style = Style::for_payloads(&payloads);
 
     for payload in &payloads {
-        items.extend(payload.render(style));
+        items.extend(payload.render(style, vfs));
     }
 
     items
@@ -506,13 +507,13 @@ fn payloads(context: &Context) -> Vec<Payload<'_>> {
 }
 
 impl<'a> Payload<'a> {
-    fn render(&self, style: Style) -> Vec<Item> {
+    fn render(&self, style: Style, vfs: &Vfs) -> Vec<Item> {
         if self.scopes.is_empty() {
             return Vec::new();
         }
 
         let mut plans = match self.primary {
-            Primary::Prose(target) => plans(target, &self.scopes, self.mount.target),
+            Primary::Prose(target) => plans(vfs, target, &self.scopes, self.mount.target),
             _ => Vec::new(),
         };
 

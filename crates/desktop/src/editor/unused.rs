@@ -16,25 +16,6 @@ const POPUP: popup::Spec = popup::Spec::new(popup::Kind::Unused, SIZE);
 const NOTICE_SIZE: f32 = 14.0;
 const BODY_PADDING: f32 = 12.0;
 
-#[derive(Clone, PartialEq)]
-pub(crate) struct Plan {
-    label: String,
-    fate: Fate,
-}
-
-pub(super) fn plan(label: String, file: &str) -> Plan {
-    let fate = FILES.into_iter().find(|(name, _)| *name == file).map_or(Fate::Unread, |(_, fate)| fate);
-
-    Plan { label, fate }
-}
-
-pub(super) fn notice(fate: Fate) -> String {
-    match fate {
-        Fate::Unread => format!("Cat game version {VERSION} never reads this file."),
-        Fate::Unheeded => format!("Cat game version {VERSION} loads this file but never uses what it holds."),
-    }
-}
-
 #[derive(Debug, Clone)]
 pub enum Message {
     Popup(popup::Message),
@@ -54,7 +35,7 @@ pub(super) fn kind() -> popup::Kind {
 impl State {
     pub(super) fn begin(&mut self, plan: Plan, nudge: usize) {
         self.frame = popup::cascaded(nudge);
-        self.notice = notice(plan.fate);
+        self.notice = notice(plan.fate, VERSION);
         self.plan = Some(plan);
     }
 
@@ -105,11 +86,11 @@ pub(super) fn mark() -> Mark {
 
 #[cfg(test)]
 mod tests {
-    use super::{notice, plan, Fate, State};
+    use super::{notice, plan, Fate, State, VERSION};
 
     #[test]
     fn the_notice_names_a_game_version() {
-        let said = notice(Fate::Unread);
+        let said = notice(Fate::Unread, VERSION);
         let version = said.trim_start_matches("Cat game version ").trim_end_matches(" never reads this file.");
 
         assert!(said.starts_with("Cat game version ") && said.ends_with(" never reads this file."));
@@ -118,7 +99,7 @@ mod tests {
 
     #[test]
     fn a_file_the_game_loads_and_ignores_says_so() {
-        let loaded = notice(plan("a".to_owned(), "rewardStage.csv").fate);
+        let loaded = notice(plan("a".to_owned(), "rewardStage.csv").fate, VERSION);
 
         assert!(loaded.contains("loads this file") && !loaded.contains("never reads"));
     }

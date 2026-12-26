@@ -1,15 +1,8 @@
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use iced::alignment::Vertical;
 use iced::widget::{button, column, container, pick_list, row, scrollable, text, text_input, toggler, Column, Row};
 use iced::{Element, Length, Padding, Size, Task};
-use tracing::warn;
 
-use codex::combat::Separator;
-use codex::common;
-use foundry::common::preview::{self, Stamp};
-use foundry::domains::mods;
+use foundry::common::preview;
 use foundry::domains::settings::EditorMode;
 use foundry::Vfs;
 
@@ -18,8 +11,6 @@ pub(crate) use foundry::systems::editor::ledger::*;
 use crate::app::theme;
 use crate::common::feedback::{Slot, CONFIRM_LABEL, CONFIRM_SHORT_LABEL, FAILURE_LABEL};
 use crate::widget::{popup, smooth_scroll};
-
-use super::{Mark, Reader};
 
 const SIZE: Size = Size::new(460.0, 540.0);
 const POPUP: popup::Spec = popup::Spec::new(popup::Kind::Ledger, SIZE);
@@ -37,354 +28,9 @@ const SMALL_PADDING: [f32; 2] = [3.0, 8.0];
 const SCROLL_GAP: f32 = 12.0;
 const FRAME_GAP: f32 = 3.0;
 const FRAME_INSET: f32 = theme::CARD_BORDER_WIDTH + FRAME_GAP;
-const RAW_COLUMNS: usize = 3;
 
 const SYNC_LABEL: &str = "Sync With \"game\"";
 const REMOVE_LABEL: &str = "Remove";
-const GROWTH_NOTE: &str = "From the level the effect's previous bracket ends at up to this one, the effect goes from From to To";
-const LOCK_NOTE: &str = "The Super CPU can't run this map\nRemoving the lock lets it\nThe message type picks which notice the game shows";
-const EX_NOTE: &str = "Clearing the stage may open an EX stage\nEach group is a row of EX_lottery.csv with its own chance";
-const EX_EMPTY: &str = "None";
-const EX_GROUP_LABELS: [&str; EX_PAIRS] = ["Group 1", "Group 2", "Group 3"];
-const EX_CHANCE_LABELS: [&str; EX_PAIRS] = ["Chance 1", "Chance 2", "Chance 3"];
-const LIMIT_NOTE: &str = "The stage stays locked until the game's unlock condition with this code is met";
-const CHECKPOINT_NOTE: &str = "Clearing the stage lets later runs of this map start from any stage up to the limit";
-const DRAW_NOTE: &str = "Each stage in the range plays a layout picked from the layout range\nEqual-sized ranges pair stages with layouts in order";
-
-const RARITY: usize = 3;
-const DEPLOY: usize = 4;
-const ROWS: usize = 5;
-const MIN_COST: usize = 6;
-const MAX_COST: usize = 7;
-const GROUP: usize = 8;
-
-const FORMATION_CROWN: usize = 1;
-const FORMATION_STAGE: usize = 2;
-
-const DRAW_FIRST_STAGE: usize = 1;
-const DRAW_LAST_STAGE: usize = 2;
-const DRAW_FIRST_LAYOUT: usize = 3;
-const DRAW_LAST_LAYOUT: usize = 4;
-
-const CHECKPOINT_STAGE: usize = 1;
-const CHECKPOINT_LIMIT: usize = 2;
-
-const LIMIT_STAGE: usize = 1;
-const LIMIT_CONDITION: usize = 2;
-
-const EX_RATE: usize = 0;
-const EX_STAGE: usize = 2;
-const EX_PAIRS: usize = 3;
-
-const LOCK_MESSAGE: usize = 0;
-
-const GROWTH_EFFECT: usize = 1;
-const GROWTH_LEVEL: usize = 2;
-const GROWTH_FROM: usize = 3;
-const GROWTH_TO: usize = 4;
-const GROWTH_EASING: usize = 5;
-
-const RARITIES: [&str; 6] = ["Normal", "Special", "Rare", "Super Rare", "Uber Rare", "Legend Rare"];
-
-const CROWN_LABELS: [&str; 4] = ["1 Crown", "2 Crowns", "3 Crowns", "4 Crowns"];
-
-#[derive(Clone, PartialEq)]
-pub(crate) struct Plan {
-    ledger: Ledger,
-    label: String,
-    file: String,
-    game: PathBuf,
-    target_mod: String,
-    key: u32,
-    stages: Vec<(u32, String)>,
-    presets: Vec<String>,
-    effects: Vec<(i32, String)>,
-    values: EditorMode,
-}
-
-pub(super) struct Seed {
-    pub(super) ledger: Ledger,
-    pub(super) label: String,
-    pub(super) file: String,
-    pub(super) game: PathBuf,
-    pub(super) target_mod: String,
-    pub(super) key: u32,
-    pub(super) stages: Vec<(u32, String)>,
-    pub(super) presets: Vec<String>,
-    pub(super) effects: Vec<(i32, String)>,
-    pub(super) values: EditorMode,
-}
-
-pub(super) fn plan(seed: Seed) -> Plan {
-    let Seed { ledger, label, file, game, target_mod, key, stages, presets, effects, values } = seed;
-
-    Plan { ledger, label, file, game, target_mod, key, stages, presets, effects, values }
-}
-
-impl Plan {
-    fn held(&self, vfs: &Vfs) -> Option<PathBuf> {
-        mods::find(vfs, &self.target_mod, Path::new(&self.file))
-    }
-
-    fn source(&self, vfs: &Vfs) -> PathBuf {
-        self.held(vfs).unwrap_or_else(|| self.game.clone())
-    }
-}
-
-fn keyed(line: &str, delimiter: char, column: usize) -> Option<u32> {
-    let mut cells = line.split(delimiter).map(str::trim);
-    let lead = cells.next()?;
-
-    lead.parse::<i64>().ok()?;
-
-    match column.checked_sub(1) {
-        Some(rest) => cells.nth(rest)?.parse().ok(),
-        None => lead.parse().ok(),
-    }
-}
-
-fn owned(lines: &[String], key: u32, delimiter: char, column: usize) -> Vec<usize> {
-    lines.iter().enumerate().filter(|(_, line)| keyed(line, delimiter, column) == Some(key)).map(|(at, _)| at).collect()
-}
-
-fn entry(plan: &Plan, body: &str) -> Vec<String> {
-    let delimiter = Separator::detect(body).unwrap_or(Separator::Comma).char();
-
-    let column = plan.ledger.key_column();
-
-    body.lines().filter(|line| keyed(line, delimiter, column) == Some(plan.key)).map(str::to_owned).collect()
-}
-
-struct Draft {
-    plan: Plan,
-    read_from: PathBuf,
-    stamp: Stamp,
-    delimiter: char,
-    lines: Vec<String>,
-    rows: Vec<usize>,
-    cells: Vec<Vec<String>>,
-    failed: bool,
-}
-
-impl Draft {
-    fn load(plan: Plan, vfs: &Vfs) -> Option<Draft> {
-        let read_from = plan.source(vfs);
-
-        let bytes = fs::read(&read_from)
-            .inspect_err(|err| warn!(path = %read_from.display(), "Table editor could not read the file: {}", err))
-            .ok()?;
-
-        let stamp = preview::stamp(&read_from)?;
-        let body = common::scrub(&bytes);
-        let delimiter = Separator::detect(&body).unwrap_or(Separator::Comma).char();
-        let lines: Vec<String> = body.lines().map(str::to_owned).collect();
-
-        let mut draft = Draft { plan, read_from, stamp, delimiter, lines, rows: Vec::new(), cells: Vec::new(), failed: false };
-
-        draft.index();
-
-        Some(draft)
-    }
-
-    fn index(&mut self) {
-        self.rows = owned(&self.lines, self.plan.key, self.delimiter, self.plan.ledger.key_column());
-
-        let ledger = self.plan.ledger;
-        let width = ledger.width();
-
-        self.cells = self
-            .rows
-            .iter()
-            .filter_map(|at| self.lines.get(*at))
-            .map(|line| {
-                let mut cells: Vec<String> = line.split(self.delimiter).map(str::to_owned).collect();
-
-                while cells.len() < width {
-                    cells.push(ledger.blank(cells.len()));
-                }
-
-                cells
-            })
-            .collect();
-    }
-
-    fn drifted(&self) -> bool {
-        preview::stamp(&self.read_from) != Some(self.stamp)
-    }
-
-    fn cell(&self, row: usize, column: usize) -> &str {
-        self.cells.get(row).and_then(|cells| cells.get(column)).map_or("", String::as_str)
-    }
-
-    fn read(&self, row: usize, column: usize) -> i32 {
-        self.cells
-            .get(row)
-            .and_then(|cells| cells.get(column))
-            .and_then(|cell| cell.trim().parse().ok())
-            .unwrap_or(0)
-    }
-
-    fn write(&mut self, row: usize, column: usize, value: String) -> bool {
-        let Some(cell) = self.cells.get_mut(row).and_then(|cells| cells.get_mut(column)) else {
-            return false;
-        };
-
-        if *cell == value {
-            return false;
-        }
-
-        *cell = value;
-
-        let trims = self.plan.ledger.trims();
-        let delimiter = self.delimiter;
-
-        let joined = self.cells.get(row).map(|cells| {
-            let line = cells.join(&delimiter.to_string());
-
-            match trims {
-                true => line.trim_end_matches(delimiter).to_owned(),
-                false => line,
-            }
-        });
-
-        let (Some(line), Some(slot)) = (joined, self.rows.get(row).and_then(|at| self.lines.get_mut(*at))) else {
-            return false;
-        };
-
-        *slot = line;
-
-        true
-    }
-
-    fn add(&mut self) {
-        let at = self.rows.last().map_or(self.lines.len(), |last| last + 1);
-        let seeded = self.plan.ledger.seed(self.plan.key, &self.plan.presets).join(&self.delimiter.to_string());
-
-        self.lines.insert(at, seeded);
-        self.index();
-    }
-
-    fn remove(&mut self, row: usize) -> bool {
-        let Some(at) = self.rows.get(row).copied() else {
-            return false;
-        };
-
-        self.lines.remove(at);
-        self.index();
-
-        true
-    }
-
-    fn restore(&mut self, vfs: &Vfs) -> bool {
-        let Ok(bytes) = fs::read(&self.plan.game) else {
-            warn!(path = %self.plan.game.display(), "Table editor could not read the vanilla file");
-
-            return false;
-        };
-
-        let vanilla = entry(&self.plan, &common::scrub(&bytes));
-        let at = self.rows.first().copied().unwrap_or(self.lines.len());
-
-        for line in self.rows.iter().rev() {
-            self.lines.remove(*line);
-        }
-
-        let at = at.min(self.lines.len());
-
-        for (offset, line) in vanilla.into_iter().enumerate() {
-            self.lines.insert(at + offset, line);
-        }
-
-        self.index();
-
-        self.persist(vfs)
-    }
-
-    fn destination(&self, vfs: &Vfs) -> Option<(PathBuf, Stamp)> {
-        if self.read_from != self.plan.game {
-            return Some((self.read_from.clone(), self.stamp));
-        }
-
-        let path = mods::ensure_as(vfs, &self.plan.target_mod, &self.plan.game, &self.plan.file)
-            .inspect_err(|err| warn!(source = %self.plan.game.display(), "Table editor could not stage the file: {}", err))
-            .ok()?;
-
-        if let Err(err) = vfs.create((self.plan.target_mod.as_str(), path.as_path())) {
-            warn!(path = %path.display(), "Table editor staged a file the index would not take: {}", err);
-        }
-
-        preview::stamp(&path).map(|stamp| (path, stamp))
-    }
-
-    fn persist(&mut self, vfs: &Vfs) -> bool {
-        let Some((path, stamp)) = self.destination(vfs) else {
-            self.failed = true;
-
-            return false;
-        };
-
-        let mut body = self.lines.join("\n");
-        body.push('\n');
-
-        match preview::save(&path, body.as_bytes(), stamp) {
-            Ok(fresh) => {
-                self.read_from = path;
-                self.stamp = fresh;
-                self.failed = false;
-
-                true
-            }
-            Err(err) => {
-                warn!(path = %path.display(), "Table editor could not write the file: {}", err);
-                self.failed = true;
-
-                false
-            }
-        }
-    }
-}
-
-fn typable(typed: &str) -> bool {
-    let digits = typed.strip_prefix('-').unwrap_or(typed);
-
-    digits.chars().all(|glyph| glyph.is_ascii_digit())
-}
-
-#[derive(Clone, PartialEq, Eq, Debug)]
-struct Pick {
-    raw: i32,
-    label: String,
-}
-
-impl std::fmt::Display for Pick {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(&self.label)
-    }
-}
-
-fn fixed_crowns() -> Vec<Pick> {
-    CROWN_LABELS.iter().enumerate().map(|(at, label)| Pick { raw: at as i32, label: (*label).to_owned() }).collect()
-}
-
-fn fixed_stages(plan: &Plan) -> Vec<Pick> {
-    plan.stages.iter().map(|(stage, name)| Pick { raw: *stage as i32, label: name.clone() }).collect()
-}
-
-fn crowns() -> Vec<Pick> {
-    let mut held = vec![Pick { raw: EVERY, label: "Every Crown".to_owned() }];
-
-    held.extend(CROWN_LABELS.iter().enumerate().map(|(at, label)| Pick { raw: at as i32, label: (*label).to_owned() }));
-
-    held
-}
-
-fn stages(plan: &Plan) -> Vec<Pick> {
-    let mut held = vec![Pick { raw: EVERY, label: "Every Stage".to_owned() }];
-
-    held.extend(plan.stages.iter().map(|(stage, name)| Pick { raw: *stage as i32, label: name.clone() }));
-
-    held
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Intent {
@@ -438,7 +84,7 @@ impl State {
     }
 
     pub(super) fn drifted(&self) -> bool {
-        self.draft.as_ref().is_some_and(Draft::drifted)
+        self.draft.as_ref().is_some_and(drifted)
     }
 
     pub(super) fn sync(&mut self, plan: Option<Plan>, vfs: &Vfs) {
@@ -454,7 +100,7 @@ impl State {
 
         let moved = current.plan.held(vfs).is_some() != (current.read_from != current.plan.game);
 
-        if current.plan != plan || current.drifted() || moved {
+        if current.plan != plan || drifted(current) || moved {
             self.draft = Draft::load(plan, vfs);
         }
     }
@@ -723,7 +369,7 @@ impl State {
         let current = draft.read(row, column);
         let chosen = options.iter().find(|pick| pick.raw == current).cloned();
 
-        pick_list(options, chosen, move |pick: Pick| Message::Chosen(row, column, pick.raw))
+        pick_list(options, chosen, move |pick: Choice| Message::Chosen(row, column, pick.raw))
             .text_size(INPUT_SIZE)
             .width(Length::Fill)
             .style(theme::combo_box)
@@ -731,13 +377,13 @@ impl State {
     }
 
     fn growth<'a>(&'a self, draft: &'a Draft, row: usize) -> Element<'a, Message> {
-        let options: Vec<Pick> = draft.plan.effects.iter().map(|(raw, label)| Pick { raw: *raw, label: label.clone() }).collect();
+        let options: Vec<Choice> = draft.plan.effects.iter().map(|(raw, label)| Choice { raw: *raw, label: label.clone() }).collect();
         let current = draft.read(row, GROWTH_EFFECT);
         let chosen = options.iter().find(|pick| pick.raw == current).cloned();
 
         let effect: Element<'_, Message> = match options.is_empty() {
             true => self.input(draft, row, GROWTH_EFFECT),
-            false => pick_list(options, chosen, move |pick: Pick| Message::Chosen(row, GROWTH_EFFECT, pick.raw))
+            false => pick_list(options, chosen, move |pick: Choice| Message::Chosen(row, GROWTH_EFFECT, pick.raw))
                 .placeholder(current.to_string())
                 .text_size(INPUT_SIZE)
                 .width(Length::Fill)
@@ -777,11 +423,11 @@ impl State {
 
         for pair in 0..EX_PAIRS {
             let group = EX_FIRST_PAIR + pair * 2;
-            let options: Vec<Pick> = draft.plan.effects.iter().map(|(raw, label)| Pick { raw: *raw, label: label.clone() }).collect();
+            let options: Vec<Choice> = draft.plan.effects.iter().map(|(raw, label)| Choice { raw: *raw, label: label.clone() }).collect();
             let held = draft.cell(row, group).trim().parse::<i32>().ok();
             let chosen = options.iter().find(|pick| Some(pick.raw) == held).cloned();
 
-            let pick = pick_list(options, chosen, move |pick: Pick| Message::Chosen(row, group, pick.raw))
+            let pick = pick_list(options, chosen, move |pick: Choice| Message::Chosen(row, group, pick.raw))
                 .placeholder(EX_EMPTY)
                 .text_size(INPUT_SIZE)
                 .width(Length::Fill)
@@ -849,7 +495,7 @@ impl State {
         let crown = draft.read(row, FORMATION_CROWN);
         let chosen_crown = crown_options.iter().find(|pick| pick.raw == crown).cloned();
 
-        let crown_pick = pick_list(crown_options, chosen_crown, move |pick: Pick| Message::Chosen(row, FORMATION_CROWN, pick.raw))
+        let crown_pick = pick_list(crown_options, chosen_crown, move |pick: Choice| Message::Chosen(row, FORMATION_CROWN, pick.raw))
             .text_size(INPUT_SIZE)
             .width(Length::Fill)
             .style(theme::combo_box);
@@ -858,7 +504,7 @@ impl State {
         let stage = draft.read(row, FORMATION_STAGE);
         let chosen_stage = stage_options.iter().find(|pick| pick.raw == stage).cloned();
 
-        let stage_pick = pick_list(stage_options, chosen_stage, move |pick: Pick| Message::Chosen(row, FORMATION_STAGE, pick.raw))
+        let stage_pick = pick_list(stage_options, chosen_stage, move |pick: Choice| Message::Chosen(row, FORMATION_STAGE, pick.raw))
             .text_size(INPUT_SIZE)
             .width(Length::Fill)
             .style(theme::combo_box);
@@ -891,7 +537,7 @@ impl State {
         let crown = draft.read(row, CROWN);
         let chosen_crown = crown_options.iter().find(|pick| pick.raw == crown).cloned();
 
-        let crown_pick = pick_list(crown_options, chosen_crown, move |pick: Pick| Message::Chosen(row, CROWN, pick.raw))
+        let crown_pick = pick_list(crown_options, chosen_crown, move |pick: Choice| Message::Chosen(row, CROWN, pick.raw))
             .text_size(INPUT_SIZE)
             .width(Length::Fill)
             .style(theme::combo_box);
@@ -900,7 +546,7 @@ impl State {
         let stage = draft.read(row, STAGE);
         let chosen_stage = stage_options.iter().find(|pick| pick.raw == stage).cloned();
 
-        let stage_pick = pick_list(stage_options, chosen_stage, move |pick: Pick| Message::Chosen(row, STAGE, pick.raw))
+        let stage_pick = pick_list(stage_options, chosen_stage, move |pick: Choice| Message::Chosen(row, STAGE, pick.raw))
             .text_size(INPUT_SIZE)
             .width(Length::Fill)
             .style(theme::combo_box);
@@ -948,41 +594,6 @@ impl State {
     }
 }
 
-pub(super) fn mark(plan: &Plan, vfs: &Vfs, reader: &mut Reader) -> Mark {
-    let Some(held) = plan.held(vfs) else {
-        return Mark::Same;
-    };
-
-    let rows = |path: &Path, reader: &mut Reader| reader.text(path).map(|body| entry(plan, &body)).filter(|rows| !rows.is_empty());
-
-    let ours = rows(&held, reader);
-    let theirs = rows(&plan.game, reader);
-
-    Mark::of(ours, theirs)
-}
-
-pub(super) fn reset(plan: Plan, vfs: &Vfs) -> bool {
-    Draft::load(plan, vfs).is_some_and(|mut draft| draft.restore(vfs))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{owned, Ledger};
-
-    #[test]
-    fn a_map_owns_only_the_rows_keyed_to_it() {
-        let lines: Vec<String> =
-            ["//mapID,crown", "3006,0,1,61", "3007,0,1,0", "3006,-1,-1,0", "x,1"].iter().map(|line| (*line).to_owned()).collect();
-
-        assert_eq!(owned(&lines, 3006, ',', 0), vec![1, 3]);
-
-        // EX_group keys a row by its second cell, and its comment lines never count
-        let grouped: Vec<String> = ["100,24020,0,0,1", "100,24021,0,0,1", "//24020"].iter().map(|line| (*line).to_owned()).collect();
-        assert_eq!(owned(&grouped, 24020, ',', 1), vec![0]);
-    }
-
-    #[test]
-    fn a_new_restriction_covers_every_crown_and_stage_and_keeps_the_trailing_cell() {
-        assert_eq!(Ledger::StageOption.seed(3006, &[]).join(","), "3006,-1,-1,0,0,0,0,0,0,");
-    }
+fn drifted(draft: &Draft) -> bool {
+    preview::stamp(&draft.read_from) != Some(draft.stamp)
 }

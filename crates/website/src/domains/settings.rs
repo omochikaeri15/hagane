@@ -9,7 +9,7 @@ use foundry::domains::cat::files as cat_files;
 use foundry::domains::sandbox::keybind::Bind;
 use foundry::domains::sandbox::{TERMS, purpose};
 use foundry::domains::settings::Settings as GameSettings;
-use foundry::domains::settings::{AnimSettings, COMBAT_HEIGHT_FLOOR, CatDataSettings, COMBAT_OPACITY_CEILING, CombatLayer, HitPositions, ReplaySource, SidebarBehavior, lang};
+use foundry::domains::settings::{AnimSettings, COMBAT_HEIGHT_FLOOR, CatDataSettings, COMBAT_OPACITY_CEILING, CombatLayer, ContextScope, EditorMode, HitPositions, ReplaySource, SidebarBehavior, lang};
 use foundry::systems::treasure::{ARCS, Catalog, Config as TreasureConfig, FULL_PERCENT};
 
 use crate::app::{Route, remember_settings};
@@ -20,6 +20,7 @@ use crate::systems::catalog;
 use crate::systems::context::{self, Shared};
 use crate::systems::library::Library;
 use crate::systems::images;
+use crate::systems::lock::ManageKeys;
 use crate::systems::turn::{self, Orientation};
 use crate::widget::{Drawer, Tip, Toggle, drawer};
 
@@ -31,6 +32,8 @@ const CHAPTER_TITLES: [[&str; 3]; 3] = [
 const ENTRY_DIGITS: usize = 4;
 const NONE_CODE: &str = "--";
 const LANGUAGE_ROW_HEIGHT: f64 = 32.0;
+const KEYS_HEADING: &str = "Keys & IV";
+const KEYS_BUTTON: &str = "Manage Keys";
 const NOTICE_HINT: &str = "Pop-up state is already default and can not be reset";
 
 #[derive(Clone, Copy, PartialEq)]
@@ -82,16 +85,18 @@ enum Tab {
     Enemies,
     Stages,
     Sandbox,
+    Mods,
     Animation,
     About,
 }
 
-const TABS: [(Tab, &str); 7] = [
+const TABS: [(Tab, &str); 8] = [
     (Tab::General, "General"),
     (Tab::Cats, "Cats"),
     (Tab::Enemies, "Enemies"),
     (Tab::Stages, "Stages"),
     (Tab::Sandbox, "Sandbox"),
+    (Tab::Mods, "Mods"),
     (Tab::Animation, "Animation"),
     (Tab::About, "About"),
 ];
@@ -252,6 +257,7 @@ pub(crate) fn Settings() -> Element {
                     Tab::Enemies => rsx! { Enemies { platform: platform.clone(), settings } },
                     Tab::Stages => rsx! { Stages { platform: platform.clone(), settings } },
                     Tab::Sandbox => rsx! { SandboxTab { platform: platform.clone(), settings } },
+                    Tab::Mods => rsx! { ModsTab { platform: platform.clone(), settings } },
                     Tab::Animation => rsx! { AnimationTab { platform: platform.clone(), settings } },
                     Tab::About => rsx! { About {} },
                 }
@@ -304,6 +310,7 @@ fn General(platform: Platform, settings: Signal<GameSettings>, globals: Option<S
     let route = use_route::<Route>();
     let addressed = platform.host().has_address_bar();
     let mut url_type = use_signal(|| platform.host().recall(URL_TYPE_KEY).filter(|kept| kept == URL_FOLLOWING).map_or(URL_DOMAIN, |_| URL_FOLLOWING));
+    let mut keys_open = use_signal(|| false);
     let url_label = URL_TYPES.iter().find(|(key, _)| *key == url_type()).map_or(URL_TYPES[0].1, |(_, label)| label);
     let mut file_check = use_signal(|| file_check_text(&platform));
     let held = settings.read();
@@ -360,7 +367,12 @@ fn General(platform: Platform, settings: Signal<GameSettings>, globals: Option<S
                 onpointercancel: move |_| release_cancel(),
             }
         }
+        ManageKeys { open: keys_open }
         div { class: "settings-sections",
+            div { class: "settings-section",
+                div { class: "settings-heading", "{KEYS_HEADING}" }
+                button { class: "btn btn-primary btn-manage", onclick: move |_| keys_open.set(true), "{KEYS_BUTTON}" }
+            }
             div { class: "settings-section",
                 div { class: "settings-heading", "System" }
                 if addressed {
@@ -808,6 +820,54 @@ fn Override(label: &'static str, hint: &'static str, fallback: i32, held: i32, s
                         onchange.call(parsed);
                     }
                 } }
+        }
+    }
+}
+
+const UNLOCK_LABEL: &str = "Unlock \"game\" Mount";
+const UNLOCK_HINT: &str = "Allows editing vanilla game files in place\nPrefer creating a Mod so the original data stays intact\nThe site's game files come from the file host and cannot be written";
+
+#[component]
+fn ModsTab(platform: Platform, settings: Signal<GameSettings>) -> Element {
+    let mode = settings.read().files.editor_mode;
+    let scope = settings.read().files.context_scope;
+    let scoping = platform.clone();
+
+    rsx! {
+        div { class: "settings-sections",
+            div { class: "settings-section",
+                div { class: "settings-heading", "Editor" }
+                label { class: "setting-row inline", title: scope.hint(),
+                    span { "Context Scope" }
+                    select { class: "combo", value: "{scope}",
+                        onchange: move |event: FormEvent| {
+                            if let Some(picked) = ContextScope::ALL.into_iter().find(|held| held.to_string() == event.value()) {
+                                apply(&scoping, settings, |next| next.files.context_scope = picked);
+                            }
+                        },
+                        for held in ContextScope::ALL {
+                            option { value: "{held}", selected: held == scope, "{held}" }
+                        }
+                    }
+                }
+                label { class: "setting-row inline", title: mode.hint(),
+                    span { "Editor Mode" }
+                    select { class: "combo", value: "{mode}",
+                        onchange: move |event: FormEvent| {
+                            if let Some(picked) = EditorMode::ALL.into_iter().find(|held| held.to_string() == event.value()) {
+                                apply(&platform, settings, |next| next.files.editor_mode = picked);
+                            }
+                        },
+                        for held in EditorMode::ALL {
+                            option { value: "{held}", selected: held == mode, "{held}" }
+                        }
+                    }
+                }
+                button { class: "toggle disabled", title: UNLOCK_HINT,
+                    span { class: "toggle-track" }
+                    span { class: "weak", "{UNLOCK_LABEL}" }
+                }
+            }
         }
     }
 }

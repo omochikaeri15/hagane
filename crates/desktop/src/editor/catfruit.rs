@@ -1,14 +1,8 @@
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use iced::alignment::Vertical;
 use iced::widget::{button, column, container, row, scrollable, text, text_input, toggler, Column};
 use iced::{Element, Length, Padding, Size, Task};
-use tracing::warn;
 
-use codex::common;
-use foundry::common::preview::{self, Stamp};
-use foundry::domains::mods;
+use foundry::common::preview;
 use foundry::domains::settings::EditorMode;
 use foundry::Vfs;
 
@@ -17,8 +11,6 @@ pub(crate) use foundry::systems::editor::catfruit::*;
 use crate::app::theme;
 use crate::common::feedback::{Slot, CONFIRM_LABEL, CONFIRM_SHORT_LABEL, FAILURE_LABEL};
 use crate::widget::{popup, smooth_scroll};
-
-use super::{Mark, Reader};
 
 const SIZE: Size = Size::new(440.0, 520.0);
 const POPUP: popup::Spec = popup::Spec::new(popup::Kind::Catfruit, SIZE);
@@ -43,255 +35,7 @@ const FRAME_GAP: f32 = 3.0;
 const FRAME_INSET: f32 = theme::CARD_BORDER_WIDTH + FRAME_GAP;
 
 const SYNC_LABEL: &str = "Sync With \"game\"";
-const MISSING_LABEL: &str = "This item is no longer in the file";
-const TEXT_HEADING: &str = "Text Keys";
-const GROWTH_HEADING: &str = "Grows Into";
-const SEED_LABEL: &str = "Seed";
-const GROUP_LABEL: &str = "Group";
-const SORT_LABEL: &str = "Sort Order";
-const REQUIRE_LABEL: &str = "Seeds Needed";
-const GUIDE_LABEL: &str = "Guide Text";
-const GROWTH_LABEL: &str = "Growth Text";
-const WEIGHT_LABEL: &str = "Weight";
-const GROWTH_NOTE: &str = "A seed grows into one of these items, picked by weight\nSeeds Needed is how many it takes (-1 means it can't be grown)";
-const EMPTY_GROWTH: &str = "Grows into nothing";
-const ADD_LABEL: &str = "Add";
-const ADD_HINT: &str = "Item ID";
 const REMOVE_LABEL: &str = "Remove";
-const COLUMN_LABEL: &str = "Column";
-const UNKNOWN_ITEM: &str = "Item";
-const DEFAULT_WEIGHT: u32 = 1;
-
-const KEY: usize = 0;
-const SEED: usize = 1;
-const GROUP: usize = 2;
-const SORT: usize = 3;
-const REQUIRE: usize = 4;
-const GUIDE: usize = 5;
-const GROWTH_TEXT: usize = 6;
-const GROWTH: usize = 7;
-
-#[derive(Clone, PartialEq)]
-pub(crate) struct Plan {
-    label: String,
-    file: String,
-    game: PathBuf,
-    target_mod: String,
-    values: EditorMode,
-    key: u32,
-    items: Vec<(u32, String)>,
-}
-
-pub(super) struct Seed {
-    pub(super) label: String,
-    pub(super) file: String,
-    pub(super) game: PathBuf,
-    pub(super) target_mod: String,
-    pub(super) values: EditorMode,
-    pub(super) key: u32,
-    pub(super) items: Vec<(u32, String)>,
-}
-
-pub(super) fn plan(seed: Seed) -> Plan {
-    let Seed { label, file, game, target_mod, values, key, mut items } = seed;
-
-    items.sort_unstable_by_key(|(id, _)| *id);
-
-    Plan { label, file, game, target_mod, values, key, items }
-}
-
-impl Plan {
-    fn held(&self, vfs: &Vfs) -> Option<PathBuf> {
-        mods::find(vfs, &self.target_mod, Path::new(&self.file))
-    }
-
-    fn source(&self, vfs: &Vfs) -> PathBuf {
-        self.held(vfs).unwrap_or_else(|| self.game.clone())
-    }
-
-    fn known(&self, id: u32) -> Option<&str> {
-        self.items.binary_search_by_key(&id, |(held, _)| *held).ok().and_then(|at| self.items.get(at)).map(|(_, name)| name.as_str())
-    }
-
-    fn name(&self, id: u32) -> String {
-        self.known(id).map_or_else(|| format!("{UNKNOWN_ITEM} {id}"), |name| format!("{name} ({id})"))
-    }
-}
-
-fn entry(body: &str, key: u32) -> Option<String> {
-    body.lines().find(|line| keyed(line) == Some(key)).map(str::to_owned)
-}
-
-fn numeric(typed: &str) -> bool {
-    let digits = typed.strip_prefix('-').unwrap_or(typed);
-
-    !digits.is_empty() && digits.chars().all(|glyph| glyph.is_ascii_digit())
-}
-
-struct Draft {
-    plan: Plan,
-    read_from: PathBuf,
-    stamp: Stamp,
-    lines: Vec<String>,
-    header: Vec<String>,
-    row: Option<usize>,
-    cells: Vec<String>,
-    failed: bool,
-}
-
-impl Draft {
-    fn load(plan: Plan, vfs: &Vfs) -> Option<Draft> {
-        let read_from = plan.source(vfs);
-
-        let bytes = fs::read(&read_from)
-            .inspect_err(|err| warn!(path = %read_from.display(), "Catfruit editor could not read the file: {}", err))
-            .ok()?;
-
-        let stamp = preview::stamp(&read_from)?;
-        let lines: Vec<String> = common::scrub(&bytes).lines().map(str::to_owned).collect();
-        let header = lines.first().filter(|line| keyed(line).is_none()).map_or_else(Vec::new, |line| line.split(DELIMITER).map(str::to_owned).collect());
-
-        let mut draft = Draft { plan, read_from, stamp, lines, header, row: None, cells: Vec::new(), failed: false };
-
-        draft.index();
-
-        Some(draft)
-    }
-
-    fn index(&mut self) {
-        self.row = self.lines.iter().position(|line| keyed(line) == Some(self.plan.key));
-        self.cells = self.row.and_then(|at| self.lines.get(at)).map_or_else(Vec::new, |line| line.split(DELIMITER).map(str::to_owned).collect());
-    }
-
-    fn drifted(&self) -> bool {
-        preview::stamp(&self.read_from) != Some(self.stamp)
-    }
-
-    fn cell(&self, at: usize) -> &str {
-        self.cells.get(at).map_or("", String::as_str)
-    }
-
-    fn growth(&self) -> Vec<(u32, u32)> {
-        self.cells.get(GROWTH..).unwrap_or_default().chunks(2).filter_map(|pair| Some((pair.first()?.trim().parse().ok()?, pair.get(1)?.trim().parse().ok()?))).collect()
-    }
-
-    fn stage(&mut self) -> bool {
-        let Some(at) = self.row else {
-            return false;
-        };
-
-        let line = self.cells.join(&DELIMITER.to_string());
-
-        let Some(slot) = self.lines.get_mut(at) else {
-            return false;
-        };
-
-        if *slot == line {
-            return false;
-        }
-
-        *slot = line;
-
-        true
-    }
-
-    fn write(&mut self, at: usize, value: &str) -> bool {
-        if self.row.is_none() || at == KEY || value.contains(DELIMITER) {
-            return false;
-        }
-
-        while self.cells.len() <= at {
-            self.cells.push(String::new());
-        }
-
-        if let Some(cell) = self.cells.get_mut(at) {
-            value.clone_into(cell);
-        }
-
-        self.stage()
-    }
-
-    fn set_growth(&mut self, growth: &[(u32, u32)]) -> bool {
-        if self.row.is_none() {
-            return false;
-        }
-
-        while self.cells.len() < GROWTH {
-            self.cells.push(String::new());
-        }
-
-        self.cells.truncate(GROWTH);
-        self.cells.extend(growth.iter().flat_map(|(weight, item)| [weight.to_string(), item.to_string()]));
-
-        self.stage()
-    }
-
-    fn restore(&mut self, vfs: &Vfs) -> bool {
-        let Ok(bytes) = fs::read(&self.plan.game) else {
-            warn!(path = %self.plan.game.display(), "Catfruit editor could not read the vanilla file");
-
-            return false;
-        };
-
-        let Some(original) = entry(&common::scrub(&bytes), self.plan.key) else {
-            warn!(path = %self.plan.game.display(), "Catfruit editor found no vanilla copy of this item");
-
-            return false;
-        };
-
-        let Some(slot) = self.row.and_then(|at| self.lines.get_mut(at)) else {
-            return false;
-        };
-
-        *slot = original;
-        self.index();
-
-        self.persist(vfs)
-    }
-
-    fn destination(&self, vfs: &Vfs) -> Option<(PathBuf, Stamp)> {
-        if self.read_from != self.plan.game {
-            return Some((self.read_from.clone(), self.stamp));
-        }
-
-        let path = mods::ensure_as(vfs, &self.plan.target_mod, &self.plan.game, &self.plan.file)
-            .inspect_err(|err| warn!(source = %self.plan.game.display(), "Catfruit editor could not stage the file: {}", err))
-            .ok()?;
-
-        if let Err(err) = vfs.create((self.plan.target_mod.as_str(), path.as_path())) {
-            warn!(path = %path.display(), "Catfruit editor staged a file the index would not take: {}", err);
-        }
-
-        preview::stamp(&path).map(|stamp| (path, stamp))
-    }
-
-    fn persist(&mut self, vfs: &Vfs) -> bool {
-        let Some((path, stamp)) = self.destination(vfs) else {
-            self.failed = true;
-
-            return false;
-        };
-
-        let mut body = self.lines.join("\n");
-        body.push('\n');
-
-        match preview::save(&path, body.as_bytes(), stamp) {
-            Ok(fresh) => {
-                self.read_from = path;
-                self.stamp = fresh;
-                self.failed = false;
-
-                true
-            }
-            Err(err) => {
-                warn!(path = %path.display(), "Catfruit editor could not write the file: {}", err);
-                self.failed = true;
-
-                false
-            }
-        }
-    }
-}
 
 #[derive(Clone, PartialEq, Eq)]
 enum Intent {
@@ -349,7 +93,7 @@ impl State {
     }
 
     pub(super) fn drifted(&self) -> bool {
-        self.draft.as_ref().is_some_and(Draft::drifted)
+        self.draft.as_ref().is_some_and(drifted)
     }
 
     pub(super) fn sync(&mut self, plan: Option<Plan>, vfs: &Vfs) {
@@ -365,7 +109,7 @@ impl State {
 
         let moved = current.plan.held(vfs).is_some() != (current.read_from != current.plan.game);
 
-        if current.plan != plan || current.drifted() || moved {
+        if current.plan != plan || drifted(current) || moved {
             self.typed = None;
             self.draft = Draft::load(plan, vfs);
         }
@@ -691,30 +435,6 @@ fn card(body: Element<'_, Message>) -> Element<'_, Message> {
     container(body).width(Length::Fill).padding(CARD_PADDING).style(theme::card_container_outlined).into()
 }
 
-pub(super) fn mark(plan: &Plan, vfs: &Vfs, reader: &mut Reader) -> Mark {
-    let Some(held) = plan.held(vfs) else {
-        return Mark::Same;
-    };
-
-    let ours = reader.text(&held).and_then(|body| entry(&body, plan.key));
-    let theirs = reader.text(&plan.game).and_then(|body| entry(&body, plan.key));
-
-    Mark::of(ours, theirs)
-}
-
-pub(super) fn reset(plan: Plan, vfs: &Vfs) -> bool {
-    Draft::load(plan, vfs).is_some_and(|mut draft| draft.restore(vfs))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{entry, keyed};
-
-    #[test]
-    fn a_catfruit_row_is_found_by_its_item_and_never_by_the_header() {
-        let body = "gatyaID\tseed\tgroup\n30\t1\t0\t0\t5\tguide\ttext\t97\t35\t3\t40\n35\t0\t0\t100\t-1\tguide\n";
-
-        assert_eq!(keyed("gatyaID\tseed"), None);
-        assert_eq!(entry(body, 35).as_deref(), Some("35\t0\t0\t100\t-1\tguide"));
-    }
+fn drifted(draft: &Draft) -> bool {
+    preview::stamp(&draft.read_from) != Some(draft.stamp)
 }

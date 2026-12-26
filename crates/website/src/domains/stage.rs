@@ -1,5 +1,5 @@
 mod battleground;
-mod category;
+pub(crate) mod category;
 mod continuation;
 mod filter;
 mod fixedlineup;
@@ -28,10 +28,12 @@ use foundry::systems::statblock::StageSheet;
 use crate::app::{self, Route};
 use crate::domains::{enemy, sandbox};
 use crate::platform::Platform;
+use crate::platform::edit::{Aimed, Sight};
 use crate::systems::catalog::{self, Load};
 use crate::systems::context::{self, Shared};
 use crate::systems::export;
 use crate::systems::library::Library;
+use crate::systems::menu::{self, Aim, Target};
 use crate::theme::SLIDE_MS;
 use crate::widget::{Drawer, HALTED, Halted, Hold, Status, drawer};
 
@@ -84,6 +86,12 @@ pub(crate) struct Data {
 
 #[derive(Clone)]
 pub(crate) struct Loaded(pub(crate) Rc<Data>);
+
+impl Loaded {
+    fn edition(&self) -> usize {
+        Rc::as_ptr(&self.0) as usize
+    }
+}
 
 impl PartialEq for Loaded {
     fn eq(&self, other: &Self) -> bool {
@@ -282,7 +290,7 @@ pub(crate) fn Browser(#[props(default)] routed: bool) -> Element {
     let span = CATEGORY_COLUMN_WIDTH + (columns - 1) as f32 * (COLUMN_WIDTH + COLUMN_SEPARATOR_WIDTH) + SIDEBAR_PADDING * 2.0;
     let push = settings.read().stages.sidebar_behavior == SidebarBehavior::Push;
     let shift = if push && open { span + SIDEBAR_PUSH_GAP } else { 0.0 };
-    let stamp = stage_id.as_ref().map(|id| format!("{}:{}:{}:{}", category::display_name(&id.category), id.map, id.stage, (state.crown)()));
+    let stamp = stage_id.as_ref().map(|id| format!("{}:{}:{}:{}:{:x}", category::display_name(&id.category), id.map, id.stage, (state.crown)(), data.edition()));
     let sliding = (state.sliding)();
     let main_class = if sliding { "stage-main scroll sliding" } else { "stage-main scroll" };
     let slot_class = match (open, sliding) {
@@ -523,6 +531,11 @@ struct Matching {
 
 #[component]
 fn StageView(data: Loaded, globals: Shared, stage_id: Option<GlobalStageId>, crown: u8, savings: Savings) -> Element {
+    let seen = stage_id.as_ref().map(|id| Sight { map: Some(GlobalMapId { category: id.category.clone(), map: id.map }), stage: Some(id.clone()), ..Sight::default() });
+
+    menu::reach(seen.iter().flat_map(|sight| [Aimed::StageData, Aimed::MapDrops, Aimed::StageDrops, Aimed::StageGround].map(|aimed| Target::Edit(aimed, sight.clone()))).collect());
+
+    let paged = menu::page();
     let Some(stage) = stage_id.as_ref().and_then(|stage_id| data.0.state.registry.stages.get(stage_id)) else {
         return rsx! {};
     };
@@ -534,22 +547,27 @@ fn StageView(data: Loaded, globals: Shared, stage_id: Option<GlobalStageId>, cro
     let preset = stage.fixed_lineups.get(&crown);
     let lineup = preset.map(|preset| core_fixedlineup::resolve_lineup(vfs, preset));
 
+    let sight = Sight { map: Some(map_key.clone()), stage: stage_id.clone(), ..Sight::default() };
+    let aimed = move |aimed: Aimed| Target::Edit(aimed, sight.clone());
+
     rsx! {
-        div { class: "stage-content",
-            {info::view(stage, map, &data.0.state, &globals, crown, rsx! { export::StageExportButtons { request: sheet_request(data.clone(), globals.clone(), stage_id.clone(), crown) } })}
+        div { class: "stage-content", oncontextmenu: move |event| paged.call(event),
+            Aim { target: aimed(Aimed::StageData),
+                {info::view(stage, map, &data.0.state, &globals, crown, rsx! { export::StageExportButtons { request: sheet_request(data.clone(), globals.clone(), stage_id.clone(), crown) } })}
+            }
             if materials::has_drops(map) {
                 div { class: "drop-tables",
-                    {materials::view(stage, map, crown, &globals)}
-                    {treasure::view(stage, &data.0.state, &globals)}
+                    Aim { target: aimed(Aimed::MapDrops), {materials::view(stage, map, crown, &globals)} }
+                    Aim { target: aimed(Aimed::StageDrops), {treasure::view(stage, &data.0.state, &globals)} }
                 }
             } else {
-                {treasure::view(stage, &data.0.state, &globals)}
+                Aim { target: aimed(Aimed::StageDrops), {treasure::view(stage, &data.0.state, &globals)} }
             }
             {continuation::view(stage, &data.0.state, &globals)}
             if let (Some(preset), Some(lineup)) = (preset, lineup.as_ref()) {
                 {fixedlineup::view(lineup, preset, &globals)}
             }
-            {battleground::view(stage, map, crown, savings, &data.0.state, &globals)}
+            Aim { target: aimed(Aimed::StageGround), {battleground::view(stage, map, crown, savings, &data.0.state, &globals)} }
         }
     }
 }

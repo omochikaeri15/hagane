@@ -16,6 +16,7 @@ use crate::domains::cat::combo as cat_combo;
 use crate::domains::cat::waiter as cat_waiter;
 use codex::combat::{Faction, Identity};
 use crate::domains::settings::EditorMode;
+use crate::Vfs;
 
 use super::tables::*;
 use super::{altar_key, combo_effect, drop_ids, figures, glossary_file, internal_name, item_label, prose, roster, visible_name, Focus, Pane, Pick, Realm, Sources, SEPARATOR};
@@ -1228,7 +1229,7 @@ pub fn prose_plan(sources: &Sources<'_>, pick: &Pick, target: Option<String>) ->
         _ => prose_target(sources, &focus, subject),
     }?;
 
-    let mut plans = prose_plans(&held);
+    let mut plans = prose_plans(&sources.vault.vfs, &held);
     let at = plans.iter().position(|plan| plan.file() == pick.file)?;
 
     Some(plans.swap_remove(at))
@@ -1326,10 +1327,10 @@ pub fn combo_name_target(sources: &Sources<'_>, focus: &Focus, line: Option<usiz
     })
 }
 
-pub fn prose_plans(target: &ProseTarget) -> Vec<prose::Plan> {
+pub fn prose_plans(vfs: &Vfs, target: &ProseTarget) -> Vec<prose::Plan> {
     let mount = mount(target.active_mod.as_deref(), target.unlocked);
 
-    plans(target, &target.asset.scopes(mount.target.is_some()), mount.target).into_iter().flatten().collect()
+    plans(vfs, target, &target.asset.scopes(mount.target.is_some()), mount.target).into_iter().flatten().collect()
 }
 
 pub fn exception(sources: &Sources<'_>, focus: &Focus, wanted: String) -> Option<Exception> {
@@ -1544,7 +1545,7 @@ pub fn mount<'a>(active_mod: Option<&'a str>, unlocked: bool) -> Mount<'a> {
     }
 }
 
-pub fn plans(target: &ProseTarget, scopes: &[Scope<'_>], target_mod: Option<&str>) -> Vec<Option<prose::Plan>> {
+pub fn plans(vfs: &Vfs, target: &ProseTarget, scopes: &[Scope<'_>], target_mod: Option<&str>) -> Vec<Option<prose::Plan>> {
     scopes
         .iter()
         .map(|scope| {
@@ -1571,7 +1572,7 @@ pub fn plans(target: &ProseTarget, scopes: &[Scope<'_>], target_mod: Option<&str
 
             let made = made.sourced().aiming(target.aim);
 
-            prose::seated(&made).then(|| made.over(target.rows.clone()))
+            prose::seated(&made, vfs).then(|| made.over(target.rows.clone()))
         })
         .collect()
 }

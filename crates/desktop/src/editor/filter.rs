@@ -1,14 +1,8 @@
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use iced::alignment::Vertical;
 use iced::widget::{button, column, container, pick_list, row, scrollable, text, text_input, Column};
 use iced::{Element, Length, Padding, Size, Task};
-use tracing::warn;
 
-use codex::common;
-use foundry::common::preview::{self, Stamp};
-use foundry::domains::mods;
+use foundry::common::preview;
 use foundry::domains::settings::EditorMode;
 use foundry::Vfs;
 
@@ -17,8 +11,6 @@ pub(crate) use foundry::systems::editor::filter::*;
 use crate::app::theme;
 use crate::common::feedback::{Slot, CONFIRM_LABEL, CONFIRM_SHORT_LABEL, FAILURE_LABEL};
 use crate::widget::{popup, smooth_scroll};
-
-use super::{Mark, Reader};
 
 const SIZE: Size = Size::new(400.0, 460.0);
 const POPUP: popup::Spec = popup::Spec::new(popup::Kind::ComboFilter, SIZE);
@@ -39,179 +31,7 @@ const FRAME_GAP: f32 = 3.0;
 const FRAME_INSET: f32 = theme::CARD_BORDER_WIDTH + FRAME_GAP;
 
 const SYNC_LABEL: &str = "Sync With \"game\"";
-const MISSING_LABEL: &str = "This tab is past the end of the file";
-const RAW_LABEL: &str = "Combo Effect IDs";
-const EMPTY_LABEL: &str = "This tab lists no combo effects";
-const ADD_HINT: &str = "Add a combo effect";
 const REMOVE_LABEL: &str = "Remove";
-const NOTE: &str = "The combo effects this tab of the combo list shows\nTab 0 is the tab that shows all of them";
-const LIST_JOINT: &str = ", ";
-const UNKNOWN_EFFECT: &str = "Effect";
-
-#[derive(Clone, PartialEq)]
-pub(crate) struct Plan {
-    label: String,
-    file: String,
-    game: PathBuf,
-    target_mod: String,
-    values: EditorMode,
-    line: usize,
-    effects: Vec<(i64, String)>,
-}
-
-pub(super) struct Seed {
-    pub(super) label: String,
-    pub(super) file: String,
-    pub(super) game: PathBuf,
-    pub(super) target_mod: String,
-    pub(super) values: EditorMode,
-    pub(super) line: usize,
-    pub(super) effects: Vec<(i64, String)>,
-}
-
-pub(super) fn plan(seed: Seed) -> Plan {
-    let Seed { label, file, game, target_mod, values, line, effects } = seed;
-
-    Plan { label, file, game, target_mod, values, line, effects }
-}
-
-impl Plan {
-    fn held(&self, vfs: &Vfs) -> Option<PathBuf> {
-        mods::find(vfs, &self.target_mod, Path::new(&self.file))
-    }
-
-    fn source(&self, vfs: &Vfs) -> PathBuf {
-        self.held(vfs).unwrap_or_else(|| self.game.clone())
-    }
-
-    fn name(&self, effect: i64) -> String {
-        self.effects.iter().find(|(id, _)| *id == effect).map_or_else(|| format!("{UNKNOWN_EFFECT} {effect}"), |(_, name)| name.clone())
-    }
-}
-
-fn render(effects: &[i64]) -> String {
-    let cells: Vec<String> = effects.iter().map(i64::to_string).collect();
-
-    cells.join(&DELIMITER.to_string())
-}
-
-fn entry(body: &str, line: usize) -> Option<String> {
-    body.lines().nth(line).map(str::to_owned)
-}
-
-struct Draft {
-    plan: Plan,
-    read_from: PathBuf,
-    stamp: Stamp,
-    lines: Vec<String>,
-    failed: bool,
-}
-
-impl Draft {
-    fn load(plan: Plan, vfs: &Vfs) -> Option<Draft> {
-        let read_from = plan.source(vfs);
-
-        let bytes = fs::read(&read_from)
-            .inspect_err(|err| warn!(path = %read_from.display(), "Combo filter editor could not read the file: {}", err))
-            .ok()?;
-
-        let stamp = preview::stamp(&read_from)?;
-        let lines: Vec<String> = common::scrub(&bytes).lines().map(str::to_owned).collect();
-
-        Some(Draft { plan, read_from, stamp, lines, failed: false })
-    }
-
-    fn drifted(&self) -> bool {
-        preview::stamp(&self.read_from) != Some(self.stamp)
-    }
-
-    fn present(&self) -> bool {
-        self.plan.line < self.lines.len()
-    }
-
-    fn effects(&self) -> Vec<i64> {
-        self.lines.get(self.plan.line).map_or_else(Vec::new, |line| listed(line))
-    }
-
-    fn put(&mut self, effects: &[i64]) -> bool {
-        let rendered = render(effects);
-
-        let Some(slot) = self.lines.get_mut(self.plan.line) else {
-            return false;
-        };
-
-        if *slot == rendered {
-            return false;
-        }
-
-        *slot = rendered;
-
-        true
-    }
-
-    fn restore(&mut self, vfs: &Vfs) -> bool {
-        let Ok(bytes) = fs::read(&self.plan.game) else {
-            warn!(path = %self.plan.game.display(), "Combo filter editor could not read the vanilla file");
-
-            return false;
-        };
-
-        let Some(original) = entry(&common::scrub(&bytes), self.plan.line) else {
-            warn!(path = %self.plan.game.display(), "Combo filter editor found no vanilla copy of this tab");
-
-            return false;
-        };
-
-        if let Some(slot) = self.lines.get_mut(self.plan.line) {
-            *slot = original;
-        }
-
-        self.persist(vfs)
-    }
-
-    fn destination(&self, vfs: &Vfs) -> Option<(PathBuf, Stamp)> {
-        if self.read_from != self.plan.game {
-            return Some((self.read_from.clone(), self.stamp));
-        }
-
-        let path = mods::ensure_as(vfs, &self.plan.target_mod, &self.plan.game, &self.plan.file)
-            .inspect_err(|err| warn!(source = %self.plan.game.display(), "Combo filter editor could not stage the file: {}", err))
-            .ok()?;
-
-        if let Err(err) = vfs.create((self.plan.target_mod.as_str(), path.as_path())) {
-            warn!(path = %path.display(), "Combo filter editor staged a file the index would not take: {}", err);
-        }
-
-        preview::stamp(&path).map(|stamp| (path, stamp))
-    }
-
-    fn persist(&mut self, vfs: &Vfs) -> bool {
-        let Some((path, stamp)) = self.destination(vfs) else {
-            self.failed = true;
-
-            return false;
-        };
-
-        let mut body = self.lines.join("\n");
-        body.push('\n');
-
-        match preview::save(&path, body.as_bytes(), stamp) {
-            Ok(fresh) => {
-                self.read_from = path;
-                self.stamp = fresh;
-                self.failed = false;
-
-                true
-            }
-            Err(err) => {
-                warn!(path = %path.display(), "Combo filter editor could not write the file: {}", err);
-                self.failed = true;
-
-                false
-            }
-        }
-    }
-}
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 struct Choice {
@@ -273,7 +93,7 @@ impl State {
     }
 
     pub(super) fn drifted(&self) -> bool {
-        self.draft.as_ref().is_some_and(Draft::drifted)
+        self.draft.as_ref().is_some_and(drifted)
     }
 
     pub(super) fn sync(&mut self, plan: Option<Plan>, vfs: &Vfs) {
@@ -289,7 +109,7 @@ impl State {
 
         let moved = current.plan.held(vfs).is_some() != (current.read_from != current.plan.game);
 
-        if current.plan != plan || current.drifted() || moved {
+        if current.plan != plan || drifted(current) || moved {
             self.typed = None;
             self.draft = Draft::load(plan, vfs);
         }
@@ -489,28 +309,6 @@ impl State {
     }
 }
 
-pub(super) fn mark(plan: &Plan, vfs: &Vfs, reader: &mut Reader) -> Mark {
-    let Some(held) = plan.held(vfs) else {
-        return Mark::Same;
-    };
-
-    let ours = reader.text(&held).and_then(|body| entry(&body, plan.line));
-    let theirs = reader.text(&plan.game).and_then(|body| entry(&body, plan.line));
-
-    Mark::of(ours, theirs)
-}
-
-pub(super) fn reset(plan: Plan, vfs: &Vfs) -> bool {
-    Draft::load(plan, vfs).is_some_and(|mut draft| draft.restore(vfs))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{listed, render};
-
-    #[test]
-    fn a_tab_round_trips_its_effect_ids() {
-        assert_eq!(listed("3\t6\t7\t10"), vec![3, 6, 7, 10]);
-        assert_eq!(render(&[3, 6, 7, 10]), "3\t6\t7\t10");
-    }
+fn drifted(draft: &Draft) -> bool {
+    preview::stamp(&draft.read_from) != Some(draft.stamp)
 }

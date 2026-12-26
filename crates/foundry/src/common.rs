@@ -1,3 +1,4 @@
+pub mod aim;
 pub mod architecture;
 pub mod assets;
 #[cfg(feature = "source")]
@@ -33,5 +34,6 @@ pub mod preview;
 #[cfg(feature = "addons")]
 pub mod process;
 pub mod region;
+pub mod saving;
 #[cfg(any(feature = "mods", feature = "import"))]
 pub mod solid;

@@ -1,6 +1,21 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+use codex::common;
+use tracing::warn;
 
 use crate::common::region;
+use crate::common::saving::Stamp;
+use crate::domains::mods;
+use crate::domains::settings::EditorMode;
+use crate::Vfs;
+
+use super::panel::{Action, Node, Panel, View};
+use super::{Mark, Pick, Reader, Sources};
+
+pub const MISSING_LABEL: &str = "This entry has no line in the file";
+pub const CELL_LABEL: &str = "Cell";
+pub const SPAN_LABEL: &str = "Line";
+const COMMENT: &str = "//";
 
 pub(super) const TALK_PREFIX: &str = "talk_";
 
@@ -614,3 +629,351 @@ const FORM_LINES: [[(usize, &str); 3]; 4] = [
 ];
 
 const TAB_EXTENSION: &str = "tsv";
+
+#[derive(Clone, PartialEq)]
+pub struct Plan {
+    pub label: String,
+    pub file: String,
+    pub game: PathBuf,
+    pub target_mod: String,
+    pub values: EditorMode,
+    pub layout: Layout,
+    pub key: u32,
+}
+
+pub struct Seed {
+    pub label: String,
+    pub file: String,
+    pub game: PathBuf,
+    pub target_mod: String,
+    pub values: EditorMode,
+    pub layout: Layout,
+    pub key: u32,
+}
+
+pub fn plan(seed: Seed) -> Plan {
+    let Seed { label, file, game, target_mod, values, layout, key } = seed;
+
+    Plan { label, file, game, target_mod, values, layout, key }
+}
+
+impl Plan {
+    pub fn held(&self, vfs: &Vfs) -> Option<PathBuf> {
+        mods::find(vfs, &self.target_mod, Path::new(&self.file))
+    }
+
+    pub fn source(&self, vfs: &Vfs) -> PathBuf {
+        self.held(vfs).unwrap_or_else(|| self.game.clone())
+    }
+
+    pub fn delimiter(&self) -> char {
+        delimiter_of(&self.file)
+    }
+}
+
+pub fn located(lines: &[String], layout: Layout, key: u32, delimiter: char) -> Option<usize> {
+    match layout.keyed() {
+        true => lines.iter().position(|line| keyed(line, delimiter) == Some(key)),
+        false => usize::try_from(key).ok().filter(|at| *at < lines.len()),
+    }
+}
+
+pub fn entry(body: &str, layout: Layout, key: u32, delimiter: char) -> Option<String> {
+    match layout.keyed() {
+        true => body.lines().find(|line| keyed(line, delimiter) == Some(key)).map(str::to_owned),
+        false => body.lines().nth(usize::try_from(key).ok()?).map(str::to_owned),
+    }
+}
+
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Line {
+    pub cells: Vec<String>,
+    pub trailing: bool,
+    pub tail: String,
+}
+
+impl Line {
+    pub fn split(raw: &str, delimiter: char, comments: bool) -> Line {
+        let (data, tail) = match raw.find(COMMENT).filter(|_| comments) {
+            Some(at) => {
+                let (data, comment) = raw.split_at(at);
+                let kept = data.trim_end();
+
+                (kept, format!("{}{comment}", &data[kept.len()..]))
+            }
+            None => (raw, String::new()),
+        };
+
+        let trailing = data.ends_with(delimiter);
+        let body = data.strip_suffix(delimiter).unwrap_or(data);
+
+        Line { cells: body.split(delimiter).map(str::to_owned).collect(), trailing, tail }
+    }
+
+    pub fn render(&self, delimiter: char) -> String {
+        let mut line = self.cells.join(&delimiter.to_string());
+
+        if self.trailing {
+            line.push(delimiter);
+        }
+
+        line.push_str(&self.tail);
+
+        line
+    }
+
+    pub fn cell(&self, at: usize) -> &str {
+        self.cells.get(at).map_or("", String::as_str)
+    }
+}
+
+pub struct Draft {
+    pub plan: Plan,
+    pub read_from: PathBuf,
+    pub stamp: Stamp,
+    pub lines: Vec<String>,
+    pub row: Option<usize>,
+    pub line: Line,
+    pub failed: bool,
+}
+
+impl Draft {
+    pub fn load(plan: Plan, vfs: &Vfs) -> Option<Draft> {
+        let read_from = plan.source(vfs);
+
+        let bytes = vfs.read(&read_from)
+            .inspect_err(|err| warn!(path = %read_from.display(), "Caption editor could not read the file: {}", err))
+            .ok()?;
+
+        let stamp = vfs.stamp(&read_from)?;
+        let lines: Vec<String> = common::scrub(&bytes).lines().map(str::to_owned).collect();
+
+        let mut draft = Draft { plan, read_from, stamp, lines, row: None, line: Line::default(), failed: false };
+
+        draft.index();
+
+        Some(draft)
+    }
+
+    pub fn index(&mut self) {
+        let delimiter = self.plan.delimiter();
+
+        let layout = self.plan.layout;
+
+        self.row = located(&self.lines, layout, self.plan.key, delimiter);
+        self.line = self.row.and_then(|at| self.lines.get(at)).map_or_else(Line::default, |raw| Line::split(raw, delimiter, layout.comments()));
+    }
+
+    pub fn write(&mut self, at: usize, typed: &str) -> bool {
+        let delimiter = self.plan.delimiter();
+
+        let layout = self.plan.layout;
+
+        if (layout.keyed() && at == KEY_CELL) || at >= layout.width().max(self.line.cells.len()) || typed.contains(delimiter) || typed.contains('\n') {
+            return false;
+        }
+
+        let Some(row) = self.row else {
+            return false;
+        };
+
+        while self.line.cells.len() <= at {
+            self.line.cells.push(String::new());
+        }
+
+        let Some(cell) = self.line.cells.get_mut(at) else {
+            return false;
+        };
+
+        typed.clone_into(cell);
+
+        let rendered = self.line.render(delimiter);
+
+        let Some(slot) = self.lines.get_mut(row) else {
+            return false;
+        };
+
+        if *slot == rendered {
+            return false;
+        }
+
+        *slot = rendered;
+
+        true
+    }
+
+    pub fn restore(&mut self, vfs: &Vfs) -> bool {
+        let Ok(bytes) = vfs.read(&self.plan.game) else {
+            warn!(path = %self.plan.game.display(), "Caption editor could not read the vanilla file");
+
+            return false;
+        };
+
+        let Some(original) = entry(&common::scrub(&bytes), self.plan.layout, self.plan.key, self.plan.delimiter()) else {
+            warn!(path = %self.plan.game.display(), "Caption editor found no vanilla copy of this entry");
+
+            return false;
+        };
+
+        let Some(slot) = self.row.and_then(|at| self.lines.get_mut(at)) else {
+            return false;
+        };
+
+        *slot = original;
+        self.index();
+
+        self.persist(vfs)
+    }
+
+    pub fn destination(&self, vfs: &Vfs) -> Option<(PathBuf, Stamp)> {
+        if self.read_from != self.plan.game {
+            return Some((self.read_from.clone(), self.stamp));
+        }
+
+        let path = mods::ensure_as(vfs, &self.plan.target_mod, &self.plan.game, &self.plan.file)
+            .inspect_err(|err| warn!(source = %self.plan.game.display(), "Caption editor could not stage the file: {}", err))
+            .ok()?;
+
+        if let Err(err) = vfs.publish(&self.plan.target_mod, &path) {
+            warn!(path = %path.display(), "Caption editor staged a file the index would not take: {}", err);
+        }
+
+        vfs.stamp(&path).map(|stamp| (path, stamp))
+    }
+
+    pub fn persist(&mut self, vfs: &Vfs) -> bool {
+        let Some((path, stamp)) = self.destination(vfs) else {
+            self.failed = true;
+
+            return false;
+        };
+
+        let mut body = self.lines.join("\n");
+        body.push('\n');
+
+        match vfs.save(&path, body.as_bytes(), stamp) {
+            Ok(fresh) => {
+                self.read_from = path;
+                self.stamp = fresh;
+                self.failed = false;
+
+                true
+            }
+            Err(err) => {
+                warn!(path = %path.display(), "Caption editor could not write the file: {}", err);
+                self.failed = true;
+
+                false
+            }
+        }
+    }
+}
+
+pub fn mark(plan: &Plan, vfs: &Vfs, reader: &mut Reader) -> Mark {
+    let Some(held) = plan.held(vfs) else {
+        return Mark::Same;
+    };
+
+    let delimiter = plan.delimiter();
+    let ours = reader.text(vfs, &held).and_then(|body| entry(&body, plan.layout, plan.key, delimiter));
+    let theirs = reader.text(vfs, &plan.game).and_then(|body| entry(&body, plan.layout, plan.key, delimiter));
+
+    Mark::of(ours, theirs)
+}
+
+pub fn reset(plan: Plan, vfs: &Vfs) -> bool {
+    Draft::load(plan, vfs).is_some_and(|mut draft| draft.restore(vfs))
+}
+
+pub fn planned(sources: &Sources<'_>, pick: &Pick, target: &str, layout: Layout, values: EditorMode) -> Option<Plan> {
+    let game = sources.vault.vfs.pristine(pick.file.as_str())?;
+
+    let key = match (layout.keyed(), pick.line) {
+        (true, _) => pick.key?,
+        (false, Some(line)) => u32::try_from(line).ok()?,
+        (false, None) => pick.cat?,
+    };
+
+    Some(plan(Seed { label: pick.label.clone(), file: pick.file.clone(), game, target_mod: target.to_owned(), values, layout, key }))
+}
+
+impl Panel for Draft {
+    fn view(&self) -> View {
+        let layout = self.plan.layout;
+        let line = |at: usize, label: String, tag: &str| Node::row(vec![Node::label(label).tag(tag), Node::input(at as u32, self.line.cell(at)).tag("control")]);
+
+        let listing = match (self.row.is_some(), self.plan.values) {
+            (false, _) => Node::missing(MISSING_LABEL),
+            (true, EditorMode::Raw) => Node::column(
+                (0..layout.width().max(self.line.cells.len()))
+                    .map(|at| match layout.keyed() && at == KEY_CELL {
+                        true => Node::row(vec![Node::label(format!("{CELL_LABEL} {}", at + 1)).tag("fill"), Node::text(self.line.cell(at)).tag("control")]),
+                        false => line(at, format!("{CELL_LABEL} {}", at + 1), "fill"),
+                    })
+                    .collect(),
+            )
+            .tag("raw"),
+            (true, EditorMode::Resolved) => {
+                let mut cards = Vec::new();
+
+                if let Some((first, count)) = layout.span() {
+                    let rows = (first..first + count).map(|at| line(at, format!("{SPAN_LABEL} {}", at - first + 1), "name"));
+
+                    cards.push(Node::card(std::iter::once(Node::heading(layout.title())).chain(rows).collect()));
+                }
+
+                for group in layout.groups() {
+                    let rows = group.cells.iter().map(|(at, label)| line(*at, (*label).to_owned(), "name"));
+
+                    cards.push(Node::card(std::iter::once(Node::heading(group.heading)).chain(rows).collect()));
+                }
+
+                cards.push(Node::remark(layout.note()));
+                Node::column(cards)
+            }
+        };
+
+        View::framed(self.plan.label.clone(), "captions", self.failed, listing)
+    }
+
+    fn act(&mut self, vfs: &Vfs, action: Action) {
+        if let Action::Typed(at, typed) = action
+            && self.write(at as usize, &typed)
+        {
+            self.persist(vfs);
+        }
+    }
+
+    fn restore(&mut self, vfs: &Vfs) -> bool {
+        Draft::restore(self, vfs)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{keyed, Line};
+
+    #[test]
+    fn a_text_line_rewrites_one_cell_and_keeps_its_closing_divider() {
+        let raw = "1|Slow Beam||Style text|";
+        let mut line = Line::split(raw, '|', false);
+
+        assert_eq!(keyed(raw, '|'), Some(1));
+        assert_eq!(line.render('|'), raw);
+
+        line.cells[2] = "Foundation text".to_owned();
+        assert_eq!(line.render('|'), "1|Slow Beam|Foundation text|Style text|");
+    }
+
+    #[test]
+    fn a_note_after_the_cells_rides_along_untouched() {
+        let raw = "Tap here|to begin|\u{ff20}|\t\t\t//a note";
+        let mut line = Line::split(raw, '|', true);
+
+        assert_eq!(line.cells, ["Tap here", "to begin", "\u{ff20}"]);
+        assert_eq!(line.render('|'), raw);
+
+        line.cells[1] = "to start".to_owned();
+        assert_eq!(line.render('|'), "Tap here|to start|\u{ff20}|\t\t\t//a note");
+    }
+}

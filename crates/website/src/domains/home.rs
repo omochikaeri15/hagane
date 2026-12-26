@@ -1,6 +1,7 @@
 use dioxus::prelude::*;
 
 use crate::app::Route;
+use crate::platform::Platform;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const TERMS_HEAD: &str = "Non-commercial";
@@ -71,6 +72,7 @@ fn Probe(class: &'static str, onwidth: EventHandler<f64>, children: Element) -> 
 #[component]
 pub(crate) fn Home() -> Element {
     let mut footing = use_signal(Footing::default);
+    let moused = use_context::<Platform>().host().fine_pointer();
     let placed = footing().place();
     let shown = if placed.ready { "visible" } else { "hidden" };
 
@@ -92,6 +94,9 @@ pub(crate) fn Home() -> Element {
                 }
                 div { class: "home-group", "Other" }
                 div { class: "home-row",
+                    if moused {
+                        Link { to: Route::Studio {}, class: "btn btn-primary home-nav", "Studio" }
+                    }
                     Link { to: Route::Settings {}, class: "btn btn-primary home-nav", "Settings" }
                 }
             }

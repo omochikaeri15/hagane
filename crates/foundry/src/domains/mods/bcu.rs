@@ -23,14 +23,18 @@ use codex::graphics::tools::crash::{Encoding, Fault, Sited};
 use serde::{Deserialize, Serialize};
 use tracing::{debug, error, info, warn};
 
-use crate::common::{architecture, ids::IdWidths, io::recase};
+use crate::common::aim::{self, Aim, Roster};
+#[cfg(feature = "mods")]
+use crate::common::io::recase;
+use crate::common::{architecture, ids::IdWidths};
 use crate::domains::cat::files as cat_files;
 use crate::domains::enemy::files as enemy_files;
 use crate::domains::stage::files as stage_files;
 use crate::domains::stage::{GlobalMapId, GlobalStageId, StageRegistry};
-use crate::domains::studio::{self, Aim, Roster};
 use crate::Vfs;
 
+use super::lodge;
+#[cfg(feature = "mods")]
 use super::{assets_root, create, locate, CACHE};
 
 const ANIMATIONS: &str = "animations";
@@ -44,7 +48,7 @@ const CASTLE_FAMILIES: [&str; 4] = ["rc", "ec", "wc", "sc"];
 const MUSIC_PREFIXES: [&str; 1] = ["snd"];
 const IMAGE_EXT: &str = "png";
 const DIGITS: usize = 4;
-const LEDGER: &str = "bcu.json";
+pub const LEDGER: &str = "bcu.json";
 const FRESH: char = '+';
 const TALENTED_FORM: usize = 2;
 const CASTLE_PACKS: [&str; 4] = ["000000", "000001", "000002", "000003"];
@@ -236,12 +240,24 @@ fn keyed(placed: Vec<Placed>) -> HashMap<Key, u32> {
 }
 
 impl Ledger {
+    #[cfg(feature = "mods")]
     fn path(mod_name: &str) -> PathBuf {
         Path::new(architecture::MODS).join(mod_name).join(CACHE).join(LEDGER)
     }
 
+    #[cfg(feature = "mods")]
     pub fn load(mod_name: &str) -> Self {
-        let saved: Saved = fs::read(Self::path(mod_name)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+        Self::parsed(fs::read(Self::path(mod_name)).ok().as_deref())
+    }
+
+    pub fn body(&self) -> Option<Vec<u8>> {
+        let saved = Saved { enemies: flat(&self.enemies), backgrounds: flat(&self.backgrounds), castles: flat(&self.castles), musics: flat(&self.musics) };
+
+        serde_json::to_vec_pretty(&saved).inspect_err(|err| warn!("Failed to write down what a BCU import placed: {}", err)).ok()
+    }
+
+    pub fn parsed(bytes: Option<&[u8]>) -> Self {
+        let saved: Saved = bytes.and_then(|bytes| serde_json::from_slice(bytes).ok()).unwrap_or_default();
 
         Self {
             enemies: keyed(saved.enemies),
@@ -251,6 +267,7 @@ impl Ledger {
         }
     }
 
+    #[cfg(feature = "mods")]
     fn save(&self, mod_name: &str) {
         let path = Self::path(mod_name);
         let saved = Saved {
@@ -450,13 +467,44 @@ pub struct Desk<'a> {
     mod_name: &'a str,
     own: Option<Vfs>,
     fresh: RefCell<HashMap<String, PathBuf>>,
+    lazy: bool,
 }
 
 impl<'a> Desk<'a> {
     pub fn light(vfs: &'a Vfs, mod_name: &'a str) -> Self {
-        Self { vfs, mod_name, own: None, fresh: RefCell::new(HashMap::new()) }
+        Self { vfs, mod_name, own: None, fresh: RefCell::new(HashMap::new()), lazy: vfs.lazy(mod_name) }
     }
 
+    fn seated(vfs: &'a Vfs, mod_name: &'a str) -> Result<Self, String> {
+        match vfs.lazy(mod_name) {
+            true => Ok(Self::light(vfs, mod_name)),
+            false => Self::indexed(vfs, mod_name),
+        }
+    }
+
+    #[cfg(not(feature = "mods"))]
+    fn indexed(_vfs: &'a Vfs, mod_name: &'a str) -> Result<Self, String> {
+        Err(format!("{mod_name} is not mounted"))
+    }
+
+    #[cfg(not(feature = "mods"))]
+    fn loose(&self, _name: &str) -> Option<PathBuf> {
+        None
+    }
+
+    #[cfg(feature = "mods")]
+    fn loose(&self, name: &str) -> Option<PathBuf> {
+        locate(&Path::new(architecture::MODS).join(self.mod_name), name)
+    }
+
+    fn filled(&self, path: &Path) -> bool {
+        match self.lazy {
+            true => self.vfs.read(path).is_ok_and(|held| !held.is_empty()),
+            false => fs::metadata(path).is_ok_and(|held| held.len() > 0),
+        }
+    }
+
+    #[cfg(feature = "mods")]
     fn indexed(vfs: &'a Vfs, mod_name: &'a str) -> Result<Self, String> {
         let own = Vfs::detached();
 
@@ -465,17 +513,21 @@ impl<'a> Desk<'a> {
             err.to_string()
         })?;
 
-        Ok(Self { vfs, mod_name, own: Some(own), fresh: RefCell::new(HashMap::new()) })
+        Ok(Self { vfs, mod_name, own: Some(own), fresh: RefCell::new(HashMap::new()), lazy: false })
     }
 
     fn held(&self, name: &str) -> Option<PathBuf> {
+        if self.lazy {
+            return self.vfs.rooted(self.mod_name, name);
+        }
+
         if let Some(path) = self.fresh.borrow().get(name) {
             return Some(path.clone());
         }
 
         match &self.own {
             Some(own) => own.rooted(self.mod_name, name),
-            None => locate(&Path::new(architecture::MODS).join(self.mod_name), name),
+            None => self.loose(name),
         }
     }
 
@@ -499,7 +551,7 @@ impl<'a> Desk<'a> {
                 let id = assets::effect_id(name)?;
                 let path = self.vfs.rooted(architecture::GAME, name)?;
 
-                fs::metadata(path).is_ok_and(|held| held.len() > 0).then_some(id)
+                self.filled(&path).then_some(id)
             })
             .collect();
 
@@ -511,12 +563,31 @@ impl<'a> Desk<'a> {
     fn table(&self, name: &str) -> Option<Vec<u8>> {
         let path = self.held(name).or_else(|| self.vfs.rooted(architecture::GAME, name))?;
 
-        fs::read(&path)
-            .inspect_err(|err| error!(path = %path.display(), "Failed to read a table to write BCU data into: {}", err))
-            .ok()
+        let read = match self.lazy {
+            true => self.vfs.read(&path).map(|held| held.to_vec()),
+            false => fs::read(&path),
+        };
+
+        read.inspect_err(|err| error!(path = %path.display(), "Failed to read a table to write BCU data into: {}", err)).ok()
     }
 
     fn write(&self, name: &str, body: &[u8]) -> io::Result<()> {
+        if self.lazy {
+            let placed = lodge(self.vfs, self.mod_name, name, body)?;
+
+            return self.vfs.publish(self.mod_name, &placed).map_err(io::Error::other);
+        }
+
+        self.shelve(name, body)
+    }
+
+    #[cfg(not(feature = "mods"))]
+    fn shelve(&self, name: &str, _body: &[u8]) -> io::Result<()> {
+        Err(io::Error::new(io::ErrorKind::NotFound, format!("{} is not mounted, so {name} has nowhere to go", self.mod_name)))
+    }
+
+    #[cfg(feature = "mods")]
+    fn shelve(&self, name: &str, body: &[u8]) -> io::Result<()> {
         if self.own.is_none() {
             return create(self.mod_name, name, body).map(|_| ());
         }
@@ -576,6 +647,16 @@ impl Probe {
 
         let checksum = cryptology::extract_password_checksum(&bytes, false).map_err(|err| {
             warn!(path = %path.display(), "The file is not a BCU pack: {}", err);
+            "This is not a BCU pack".to_string()
+        })?;
+
+        Ok(Self { bytes, checksum })
+    }
+
+    pub fn parse(bytes: Vec<u8>) -> Result<Self, String> {
+        let checksum = cryptology::extract_password_checksum(&bytes, false).map_err(|err| {
+            warn!("The uploaded file is not a BCU pack: {}", err);
+
             "This is not a BCU pack".to_string()
         })?;
 
@@ -705,7 +786,7 @@ impl Pack {
         };
 
         match item.kind {
-            Kind::Enemy | Kind::Form | Kind::Rig => match (item.kind, studio::resolve(typed, roster)) {
+            Kind::Enemy | Kind::Form | Kind::Rig => match (item.kind, aim::resolve(typed, roster)) {
                 (Kind::Enemy | Kind::Rig, aim @ Aim::Enemy { .. }) => Seat::Unit(aim),
                 (Kind::Form | Kind::Rig, aim @ Aim::Cat { .. }) => Seat::Unit(aim),
                 _ => Seat::None,
@@ -1015,7 +1096,7 @@ impl Pack {
     }
 
     pub fn install_many(&self, vfs: &Vfs, mod_name: &str, plan: &[(usize, Seat)], ledger: &mut Ledger) -> Vec<(usize, Result<Landed, String>)> {
-        let desk = match Desk::indexed(vfs, mod_name) {
+        let desk = match Desk::seated(vfs, mod_name) {
             Ok(desk) => desk,
             Err(reason) => return plan.iter().map(|(index, _)| (*index, Err(reason.clone()))).collect(),
         };
@@ -1033,7 +1114,10 @@ impl Pack {
             })
             .collect();
 
-        ledger.save(mod_name);
+        #[cfg(feature = "mods")]
+        if !desk.lazy {
+            ledger.save(mod_name);
+        }
 
         info!(mod_name, asked = plan.len(), landed = landed.iter().filter(|(_, result)| result.is_ok()).count(), "Imported BCU items into a mod");
 
@@ -1124,6 +1208,82 @@ mod tests {
         assert_eq!(ledger.enemy(&named("other", 4)), None);
         assert_eq!(ledger.castle(&named("000002", 7)), Some(7));
         assert_eq!(ledger.count(), 1);
+    }
+
+    struct Shelves(std::sync::Mutex<HashMap<(String, String), Vec<u8>>>);
+
+    impl crate::Loader for Shelves {
+        fn load(&self, name: &str) -> Option<std::sync::Arc<[u8]>> {
+            self.load_in("mod", name).or_else(|| self.load_in("game", name))
+        }
+
+        fn load_in(&self, mount: &str, name: &str) -> Option<std::sync::Arc<[u8]>> {
+            self.0.lock().expect("shelves").get(&(mount.to_owned(), name.to_owned())).map(|bytes| std::sync::Arc::from(bytes.as_slice()))
+        }
+    }
+
+    impl crate::Scribe for Shelves {
+        fn write(&self, mount: &str, name: &str, bytes: &[u8]) -> io::Result<()> {
+            self.0.lock().expect("shelves").insert((mount.to_owned(), name.to_owned()), bytes.to_vec());
+
+            Ok(())
+        }
+
+        fn remove(&self, mount: &str, name: &str) -> io::Result<()> {
+            self.0.lock().expect("shelves").remove(&(mount.to_owned(), name.to_owned()));
+
+            Ok(())
+        }
+    }
+
+    // The site has no mod folder. The desk an import works on has to find, read and write the
+    // mod's tables through the mounts alone, and fall back to the game's copy until it has its own.
+    #[test]
+    fn the_desk_reads_and_writes_a_mounted_mod_with_no_disk() {
+        use crate::Lazy;
+
+        let shelves = std::sync::Arc::new(Shelves(std::sync::Mutex::new(HashMap::from([
+            (("game".to_owned(), "table.csv".to_owned()), b"game".to_vec()),
+            (("game".to_owned(), "empty.csv".to_owned()), Vec::new()),
+        ]))));
+        let vfs = Vfs::with_priority(&[]);
+
+        vfs.create(Lazy { key: "game", names: vec![Box::from("table.csv"), Box::from("empty.csv")], withheld: Vec::new() }).expect("game");
+        vfs.create(Lazy { key: "mod", names: Vec::new(), withheld: Vec::new() }).expect("mod");
+        vfs.install(std::sync::Arc::clone(&shelves) as std::sync::Arc<dyn crate::Loader>);
+        vfs.inscribe(std::sync::Arc::clone(&shelves) as std::sync::Arc<dyn crate::Scribe>);
+
+        let desk = Desk::seated(&vfs, "mod").expect("a mounted mod needs no folder");
+
+        assert!(desk.lazy);
+        assert_eq!(desk.held("table.csv"), None);
+        assert_eq!(desk.table("table.csv").as_deref(), Some(b"game".as_slice()));
+        assert!(desk.filled(&vfs.rooted("game", "table.csv").expect("game copy")));
+        assert!(!desk.filled(&vfs.rooted("game", "empty.csv").expect("empty copy")));
+
+        desk.write("table.csv", b"ours").expect("written");
+        desk.write("fresh.csv", b"new").expect("written");
+
+        assert!(desk.held("table.csv").is_some());
+        assert_eq!(desk.table("table.csv").as_deref(), Some(b"ours".as_slice()));
+        assert_eq!(desk.table("fresh.csv").as_deref(), Some(b"new".as_slice()));
+        assert_eq!(shelves.0.lock().expect("shelves").get(&("game".to_owned(), "table.csv".to_owned())).map(Vec::as_slice), Some(b"game".as_slice()));
+    }
+
+    // What an import placed has to come back from its own bytes, wherever a front end keeps them.
+    #[test]
+    fn the_ledger_survives_being_written_down() {
+        let mut ledger = Ledger::default();
+
+        ledger.enemies.insert(("abc".to_owned(), 4), 297);
+        ledger.musics.insert(("abc".to_owned(), 1), 12);
+
+        let body = ledger.body().expect("a body");
+        let read = Ledger::parsed(Some(&body));
+
+        assert_eq!(read.enemies, ledger.enemies);
+        assert_eq!(read.musics, ledger.musics);
+        assert_eq!(Ledger::parsed(None).count(), 0);
     }
 
     // BCU saves a pack's own animations under a prefixed folder name, which is not part of the name.

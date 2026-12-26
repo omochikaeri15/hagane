@@ -77,6 +77,18 @@ pub mod shared {
     }
 }
 
+pub mod spare {
+    use super::*;
+
+    pub fn serialize<S: Serializer>(bytes: &Option<Arc<[u8]>>, serializer: S) -> Result<S::Ok, S::Error> {
+        bytes.as_deref().map(Raw).serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Arc<[u8]>>, D::Error> {
+        Option::<Owned<Arc<[u8]>>>::deserialize(deserializer).map(|held| held.map(|held| held.0))
+    }
+}
+
 pub mod files {
     use super::*;
 

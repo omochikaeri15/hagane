@@ -9,12 +9,12 @@ use foundry::common::preview::{self, Preview, Stamp};
 use foundry::domains::mods;
 use foundry::Vfs;
 
+pub(crate) use foundry::systems::editor::artwork::{mark, mod_copy, plan, Plan, MISSING_LABEL, PNG_EXTENSIONS, UPLOAD_LABEL};
+
 use crate::app::theme;
 use crate::common::dialog;
 use crate::common::feedback::{Slot, CONFIRM_LABEL, FAILURE_LABEL};
 use crate::widget::{picture, popup};
-
-use super::Mark;
 
 const SIZE: Size = Size::new(440.0, 480.0);
 const POPUP: popup::Spec = popup::Spec::new(popup::Kind::Artwork, SIZE);
@@ -27,26 +27,11 @@ const FRAME_GAP: f32 = 3.0;
 const FRAME_INSET: f32 = theme::CARD_BORDER_WIDTH + FRAME_GAP;
 const NOTICE_SIZE: f32 = 14.0;
 
-const UPLOAD_LABEL: &str = "Upload New PNG";
 const SYNC_LABEL: &str = "Sync With \"game\"";
-const MISSING_LABEL: &str = "No image yet";
 const PNG_FILTER: &str = "PNG Image";
-const PNG_EXTENSIONS: &[&str] = &["png"];
 
 pub(super) fn kind() -> popup::Kind {
     POPUP.kind()
-}
-
-#[derive(Clone, PartialEq)]
-pub(crate) struct Plan {
-    label: String,
-    file: String,
-    game: Option<PathBuf>,
-    target_mod: String,
-}
-
-pub(super) fn plan(label: String, file: String, game: Option<PathBuf>, target_mod: String) -> Plan {
-    Plan { label, file, game, target_mod }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -100,10 +85,6 @@ impl Draft {
     fn moved(&self, vfs: &Vfs) -> bool {
         mod_copy(&self.plan, vfs).is_some() != self.owned
     }
-}
-
-fn mod_copy(plan: &Plan, vfs: &Vfs) -> Option<PathBuf> {
-    mods::find(vfs, &plan.target_mod, Path::new(&plan.file))
 }
 
 #[derive(Default)]
@@ -279,17 +260,6 @@ impl State {
             .padding(BUTTON_PADDING)
             .style(style)
     }
-}
-
-pub(super) fn mark(plan: &Plan, vfs: &Vfs) -> Mark {
-    let Some(held) = mod_copy(plan, vfs) else {
-        return Mark::Same;
-    };
-
-    let ours = fs::read(&held).ok();
-    let theirs = plan.game.as_deref().and_then(|game| fs::read(game).ok());
-
-    Mark::of(ours, theirs)
 }
 
 pub(super) fn reset(plan: &Plan, vfs: &Vfs) -> bool {

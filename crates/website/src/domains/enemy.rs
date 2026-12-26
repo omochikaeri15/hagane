@@ -20,13 +20,16 @@ use foundry::systems::combat::registry::{
 use crate::app::{self, Route};
 use crate::domains::cat::icons::{self, IMG015};
 use crate::domains::cat::{abilities, header_class};
+use crate::domains::studio::Unit;
 use crate::platform::Platform;
+use crate::platform::edit::{Aimed, Sight};
 use crate::systems::catalog::{self, Load};
 use crate::systems::context::{self, Shared};
 use crate::systems::dials::{BlockToggle, Dials};
 use crate::systems::export::{self, Shot, Statblock};
 use crate::systems::images::{self, Pictures};
 use crate::systems::library::Library;
+use crate::systems::menu::{self, Aim, Target};
 use crate::systems::picture::Pic;
 use crate::widget::{Drawer, FitWidth, HALTED, Halted, Hold, NameBox, Settled, StatFrames, StatHeader, StatValue, Status, drawer, header, span};
 
@@ -214,6 +217,7 @@ fn Detail(enemy: SelectedEnemy, globals: Shared) -> Element {
     let navigator = use_navigator();
     let enemy = enemy.0;
     let id = enemy.id;
+    let aimed = move |aimed: Aimed| Target::Edit(aimed, Sight { enemy: Some(id), ..Sight::default() });
     let show_invalid = settings.read().show_invalid_enemies();
     let shared = globals.clone();
     let stats = use_memo(use_reactive!(|(id, shared, show_invalid)| scanner::scan_single(id, shared.0.vault(), show_invalid).map(|entry| entry.stats)));
@@ -232,6 +236,15 @@ fn Detail(enemy: SelectedEnemy, globals: Shared) -> Element {
         }
     }));
     let tab = (state.tab)();
+    let reached = match tab {
+        DetailTab::Abilities => vec![aimed(Aimed::EnemyIcon), aimed(Aimed::EnemyName), aimed(Aimed::EnemyAttributes)],
+        DetailTab::Details => vec![aimed(Aimed::EnemyIcon), aimed(Aimed::EnemyName), aimed(Aimed::EnemyDescription)],
+        DetailTab::Animation => vec![Target::Animation(Unit::Enemy(id), enemy_animation::set_id(&enemy)), aimed(Aimed::EnemyIcon), aimed(Aimed::EnemyName)],
+    };
+
+    menu::reach(reached);
+
+    let paged = menu::page();
     let tab_buttons = TABS.iter().map(|(which, label)| {
         let which = *which;
         let class = header_class(tab == which, true, false);
@@ -248,20 +261,24 @@ fn Detail(enemy: SelectedEnemy, globals: Shared) -> Element {
 
     rsx! {
         Hold { stamp: format!("{id}:{tab:?}"),
-        div { class: "detail",
+        div { class: "detail", oncontextmenu: move |event| paged.call(event),
             div { class: "detail-header",
                 div { class: "header-buttons",
                     div { class: "tab-row", {tab_buttons} }
                 }
                 div { class: "rule" }
                 div { class: "detail-row",
-                    div { class: "icon-box bottom",
-                        if let Some((url, width, height)) = icon {
-                            Pic { url, alt: name.clone(), style: format!("width: {width}px; height: {height}px;") }
+                    Aim { target: aimed(Aimed::EnemyIcon),
+                        div { class: "icon-box bottom",
+                            if let Some((url, width, height)) = icon {
+                                Pic { url, alt: name.clone(), style: format!("width: {width}px; height: {height}px;") }
+                            }
                         }
                     }
                     div { class: "info-box",
-                        NameBox { name: name.clone(), width: name_size.0, height: name_size.1, wrap_width: name_size.2 }
+                        Aim { target: aimed(Aimed::EnemyName),
+                            NameBox { name: name.clone(), width: name_size.0, height: name_size.1, wrap_width: name_size.2 }
+                        }
                         div { class: "id-text weak", "ID: {id_text}" }
                         label { class: "level-row",
                             span { "Magnify:" }
@@ -284,7 +301,7 @@ fn Detail(enemy: SelectedEnemy, globals: Shared) -> Element {
                                     Dials { stats: enemy.stats.clone(), lens: state.lens, versus: (state.versus)() }
                                     BlockToggle { versus: state.versus, store: BLOCK_KEY }
                                 }
-                                div { class: "vrule tall" }
+                                div { class: "vrule tall snug" }
                                 export::ExportButtons { request: shot }
                             },
                             DetailTab::Animation => rsx! { crate::systems::animation::DebugToggles {} },
@@ -311,10 +328,16 @@ fn Detail(enemy: SelectedEnemy, globals: Shared) -> Element {
                         let held = stats();
                         let current = held.as_ref().unwrap_or(&enemy.stats);
 
-                        abilities_tab(&enemy, current, &globals, &pictures, (state.magnification)(), Lens { versus: (state.versus)(), ..(state.lens)() })
+                        let shown = abilities_tab(&enemy, current, &globals, &pictures, (state.magnification)(), Lens { versus: (state.versus)(), ..(state.lens)() });
+
+                        rsx! { Aim { target: aimed(Aimed::EnemyAttributes), {shown} } }
                     }
-                    DetailTab::Details => details_tab(&enemy),
-                    DetailTab::Animation => rsx! { crate::systems::animation::EnemyViewer { enemy: SelectedEnemy(Rc::clone(&enemy)), globals: globals.clone() } },
+                    DetailTab::Details => rsx! { Aim { target: aimed(Aimed::EnemyDescription), {details_tab(&enemy)} } },
+                    DetailTab::Animation => rsx! {
+                        Aim { target: Target::Animation(Unit::Enemy(id), enemy_animation::set_id(&enemy)),
+                            crate::systems::animation::EnemyViewer { enemy: SelectedEnemy(Rc::clone(&enemy)), globals: globals.clone() }
+                        }
+                    },
                 }
             }
         }

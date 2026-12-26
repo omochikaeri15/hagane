@@ -456,8 +456,10 @@ impl Board<'_> {
         let span = window.span.clamp(NARROWEST, self.widest());
         let (low, _) = authored(&self.lanes);
         let leeway = span * LEEWAY_SHARE;
-        let least = (low.min(self.cadence.lead) as f64) - leeway;
-        let most = ((self.cadence.extent as f64) + leeway - span).max(least);
+        let start = low.min(self.cadence.lead) as f64;
+        let least = start - leeway;
+        let rested = start - span * MARGIN / (1.0 + MARGIN * 2.0);
+        let most = ((self.cadence.extent as f64) + leeway - span).max(rested);
 
         Message::Framed(
             self.part,
@@ -471,9 +473,9 @@ impl Board<'_> {
 
     fn widest(&self) -> f64 {
         let (low, high) = authored(&self.lanes);
-        let reach = (self.cadence.extent - low.min(self.cadence.lead)).max(high - low).max(1);
+        let reach = (self.cadence.extent - low.min(self.cadence.lead)).max(high - low);
 
-        (reach as f64) * WIDEST_SHARE
+        (reach as f64).max(NARROWEST) * WIDEST_SHARE
     }
 }
 

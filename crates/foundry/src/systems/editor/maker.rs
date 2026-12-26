@@ -1,5 +1,4 @@
 use std::collections::{HashMap, HashSet};
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use tracing::warn;
@@ -419,7 +418,7 @@ pub fn build(drafts: Vec<Result<Draft, String>>, vfs: &Vfs) -> Vec<Result<Fresh,
 
 fn written(making: &Making, vfs: &Vfs, mod_name: &str, seat: Option<(u32, usize)>) -> bool {
     for (name, bytes) in authored(making, seat.unwrap_or_default()) {
-        let Ok(path) = mods::create(mod_name, &name, &bytes) else {
+        let Ok(path) = mods::lodge(vfs, mod_name, &name, &bytes) else {
             warn!(name, "Could not write a new stage file into the mod");
 
             return false;
@@ -455,13 +454,13 @@ pub fn unmake(making: &Making, vfs: &Vfs) -> bool {
     for name in held {
         let Some(path) = vfs.rooted(mount, &name) else { continue };
 
-        if let Err(err) = fs::remove_file(&path) {
+        if let Err(err) = vfs.remove(&path) {
             warn!(path = %path.display(), "Could not remove a file: {}", err);
 
             continue;
         }
 
-        vfs.destroy((mount, path.as_path()));
+        vfs.retract(mount, &path);
     }
 
     if making.whole_map {
@@ -491,7 +490,7 @@ fn seat_layout(making: &Making, vfs: &Vfs, mod_name: &str) -> Option<(u32, usize
         return None;
     };
 
-    let source = read_text(&path)?;
+    let source = read_text(vfs, &path)?;
 
     let Some(counted) = authoring::section_len(&source, section) else {
         warn!(file = name, section, "The layout has no section for this map");
@@ -512,7 +511,7 @@ fn seat_layout(making: &Making, vfs: &Vfs, mod_name: &str) -> Option<(u32, usize
     if counted < wanted {
         let grown = authoring::resized_layout(&source, section, wanted)?;
 
-        if !rewrite(&path, &grown) {
+        if !rewrite(vfs, &path, &grown) {
             return None;
         }
     }
@@ -532,13 +531,13 @@ fn fork(vfs: &Vfs, mod_name: &str, layout: u32, source: &str, section: usize, st
     let (images, art) = staged(vfs, Some(mod_name), stage_files::MAP_IMAGES)?;
     let row = authoring::borrowed_art(&art, layout, fresh);
 
-    let path = mods::create(mod_name, &stage_files::layout_file(fresh), body.as_bytes())
+    let path = mods::lodge(vfs, mod_name, &stage_files::layout_file(fresh), body.as_bytes())
         .inspect_err(|err| warn!(layout = fresh, "Could not write a map layout into the mod: {}", err))
         .ok()?;
 
     publish(vfs, mod_name, &path);
 
-    rewrite(&images, &authoring::with_art(&art, fresh, &row)).then_some((fresh, 0))
+    rewrite(vfs, &images, &authoring::with_art(&art, fresh, &row)).then_some((fresh, 0))
 }
 
 fn shrunk(making: &Making, vfs: &Vfs, mount: &str, seat: Option<(u32, usize)>) -> bool {
@@ -552,7 +551,7 @@ fn shrunk(making: &Making, vfs: &Vfs, mount: &str, seat: Option<(u32, usize)>) -
         return true;
     };
 
-    let Some(source) = read_text(&path) else {
+    let Some(source) = read_text(vfs, &path) else {
         return false;
     };
 
@@ -572,7 +571,7 @@ fn shrunk(making: &Making, vfs: &Vfs, mount: &str, seat: Option<(u32, usize)>) -
         return false;
     }
 
-    authoring::resized_layout(&source, section, stage).is_some_and(|body| rewrite(&path, &body))
+    authoring::resized_layout(&source, section, stage).is_some_and(|body| rewrite(vfs, &path, &body))
 }
 
 fn retire(vfs: &Vfs, mount: &str, layout: u32) {
@@ -586,16 +585,16 @@ fn retire(vfs: &Vfs, mount: &str, layout: u32) {
         return;
     };
 
-    if let Err(err) = fs::remove_file(&path) {
+    if let Err(err) = vfs.remove(&path) {
         warn!(path = %path.display(), "Could not remove a map layout: {}", err);
 
         return;
     }
 
-    vfs.destroy((mount, path.as_path()));
+    vfs.retract(mount, &path);
 
     if let Some((images, art)) = staged(vfs, Some(mount), stage_files::MAP_IMAGES) {
-        rewrite(&images, &authoring::without_art(&art, layout));
+        rewrite(vfs, &images, &authoring::without_art(&art, layout));
     }
 }
 
@@ -608,20 +607,20 @@ fn next_layout(vfs: &Vfs) -> Option<u32> {
 }
 
 fn publish(vfs: &Vfs, mount: &str, path: &Path) {
-    if let Err(err) = vfs.create((mount, path)) {
+    if let Err(err) = vfs.publish(mount, path) {
         warn!(path = %path.display(), "Wrote a file the index would not take: {}", err);
     }
 }
 
-fn read_text(path: &Path) -> Option<String> {
-    fs::read(path)
+fn read_text(vfs: &Vfs, path: &Path) -> Option<String> {
+    vfs.read(path)
         .inspect_err(|err| warn!(path = %path.display(), "Could not read a table: {}", err))
         .ok()
         .map(|bytes| common::scrub(&bytes))
 }
 
 pub fn read_named(vfs: &Vfs, name: &str) -> Option<String> {
-    vfs.find(name).and_then(|path| read_text(&path))
+    vfs.find(name).and_then(|path| read_text(vfs, &path))
 }
 
 fn staged(vfs: &Vfs, target_mod: Option<&str>, name: &str) -> Option<(PathBuf, String)> {
@@ -640,13 +639,13 @@ fn staged(vfs: &Vfs, target_mod: Option<&str>, name: &str) -> Option<(PathBuf, S
         None => vfs.rooted(architecture::GAME, name)?,
     };
 
-    let body = read_text(&path)?;
+    let body = read_text(vfs, &path)?;
 
     Some((path, body))
 }
 
-fn rewrite(path: &Path, body: &str) -> bool {
-    fs::write(path, body.as_bytes())
+fn rewrite(vfs: &Vfs, path: &Path, body: &str) -> bool {
+    vfs.write(path, body.as_bytes())
         .inspect_err(|err| warn!(path = %path.display(), "Could not write a table: {}", err))
         .is_ok()
 }
@@ -673,7 +672,7 @@ fn data_row(making: &Making, vfs: &Vfs, adding: bool, seat: Option<(u32, usize)>
         (false, None) => body,
     };
 
-    rewrite(&path, &body)
+    rewrite(vfs, &path, &body)
 }
 
 fn name_seat(making: &Making, body: &str, delimiter: char) -> usize {
@@ -713,7 +712,7 @@ fn name_seated_in(making: &Making, vfs: &Vfs, adding: bool, file: &str) -> bool 
         (false, false) => authoring::without_cell(&body, delimiter, at, making.name_cell),
     };
 
-    rewrite(&path, &body)
+    rewrite(vfs, &path, &body)
 }
 
 fn option_row(making: &Making, vfs: &Vfs, adding: bool) -> bool {
@@ -734,7 +733,7 @@ fn option_row(making: &Making, vfs: &Vfs, adding: bool) -> bool {
         (false, None) => return true,
     };
 
-    rewrite(&path, &body)
+    rewrite(vfs, &path, &body)
 }
 
 #[cfg(test)]

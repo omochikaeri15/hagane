@@ -1,14 +1,8 @@
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use iced::alignment::Vertical;
 use iced::widget::{button, column, container, row, scrollable, text, text_input, Column};
 use iced::{Element, Length, Padding, Size, Task};
-use tracing::warn;
 
-use codex::common;
-use foundry::common::preview::{self, Stamp};
-use foundry::domains::mods;
+use foundry::common::preview;
 use foundry::domains::settings::EditorMode;
 use foundry::Vfs;
 
@@ -17,8 +11,6 @@ pub(crate) use foundry::systems::editor::roster::*;
 use crate::app::theme;
 use crate::common::feedback::{Slot, CONFIRM_LABEL, CONFIRM_SHORT_LABEL, FAILURE_LABEL};
 use crate::widget::{popup, smooth_scroll};
-
-use super::{Mark, Reader};
 
 const SIZE: Size = Size::new(420.0, 480.0);
 const POPUP: popup::Spec = popup::Spec::new(popup::Kind::Roster, SIZE);
@@ -41,245 +33,7 @@ const FRAME_GAP: f32 = 3.0;
 const FRAME_INSET: f32 = theme::CARD_BORDER_WIDTH + FRAME_GAP;
 
 const SYNC_LABEL: &str = "Sync With \"game\"";
-const MISSING_LABEL: &str = "This set is no longer in the file";
-const RAW_LABEL: &str = "Entries";
-const RAW_NOTE: &str = "Comma-separated, in the order the file holds them\nThe closing -1 is kept for you";
-const EMPTY_UNITS: &str = "Nothing in this list";
-const ADD_LABEL: &str = "Add";
-const ADD_HINT: &str = "ID";
 const REMOVE_LABEL: &str = "Remove";
-const UNKNOWN_CAT: &str = "Unknown Cat";
-const ENTRY_LABEL: &str = "Entry";
-const LIST_JOINT: &str = ", ";
-const DELIMITER: char = ',';
-const END: &str = "-1";
-
-#[derive(Clone, PartialEq)]
-pub(crate) struct Plan {
-    label: String,
-    file: String,
-    game: PathBuf,
-    target_mod: String,
-    values: EditorMode,
-    tier: Tier,
-    line: usize,
-    roster: Vec<(u32, String)>,
-    width: usize,
-}
-
-pub(super) struct Seed {
-    pub(super) label: String,
-    pub(super) file: String,
-    pub(super) game: PathBuf,
-    pub(super) target_mod: String,
-    pub(super) values: EditorMode,
-    pub(super) tier: Tier,
-    pub(super) line: usize,
-    pub(super) roster: Vec<(u32, String)>,
-    pub(super) width: usize,
-}
-
-pub(super) fn plan(seed: Seed) -> Plan {
-    let Seed { label, file, game, target_mod, values, tier, line, mut roster, width } = seed;
-
-    if !tier.unique() {
-        roster.clear();
-    }
-
-    roster.sort_unstable_by_key(|(id, _)| *id);
-
-    Plan { label, file, game, target_mod, values, tier, line, roster, width }
-}
-
-impl Plan {
-    fn held(&self, vfs: &Vfs) -> Option<PathBuf> {
-        mods::find(vfs, &self.target_mod, Path::new(&self.file))
-    }
-
-    fn source(&self, vfs: &Vfs) -> PathBuf {
-        self.held(vfs).unwrap_or_else(|| self.game.clone())
-    }
-
-    fn known(&self, id: u32) -> Option<&str> {
-        self.roster.binary_search_by_key(&id, |(held, _)| *held).ok().and_then(|at| self.roster.get(at)).map(|(_, name)| name.as_str())
-    }
-
-    fn name(&self, id: u32) -> String {
-        match self.tier.unique() {
-            true => {
-                let width = self.width;
-
-                self.known(id).map_or_else(|| format!("{UNKNOWN_CAT} {id:0width$}"), |name| format!("{name} ({id:0width$})"))
-            }
-            false => format!("{ENTRY_LABEL} {id}"),
-        }
-    }
-}
-
-fn split(line: &str) -> (Vec<String>, String) {
-    let cells: Vec<&str> = line.split(DELIMITER).collect();
-    let end = cells.iter().position(|cell| cell.trim() == END).unwrap_or(cells.len());
-    let head = cells.get(..end).unwrap_or_default().iter().filter(|cell| !cell.trim().is_empty()).map(|cell| (*cell).to_owned()).collect();
-    let tail = cells.get(end..).map_or_else(String::new, |rest| rest.join(&DELIMITER.to_string()));
-
-    (head, tail)
-}
-
-fn joined(entries: &[String], tail: &str) -> String {
-    let tail = match tail.is_empty() {
-        true => END,
-        false => tail,
-    };
-
-    entries.iter().map(String::as_str).chain([tail]).collect::<Vec<&str>>().join(&DELIMITER.to_string())
-}
-
-struct Draft {
-    plan: Plan,
-    read_from: PathBuf,
-    stamp: Stamp,
-    lines: Vec<String>,
-    cells: Vec<String>,
-    tail: String,
-    failed: bool,
-}
-
-impl Draft {
-    fn load(plan: Plan, vfs: &Vfs) -> Option<Draft> {
-        let read_from = plan.source(vfs);
-
-        let bytes = fs::read(&read_from)
-            .inspect_err(|err| warn!(path = %read_from.display(), "Roster editor could not read the file: {}", err))
-            .ok()?;
-
-        let stamp = preview::stamp(&read_from)?;
-        let lines: Vec<String> = common::scrub(&bytes).lines().map(str::to_owned).collect();
-
-        let mut draft = Draft { plan, read_from, stamp, lines, cells: Vec::new(), tail: String::new(), failed: false };
-
-        draft.index();
-
-        Some(draft)
-    }
-
-    fn index(&mut self) {
-        let (cells, tail) = self.lines.get(self.plan.line).map_or_else(|| (Vec::new(), String::new()), |line| split(line));
-
-        self.cells = cells;
-        self.tail = tail;
-    }
-
-    fn present(&self) -> bool {
-        self.plan.line < self.lines.len()
-    }
-
-    fn drifted(&self) -> bool {
-        preview::stamp(&self.read_from) != Some(self.stamp)
-    }
-
-    fn entries(&self) -> Vec<u32> {
-        self.cells.iter().filter_map(|cell| cell.trim().parse().ok()).collect()
-    }
-
-    fn set_entries(&mut self, entries: &[u32]) -> bool {
-        let cells: Vec<String> = entries.iter().map(u32::to_string).collect();
-
-        self.stage(cells)
-    }
-
-    fn stage(&mut self, cells: Vec<String>) -> bool {
-        let line = joined(&cells, &self.tail);
-
-        let Some(slot) = self.lines.get_mut(self.plan.line) else {
-            return false;
-        };
-
-        if *slot == line {
-            return false;
-        }
-
-        *slot = line;
-        self.cells = cells;
-
-        if self.tail.is_empty() {
-            END.clone_into(&mut self.tail);
-        }
-
-        true
-    }
-
-    fn set_listed(&mut self, typed: &str) -> bool {
-        let parsed: Option<Vec<u32>> = typed.split(DELIMITER).map(str::trim).filter(|cell| !cell.is_empty()).map(|cell| cell.parse().ok()).collect();
-
-        parsed.is_some_and(|entries| self.set_entries(&entries))
-    }
-
-    fn restore(&mut self, vfs: &Vfs) -> bool {
-        let Ok(bytes) = fs::read(&self.plan.game) else {
-            warn!(path = %self.plan.game.display(), "Roster editor could not read the vanilla file");
-
-            return false;
-        };
-
-        let Some(original) = common::scrub(&bytes).lines().nth(self.plan.line).map(str::to_owned) else {
-            warn!(path = %self.plan.game.display(), "Roster editor found no vanilla copy of this set");
-
-            return false;
-        };
-
-        let Some(slot) = self.lines.get_mut(self.plan.line) else {
-            return false;
-        };
-
-        *slot = original;
-        self.index();
-
-        self.persist(vfs)
-    }
-
-    fn destination(&self, vfs: &Vfs) -> Option<(PathBuf, Stamp)> {
-        if self.read_from != self.plan.game {
-            return Some((self.read_from.clone(), self.stamp));
-        }
-
-        let path = mods::ensure_as(vfs, &self.plan.target_mod, &self.plan.game, &self.plan.file)
-            .inspect_err(|err| warn!(source = %self.plan.game.display(), "Roster editor could not stage the file: {}", err))
-            .ok()?;
-
-        if let Err(err) = vfs.create((self.plan.target_mod.as_str(), path.as_path())) {
-            warn!(path = %path.display(), "Roster editor staged a file the index would not take: {}", err);
-        }
-
-        preview::stamp(&path).map(|stamp| (path, stamp))
-    }
-
-    fn persist(&mut self, vfs: &Vfs) -> bool {
-        let Some((path, stamp)) = self.destination(vfs) else {
-            self.failed = true;
-
-            return false;
-        };
-
-        let mut body = self.lines.join("\n");
-        body.push('\n');
-
-        match preview::save(&path, body.as_bytes(), stamp) {
-            Ok(fresh) => {
-                self.read_from = path;
-                self.stamp = fresh;
-                self.failed = false;
-
-                true
-            }
-            Err(err) => {
-                warn!(path = %path.display(), "Roster editor could not write the file: {}", err);
-                self.failed = true;
-
-                false
-            }
-        }
-    }
-}
 
 #[derive(Clone, PartialEq, Eq)]
 enum Intent {
@@ -335,7 +89,7 @@ impl State {
     }
 
     pub(super) fn drifted(&self) -> bool {
-        self.draft.as_ref().is_some_and(Draft::drifted)
+        self.draft.as_ref().is_some_and(drifted)
     }
 
     pub(super) fn sync(&mut self, plan: Option<Plan>, vfs: &Vfs) {
@@ -351,7 +105,7 @@ impl State {
 
         let moved = current.plan.held(vfs).is_some() != (current.read_from != current.plan.game);
 
-        if current.plan != plan || current.drifted() || moved {
+        if current.plan != plan || drifted(current) || moved {
             self.typed = None;
             self.draft = Draft::load(plan, vfs);
         }
@@ -603,38 +357,6 @@ impl State {
     }
 }
 
-pub(super) fn mark(plan: &Plan, vfs: &Vfs, reader: &mut Reader) -> Mark {
-    let Some(held) = plan.held(vfs) else {
-        return Mark::Same;
-    };
-
-    let ours = reader.text(&held).and_then(|body| body.lines().nth(plan.line).map(str::to_owned));
-    let theirs = reader.text(&plan.game).and_then(|body| body.lines().nth(plan.line).map(str::to_owned));
-
-    Mark::of(ours, theirs)
-}
-
-pub(super) fn reset(plan: Plan, vfs: &Vfs) -> bool {
-    Draft::load(plan, vfs).is_some_and(|mut draft| draft.restore(vfs))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{joined, split};
-
-    #[test]
-    fn a_roster_keeps_its_closing_mark_through_an_edit() {
-        let (cells, tail) = split("153,152,30,-1");
-
-        assert_eq!(cells, ["153", "152", "30"]);
-        assert_eq!(joined(&["7".to_owned()], &tail), "7,-1");
-        assert_eq!(joined(&[], &tail), "-1");
-    }
-
-    #[test]
-    fn an_empty_roster_reads_as_nothing_and_never_loses_its_end() {
-        assert!(split("-1").0.is_empty());
-        assert_eq!(split("0,0,3,-1").0, ["0", "0", "3"]);
-        assert_eq!(joined(&["4".to_owned()], ""), "4,-1");
-    }
+fn drifted(draft: &Draft) -> bool {
+    preview::stamp(&draft.read_from) != Some(draft.stamp)
 }

@@ -1,11 +1,12 @@
 use super::{Mark, Reader, Realm};
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use codex::combat::Separator;
 use codex::common;
 use tracing::warn;
-use crate::common::preview::{self, Stamp};
+#[cfg(feature = "disk")]
+use crate::common::preview;
+use crate::common::saving::Stamp;
 use crate::Vfs;
 use crate::domains::mods;
 use crate::domains::stage::names;
@@ -348,8 +349,15 @@ pub fn glossary_join(fields: &[String], tail: &[String], delimiter: char) -> Str
     cells.join(&delimiter.to_string())
 }
 
+#[cfg(feature = "disk")]
 pub fn write_now(path: &Path, body: &[u8], stamp: Stamp) -> Option<Stamp> {
     preview::save(path, body, stamp)
+        .inspect_err(|err| warn!(path = %path.display(), "Prose editor could not write the file: {}", err))
+        .ok()
+}
+
+fn saved(vfs: &Vfs, path: &Path, body: &[u8], stamp: Stamp) -> Option<Stamp> {
+    vfs.save(path, body, stamp)
         .inspect_err(|err| warn!(path = %path.display(), "Prose editor could not write the file: {}", err))
         .ok()
 }
@@ -382,7 +390,7 @@ pub fn separator(name: &str) -> char {
     Separator::localized(name).char()
 }
 
-pub(super) fn seated(plan: &Plan) -> bool {
+pub(super) fn seated(plan: &Plan, vfs: &Vfs) -> bool {
     let Some(keyed) = plan.keyed else {
         return true;
     };
@@ -391,7 +399,7 @@ pub(super) fn seated(plan: &Plan) -> bool {
         return true;
     };
 
-    fs::read(&plan.game)
+    vfs.read(&plan.game)
         .ok()
         .is_some_and(|bytes| keyed.locate(&common::scrub(&bytes), delimiter).is_some())
 }
@@ -519,11 +527,12 @@ impl Draft {
     pub fn load(plan: Plan, vfs: &Vfs) -> Option<Draft> {
         let read_from = plan.source(vfs);
 
-        let bytes = fs::read(&read_from)
+        let bytes = vfs
+            .read(&read_from)
             .inspect_err(|err| warn!(path = %read_from.display(), "Prose editor could not read the file: {}", err))
             .ok()?;
 
-        let stamp = preview::stamp(&read_from)?;
+        let stamp = vfs.stamp(&read_from)?;
         let body = common::scrub(&bytes);
         let delimiter = plan.delimiter();
         let lines: Vec<String> = body.lines().map(str::to_owned).collect();
@@ -560,8 +569,8 @@ impl Draft {
         self.stage();
     }
 
-    pub fn restore(&mut self) {
-        let Ok(bytes) = fs::read(&self.plan.game) else {
+    pub fn restore(&mut self, vfs: &Vfs) {
+        let Ok(bytes) = vfs.read(&self.plan.game) else {
             warn!(path = %self.plan.game.display(), "Prose editor could not read the vanilla file");
             self.failed = true;
 
@@ -601,7 +610,7 @@ impl Draft {
             stage_glossary(vfs, name);
         }
 
-        preview::stamp(&path).map(|stamp| (path, stamp))
+        vfs.stamp(&path).map(|stamp| (path, stamp))
     }
 
     pub fn stage(&mut self) {
@@ -649,7 +658,7 @@ impl Draft {
             return;
         };
 
-        match write_now(&path, &body, stamp) {
+        match saved(vfs, &path, &body, stamp) {
             Some(stamp) => {
                 self.read_from = path;
                 self.stamp = stamp;
@@ -678,7 +687,7 @@ pub fn reset(plan: Plan, vfs: &Vfs) -> bool {
         return false;
     };
 
-    draft.restore();
+    draft.restore(vfs);
 
     if draft.failed {
         return false;
@@ -694,8 +703,8 @@ pub fn mark(plan: &Plan, vfs: &Vfs, reader: &mut Reader) -> Mark {
         return Mark::Same;
     };
 
-    let ours = reader.text(&held).and_then(|body| entry(plan, &body));
-    let theirs = reader.text(&plan.game).and_then(|body| entry(plan, &body));
+    let ours = reader.text(vfs, &held).and_then(|body| entry(plan, &body));
+    let theirs = reader.text(vfs, &plan.game).and_then(|body| entry(plan, &body));
 
     Mark::of(ours, theirs)
 }

@@ -3,7 +3,7 @@ use codex::graphics::rig::Model;
 use codex::graphics::tools::crash::{self, Fault, Side};
 use codex::graphics::tools::property;
 
-use crate::domains::studio::Aim;
+use crate::common::aim::Aim;
 use crate::systems::animation::authoring::{Imgcut, Maanim, Mamodel};
 use crate::Vfs;
 

@@ -1,22 +1,16 @@
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use iced::alignment::Vertical;
 use iced::widget::{button, column, container, row, scrollable, text, text_input, Column, Row};
 use iced::{Element, Length, Padding, Size, Task};
-use tracing::warn;
 
-use codex::common;
-use foundry::common::preview::{self, Stamp};
-use foundry::domains::mods;
+use foundry::common::preview;
 use foundry::domains::settings::EditorMode;
 use foundry::Vfs;
+
+pub(crate) use foundry::systems::editor::dungeon::*;
 
 use crate::app::theme;
 use crate::common::feedback::{Slot, CONFIRM_LABEL, CONFIRM_SHORT_LABEL, FAILURE_LABEL};
 use crate::widget::{popup, smooth_scroll};
-
-use super::{Mark, Reader};
 
 const SIZE: Size = Size::new(460.0, 560.0);
 const POPUP: popup::Spec = popup::Spec::new(popup::Kind::Dungeon, SIZE);
@@ -41,347 +35,6 @@ const FRAME_GAP: f32 = 3.0;
 const FRAME_INSET: f32 = theme::CARD_BORDER_WIDTH + FRAME_GAP;
 
 const SYNC_LABEL: &str = "Sync With \"game\"";
-const EMPTY_LABEL: &str = "This file has no layout rows";
-const KINDS_HEADING: &str = "Stages Per Piece Kind";
-const KIND_LABEL: &str = "Kind";
-const TEMPLATE_HEADING: &str = "Template Order";
-const MAP_HEADING: &str = "Map Layout";
-const ID_LABEL: &str = "Map Layout ID";
-const SECTION_LABEL: &str = "Section";
-const STAGES_LABEL: &str = "Stages";
-const SCATTER_LABELS: [&str; 3] = ["Scatter From Point", "Scatter To Point", "Extra Height"];
-const ADD_KIND_LABEL: &str = "Add Kind";
-const ADD_PIECE_LABEL: &str = "Add Piece";
-const REMOVE_LABEL: &str = "Remove Last";
-const RAW_FIRST_HEADING: &str = "Row 1";
-const RAW_SECOND_HEADING: &str = "Row 2";
-const RAW_ID_LABEL: &str = "ID";
-const RAW_ENTRY_LABEL: &str = "Entry";
-const RAW_VALUE_LABEL: &str = "Value";
-const RAW_ADD_LABEL: &str = "Add Cell";
-const KINDS_NOTE: &str = "A map is stacked from pieces\nEach kind of piece holds this many stages";
-const TEMPLATE_NOTE: &str = "The kinds in the order the map's own layout file draws them\nThe game uses this to measure where each kind's stages sit, and the gap between two kinds next to each other\nEvery kind (and every pair of neighbors) a section uses must show up here";
-const NOTE: &str = "A section is the stack of pieces that one stage set of the map is built from\nIts stage count is the total of what its pieces hold\nThe tower map scatters its drifting background objects between the two scatter points (counted from 0), plus the extra height\nOther maps ignore those three values";
-const RAW_NOTE: &str = "After the first two rows, a row with a single cell starts a map\nEvery entry under it is a row of pieces followed by a row of three values";
-const DELIMITER: char = ',';
-const DEFAULT_CELL: &str = "0";
-const LETTERS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-
-const KINDS_LINE: usize = 0;
-const TEMPLATE_LINE: usize = 1;
-const FIRST_MAP: usize = 2;
-const SCATTER_CELLS: usize = 3;
-const EXTRA_CELL: usize = 2;
-
-#[derive(Clone, PartialEq)]
-pub(crate) struct Plan {
-    label: String,
-    file: String,
-    game: PathBuf,
-    target_mod: String,
-    values: EditorMode,
-}
-
-pub(super) fn plan(label: String, file: String, game: PathBuf, target_mod: String, values: EditorMode) -> Plan {
-    Plan { label, file, game, target_mod, values }
-}
-
-impl Plan {
-    fn held(&self, vfs: &Vfs) -> Option<PathBuf> {
-        mods::find(vfs, &self.target_mod, Path::new(&self.file))
-    }
-
-    fn source(&self, vfs: &Vfs) -> PathBuf {
-        self.held(vfs).unwrap_or_else(|| self.game.clone())
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-struct Stack {
-    pieces: usize,
-    scatter: usize,
-}
-
-#[derive(Clone, PartialEq, Debug)]
-struct Map {
-    head: usize,
-    stacks: Vec<Stack>,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Role {
-    Count,
-    Kind,
-    Id,
-    Scatter,
-}
-
-fn cell(line: &str, at: usize) -> &str {
-    line.split(DELIMITER).nth(at).map_or("", str::trim)
-}
-
-fn number(line: &str, at: usize) -> Option<i64> {
-    cell(line, at).parse().ok()
-}
-
-fn width(line: &str) -> usize {
-    line.split(DELIMITER).count()
-}
-
-fn replaced(line: &str, at: usize, value: &str) -> String {
-    let mut cells: Vec<&str> = line.split(DELIMITER).collect();
-
-    while cells.len() <= at {
-        cells.push("");
-    }
-
-    if let Some(slot) = cells.get_mut(at) {
-        *slot = value;
-    }
-
-    cells.join(&DELIMITER.to_string())
-}
-
-fn continues(line: &str) -> bool {
-    number(line, 0).is_some() && width(line) != 1 && number(line, 1).is_some()
-}
-
-fn maps(lines: &[String]) -> Vec<Map> {
-    let mut found = Vec::new();
-    let mut at = FIRST_MAP;
-
-    while lines.get(at).is_some_and(|line| number(line, 0).is_some()) {
-        let head = at;
-        let mut stacks = Vec::new();
-
-        at += 1;
-
-        loop {
-            stacks.push(Stack { pieces: at, scatter: at + 1 });
-            at += 2;
-
-            if !lines.get(at).is_some_and(|line| continues(line)) {
-                break;
-            }
-        }
-
-        found.push(Map { head, stacks });
-    }
-
-    found
-}
-
-fn letter(at: usize) -> String {
-    LETTERS.get(at).map_or_else(|| (at + 1).to_string(), |glyph| char::from(*glyph).to_string())
-}
-
-fn numeric(typed: &str) -> bool {
-    let digits = typed.strip_prefix('-').unwrap_or(typed);
-
-    !digits.is_empty() && digits.chars().all(|glyph| glyph.is_ascii_digit())
-}
-
-struct Draft {
-    plan: Plan,
-    read_from: PathBuf,
-    stamp: Stamp,
-    lines: Vec<String>,
-    maps: Vec<Map>,
-    failed: bool,
-}
-
-impl Draft {
-    fn load(plan: Plan, vfs: &Vfs) -> Option<Draft> {
-        let read_from = plan.source(vfs);
-
-        let bytes = fs::read(&read_from)
-            .inspect_err(|err| warn!(path = %read_from.display(), "Floor layout editor could not read the file: {}", err))
-            .ok()?;
-
-        let stamp = preview::stamp(&read_from)?;
-        let lines: Vec<String> = common::scrub(&bytes).lines().map(str::to_owned).collect();
-        let maps = maps(&lines);
-
-        Some(Draft { plan, read_from, stamp, lines, maps, failed: false })
-    }
-
-    fn drifted(&self) -> bool {
-        preview::stamp(&self.read_from) != Some(self.stamp)
-    }
-
-    fn line(&self, at: usize) -> &str {
-        self.lines.get(at).map_or("", String::as_str)
-    }
-
-    fn kinds(&self) -> usize {
-        self.lines.get(KINDS_LINE).map_or(0, |line| width(line))
-    }
-
-    fn stages(&self, stack: &Stack) -> i64 {
-        let counts = self.line(KINDS_LINE);
-
-        self.line(stack.pieces)
-            .split(DELIMITER)
-            .filter_map(|kind| kind.trim().parse::<usize>().ok())
-            .filter_map(|kind| number(counts, kind))
-            .sum()
-    }
-
-    fn role(&self, line: usize) -> Role {
-        if line == KINDS_LINE {
-            return Role::Count;
-        }
-
-        if line == TEMPLATE_LINE {
-            return Role::Kind;
-        }
-
-        if self.maps.iter().any(|map| map.head == line) {
-            return Role::Id;
-        }
-
-        match self.maps.iter().flat_map(|map| map.stacks.iter()).any(|stack| stack.scatter == line) {
-            true => Role::Scatter,
-            false => Role::Kind,
-        }
-    }
-
-    fn removable(&self, line: usize) -> bool {
-        let follower = self.maps.iter().any(|map| map.stacks.iter().skip(1).any(|stack| stack.pieces == line));
-
-        width(self.line(line)) > 1 + usize::from(follower)
-    }
-
-    fn fits(&self, line: usize, at: usize, typed: &str) -> bool {
-        let Ok(value) = typed.parse::<i64>() else {
-            return false;
-        };
-
-        if self.plan.values == EditorMode::Raw {
-            return true;
-        }
-
-        match self.role(line) {
-            Role::Count | Role::Id => value >= 0,
-            Role::Kind => usize::try_from(value).is_ok_and(|kind| kind < self.kinds()),
-            Role::Scatter => at == EXTRA_CELL || value >= 0,
-        }
-    }
-
-    fn write(&mut self, line: usize, at: usize, value: &str) -> bool {
-        while self.lines.len() <= line {
-            self.lines.push(String::new());
-        }
-
-        let Some(slot) = self.lines.get_mut(line) else {
-            return false;
-        };
-
-        let fresh = match slot.is_empty() {
-            true => (0..SCATTER_CELLS).map(|held| if held == at { value } else { DEFAULT_CELL }).collect::<Vec<&str>>().join(&DELIMITER.to_string()),
-            false => replaced(slot, at, value),
-        };
-
-        if *slot == fresh {
-            return false;
-        }
-
-        *slot = fresh;
-        self.maps = maps(&self.lines);
-
-        true
-    }
-
-    fn add(&mut self, line: usize) -> bool {
-        let Some(slot) = self.lines.get_mut(line) else {
-            return false;
-        };
-
-        let last = slot.rsplit(DELIMITER).next().map_or(DEFAULT_CELL, str::trim).to_owned();
-        let last = if numeric(&last) { last } else { DEFAULT_CELL.to_owned() };
-
-        slot.push(DELIMITER);
-        slot.push_str(&last);
-        self.maps = maps(&self.lines);
-
-        true
-    }
-
-    fn remove(&mut self, line: usize) -> bool {
-        if !self.removable(line) {
-            return false;
-        }
-
-        let Some(slot) = self.lines.get_mut(line) else {
-            return false;
-        };
-
-        let Some((kept, _)) = slot.rsplit_once(DELIMITER) else {
-            return false;
-        };
-
-        *slot = kept.to_owned();
-        self.maps = maps(&self.lines);
-
-        true
-    }
-
-    fn restore(&mut self, vfs: &Vfs) -> bool {
-        let Ok(bytes) = fs::read(&self.plan.game) else {
-            warn!(path = %self.plan.game.display(), "Floor layout editor could not read the vanilla file");
-
-            return false;
-        };
-
-        self.lines = common::scrub(&bytes).lines().map(str::to_owned).collect();
-        self.maps = maps(&self.lines);
-
-        self.persist(vfs)
-    }
-
-    fn destination(&self, vfs: &Vfs) -> Option<(PathBuf, Stamp)> {
-        if self.read_from != self.plan.game {
-            return Some((self.read_from.clone(), self.stamp));
-        }
-
-        let path = mods::ensure_as(vfs, &self.plan.target_mod, &self.plan.game, &self.plan.file)
-            .inspect_err(|err| warn!(source = %self.plan.game.display(), "Floor layout editor could not stage the file: {}", err))
-            .ok()?;
-
-        if let Err(err) = vfs.create((self.plan.target_mod.as_str(), path.as_path())) {
-            warn!(path = %path.display(), "Floor layout editor staged a file the index would not take: {}", err);
-        }
-
-        preview::stamp(&path).map(|stamp| (path, stamp))
-    }
-
-    fn persist(&mut self, vfs: &Vfs) -> bool {
-        let Some((path, stamp)) = self.destination(vfs) else {
-            self.failed = true;
-
-            return false;
-        };
-
-        let mut body = self.lines.join("\n");
-        body.push('\n');
-
-        match preview::save(&path, body.as_bytes(), stamp) {
-            Ok(fresh) => {
-                self.read_from = path;
-                self.stamp = fresh;
-                self.failed = false;
-
-                true
-            }
-            Err(err) => {
-                warn!(path = %path.display(), "Floor layout editor could not write the file: {}", err);
-                self.failed = true;
-
-                false
-            }
-        }
-    }
-}
 
 #[derive(Clone, PartialEq, Eq)]
 enum Intent {
@@ -431,7 +84,7 @@ impl State {
     }
 
     pub(super) fn drifted(&self) -> bool {
-        self.draft.as_ref().is_some_and(Draft::drifted)
+        self.draft.as_ref().is_some_and(drifted)
     }
 
     pub(super) fn sync(&mut self, plan: Option<Plan>, vfs: &Vfs) {
@@ -447,7 +100,7 @@ impl State {
 
         let moved = current.plan.held(vfs).is_some() != (current.read_from != current.plan.game);
 
-        if current.plan != plan || current.drifted() || moved {
+        if current.plan != plan || drifted(current) || moved {
             self.typed = None;
             self.draft = Draft::load(plan, vfs);
         }
@@ -711,38 +364,6 @@ fn card(body: Element<'_, Message>) -> Element<'_, Message> {
     container(body).width(Length::Fill).padding(CARD_PADDING).style(theme::card_container_outlined).into()
 }
 
-pub(super) fn mark(plan: &Plan, vfs: &Vfs, reader: &mut Reader) -> Mark {
-    let Some(held) = plan.held(vfs) else {
-        return Mark::Same;
-    };
-
-    let ours = reader.text(&held);
-    let theirs = reader.text(&plan.game);
-
-    Mark::of(ours, theirs)
-}
-
-pub(super) fn reset(plan: Plan, vfs: &Vfs) -> bool {
-    Draft::load(plan, vfs).is_some_and(|mut draft| draft.restore(vfs))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{maps, Stack};
-
-    #[test]
-    fn a_single_cell_row_starts_a_map_and_other_rows_pair_up_under_it() {
-        let lines: Vec<String> = ["1,2", "0,1", "7", "0,1,1", "3,5,100", "0,1", "3,3,200", "8", "0,1,1", "3,5,100", "9", "0,1"]
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-
-        let found = maps(&lines);
-
-        assert_eq!(found.len(), 3);
-        assert_eq!(found[0].stacks, [Stack { pieces: 3, scatter: 4 }, Stack { pieces: 5, scatter: 6 }]);
-        assert_eq!(found[1].head, 7);
-        // A file may end before the last entry's three values.
-        assert_eq!(found[2].stacks, [Stack { pieces: 11, scatter: 12 }]);
-    }
+fn drifted(draft: &Draft) -> bool {
+    preview::stamp(&draft.read_from) != Some(draft.stamp)
 }

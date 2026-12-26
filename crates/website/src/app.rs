@@ -15,9 +15,10 @@ use crate::domains::mods::{self, Mods};
 use crate::domains::sandbox::{self, Sandbox};
 use crate::domains::settings::{self, Settings};
 use crate::domains::stage::{self, Stages};
+use crate::domains::studio::{self, Studio};
 use crate::platform::Platform;
 use crate::systems::library::Library;
-use crate::systems::{animation, catalog, context, export, images, turn};
+use crate::systems::{animation, catalog, context, export, images, lock, menu, turn};
 use crate::theme::{self, AppTheme};
 use crate::widget::{drawer, popup, tip};
 
@@ -34,13 +35,14 @@ const LAYOUT_PROBE: f64 = 1.5;
 const OUTDATED_TITLE: &str = "New files available";
 const OUTDATED_DETAIL: &str = "Please refresh the page";
 
-const TABS: [Route; 7] = [
+const TABS: [Route; 8] = [
     Route::Home {},
     Route::Sandbox {},
     Route::Cats { segments: Vec::new() },
     Route::Enemies { segments: Vec::new() },
     Route::Stages { segments: Vec::new() },
     Route::Mods {},
+    Route::Studio {},
     Route::Settings {},
 ];
 
@@ -107,6 +109,7 @@ impl Route {
             Self::Enemies { .. } => "Enemies",
             Self::Stages { .. } => "Stages",
             Self::Mods {} => "Mods",
+            Self::Studio {} => "Studio",
             Self::Sandbox {} => "Sandbox",
             Self::Settings {} => "Settings",
         }
@@ -134,12 +137,14 @@ pub fn App() -> Element {
     sandbox::provide(&platform);
     settings::provide_logging(&platform);
     settings::provide_fullscreen(&platform);
+    lock::provide(&platform);
     drawer::provide();
     popup::provide();
     tip::provide();
 
     let turn = turn::provide(&platform);
     let angler = platform.clone();
+    let for_mods = platform.clone();
     let library = Library::provide(platform);
 
     use_hook(move || {
@@ -164,7 +169,9 @@ pub fn App() -> Element {
     animation::provide();
     enemy::provide();
     stage::provide();
-    mods::provide();
+    mods::provide(&for_mods);
+    studio::provide();
+    menu::provide();
 
     rsx! {
         document::Link { rel: "icon", href: ICON }
@@ -243,6 +250,9 @@ fn Shell() -> Element {
     let mut compact = drawers.compact;
     let mut narrow = drawers.narrow;
     let route = use_route::<Route>();
+
+    popup::stage(route.tab_name());
+
     let (turned, frame) = turn.frame();
     let class = turned.map_or_else(|| format!("app {}", theme().class()), |turned| format!("app {turned} {}", theme().class()));
 
@@ -304,6 +314,9 @@ fn Shell() -> Element {
             }
             div { class: "content", Outlet::<Route> {} }
             Nav { route: route.tab_name() }
+            mods::Editor {}
+            menu::Board {}
+            lock::Notice {}
             div { class: "toast-slot app-toast",
                 div { class: if outdated() { "toast notice-banner" } else { "toast notice-banner hidden" },
                     div { "{OUTDATED_TITLE}" }
@@ -316,6 +329,7 @@ fn Shell() -> Element {
 
 #[component]
 fn Nav(route: &'static str) -> Element {
+    let moused = use_context::<Platform>().host().fine_pointer();
     let drawers = drawer::drawers();
     let mut open = drawers.nav;
     let shown = open();
@@ -333,7 +347,7 @@ fn Nav(route: &'static str) -> Element {
                 nav { class: "sidebar",
                     div { class: "sidebar-scroll",
                         div { class: "tabs",
-                            for tab in TABS {
+                            for tab in TABS.into_iter().filter(|tab| moused || *tab != Route::Studio {}) {
                                 Link {
                                     to: tab.clone(),
                                     class: if route == tab.tab_name() { "tab active" } else { "tab" },

@@ -1,6 +1,8 @@
 pub mod battle;
 pub mod bulk;
+pub mod edit;
 pub mod mods;
+pub mod studio;
 
 use std::fmt;
 use std::future::Future;
@@ -48,6 +50,11 @@ pub struct Picked {
     pub name: String,
     pub size: u64,
     pub bytes: Option<Bytes>,
+}
+
+pub struct Chosen {
+    pub name: String,
+    pub token: u32,
 }
 
 pub struct RigParts {
@@ -145,6 +152,7 @@ pub trait Host {
     fn recall(&self, key: &str) -> Option<String>;
     fn remember(&self, key: &str, value: &str);
     fn pixel_ratio(&self) -> f32;
+    fn fine_pointer(&self) -> bool;
     fn frame(&self) -> Pending<f64>;
     fn now(&self) -> f64;
     fn surface(&self, canvas: &str, overlay: &str) -> Pending<Result<Rc<dyn Surface>, Fault>>;
@@ -161,6 +169,9 @@ pub trait Host {
     fn copy_text(&self, text: String) -> Pending<Result<(), Fault>>;
     fn capture_pointer(&self, element: &str, pointer: i32);
     fn pick_file(&self, accept: &str, limit: u64) -> Pending<Result<Option<Picked>, Fault>>;
+    fn pick_files(&self, accept: &str, limit: u64) -> Pending<Result<Vec<Picked>, Fault>>;
+    fn choose_file(&self, accept: &str) -> Pending<Result<Option<Chosen>, Fault>>;
+    fn persist_storage(&self);
     fn can_film(&self) -> bool;
     fn fullscreen(&self) -> bool;
     fn screen_angle(&self) -> u16;
@@ -171,6 +182,8 @@ pub trait Host {
     fn reload(&self);
     fn file_check(&self, seconds: Option<u32>);
     fn mods(&self, command: mods::ModCommand, report: Report) -> Pending<Result<mods::ModState, Fault>>;
+    fn edit(&self, command: edit::EditCommand, report: Report) -> Pending<Result<edit::EditState, Fault>>;
+    fn studio(&self, command: studio::StudioCommand) -> Pending<Result<studio::StudioShelf, Fault>>;
     fn sleep(&self, millis: u32) -> Pending<()>;
     fn can_publish(&self) -> bool;
     fn publish_image(&self, folder: &str, name: &str, png: Bytes, size: (u32, u32)) -> Pending<Result<Option<String>, Fault>>;

@@ -219,7 +219,7 @@ impl State {
                 }
 
                 if let Some(draft) = self.draft.as_mut() {
-                    draft.restore();
+                    draft.restore(vfs);
                 }
             }
             Message::Persisted(token, path, stamp) => {

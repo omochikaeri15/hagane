@@ -1,15 +1,9 @@
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use iced::alignment::Vertical;
 use iced::widget::{button, column, container, pick_list, row, scrollable, text, text_input, toggler, Column};
 use iced::{Element, Length, Padding, Size, Task};
-use tracing::warn;
 
-use codex::chapter::treasure::{TreasureEffect, GROUPS, GROUP_STAGES};
-use codex::common;
-use foundry::common::preview::{self, Stamp};
-use foundry::domains::mods;
+use codex::chapter::treasure::TreasureEffect;
+use foundry::common::preview;
 use foundry::domains::settings::EditorMode;
 use foundry::Vfs;
 
@@ -18,8 +12,6 @@ pub(crate) use foundry::systems::editor::treasure::*;
 use crate::app::theme;
 use crate::common::feedback::{Slot, CONFIRM_LABEL, FAILURE_LABEL};
 use crate::widget::{popup, smooth_scroll};
-
-use super::{Mark, Reader};
 
 const SIZE: Size = Size::new(420.0, 500.0);
 const POPUP: popup::Spec = popup::Spec::new(popup::Kind::Treasure, SIZE);
@@ -40,341 +32,6 @@ const FRAME_GAP: f32 = 3.0;
 const FRAME_INSET: f32 = theme::CARD_BORDER_WIDTH + FRAME_GAP;
 
 const SYNC_LABEL: &str = "Sync With \"game\"";
-const MISSING_LABEL: &str = "This set is past the end of the file";
-const COUNT_LABEL: &str = "Treasures in Set";
-const STAGES_LABEL: &str = "Stages";
-const IMAGE_LABEL: &str = "Image";
-const VALUE_LABEL: &str = "Effect Value";
-const EFFECT_LABEL: &str = "Effect";
-const CHAPTER_LABEL: &str = "Only counts in its own chapter";
-const NOTE_LABEL: &str = "The value's unit depends on the effect, as the file's note for this set says";
-const LIST_JOINT: &str = ", ";
-const COMMENT: &str = "//";
-const DELIMITER: char = ',';
-const TERMINATOR: i64 = -1;
-
-const COUNT_BLOCK: usize = 0;
-const STAGE_BLOCK: usize = 1;
-const IMAGE_BLOCK: usize = 2;
-const EFFECT_BLOCK: usize = 3;
-const BLOCKS: usize = 4;
-
-const VALUE_CELL: usize = 0;
-const EFFECT_CELL: usize = 1;
-const CHAPTER_CELL: usize = 2;
-
-const RAW_LABELS: [&str; BLOCKS] = ["count", "stages", "image", "effect"];
-
-const EFFECTS: [(i32, &str); 25] = [
-    (0, "Base Health"),
-    (1, "Cannon Recharge"),
-    (2, "Cannon Power"),
-    (3, "Worker Cat Efficiency"),
-    (4, "Wallet Capacity"),
-    (5, "Money From Enemies"),
-    (6, "Experience"),
-    (7, "Energy Recovery"),
-    (8, "Max Energy"),
-    (9, "Cat Health"),
-    (10, "Cat Attack"),
-    (11, "Cat Recharge"),
-    (12, "Red Fruit"),
-    (13, "Black Fruit"),
-    (14, "Floating Fruit"),
-    (15, "Angel Fruit"),
-    (16, "Alien Weakening"),
-    (17, "Cannon Range Recharge"),
-    (18, "Starred Alien Weakening"),
-    (19, "Metal Fruit"),
-    (20, "Zombie Fruit"),
-    (21, "Alien Fruit"),
-    (22, "Starred Alien Type 2"),
-    (23, "Starred Alien Type 3"),
-    (24, "Starred Alien Type 4"),
-];
-
-#[derive(Clone, PartialEq)]
-pub(crate) struct Plan {
-    label: String,
-    file: String,
-    game: PathBuf,
-    target_mod: String,
-    values: EditorMode,
-    group: usize,
-    items: Vec<String>,
-}
-
-pub(super) struct Seed {
-    pub(super) label: String,
-    pub(super) file: String,
-    pub(super) game: PathBuf,
-    pub(super) target_mod: String,
-    pub(super) values: EditorMode,
-    pub(super) group: usize,
-    pub(super) items: Vec<String>,
-}
-
-pub(super) fn plan(seed: Seed) -> Plan {
-    let Seed { label, file, game, target_mod, values, group, items } = seed;
-
-    Plan { label, file, game, target_mod, values, group, items }
-}
-
-impl Plan {
-    fn held(&self, vfs: &Vfs) -> Option<PathBuf> {
-        mods::find(vfs, &self.target_mod, Path::new(&self.file))
-    }
-
-    fn source(&self, vfs: &Vfs) -> PathBuf {
-        self.held(vfs).unwrap_or_else(|| self.game.clone())
-    }
-
-    fn item(&self, stage: i64) -> Option<&str> {
-        usize::try_from(stage).ok().and_then(|at| self.items.get(at)).map(String::as_str).filter(|name| !name.is_empty())
-    }
-}
-
-fn effect_name(effect: TreasureEffect) -> Option<&'static str> {
-    EFFECTS.iter().find(|(id, _)| *id == effect.id()).map(|(_, name)| *name)
-}
-
-#[derive(Clone, PartialEq, Debug, Default)]
-struct Line {
-    cells: Vec<String>,
-    trailing: bool,
-    tail: String,
-}
-
-impl Line {
-    fn split(raw: &str) -> Line {
-        let (data, comment) = match raw.find(COMMENT) {
-            Some(at) => raw.split_at(at),
-            None => (raw, ""),
-        };
-
-        let kept = data.trim_end();
-        let tail = format!("{}{comment}", &data[kept.len()..]);
-        let trailing = kept.ends_with(DELIMITER);
-        let body = kept.strip_suffix(DELIMITER).unwrap_or(kept);
-
-        let cells = match body.is_empty() {
-            true => Vec::new(),
-            false => body.split(DELIMITER).map(str::to_owned).collect(),
-        };
-
-        Line { cells, trailing, tail }
-    }
-
-    fn render(&self) -> String {
-        let mut line = self.cells.join(&DELIMITER.to_string());
-
-        if self.trailing {
-            line.push(DELIMITER);
-        }
-
-        line.push_str(&self.tail);
-
-        line
-    }
-
-    fn number(&self, at: usize) -> i64 {
-        self.cells.get(at).and_then(|cell| cell.trim().parse().ok()).unwrap_or(0)
-    }
-
-    fn note(&self) -> &str {
-        self.tail.trim_start().strip_prefix(COMMENT).map_or("", str::trim)
-    }
-
-    fn set(&mut self, at: usize, value: String) {
-        while self.cells.len() <= at {
-            self.cells.push(0.to_string());
-        }
-
-        if let Some(cell) = self.cells.get_mut(at) {
-            *cell = value;
-        }
-    }
-}
-
-fn line_of(block: usize, group: usize) -> usize {
-    block * GROUPS + group
-}
-
-fn entry(body: &str, group: usize) -> Option<String> {
-    let lines: Vec<&str> = body.lines().collect();
-    let held: Option<Vec<&str>> = (0..BLOCKS).map(|block| lines.get(line_of(block, group)).copied()).collect();
-
-    held.map(|held| held.join("\n"))
-}
-
-struct Draft {
-    plan: Plan,
-    read_from: PathBuf,
-    stamp: Stamp,
-    lines: Vec<String>,
-    rows: [Line; BLOCKS],
-    present: bool,
-    failed: bool,
-}
-
-impl Draft {
-    fn load(plan: Plan, vfs: &Vfs) -> Option<Draft> {
-        let read_from = plan.source(vfs);
-
-        let bytes = fs::read(&read_from)
-            .inspect_err(|err| warn!(path = %read_from.display(), "Treasure editor could not read the file: {}", err))
-            .ok()?;
-
-        let stamp = preview::stamp(&read_from)?;
-        let lines: Vec<String> = common::scrub(&bytes).lines().map(str::to_owned).collect();
-
-        let mut draft = Draft { plan, read_from, stamp, lines, rows: Default::default(), present: false, failed: false };
-
-        draft.index();
-
-        Some(draft)
-    }
-
-    fn index(&mut self) {
-        let group = self.plan.group;
-
-        self.present = (0..BLOCKS).all(|block| line_of(block, group) < self.lines.len());
-        self.rows = std::array::from_fn(|block| self.lines.get(line_of(block, group)).map_or_else(Line::default, |raw| Line::split(raw)));
-    }
-
-    fn drifted(&self) -> bool {
-        preview::stamp(&self.read_from) != Some(self.stamp)
-    }
-
-    fn stages(&self) -> Vec<i64> {
-        self.rows[STAGE_BLOCK]
-            .cells
-            .iter()
-            .filter_map(|cell| cell.trim().parse::<i64>().ok())
-            .take(GROUP_STAGES)
-            .take_while(|stage| *stage != TERMINATOR)
-            .collect()
-    }
-
-    fn stage(&mut self, block: usize) -> bool {
-        if !self.present {
-            return false;
-        }
-
-        let at = line_of(block, self.plan.group);
-        let rendered = self.rows[block].render();
-
-        let Some(slot) = self.lines.get_mut(at) else {
-            return false;
-        };
-
-        if *slot == rendered {
-            return false;
-        }
-
-        *slot = rendered;
-
-        true
-    }
-
-    fn write(&mut self, block: usize, cell: usize, value: String) -> bool {
-        self.rows[block].set(cell, value);
-
-        self.stage(block)
-    }
-
-    fn write_stages(&mut self, stages: &[i64]) -> bool {
-        let mut cells: Vec<String> = stages.iter().take(GROUP_STAGES).map(i64::to_string).collect();
-
-        cells.push(TERMINATOR.to_string());
-
-        self.rows[STAGE_BLOCK].cells = cells;
-
-        self.stage(STAGE_BLOCK)
-    }
-
-    fn write_raw(&mut self, block: usize, typed: &str) -> bool {
-        let parsed: Option<Vec<String>> = typed
-            .split(DELIMITER)
-            .map(str::trim)
-            .filter(|cell| !cell.is_empty())
-            .map(|cell| cell.parse::<i64>().ok().map(|number| number.to_string()))
-            .collect();
-
-        let Some(cells) = parsed else {
-            return false;
-        };
-
-        self.rows[block].cells = cells;
-
-        self.stage(block)
-    }
-
-    fn restore(&mut self, vfs: &Vfs) -> bool {
-        let Ok(bytes) = fs::read(&self.plan.game) else {
-            warn!(path = %self.plan.game.display(), "Treasure editor could not read the vanilla file");
-
-            return false;
-        };
-
-        let vanilla: Vec<String> = common::scrub(&bytes).lines().map(str::to_owned).collect();
-
-        for block in 0..BLOCKS {
-            let at = line_of(block, self.plan.group);
-
-            if let (Some(original), Some(slot)) = (vanilla.get(at), self.lines.get_mut(at)) {
-                original.clone_into(slot);
-            }
-        }
-
-        self.index();
-
-        self.persist(vfs)
-    }
-
-    fn destination(&self, vfs: &Vfs) -> Option<(PathBuf, Stamp)> {
-        if self.read_from != self.plan.game {
-            return Some((self.read_from.clone(), self.stamp));
-        }
-
-        let path = mods::ensure_as(vfs, &self.plan.target_mod, &self.plan.game, &self.plan.file)
-            .inspect_err(|err| warn!(source = %self.plan.game.display(), "Treasure editor could not stage the file: {}", err))
-            .ok()?;
-
-        if let Err(err) = vfs.create((self.plan.target_mod.as_str(), path.as_path())) {
-            warn!(path = %path.display(), "Treasure editor staged a file the index would not take: {}", err);
-        }
-
-        preview::stamp(&path).map(|stamp| (path, stamp))
-    }
-
-    fn persist(&mut self, vfs: &Vfs) -> bool {
-        let Some((path, stamp)) = self.destination(vfs) else {
-            self.failed = true;
-
-            return false;
-        };
-
-        let mut body = self.lines.join("\n");
-        body.push('\n');
-
-        match preview::save(&path, body.as_bytes(), stamp) {
-            Ok(fresh) => {
-                self.read_from = path;
-                self.stamp = fresh;
-                self.failed = false;
-
-                true
-            }
-            Err(err) => {
-                warn!(path = %path.display(), "Treasure editor could not write the file: {}", err);
-                self.failed = true;
-
-                false
-            }
-        }
-    }
-}
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 struct Choice {
@@ -445,7 +102,7 @@ impl State {
     }
 
     pub(super) fn drifted(&self) -> bool {
-        self.draft.as_ref().is_some_and(Draft::drifted)
+        self.draft.as_ref().is_some_and(drifted)
     }
 
     pub(super) fn sync(&mut self, plan: Option<Plan>, vfs: &Vfs) {
@@ -461,7 +118,7 @@ impl State {
 
         let moved = current.plan.held(vfs).is_some() != (current.read_from != current.plan.game);
 
-        if current.plan != plan || current.drifted() || moved {
+        if current.plan != plan || drifted(current) || moved {
             self.typed = None;
             self.draft = Draft::load(plan, vfs);
         }
@@ -696,33 +353,6 @@ fn card(body: Element<'_, Message>) -> Element<'_, Message> {
     container(body).width(Length::Fill).padding(CARD_PADDING).style(theme::card_container_outlined).into()
 }
 
-pub(super) fn mark(plan: &Plan, vfs: &Vfs, reader: &mut Reader) -> Mark {
-    let Some(held) = plan.held(vfs) else {
-        return Mark::Same;
-    };
-
-    let ours = reader.text(&held).and_then(|body| entry(&body, plan.group));
-    let theirs = reader.text(&plan.game).and_then(|body| entry(&body, plan.group));
-
-    Mark::of(ours, theirs)
-}
-
-pub(super) fn reset(plan: Plan, vfs: &Vfs) -> bool {
-    Draft::load(plan, vfs).is_some_and(|mut draft| draft.restore(vfs))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Line;
-
-    #[test]
-    fn a_line_keeps_its_spacing_and_note_when_a_cell_changes() {
-        let mut line = Line::split("100,3,0,        //0: a note");
-
-        assert_eq!(line.render(), "100,3,0,        //0: a note");
-        assert_eq!(line.note(), "0: a note");
-
-        line.set(0, "250".to_owned());
-        assert_eq!(line.render(), "250,3,0,        //0: a note");
-    }
+fn drifted(draft: &Draft) -> bool {
+    preview::stamp(&draft.read_from) != Some(draft.stamp)
 }

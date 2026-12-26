@@ -2141,7 +2141,7 @@ impl HaganeApp {
             }
             Message::Editor(editor::Message::Opened(at, target)) => {
                 let context = editor::context(self, target);
-                self.editor.open(at, &context);
+                self.editor.open(at, &context, &self.vault.vfs);
                 Task::none()
             }
             Message::Studio(msg) => {

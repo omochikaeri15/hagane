@@ -5,3 +5,4 @@ pub(crate) mod mods;
 pub(crate) mod sandbox;
 pub(crate) mod settings;
 pub(crate) mod stage;
+pub(crate) mod studio;

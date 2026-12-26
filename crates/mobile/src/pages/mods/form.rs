@@ -128,13 +128,13 @@ impl Draft {
         }
     }
 
-    fn sync(&mut self) {
+    fn sync(&mut self, vfs: &Vfs) {
         match self {
             Draft::Figures(draft) => {
                 draft.resolve_buffer();
-                draft.sync();
+                draft.sync(vfs);
             }
-            Draft::Prose(draft) => draft.restore(),
+            Draft::Prose(draft) => draft.restore(vfs),
         }
     }
 
@@ -520,7 +520,7 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
         }
 
         if let Some(draft) = held.borrow_mut().draft.as_mut() {
-            draft.sync();
+            draft.sync(&ctx.engine.vault().vfs);
         }
 
         refresh(&ui, &held);

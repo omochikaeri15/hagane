@@ -1,5 +1,6 @@
+#[cfg(feature = "mods")]
 use std::fs;
-use std::io::Cursor;
+use std::io::{self, Cursor};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
@@ -29,6 +30,7 @@ const BANNER_FOOT: f32 = 132.5;
 const FEWEST_SAMPLES: f32 = 2.0;
 const MOST_SAMPLES: f32 = 4.0;
 const SMALLEST_ZOOM: f32 = 0.01;
+const BACKDROP_SAMPLES: u32 = 2;
 
 const PROBE: f32 = 512.0;
 const PROBE_PASSES: usize = 4;
@@ -820,9 +822,72 @@ impl Sitting {
 
         RgbaImage::from_raw(width, height, pixels)
     }
+
+    pub(super) fn backdrop(&self, scale: f32, width: u32, height: u32) -> Option<RgbaImage> {
+        if width == 0 || height == 0 {
+            return None;
+        }
+
+        let zoom = (self.view.zoom * scale).max(SMALLEST_ZOOM);
+        let samples = BACKDROP_SAMPLES;
+        let (wide, tall) = (width * samples, height * samples);
+        let left = self.view.x - width as f32 / (2.0 * zoom);
+        let top = self.view.y - height as f32 / (2.0 * zoom);
+        let projection = paint::export_view_proj(wide as f32, tall as f32, left, top, zoom * samples as f32);
+        let drawn = paint::draw_parts(self.pose.sheet().map(Arc::as_ref), self.pose.parts(), &projection, [0; 4], wide, tall);
+        let cells = samples * samples;
+        let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+
+        for rows in drawn.as_chunks::<4>().0.chunks_exact((wide * samples) as usize) {
+            for column in 0..width as usize {
+                let mut sum = [0u32; 4];
+
+                for row in rows.chunks_exact(wide as usize) {
+                    for texel in &row[column * samples as usize..(column + 1) * samples as usize] {
+                        for (total, value) in sum.iter_mut().zip(texel) {
+                            *total += u32::from(*value);
+                        }
+                    }
+                }
+
+                pixels.extend(sum.map(|total| ((total + cells / 2) / cells) as u8));
+            }
+        }
+
+        alpha::straighten(&mut pixels);
+
+        RgbaImage::from_raw(width, height, pixels)
+    }
 }
 
+pub(super) fn proof(image: &RgbaImage) -> Option<Vec<u8>> {
+    let mut encoded = Cursor::new(Vec::new());
+
+    image
+        .write_with_encoder(PngEncoder::new_with_quality(&mut encoded, CompressionType::Fast, FilterType::NoFilter))
+        .inspect_err(|err| warn!("A portrait preview could not be encoded: {}", err))
+        .ok()?;
+
+    Some(encoded.into_inner())
+}
+
+#[cfg(feature = "mods")]
 pub fn save(target_mod: Option<&str>, file: &str, game: Option<&Path>, bytes: &[u8]) -> Option<PathBuf> {
+    seated(target_mod, file, game, bytes, |path, bytes| fs::write(path, bytes), mods::create)
+}
+
+pub fn save_through(vfs: &Vfs, target_mod: Option<&str>, file: &str, game: Option<&Path>, bytes: &[u8]) -> Option<PathBuf> {
+    seated(target_mod, file, game, bytes, |path, bytes| vfs.write(path, bytes), |target, name, bytes| mods::lodge(vfs, target, name, bytes))
+}
+
+fn seated(
+    target_mod: Option<&str>,
+    file: &str,
+    game: Option<&Path>,
+    bytes: &[u8],
+    write: impl Fn(&Path, &[u8]) -> io::Result<()>,
+    lodge: impl Fn(&str, &str, &[u8]) -> io::Result<PathBuf>,
+) -> Option<PathBuf> {
     let Some(target) = target_mod else {
         let Some(path) = game else {
             warn!(file, "The portrait has no game file to write over");
@@ -830,13 +895,13 @@ pub fn save(target_mod: Option<&str>, file: &str, game: Option<&Path>, bytes: &[
             return None;
         };
 
-        fs::write(path, bytes).inspect_err(|err| warn!(path = %path.display(), "The portrait could not be written: {}", err)).ok()?;
+        write(path, bytes).inspect_err(|err| warn!(path = %path.display(), "The portrait could not be written: {}", err)).ok()?;
         info!(path = %path.display(), "Wrote a portrait over the game file");
 
         return Some(path.to_path_buf());
     };
 
-    let placed = mods::create(target, file, bytes)
+    let placed = lodge(target, file, bytes)
         .inspect_err(|err| warn!(file, target, "The portrait could not be written into the mod: {}", err))
         .ok()?;
 
@@ -846,13 +911,15 @@ pub fn save(target_mod: Option<&str>, file: &str, game: Option<&Path>, bytes: &[
 }
 
 pub fn index(vfs: &Vfs, target: &str, placed: &Path) {
-    if let Err(err) = vfs.create((target, placed)) {
+    if let Err(err) = vfs.publish(target, placed) {
         warn!(path = %placed.display(), "A portrait was written but the index would not take it: {}", err);
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use codex::graphics::rig::{Model, SpriteSheet};
+
     use super::*;
 
     const STYLES: [Style; 8] = [
@@ -992,6 +1059,17 @@ mod tests {
         let seen = extent(&[part]).expect("a part has an extent");
 
         assert_eq!((seen.min_x, seen.max_x, seen.min_y, seen.max_y), (-6.0, -2.0, 1.0, 5.0));
+    }
+
+    // The page shows the stage picture as it comes, so it has to be exactly as large as the stage.
+    #[test]
+    fn a_backdrop_is_as_large_as_its_stage() {
+        let rig = Arc::new(Rig { model: Model::default(), sheet: SpriteSheet::default() });
+        let pose = Pose::new(Style::Enemy, Arc::new(Subject::new(rig, None)), None, 0, None);
+        let sitting = Sitting { style: Style::Enemy, pose, plate: None, view: View { x: 0.0, y: 0.0, zoom: 1.0 }, tinted: true, glowing: true };
+
+        assert_eq!(sitting.backdrop(3.0, 67, 37).map(|image| image.dimensions()), Some((67, 37)));
+        assert!(sitting.backdrop(3.0, 0, 37).is_none());
     }
 
     #[test]

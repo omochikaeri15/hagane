@@ -31,13 +31,16 @@ use foundry::systems::treasure::Bonus;
 use foundry::Vault;
 
 use crate::app::{self, Route};
+use crate::domains::studio::Unit;
 use crate::platform::Platform;
+use crate::platform::edit::{Aimed, Sight};
 use crate::systems::catalog::{self, Load};
 use crate::systems::context::{self, Shared};
 use crate::systems::dials::{BlockToggle, Dials};
 use crate::systems::export::{self, Shot, Statblock, Written};
 use crate::systems::images::{self, Pictures};
 use crate::systems::library::Library;
+use crate::systems::menu::{self, Aim, Target};
 use crate::systems::picture::Pic;
 use crate::widget::{Drawer, HALTED, Halted, Hold, NameBox, Settled, Status, drawer, header};
 
@@ -605,6 +608,19 @@ pub(crate) fn Detail(cat: SelectedCat, globals: Shared, #[props(default)] extra:
     let stats = use_memo(use_reactive!(|(id, shared)| unitid(&shared.0.vault().vfs, id as i32).map(Arc::new)));
     let form = (state.form)();
     let tab = (state.tab)();
+    let sight = Sight { cat: Some(id), form: form as u32, ..Sight::default() };
+    let aimed = move |aimed: Aimed| Target::Edit(aimed, sight.clone());
+    let reached = match (state.locked, tab) {
+        (true, _) => Vec::new(),
+        (false, DetailTab::Abilities) => vec![aimed(Aimed::CatIcon), aimed(Aimed::CatLevels), aimed(Aimed::CatForms), aimed(Aimed::CatAttributes)],
+        (false, DetailTab::Talents) => vec![aimed(Aimed::CatIcon), aimed(Aimed::CatLevels), aimed(Aimed::CatForms), aimed(Aimed::CatTalents)],
+        (false, DetailTab::Details) => vec![aimed(Aimed::CatIcon), aimed(Aimed::CatLevels), aimed(Aimed::CatForms), aimed(Aimed::CatExplanation), aimed(Aimed::CatCombos)],
+        (false, DetailTab::Animation) => vec![Target::Animation(Unit::Cat(id, form), cat_animation::set_id(&cat, form)), aimed(Aimed::CatIcon), aimed(Aimed::CatLevels), aimed(Aimed::CatForms)],
+    };
+
+    menu::reach(reached);
+
+    let paged = menu::page();
     let warmer = use_context::<Platform>();
     let narrow = drawer::drawers();
     let warm_for = Rc::clone(&cat);
@@ -675,7 +691,7 @@ pub(crate) fn Detail(cat: SelectedCat, globals: Shared, #[props(default)] extra:
 
     rsx! {
         Hold { stamp: format!("{id}:{form}:{tab:?}"),
-        div { class: if state.locked { "detail locked" } else { "detail" },
+        div { class: if state.locked { "detail locked" } else { "detail" }, oncontextmenu: move |event| paged.call(event),
             div { class: "detail-header",
                 div { class: "header-buttons",
                     div { class: "form-row", {form_buttons} }
@@ -684,23 +700,29 @@ pub(crate) fn Detail(cat: SelectedCat, globals: Shared, #[props(default)] extra:
                 }
                 div { class: "rule" }
                 div { class: "detail-row",
-                    div { class: "icon-box",
-                        if let Some(url) = icon {
-                            Pic { url, alt: name.clone() }
+                    Aim { target: aimed(Aimed::CatIcon),
+                        div { class: "icon-box",
+                            if let Some(url) = icon {
+                                Pic { url, alt: name.clone() }
+                            }
                         }
                     }
                     div { class: "info-box",
-                        NameBox { name: name.clone(), width: name_size.0, height: name_size.1, wrap_width: name_size.2 }
+                        Aim { target: aimed(Aimed::CatExplanation),
+                            NameBox { name: name.clone(), width: name_size.0, height: name_size.1, wrap_width: name_size.2 }
+                        }
                         div { class: "id-text weak", "ID: {id_text}" }
-                        label { class: "level-row",
-                            span { "Level:" }
-                            input {
-                                class: "input level-input",
-                                r#type: "text",
-                                inputmode: "numeric",
-                                value: "{level_input}",
-                                readonly: state.locked,
-                                oninput: move |event| state.set_level_input(event.value(), caps),
+                        Aim { target: aimed(Aimed::CatLevels),
+                            label { class: "level-row",
+                                span { "Level:" }
+                                input {
+                                    class: "input level-input",
+                                    r#type: "text",
+                                    inputmode: "numeric",
+                                    value: "{level_input}",
+                                    readonly: state.locked,
+                                    oninput: move |event| state.set_level_input(event.value(), caps),
+                                }
                             }
                         }
                     }
@@ -718,7 +740,7 @@ pub(crate) fn Detail(cat: SelectedCat, globals: Shared, #[props(default)] extra:
                                         div { class: "vrule tall even" }
                                         {extra}
                                     }
-                                    div { class: "vrule tall" }
+                                    div { class: "vrule tall snug" }
                                     {picker}
                                 },
                                 DetailTab::Details => rsx! { {picker} },
@@ -735,10 +757,14 @@ pub(crate) fn Detail(cat: SelectedCat, globals: Shared, #[props(default)] extra:
             }
             div { class: if tab == DetailTab::Animation { "detail-body viewing" } else { "detail-body" },
                     match tab {
-                        DetailTab::Abilities => rsx! { abilities::Abilities { selected: Picked(Rc::clone(&selected)), globals: globals.clone() } },
-                        DetailTab::Talents => rsx! { talents::Talents { selected: Picked(Rc::clone(&selected)), globals: globals.clone() } },
-                        DetailTab::Details => rsx! { details::Details { cat: SelectedCat(Rc::clone(&cat)), globals: globals.clone() } },
-                        DetailTab::Animation => rsx! { crate::systems::animation::CatViewer { cat: SelectedCat(Rc::clone(&cat)), globals: globals.clone() } },
+                        DetailTab::Abilities => rsx! { Aim { target: aimed(Aimed::CatAttributes), abilities::Abilities { selected: Picked(Rc::clone(&selected)), globals: globals.clone() } } },
+                        DetailTab::Talents => rsx! { Aim { target: aimed(Aimed::CatTalents), talents::Talents { selected: Picked(Rc::clone(&selected)), globals: globals.clone() } } },
+                        DetailTab::Details => rsx! { Aim { target: aimed(Aimed::CatExplanation), details::Details { cat: SelectedCat(Rc::clone(&cat)), globals: globals.clone() } } },
+                        DetailTab::Animation => rsx! {
+                            Aim { target: Target::Animation(Unit::Cat(id, form), cat_animation::set_id(&cat, form)),
+                                crate::systems::animation::CatViewer { cat: SelectedCat(Rc::clone(&cat)), globals: globals.clone() }
+                            }
+                        },
                     }
             }
         }
