@@ -8,7 +8,7 @@ use tracing::warn;
 use crate::platform::mods::ModCommand;
 use crate::platform::{Chosen, Platform, Progress};
 use crate::systems::lock;
-use crate::widget::{Console, Popup, drawer};
+use crate::widget::{Console, Popup, drawer, lasting};
 
 use super::{Caches, state};
 
@@ -62,10 +62,10 @@ pub(super) fn AddMod(caches: Caches) -> Element {
     let lock = lock::lock();
     let narrow = (drawer::drawers().narrow)();
     let mut tab = use_signal(|| Tab::New);
-    let mut name = use_signal(String::new);
-    let mut picked: Signal<Option<Chosen>> = use_signal(|| None);
-    let mut running = use_signal(|| false);
-    let mut log = use_signal(String::new);
+    let mut name = lasting(String::new);
+    let mut picked: Signal<Option<Chosen>> = lasting(|| None);
+    let mut running = lasting(|| false);
+    let mut log = lasting(String::new);
     let current = tab();
     let busy = running();
     let named = !name.read().trim().is_empty();

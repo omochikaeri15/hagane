@@ -12,7 +12,7 @@ use crate::systems::animation;
 use crate::systems::catalog::{self, Load};
 use crate::systems::context::{self, Shared};
 use crate::systems::lock;
-use crate::widget::Popup;
+use crate::widget::{Popup, lasting};
 
 use super::{state, stem, Armed, Seat, Shipping, CONFIRM_LABEL, CONFIRM_SHORT_LABEL, FAILURE_LABEL, RENAME_MS};
 
@@ -49,7 +49,7 @@ pub(super) fn Manage(globals: Shared) -> Element {
     let state = state();
     let mut viewer = animation::viewer();
     let mut tracked = state.tracked;
-    let mut track_round = use_signal(|| 0u32);
+    let mut track_round = lasting(|| 0u32);
     let seat = (state.seat)();
     let set = state.held();
     let sealed = matches!(seat, Seat::Mount(_));

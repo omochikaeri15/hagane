@@ -7,7 +7,7 @@ use foundry::domains::mods::store::{LEVEL_DEFAULT, LEVEL_MAX, LEVEL_MIN};
 
 use crate::platform::mods::ModCommand;
 use crate::platform::{Platform, Progress};
-use crate::widget::{Console, Popup, Slider, drawer};
+use crate::widget::{Console, Popup, Slider, drawer, lasting};
 
 use super::{Caches, state};
 
@@ -35,8 +35,8 @@ pub(super) fn ExportMod(caches: Caches) -> Element {
     let chosen = state.chosen();
     let mut title = use_signal(String::new);
     let mut level = use_signal(|| LEVEL_DEFAULT);
-    let mut running = use_signal(|| false);
-    let mut log = use_signal(String::new);
+    let mut running = lasting(|| false);
+    let mut log = lasting(String::new);
     let busy = running();
     let subject = chosen.as_ref().map(|info| (info.id.clone(), info.title.clone()));
 

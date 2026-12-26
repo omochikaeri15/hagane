@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use dioxus::core::spawn_forever;
 use dioxus::prelude::*;
 use tracing::warn;
 
@@ -110,7 +109,7 @@ fn flash<T: Copy + 'static>(platform: &Platform, mut slot: Signal<Option<T>>, mu
     round.set(next);
     slot.set(Some(shown));
 
-    spawn_forever(async move {
+    spawn(async move {
         sleeper.host().sleep(millis).await;
 
         if *round.peek() == next {
@@ -187,7 +186,7 @@ pub(crate) fn ManageKeys(open: Signal<bool>) -> Element {
                             let platform = loader.clone();
                             let picking = platform.host().pick_file(KEYS_ACCEPT, KEYS_LIMIT);
 
-                            spawn_forever(async move {
+                            spawn(async move {
                                 let picked = match picking.await {
                                     Ok(Some(picked)) => picked,
                                     Ok(None) => return,
