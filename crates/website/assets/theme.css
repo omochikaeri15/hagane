@@ -750,6 +750,11 @@ img { user-select: none; -webkit-user-select: none; }
 .replay-knob-select { width: 84px; font-size: 13px; min-height: 0; }
 .replay-pair { display: flex; gap: 6px; width: 240px; }
 .replay-half { width: 117px; font-size: 13px; }
+.notice-body { display: flex; flex-direction: column; align-items: center; gap: 20px; padding: 20px; max-height: 70cqh; }
+.notice-text { flex: 1; min-height: 0; overflow-y: auto; font-size: 14px; display: flex; flex-direction: column; gap: 10px; }
+.notice-text p { margin: 0; }
+.notice-actions { position: relative; display: flex; justify-content: center; align-self: stretch; flex-shrink: 0; }
+.notice-music { position: absolute; right: 0; bottom: 0; width: 30px; height: 30px; min-height: 0; padding: 0; font-size: 16px; line-height: 1; }
 .lock-notice-body { display: flex; flex-direction: column; align-items: center; gap: 18px; padding: 20px; min-height: 166px; }
 .lock-notice-text { flex: 1; display: flex; align-items: center; text-align: center; font-size: 14px; }
 .keys-body { display: flex; flex-direction: column; align-items: center; gap: 15px; padding: 20px; }

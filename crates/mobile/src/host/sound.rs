@@ -23,6 +23,7 @@ const BUFFER_PRIORITY: i32 = 0;
 const STREAM_PRIORITY: i32 = -1;
 const FILES_DIR: &[u8] = b"files";
 const QUIETEST: f32 = 0.001;
+const AUDITION_LEVEL: f32 = 1.0;
 const CAF_HEADER: usize = 8;
 const CHUNK_HEADER: usize = 12;
 const DESCRIPTION: &[u8; 4] = b"desc";
@@ -166,6 +167,37 @@ impl Speaker {
         mixer.add(queue);
 
         Some(Box::new(Playback { player, cut }))
+    }
+}
+
+#[derive(Default)]
+pub struct Audition {
+    speaker: Option<Rc<Speaker>>,
+    playing: Option<Box<dyn Playing>>,
+}
+
+impl Audition {
+    pub fn play(&mut self, name: &str, bytes: Arc<[u8]>, looped: bool) -> bool {
+        self.stop();
+
+        let speaker = self.speaker.get_or_insert_with(Speaker::open);
+
+        self.playing = speaker.start(&Clip::Track { name: name.to_owned(), bytes }, looped, AUDITION_LEVEL);
+        self.playing.is_some()
+    }
+
+    pub fn stop(&mut self) {
+        if let Some(playing) = self.playing.take() {
+            playing.stop();
+        }
+
+        self.speaker = None;
+    }
+
+    pub fn hold(&self, held: bool) {
+        if let Some(playing) = &self.playing {
+            playing.hold(held);
+        }
     }
 }
 

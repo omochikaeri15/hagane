@@ -38,4 +38,5 @@ pub use gpu::{ViewerScene, available as gpu_available, forget as forget_scene, i
 pub use input::Touch;
 pub use replay::insets_of;
 pub use session::{Guard, Lag, Phase, Reel};
+pub use sound::Audition;
 pub use viewport::Canvas;

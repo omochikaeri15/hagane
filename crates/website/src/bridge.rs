@@ -750,6 +750,12 @@ impl Host for WebHost {
         since_load()
     }
 
+    fn today(&self) -> (i32, u32, u32) {
+        let held = js_sys::Date::new_0();
+
+        (held.get_full_year() as i32, held.get_month() + 1, held.get_date())
+    }
+
     fn font(&self, script: Script) -> Pending<Result<Bytes, Fault>> {
         let url = match script {
             Script::Japanese => &crate::theme::NOTO_JP,

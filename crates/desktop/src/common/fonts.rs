@@ -95,6 +95,21 @@ mod tests {
                 assert!((down - TRIANGLE_REACH).abs() < 0.001, "{marker} reaches {down} down");
             }
 
+            // The notice's Music button is this one glyph, centered like the rest.
+            let note = covered.map('\u{266a}');
+
+            assert!(note != 0, "the music note is missing");
+
+            let Some(outline) = scaler.builder(swash).size(upem).build().scale_outline(note) else {
+                panic!("the music note has no outline");
+            };
+
+            let ink = outline.bounds();
+            let box_middle = (vertical.ascent - vertical.descent) / 2.0;
+
+            assert!(((ink.min.y + ink.max.y) / 2.0 - box_middle).abs() < 1.0, "the music note sits off the block's middle");
+            assert!(((ink.min.x + ink.max.x) / 2.0 - metrics.advance_width(note) / 2.0).abs() < 1.0, "the music note sits off its advance's middle");
+
             assert_eq!(covered.map('A'), 0, "the query resolved some other face");
 
             return;

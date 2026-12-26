@@ -27,6 +27,7 @@ pub mod superscript;
 pub mod terms;
 pub mod junk;
 pub mod keys;
+pub mod notice;
 pub mod payload;
 pub mod platform;
 #[cfg(feature = "disk")]

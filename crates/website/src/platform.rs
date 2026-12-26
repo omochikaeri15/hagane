@@ -155,6 +155,7 @@ pub trait Host {
     fn fine_pointer(&self) -> bool;
     fn frame(&self) -> Pending<f64>;
     fn now(&self) -> f64;
+    fn today(&self) -> (i32, u32, u32);
     fn surface(&self, canvas: &str, overlay: &str) -> Pending<Result<Rc<dyn Surface>, Fault>>;
     fn names(&self, watch: Watch) -> Pending<Result<Listing, Fault>>;
     fn fetch(&self, names: Vec<Box<str>>, report: Report) -> Pending<Result<Fetched, Fault>>;

@@ -1,5 +1,6 @@
 mod android;
 mod bridge;
+mod bulletin;
 mod catalog;
 mod context;
 mod delivery;

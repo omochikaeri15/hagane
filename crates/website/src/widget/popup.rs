@@ -127,7 +127,7 @@ impl Grip {
 }
 
 #[component]
-pub(crate) fn Popup(title: String, open: Signal<bool>, #[props(default)] over_battle: bool, #[props(default)] upright: bool, #[props(default = 600.0)] width: f32, #[props(default)] modal: bool, #[props(default)] class: String, #[props(default)] summons: Option<Summons>, children: Element) -> Element {
+pub(crate) fn Popup(title: String, open: Signal<bool>, #[props(default)] over_battle: bool, #[props(default)] upright: bool, #[props(default = 600.0)] width: f32, #[props(default)] modal: bool, #[props(default)] roaming: bool, #[props(default)] class: String, #[props(default)] summons: Option<Summons>, children: Element) -> Element {
     let platform = use_context::<Platform>();
     let drawers = drawer::drawers();
     let stack = use_context::<Popups>();
@@ -163,7 +163,7 @@ pub(crate) fn Popup(title: String, open: Signal<bool>, #[props(default)] over_ba
     });
     use_drop(move || stack.forget(id));
 
-    let away = !modal && !over_battle && home().is_some_and(|home| home != (stack.scene)());
+    let away = !modal && !over_battle && !roaming && home().is_some_and(|home| home != (stack.scene)());
 
     if !open() || away {
         return rsx! {};

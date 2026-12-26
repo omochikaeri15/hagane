@@ -150,6 +150,31 @@ export component AppWindow inherits Window {
             }
         }
 
+        Dialog {
+            open <=> Shell.bulletin-open;
+            kind: DialogKind.bulletin;
+            title: Shell.bulletin-title;
+            panel-width: 420px;
+            body-height: 400px;
+            closed => { Shell.bulletin-closed(); }
+            VerticalLayout {
+                padding: 20px;
+                spacing: 20px;
+                Flickable { interactive: !Shell.swiping && !Shell.sliding;
+                    mouse-drag-pan-enabled: true;
+                    vertical-stretch: 1;
+                    max-height: 100000px;
+                    content-height: bulletin.preferred-height;
+                    bulletin := Label { x: 0; y: 0; text: Shell.bulletin-text; font-size: 14px; wrap: word-wrap; width: parent.width; }
+                }
+                Rectangle {
+                    height: 32px;
+                    Btn { x: (parent.width - self.width) / 2; y: parent.height - self.height; tone: Tone.primary; label: Shell.bulletin-acknowledge; width: 110px; height: 30px; text-size: 13px; clicked => { Shell.bulletin-acknowledged(); } }
+                    if Shell.bulletin-tuned: Btn { x: parent.width - self.width; y: 0; width: 32px; height: 32px; pad-x: 0; pad-y: 0; symbols: true; text-size: 16px; label: Shell.bulletin-note; enabled: Shell.bulletin-ready || Shell.bulletin-playing; tone: Shell.bulletin-playing ? Tone.success : Tone.primary; clicked => { Shell.bulletin-music(); } }
+                }
+            }
+        }
+
         Toast {
             shown: Shell.toast-shown;
             text: Shell.toast-text;

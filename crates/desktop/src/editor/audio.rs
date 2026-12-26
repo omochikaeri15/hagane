@@ -188,7 +188,7 @@ impl State {
                     Some((draft.plan.file.as_str(), bytes))
                 });
 
-                match played.is_some_and(|(name, bytes)| self.audition.play(name, bytes)) {
+                match played.is_some_and(|(name, bytes)| self.audition.play(name, bytes, false)) {
                     true => Task::none(),
                     false => self.failed.set(Intent::Play, Message::FailureExpired),
                 }

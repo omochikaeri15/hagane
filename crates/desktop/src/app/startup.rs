@@ -274,6 +274,7 @@ impl HaganeApp {
     pub(super) fn adopt_vault(&mut self, vault: Arc<Vault>, cached: bool) -> Task<Message> {
         self.vault = vault;
         self.vault_ready = true;
+        self.notice_music.survey(&self.vault.vfs);
 
         if !cached {
             self.report_conflicts();

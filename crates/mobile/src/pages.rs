@@ -29,7 +29,7 @@ use crate::engine::Engine;
 use crate::images::Images;
 use crate::memory::Memory;
 use crate::settings::State;
-use crate::{picker, update, viewer};
+use crate::{bulletin, picker, update, viewer};
 use crate::{AppWindow, DialogKind, Page, Shell, bridge};
 
 const TOAST_MS: u64 = 3000;
@@ -54,6 +54,7 @@ pub struct Context {
     pub viewer: viewer::Shared,
     pub appearances: Cell<Option<u32>>,
     pub picker: picker::Shared,
+    pub bulletin: bulletin::Music,
     barred: Cell<Option<&'static str>>,
     pages: RefCell<Option<Rc<Pages>>>,
     globals: RefCell<Option<Rc<Globals>>>,
@@ -80,6 +81,7 @@ impl Context {
             viewer: viewer::State::shared(),
             appearances: Cell::new(None),
             picker: picker::Shared::default(),
+            bulletin: bulletin::Music::default(),
             barred: Cell::new(reason),
             pages: RefCell::new(None),
             globals: RefCell::new(None),
@@ -215,6 +217,7 @@ impl Context {
         self.images.forget_all();
         viewer::forget(self);
         self.catalogs.reset(ui);
+        self.bulletin.survey(ui, self);
         self.entered(ui, ui.global::<Shell>().get_page());
 
         if let Some(pages) = self.pages() {
@@ -376,5 +379,6 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) {
     let settings = settings::wire(window, context);
     picker::wire(window, context);
     update::wire(window, context);
+    bulletin::wire(window, context);
     *context.pages.borrow_mut() = Some(Rc::new(Pages { cats, enemies, files, utilities, stages, sandbox, settings, mods }));
 }

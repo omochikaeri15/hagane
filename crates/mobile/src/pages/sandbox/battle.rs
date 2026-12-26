@@ -286,8 +286,10 @@ pub fn wire(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
         }
     });
 
-    let (held, _, _) = on(state, context, window);
+    let (held, ctx, _) = on(state, context, window);
     platform::on_shown(move |shown| {
+        ctx.bulletin.hold(!shown);
+
         if let Some(arena) = &held.borrow().arena {
             arena.send(Command::Hold(!shown));
         }

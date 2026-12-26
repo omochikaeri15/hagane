@@ -8,5 +8,6 @@ pub(crate) mod images;
 pub(crate) mod library;
 pub(crate) mod lock;
 pub(crate) mod menu;
+pub(crate) mod notice;
 pub(crate) mod picture;
 pub(crate) mod turn;

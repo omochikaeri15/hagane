@@ -484,6 +484,7 @@ pub enum Message {
     UpdaterStatusExpired,
     Notice(popup::Message),
     AcknowledgeNotice,
+    NoticeMusic,
     InitErrorPopup(popup::Message),
     AcknowledgeInitError,
     OpenUrl(String),
@@ -520,6 +521,7 @@ pub struct HaganeApp {
     notice_popup: popup::State,
     notice_open: bool,
     notice_items: Vec<markdown::Item>,
+    notice_music: notice::Music,
     init_errors: errors::State,
     rebuild_running: bool,
     rebuild_queued: bool,
@@ -591,6 +593,7 @@ impl Default for HaganeApp {
             notice_popup: popup::State::default(),
             notice_open: false,
             notice_items: notice::parse_content(),
+            notice_music: notice::Music::default(),
             init_errors: errors::State::default(),
             rebuild_running: false,
             rebuild_queued: false,
@@ -1710,6 +1713,7 @@ impl HaganeApp {
             Message::Notice(msg) => {
                 if notice::update(&mut self.notice_popup, msg) {
                     self.notice_open = false;
+                    self.notice_music.stop();
                 }
                 self.sync_popup(ActivePopup::VersionNotice, self.notice_open);
                 Task::none()
@@ -1721,7 +1725,12 @@ impl HaganeApp {
                     self.app_state.notice.acknowledged.push(hash);
                 }
                 self.notice_open = false;
+                self.notice_music.stop();
                 self.sync_popup(ActivePopup::VersionNotice, false);
+                Task::none()
+            }
+            Message::NoticeMusic => {
+                self.notice_music.toggle(&self.vault.vfs);
                 Task::none()
             }
             Message::InitErrorPopup(msg) => {
@@ -2816,7 +2825,7 @@ impl HaganeApp {
                     ActivePopup::Updater => updater::view(&self.updater_popup, &self.updater_status, self.window_size, self.download_progress, self.updater_never_confirm.is_set()),
                     ActivePopup::VersionNotice => self
                         .window_measured
-                        .then(|| notice::view(&self.notice_popup, self.window_size, self.theme(), &self.notice_items)),
+                        .then(|| notice::view(&self.notice_popup, self.window_size, self.theme(), &self.notice_items, &self.notice_music)),
                     ActivePopup::HomeChangelog => {
                         if !matches!(self.current_page, Page::Home) {
                             return None;

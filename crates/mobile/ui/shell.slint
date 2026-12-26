@@ -1,6 +1,6 @@
 export enum Page { home, cats, enemies, stages, sandbox, mods, files, import, utilities, help, settings }
 
-export enum DialogKind { none, changelog, cat-filter, enemy-filter, stage-filter, stage-attributes, mods-add, mods-export, finder, form, animation-settings, sandbox-filter, lineups, unit, orb, jail-bonuses, version, keys, cloud, exceptions, languages, update, picker, source, terms, export, lineup-manage, backups, mods-manage, mods-audit, mods-merge, mods-password, mods-board, nameplate, notice }
+export enum DialogKind { none, changelog, cat-filter, enemy-filter, stage-filter, stage-attributes, mods-add, mods-export, finder, form, animation-settings, sandbox-filter, lineups, unit, orb, jail-bonuses, version, keys, cloud, exceptions, languages, update, picker, source, terms, export, lineup-manage, backups, mods-manage, mods-audit, mods-merge, mods-password, mods-board, nameplate, notice, bulletin }
 
 export struct Tab {
     title: string,
@@ -43,6 +43,17 @@ export global Shell {
     in property <string> notice-title;
     in property <string> notice-text;
     in property <string> notice-okay;
+    in-out property <bool> bulletin-open;
+    in property <string> bulletin-title;
+    in property <string> bulletin-text;
+    in property <string> bulletin-acknowledge;
+    in property <string> bulletin-note;
+    in property <bool> bulletin-tuned;
+    in property <bool> bulletin-ready;
+    in property <bool> bulletin-playing;
+    callback bulletin-acknowledged();
+    callback bulletin-music();
+    callback bulletin-closed();
     in-out property <length> press-x;
     in-out property <length> press-y;
     in-out property <bool> press-edge;

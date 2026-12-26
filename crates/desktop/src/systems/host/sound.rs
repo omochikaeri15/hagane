@@ -123,7 +123,7 @@ pub struct Audition {
 }
 
 impl Audition {
-    pub fn play(&mut self, name: &str, bytes: Vec<u8>) -> bool {
+    pub fn play(&mut self, name: &str, bytes: Vec<u8>, looped: bool) -> bool {
         self.stop();
 
         let clip = match bytes.starts_with(CAF_MAGIC) {
@@ -139,7 +139,7 @@ impl Audition {
 
         let speaker = self.speaker.get_or_insert_with(|| Speaker(SharedOutput::open()));
 
-        self.playing = speaker.start(&clip, false, AUDITION_LEVEL);
+        self.playing = speaker.start(&clip, looped, AUDITION_LEVEL);
         self.playing.is_some()
     }
 

@@ -18,7 +18,7 @@ use crate::domains::stage::{self, Stages};
 use crate::domains::studio::{self, Studio};
 use crate::platform::Platform;
 use crate::systems::library::Library;
-use crate::systems::{animation, catalog, context, export, images, lock, menu, turn};
+use crate::systems::{animation, catalog, context, export, images, lock, menu, notice, turn};
 use crate::theme::{self, AppTheme};
 use crate::widget::{drawer, popup, tip};
 
@@ -317,6 +317,7 @@ fn Shell() -> Element {
             mods::Editor {}
             menu::Board {}
             lock::Notice {}
+            notice::Notice {}
             div { class: "toast-slot app-toast",
                 div { class: if outdated() { "toast notice-banner" } else { "toast notice-banner hidden" },
                     div { "{OUTDATED_TITLE}" }
