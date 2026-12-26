@@ -40,6 +40,8 @@ web-sys = { version = "0.3", features = [
     "BlobPropertyBag",
     "Url",
     "HtmlAnchorElement",
+    "HtmlAudioElement",
+    "HtmlMediaElement",
     "HtmlElement",
     "HtmlInputElement",
     "File",

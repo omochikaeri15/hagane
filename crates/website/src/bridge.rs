@@ -12,7 +12,7 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{
-    Blob, BlobPropertyBag, Cache, ErrorEvent, Headers, HtmlAnchorElement, HtmlInputElement, HtmlScriptElement, MessageEvent, RegistrationOptions, Response, ResponseInit, Storage, Url, Worker, WorkerOptions, WorkerType,
+    Blob, BlobPropertyBag, Cache, ErrorEvent, Headers, HtmlAnchorElement, HtmlAudioElement, HtmlInputElement, HtmlScriptElement, MessageEvent, RegistrationOptions, Response, ResponseInit, Storage, Url, Worker, WorkerOptions, WorkerType,
 };
 
 use codex::graphics::rig::{Opaque, SpriteCut, SpriteSheet};
@@ -516,6 +516,32 @@ fn blob(bytes: &[u8], mime: &str) -> Result<Blob, JsValue> {
     Blob::new_with_u8_array_sequence_and_options(&parts, &options)
 }
 
+thread_local! {
+    static TRACK: RefCell<Option<(HtmlAudioElement, String)>> = const { RefCell::new(None) };
+}
+
+fn hush() {
+    if let Some((player, url)) = TRACK.with(|held| held.borrow_mut().take()) {
+        let _ = player.pause();
+        let _ = Url::revoke_object_url(&url);
+    }
+}
+
+async fn croon(bytes: Bytes, mime: String) -> Result<(), JsValue> {
+    let url = Url::create_object_url_with_blob(&blob(&bytes, &mime)?)?;
+    let player = HtmlAudioElement::new_with_src(&url).inspect_err(|_| {
+        let _ = Url::revoke_object_url(&url);
+    })?;
+
+    player.set_loop(true);
+
+    let playing = player.play();
+
+    TRACK.with(|held| *held.borrow_mut() = Some((player, url)));
+
+    JsFuture::from(playing?).await.map(|_| ())
+}
+
 const SAVE_TYPE: &str = "application/octet-stream";
 const REVOKE_DELAY_MS: i32 = 60_000;
 
@@ -788,6 +814,26 @@ impl Host for WebHost {
 
     fn download(&self, name: &str, mime: &str, bytes: Bytes) {
         deliver_file(name, mime, &bytes);
+    }
+
+    fn loop_track(&self, bytes: Bytes, mime: &str) -> Pending<bool> {
+        hush();
+
+        let mime = mime.to_owned();
+
+        Box::pin(async move {
+            let started = croon(bytes, mime).await.inspect_err(|err| warn!("The track could not be started: {}", describe(err.clone())));
+
+            if started.is_err() {
+                hush();
+            }
+
+            started.is_ok()
+        })
+    }
+
+    fn hush_track(&self) {
+        hush();
     }
 
     fn has_address_bar(&self) -> bool {

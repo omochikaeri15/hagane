@@ -164,6 +164,8 @@ pub trait Host {
     fn rig(&self, png: Box<str>, cut: Box<str>, model: Box<str>) -> Pending<Result<Option<RigParts>, Fault>>;
     fn font(&self, script: Script) -> Pending<Result<Bytes, Fault>>;
     fn download(&self, name: &str, mime: &str, bytes: Bytes);
+    fn loop_track(&self, bytes: Bytes, mime: &str) -> Pending<bool>;
+    fn hush_track(&self);
     fn can_copy(&self) -> bool;
     fn has_address_bar(&self) -> bool;
     fn copy_image(&self, png: Bytes) -> Pending<Result<(), Fault>>;

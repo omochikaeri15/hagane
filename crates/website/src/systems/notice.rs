@@ -1,7 +1,3 @@
-use std::rc::Rc;
-
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use dioxus::prelude::*;
 use tracing::warn;
 
@@ -20,11 +16,11 @@ fn acknowledged(platform: &Platform) -> Vec<String> {
     platform.host().recall(ACKNOWLEDGED_KEY).and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default()
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 enum Tune {
     Silent,
     Fetching,
-    Playing(Rc<str>),
+    Playing,
     Failed,
 }
 
@@ -41,18 +37,22 @@ pub(crate) fn Notice() -> Element {
     let mut open = use_signal(move || HELD.due(shown.host().today(), &acknowledged(&shown)));
     let mut tune = use_signal(|| Tune::Silent);
     let keeper = platform.clone();
+    let closer = platform.clone();
+    let leaver = platform.clone();
 
     use_effect(move || {
-        if !open() && matches!(*tune.peek(), Tune::Fetching | Tune::Playing(_)) {
+        if !open() && matches!(*tune.peek(), Tune::Fetching | Tune::Playing) {
+            closer.host().hush_track();
             tune.set(Tune::Silent);
         }
     });
+    use_drop(move || leaver.host().hush_track());
 
     let held = tune();
     let music_class = match held {
         Tune::Silent | Tune::Failed => "btn btn-primary notice-music symbols",
         Tune::Fetching => "btn btn-primary notice-music",
-        Tune::Playing(_) => "btn btn-success notice-music symbols",
+        Tune::Playing => "btn btn-success notice-music symbols",
     };
     let music_label = if held == Tune::Fetching { BUSY_LABEL } else { NOTE };
 
@@ -97,10 +97,13 @@ pub(crate) fn Notice() -> Element {
                             disabled: held.barred(),
                             onclick: move |_| {
                                 if *tune.peek() != Tune::Silent {
+                                    platform.host().hush_track();
+
                                     return tune.set(Tune::Silent);
                                 }
 
                                 let fetching = platform.host().fetch(vec![Box::from(track)], Box::new(|_| {}));
+                                let player = platform.clone();
 
                                 tune.set(Tune::Fetching);
                                 spawn(async move {
@@ -110,15 +113,21 @@ pub(crate) fn Notice() -> Element {
                                         return;
                                     }
 
-                                    tune.set(found.map_or(Tune::Failed, |(_, bytes)| Tune::Playing(Rc::from(format!("data:{TRACK_KIND};base64,{}", STANDARD.encode(&bytes))))));
+                                    let started = match found {
+                                        Some((_, bytes)) => player.host().loop_track(bytes, TRACK_KIND).await,
+                                        None => false,
+                                    };
+
+                                    if *tune.peek() != Tune::Fetching || !*open.peek() {
+                                        return player.host().hush_track();
+                                    }
+
+                                    tune.set(if started { Tune::Playing } else { Tune::Failed });
                                 });
                             },
                             "{music_label}"
                         }
                     }
-                }
-                if let Tune::Playing(source) = held {
-                    audio { autoplay: true, r#loop: true, src: "{source}" }
                 }
             }
         }
