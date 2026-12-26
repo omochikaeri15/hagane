@@ -58,6 +58,7 @@ pub enum Aimed {
     CatCombo(u32),
     CatCombos,
     CatIcon,
+    CatBanners,
     CatExplanation,
     EnemyAttributes,
     EnemyIcon,
@@ -86,6 +87,7 @@ pub struct Sight {
 pub struct Offered {
     pub leaf: u32,
     pub title: Box<str>,
+    pub label: Option<Box<str>>,
     pub file: Box<str>,
     pub maker: Maker,
     pub picture: bool,

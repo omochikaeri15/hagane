@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use dioxus::core::spawn_forever;
 use dioxus::prelude::*;
 use tracing::warn;
@@ -20,7 +22,8 @@ const NO_ACTIONS_NOTICE: &str = "Couldn't find any actions within this Context S
 const ARROW: &str = "\u{25b6}";
 const CONFIRM_LABEL: &str = "Are You Sure?";
 const CONFIRM_SHORT_LABEL: &str = "Confirm?";
-const MARGIN: f64 = 8.0;
+const FRAME: f64 = 4.4;
+const SUBMENU_GAP: f64 = 1.7;
 
 #[derive(Clone, PartialEq)]
 pub(crate) enum Target {
@@ -103,6 +106,7 @@ impl Item {
 
 struct Scope {
     name: String,
+    label: Option<String>,
     verbs: Vec<(Verb, Deed)>,
     owned: bool,
 }
@@ -129,16 +133,18 @@ impl Payload {
     }
 
     fn short<'a>(&'a self, scope: &'a Scope) -> &'a str {
-        match self.shared() {
-            false => &self.title,
-            true => registry::language(&scope.name).unwrap_or(&scope.name),
+        match (scope.label.as_deref(), self.shared()) {
+            (Some(label), _) => label,
+            (None, false) => &self.title,
+            (None, true) => registry::language(&scope.name).unwrap_or(&scope.name),
         }
     }
 
     fn full(&self, scope: &Scope) -> String {
-        match self.shared() {
-            false => self.title.clone(),
-            true => registry::language(&scope.name).map_or_else(|| scope.name.clone(), |language| format!("{} ({language})", self.title)),
+        match (scope.label.as_deref(), self.shared()) {
+            (Some(label), _) => label.to_owned(),
+            (None, false) => self.title.clone(),
+            (None, true) => registry::language(&scope.name).map_or_else(|| scope.name.clone(), |language| format!("{} ({language})", self.title)),
         }
     }
 
@@ -218,7 +224,7 @@ fn gathered(offers: Vec<Offered>) -> Vec<Payload> {
 
         verbs.push((Verb::Delete, Deed::Delete(offer.leaf)));
 
-        let scope = Scope { name: offer.file.into_string(), verbs, owned: offer.owned };
+        let scope = Scope { name: offer.file.into_string(), label: offer.label.map(String::from), verbs, owned: offer.owned };
 
         match payloads.iter_mut().find(|payload| *payload.title == *offer.title) {
             Some(payload) => payload.scopes.push(scope),
@@ -312,7 +318,16 @@ impl Menu {
         let broad = context::settings().peek().files.context_scope == ContextScope::Broad;
 
         match (broad, target) {
-            (true, _) => self.reach.peek().clone(),
+            (true, Target::Page) => self.reach.peek().clone(),
+            (true, target) => {
+                let mut held = self.reach.peek().clone();
+
+                if !held.contains(target) {
+                    held.push(target.clone());
+                }
+
+                held
+            }
             (false, Target::Page) => Vec::new(),
             (false, target) => vec![target.clone()],
         }
@@ -337,30 +352,35 @@ impl Menu {
         let animated: Vec<Payload> = wanted
             .iter()
             .filter_map(|target| match target {
-                Target::Animation(unit, name) => Some(Payload { title: name.clone(), scopes: vec![Scope { name: name.clone(), verbs: vec![(Verb::Edit, Deed::Studio(*unit))], owned: false }] }),
+                Target::Animation(unit, name) => Some(Payload { title: name.clone(), scopes: vec![Scope { name: name.clone(), label: None, verbs: vec![(Verb::Edit, Deed::Studio(*unit))], owned: false }] }),
                 _ => None,
             })
             .collect();
-        let aimed: Vec<Aimed> = wanted
-            .iter()
-            .filter_map(|target| match target {
-                Target::Edit(aimed, _) => Some(*aimed),
-                _ => None,
-            })
-            .collect();
-        let sight = wanted.iter().find_map(|target| match target {
+        let own = match &target {
             Target::Edit(_, sight) => Some(sight.clone()),
             _ => None,
-        });
+        };
+        let mut asked: Vec<(Sight, Vec<Aimed>)> = Vec::new();
+
+        for held in &wanted {
+            let Target::Edit(aimed, sight) = held else {
+                continue;
+            };
+
+            match asked.iter_mut().find(|(known, _)| known == sight) {
+                Some((_, listed)) => listed.push(*aimed),
+                None => asked.push((sight.clone(), vec![*aimed])),
+            }
+        }
 
         round.set(next);
         opened.set(Vec::new());
 
-        let (Some(sight), Some(_)) = (sight, mounted) else {
+        if asked.is_empty() || mounted.is_none() {
             let items = rendered(&animated, &mount);
 
             return shown.set(Some(Shown { at, round: next, items: Some(items) }));
-        };
+        }
 
         shown.set(Some(Shown { at, round: next, items: None }));
 
@@ -368,23 +388,128 @@ impl Menu {
 
         spawn_forever(async move {
             let config = settings.peek().scanner_config(None);
-            let opened = platform.host().edit(EditCommand::Open { config }, Box::new(|_| {})).await;
-            let offered = match opened {
-                Ok(_) => platform.host().edit(EditCommand::Offer { aimed, sight }, Box::new(|_| {})).await,
-                Err(fault) => Err(fault),
-            };
+            let mut near: Vec<Offered> = Vec::new();
+            let mut wide: Vec<Offered> = Vec::new();
+
+            if let Err(fault) = platform.host().edit(EditCommand::Open { config }, Box::new(|_| {})).await {
+                warn!("The context menu could not be filled: {fault}");
+            } else {
+                for (sight, aimed) in asked {
+                    let pressed = own.as_ref() == Some(&sight);
+
+                    match platform.host().edit(EditCommand::Offer { aimed, sight }, Box::new(|_| {})).await {
+                        Ok(state) if pressed => near.extend(state.offers.unwrap_or_default()),
+                        Ok(state) => wide.extend(state.offers.unwrap_or_default()),
+                        Err(fault) => warn!("The context menu could not be filled: {fault}"),
+                    }
+                }
+            }
+
             let mut payloads = animated;
 
-            match offered {
-                Ok(state) => payloads.extend(gathered(state.offers.unwrap_or_default())),
-                Err(fault) => warn!("The context menu could not be filled: {fault}"),
-            }
+            payloads.extend(gathered(merged(near, wide)));
 
             if shown.peek().as_ref().is_some_and(|held| held.round == next) {
                 shown.set(Some(Shown { at, round: next, items: Some(rendered(&payloads, &mount)) }));
             }
         });
     }
+}
+
+fn merged(near: Vec<Offered>, wide: Vec<Offered>) -> Vec<Offered> {
+    let mut held = near;
+    let claimed = held.len();
+
+    for offer in wide {
+        if !held[..claimed].iter().any(|known| known.title == offer.title) && !held.iter().any(|known| known.title == offer.title && known.file == offer.file) {
+            held.push(offer);
+        }
+    }
+
+    held
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Cascade {
+    Right,
+    Left,
+}
+
+type Extent = (f64, f64);
+type Sizes = HashMap<Vec<usize>, Extent>;
+
+fn anchored(anchor: Extent, size: Extent, bounds: Extent) -> Extent {
+    let flip = |start: f64, extent: f64, limit: f64| if start + extent <= limit { start } else { (start - extent).max(0.0) };
+
+    (flip(anchor.0, size.0, bounds.0), flip(anchor.1, size.1, bounds.1))
+}
+
+fn chosen(origin: f64, main: f64, span: f64, bounds: f64) -> Cascade {
+    if origin + main + span <= bounds {
+        return Cascade::Right;
+    }
+
+    if origin - span >= 0.0 {
+        return Cascade::Left;
+    }
+
+    if origin + main / 2.0 <= bounds / 2.0 { Cascade::Right } else { Cascade::Left }
+}
+
+fn beside(cascade: Cascade, at: Extent, span: Extent, size: Extent, top: f64, bounds: Extent) -> Extent {
+    let x = match cascade {
+        Cascade::Right => at.0 + span.0 + SUBMENU_GAP,
+        Cascade::Left => at.0 - size.0 - SUBMENU_GAP,
+    };
+
+    (x, (at.1 + top).min((bounds.1 - size.1).max(0.0)))
+}
+
+fn reach_of(item: &Item, path: &[usize], sizes: &Sizes) -> f64 {
+    if item.children.is_empty() {
+        return 0.0;
+    }
+
+    let deepest = item
+        .children
+        .iter()
+        .enumerate()
+        .map(|(at, child)| {
+            let mut inner = path.to_vec();
+
+            inner.push(at);
+            reach_of(child, &inner, sizes)
+        })
+        .fold(0.0_f64, f64::max);
+
+    sizes.get(path).map_or(0.0, |size| size.0) + SUBMENU_GAP + deepest
+}
+
+fn laid(items: &[Item], trail: &[usize], sizes: &Sizes, anchor: Extent, bounds: Extent) -> Vec<(Vec<usize>, Extent)> {
+    let Some(main) = sizes.get(&Vec::new()).copied() else {
+        return Vec::new();
+    };
+    let origin = anchored(anchor, main, bounds);
+    let branch = trail.first().and_then(|at| items.get(*at).map(|item| reach_of(item, &[*at], sizes))).unwrap_or_default();
+    let cascade = chosen(origin.0, main.0, branch, bounds.0);
+    let mut placed = vec![(Vec::new(), origin)];
+    let mut parent = (items, origin, main);
+
+    for level in 0..trail.len() {
+        let (above, at, span) = parent;
+        let index = trail[level];
+        let path = trail[..=level].to_vec();
+        let (Some(item), Some(size)) = (above.get(index).filter(|item| !item.children.is_empty()), sizes.get(&path).copied()) else {
+            break;
+        };
+        let pitch = (span.1 - FRAME * 2.0) / above.len().max(1) as f64;
+        let seat = beside(cascade, at, span, size, FRAME + pitch * index as f64, bounds);
+
+        placed.push((path, seat));
+        parent = (item.children.as_slice(), seat, size);
+    }
+
+    placed
 }
 
 #[component]
@@ -412,70 +537,108 @@ pub(crate) fn Aim(target: Target, children: Element) -> Element {
 }
 
 #[component]
-fn Rows(items: Vec<Item>, trail: Vec<usize>, press: Callback<Deed>) -> Element {
+fn Probe(items: Vec<Item>, path: Vec<usize>, sizes: Signal<Sizes>) -> Element {
+    let held = path.clone();
+
+    rsx! {
+        div {
+            class: "studio-menu probe",
+            onmounted: move |event| {
+                let path = held.clone();
+                let mut sizes = sizes;
+
+                spawn(async move {
+                    if let Ok(rect) = event.get_client_rect().await {
+                        sizes.write().insert(path, (rect.width(), rect.height()));
+                    }
+                });
+            },
+            for (at, item) in items.iter().enumerate() {
+                div { key: "{at}", class: "studio-menu-item",
+                    span { class: "studio-menu-label", "{item.label}" }
+                    if !item.children.is_empty() {
+                        span { class: "studio-menu-arrow symbols", "{ARROW}" }
+                    }
+                }
+            }
+        }
+        for (at, item) in items.into_iter().enumerate().filter(|(_, item)| !item.children.is_empty()) {
+            {
+                let mut inner = path.clone();
+
+                inner.push(at);
+
+                rsx! {
+                    Probe { key: "{at}", items: item.children, path: inner, sizes }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn Panel(items: Vec<Item>, trail: Vec<usize>, at: Extent, press: Callback<Deed>) -> Element {
     let mut opened = menu().opened;
     let mut armed = menu().armed;
-    let held = opened();
     let asked = armed();
 
     rsx! {
-        for (at, item) in items.into_iter().enumerate() {
-            {
-                let mut path = trail.clone();
+        div {
+            class: "studio-menu",
+            style: "left: {at.0}px; top: {at.1}px;",
+            oncontextmenu: move |event| event.prevent_default(),
+            for (index, item) in items.into_iter().enumerate() {
+                {
+                    let mut path = trail.clone();
 
-                path.push(at);
+                    path.push(index);
 
-                let folded = !item.children.is_empty();
-                let live = folded || item.deed.is_some();
-                let unfolded = folded && held.starts_with(&path);
-                let (entered, deed) = (path.clone(), item.deed);
-                let asking = item.asks.filter(|_| asked.as_ref() == Some(&path));
-                let (asks, pressed) = (item.asks.is_some() && asking.is_none(), path.clone());
-                let label = asking.unwrap_or(item.label.as_str());
-                let row = rsx! {
-                    div {
-                        class: match (live, asking.is_some()) {
-                            (true, true) => "studio-menu-item armed",
-                            (true, false) => "studio-menu-item",
-                            (false, _) => "studio-menu-item disabled",
-                        },
-                        onpointerenter: move |_| {
-                            let wanted = if folded { entered.clone() } else { entered[..entered.len() - 1].to_vec() };
+                    let folded = !item.children.is_empty();
+                    let live = folded || item.deed.is_some();
+                    let (entered, deed) = (path.clone(), item.deed);
+                    let asking = item.asks.filter(|_| asked.as_ref() == Some(&path));
+                    let (asks, pressed) = (item.asks.is_some() && asking.is_none(), path.clone());
+                    let label = asking.unwrap_or(item.label.as_str());
+                    let row = rsx! {
+                        div {
+                            class: match (live, asking.is_some()) {
+                                (true, true) => "studio-menu-item armed",
+                                (true, false) => "studio-menu-item",
+                                (false, _) => "studio-menu-item disabled",
+                            },
+                            onpointerenter: move |_| {
+                                let wanted = if folded { entered.clone() } else { entered[..entered.len() - 1].to_vec() };
 
-                            if *opened.peek() != wanted {
-                                opened.set(wanted);
+                                if *opened.peek() != wanted {
+                                    opened.set(wanted);
+                                }
+                            },
+                            onclick: move |event| {
+                                event.stop_propagation();
+
+                                if asks {
+                                    armed.set(Some(pressed.clone()));
+
+                                    return;
+                                }
+
+                                if let Some(deed) = deed {
+                                    press.call(deed);
+                                }
+                            },
+                            span { class: "studio-menu-label", "{label}" }
+                            if folded {
+                                span { class: "studio-menu-arrow symbols", "{ARROW}" }
                             }
-                        },
-                        onclick: move |event| {
-                            event.stop_propagation();
-
-                            if asks {
-                                armed.set(Some(pressed.clone()));
-
-                                return;
-                            }
-
-                            if let Some(deed) = deed {
-                                press.call(deed);
-                            }
-                        },
-                        span { class: "studio-menu-label", "{label}" }
-                        if folded {
-                            span { class: "studio-menu-arrow symbols", "{ARROW}" }
                         }
-                        if unfolded {
-                            div { class: "studio-menu nested",
-                                Rows { items: item.children.clone(), trail: path.clone(), press }
-                            }
-                        }
-                    }
-                };
+                    };
 
-                rsx! {
-                    div { key: "{at}", class: "studio-menu-seat",
-                        match item.hint {
-                            Some(words) => rsx! { Tip { text: words, hover: true, {row} } },
-                            None => row,
+                    rsx! {
+                        div { key: "{index}", class: "studio-menu-seat",
+                            match item.hint {
+                                Some(words) => rsx! { Tip { text: words, hover: true, {row} } },
+                                None => row,
+                            }
                         }
                     }
                 }
@@ -494,7 +657,9 @@ pub(crate) fn Board() -> Element {
     let studio = studio::state();
     let navigator = use_navigator();
     let menu = menu();
-    let mut extent: Signal<Option<(f64, f64)>> = use_signal(|| None);
+    let mut sizes: Signal<Sizes> = use_signal(HashMap::new);
+    let mut seen = use_signal(String::new);
+    let mut settled: Signal<Option<(u32, Vec<Item>, Sizes)>> = use_signal(|| None);
     let press = use_callback({
         let (platform, caches) = (platform.clone(), caches.clone());
 
@@ -535,10 +700,34 @@ pub(crate) fn Board() -> Element {
     let Some(shown) = (menu.shown)() else {
         return rsx! {};
     };
-    let (wide, tall) = extent().unwrap_or_default();
-    let (across, down) = turn::turn().extent();
-    let left = shown.at.0.min((across - wide - MARGIN).max(MARGIN));
-    let top = shown.at.1.min((down - tall - MARGIN).max(MARGIN));
+    let stamp = format!("{}-{}", shown.round, shown.items.is_some());
+
+    if *seen.peek() != stamp {
+        seen.set(stamp.clone());
+        sizes.set(HashMap::new());
+    }
+
+    let items = shown.items.clone().unwrap_or_else(|| vec![Item { label: READING.to_owned(), deed: None, hint: None, children: Vec::new(), asks: None }]);
+    let trail = (menu.opened)();
+    let measured = sizes.read().contains_key(&Vec::new());
+
+    if measured && settled.peek().as_ref().is_none_or(|(round, held, known)| *round != shown.round || *held != items || *known != *sizes.peek()) {
+        settled.set(Some((shown.round, items.clone(), sizes.peek().clone())));
+    }
+
+    let held = settled.read().clone().filter(|(round, _, _)| !measured && *round == shown.round);
+    let (drawn, known) = match held {
+        Some((_, drawn, known)) => (drawn, known),
+        None => (items.clone(), sizes.read().clone()),
+    };
+    let panels: Vec<(Vec<usize>, Extent, Vec<Item>)> = laid(&drawn, &trail, &known, shown.at, turn::turn().extent())
+        .into_iter()
+        .filter_map(|(path, at)| {
+            let listed = path.iter().try_fold(drawn.as_slice(), |level, index| level.get(*index).map(|item| item.children.as_slice()))?.to_vec();
+
+            Some((path, at, listed))
+        })
+        .collect();
 
     rsx! {
         div {
@@ -549,21 +738,11 @@ pub(crate) fn Board() -> Element {
                 menu.shut();
             },
         }
-        div {
-            class: "studio-menu",
-            style: "left: {left}px; top: {top}px;",
-            onmounted: move |event| {
-                spawn(async move {
-                    if let Ok(rect) = event.get_client_rect().await {
-                        extent.set(Some((rect.width(), rect.height())));
-                    }
-                });
-            },
-            oncontextmenu: move |event| event.prevent_default(),
-            match shown.items {
-                None => rsx! { div { class: "studio-menu-item disabled", "{READING}" } },
-                Some(items) => rsx! { Rows { items, trail: Vec::new(), press } },
-            }
+        for held in std::iter::once(stamp.clone()) {
+            Probe { key: "{held}", items: items.clone(), path: Vec::new(), sizes }
+        }
+        for (path, at, listed) in panels {
+            Panel { key: "{path:?}", items: listed, trail: path, at, press }
         }
     }
 }
@@ -573,7 +752,69 @@ mod tests {
     use super::*;
 
     fn offer(leaf: u32, title: &str, file: &str, maker: Maker) -> Offered {
-        Offered { leaf, title: Box::from(title), file: Box::from(file), maker, picture: file.ends_with(".png"), owned: false, sourced: true }
+        Offered { leaf, title: Box::from(title), label: None, file: Box::from(file), maker, picture: file.ends_with(".png"), owned: false, sourced: true }
+    }
+
+    fn sized(pairs: &[(&[usize], Extent)]) -> Sizes {
+        pairs.iter().map(|(path, size)| (path.to_vec(), *size)).collect()
+    }
+
+    fn nest(label: &str, children: Vec<Item>) -> Item {
+        Item::list(label.to_owned(), children)
+    }
+
+    fn leaf(label: &str) -> Item {
+        Item::act(label.to_owned(), Deed::Enter(0))
+    }
+
+    // a menu that would run off the right or the bottom opens to the other side of the cursor
+    #[test]
+    fn the_menu_flips_at_the_edges_of_the_window() {
+        assert_eq!(anchored((100.0, 100.0), (200.0, 150.0), (800.0, 600.0)), (100.0, 100.0));
+        assert_eq!(anchored((700.0, 500.0), (200.0, 150.0), (800.0, 600.0)), (500.0, 350.0));
+        assert_eq!(anchored((100.0, 100.0), (200.0, 150.0), (150.0, 120.0)), (0.0, 0.0));
+    }
+
+    // a submenu sits a hair off its parent, level with the row that opened it
+    #[test]
+    fn a_submenu_sits_beside_its_row_without_touching_the_parent() {
+        let items = vec![leaf("One"), nest("Two", vec![leaf("A"), leaf("B")]), leaf("Three")];
+        let sizes = sized(&[(&[], (200.0, 77.2)), (&[1], (120.0, 54.4))]);
+        let placed = laid(&items, &[1], &sizes, (100.0, 100.0), (800.0, 600.0));
+
+        assert_eq!(placed.len(), 2);
+        assert_eq!(placed[0], (Vec::new(), (100.0, 100.0)));
+        assert!((placed[1].1.0 - (300.0 + SUBMENU_GAP)).abs() < 1e-9, "its left edge clears the parent by the gap");
+        assert!((placed[1].1.1 - (100.0 + FRAME + 22.8)).abs() < 1e-6, "its top is the second row's top");
+    }
+
+    // no room on the right for the whole branch: every level opens leftward
+    #[test]
+    fn a_branch_with_no_room_on_the_right_opens_left() {
+        let items = vec![nest("Two", vec![nest("Deep", vec![leaf("A")])])];
+        let sizes = sized(&[(&[], (200.0, 31.6)), (&[0], (150.0, 31.6)), (&[0, 0], (150.0, 31.6))]);
+        let placed = laid(&items, &[0, 0], &sizes, (450.0, 100.0), (800.0, 600.0));
+
+        assert_eq!(placed[0].1.0, 450.0);
+        assert!((placed[1].1.0 - (450.0 - 150.0 - SUBMENU_GAP)).abs() < 1e-9);
+        assert!(placed[2].1.0 < placed[1].1.0, "the next level keeps going left");
+        assert_eq!(chosen(450.0, 200.0, 150.0 + SUBMENU_GAP, 810.0), Cascade::Right, "one level alone would have fit");
+    }
+
+    // a submenu near the bottom is lifted so it stays on screen
+    #[test]
+    fn a_submenu_is_lifted_to_stay_inside_the_window() {
+        assert_eq!(beside(Cascade::Right, (100.0, 500.0), (200.0, 80.0), (120.0, 200.0), 30.0, (800.0, 600.0)).1, 400.0);
+    }
+
+    // the row that was clicked wins over the selection for whatever it offers
+    #[test]
+    fn a_row_keeps_its_own_entries_over_the_selections() {
+        let near = vec![Offered { label: Some(Box::from("Normal Banner")), ..offer(1, "Banners", "udi010_f.png", Maker::Sprite) }];
+        let wide = vec![offer(2, "Banners", "udi044_f.png", Maker::Sprite), offer(3, "Abilities", "unit045.csv", Maker::None), offer(4, "Abilities", "unit045.csv", Maker::None)];
+        let held = merged(near, wide);
+
+        assert_eq!(held.iter().map(|offer| offer.leaf).collect::<Vec<_>>(), [1, 3]);
     }
 
     fn labels(items: &[Item]) -> Vec<&str> {

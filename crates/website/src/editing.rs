@@ -26,7 +26,7 @@ use foundry::domains::enemy::scanner as enemy_scanner;
 use foundry::domains::stage::scanner::{self as stage_scanner, Touch};
 use foundry::domains::stage::{GlobalMapId, GlobalStageId};
 use foundry::systems::editor::figures::Subject;
-use foundry::systems::editor::{Art, Mark, Pane, artwork, Pick, Reader, Sources, SEPARATOR, file_mark, file_reset, plans, prose, tables, unused};
+use foundry::systems::editor::{Art, Mark, Pane, artwork, Pick, Reader, Sources, SEPARATOR, file_mark, file_reset, plans, prose, registry, tables, unused};
 use foundry::systems::editor::figures as shared;
 use foundry::{Evicted, Lazy, Loader, Vfs};
 
@@ -43,6 +43,7 @@ const UNMOUNTED: &str = "Enable this mod to edit it";
 const UNOPENED: &str = "This entry could not be opened";
 const UNWRITTEN: &str = "The change could not be saved";
 const UNSYNCED: &str = "This entry could not be synced";
+const BANNERS_TITLE: &str = "Banners";
 const VALUES: EditorMode = EditorMode::Resolved;
 const UNREMOVED: &str = "This file could not be deleted";
 const GAME_KEY: &str = "game";
@@ -348,7 +349,8 @@ impl Desk {
                     (Aimed::CatTalents, Pane::Figures(Subject::Talents | Subject::Costs) | Pane::Prose(prose::Subject::TalentText)) => true,
                     (Aimed::CatCombo(line), Pane::Figures(Subject::Combo) | Pane::Prose(prose::Subject::ComboName)) => pick.line.is_none_or(|held| held == line as usize),
                     (Aimed::CatCombos, Pane::Figures(Subject::Combo) | Pane::Prose(prose::Subject::ComboName)) => true,
-                    (Aimed::CatIcon, Pane::Artwork(Art::DeployIcon | Art::Banner)) => formed,
+                    (Aimed::CatIcon, Pane::Artwork(Art::DeployIcon)) => formed,
+                    (Aimed::CatBanners, Pane::Artwork(Art::Banner)) => true,
                     (Aimed::CatExplanation, Pane::Prose(prose::Subject::Explanation)) => formed,
                     (Aimed::EnemyAttributes, Pane::Figures(Subject::Enemy)) => true,
                     (Aimed::EnemyIcon, Pane::Artwork(Art::EnemyIcon)) => true,
@@ -372,6 +374,7 @@ impl Desk {
                 };
 
                 let title = match pick.pane {
+                    Pane::Artwork(Art::Banner) => BANNERS_TITLE,
                     Pane::Artwork(Art::EnemyIcon) => tables::ENEMY_ICON_TITLE,
                     Pane::Artwork(Art::MapBanner) => tables::MAP_BANNER_TITLE,
                     Pane::Artwork(Art::StageBanner) => tables::STAGE_BANNER_TITLE,
@@ -387,7 +390,13 @@ impl Desk {
                 let owned = engine.vault.vfs.stored(MOD_KEY, &pick.file).is_some();
                 let sourced = engine.vault.vfs.stored(GAME_KEY, &pick.file).is_some();
 
-                kept.then(|| (Offered { leaf, title, file: pick.file.into_boxed_str(), maker, picture, owned, sourced }, formed))
+                let label = match (pick.pane, registry::language(&pick.file)) {
+                    (Pane::Artwork(Art::Banner), None) => tables::BANNER_TITLES.get(pick.form).copied().map(Box::from),
+                    (Pane::Artwork(Art::Banner), Some(language)) => tables::BANNER_TITLES.get(pick.form).map(|title| format!("{title} ({language})").into_boxed_str()),
+                    _ => None,
+                };
+
+                kept.then(|| (Offered { leaf, title, label, file: pick.file.into_boxed_str(), maker, picture, owned, sourced }, formed))
             })();
             let Some((offered, formed)) = offered else {
                 continue;

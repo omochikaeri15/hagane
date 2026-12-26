@@ -9,7 +9,9 @@ use foundry::systems::treasure::Bonus;
 
 use crate::app::Route;
 use crate::platform::Picture;
+use crate::platform::edit::{Aimed, Sight};
 use crate::systems::context;
+use crate::systems::menu::{Aim, Target};
 use crate::systems::picture::Pic;
 use crate::systems::images::{self, Pictures};
 use crate::widget::{RowList, drawer};
@@ -108,14 +110,16 @@ fn Row(id: u32, path: Option<PathBuf>, tooltip: String, selected: bool) -> Eleme
     let class = if selected { "list-row roster-row selected" } else { "list-row roster-row" };
 
     rsx! {
-        Link {
-            to: Route::cat(id),
-            class: "{class}",
-            title: "{tooltip}",
-            onclick: move |_| drawers.shut(),
-            div { class: "banner-slot",
-                if let Some(url) = banner {
-                    Pic { url, class: "banner" }
+        Aim { target: Target::Edit(Aimed::CatBanners, Sight { cat: Some(id), ..Sight::default() }),
+            Link {
+                to: Route::cat(id),
+                class: "{class}",
+                title: "{tooltip}",
+                onclick: move |_| drawers.shut(),
+                div { class: "banner-slot",
+                    if let Some(url) = banner {
+                        Pic { url, class: "banner" }
+                    }
                 }
             }
         }

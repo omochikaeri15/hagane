@@ -612,10 +612,10 @@ pub(crate) fn Detail(cat: SelectedCat, globals: Shared, #[props(default)] extra:
     let aimed = move |aimed: Aimed| Target::Edit(aimed, sight.clone());
     let reached = match (state.locked, tab) {
         (true, _) => Vec::new(),
-        (false, DetailTab::Abilities) => vec![aimed(Aimed::CatIcon), aimed(Aimed::CatLevels), aimed(Aimed::CatForms), aimed(Aimed::CatAttributes)],
-        (false, DetailTab::Talents) => vec![aimed(Aimed::CatIcon), aimed(Aimed::CatLevels), aimed(Aimed::CatForms), aimed(Aimed::CatTalents)],
-        (false, DetailTab::Details) => vec![aimed(Aimed::CatIcon), aimed(Aimed::CatLevels), aimed(Aimed::CatForms), aimed(Aimed::CatExplanation), aimed(Aimed::CatCombos)],
-        (false, DetailTab::Animation) => vec![Target::Animation(Unit::Cat(id, form), cat_animation::set_id(&cat, form)), aimed(Aimed::CatIcon), aimed(Aimed::CatLevels), aimed(Aimed::CatForms)],
+        (false, DetailTab::Abilities) => vec![aimed(Aimed::CatIcon), aimed(Aimed::CatBanners), aimed(Aimed::CatLevels), aimed(Aimed::CatForms), aimed(Aimed::CatAttributes)],
+        (false, DetailTab::Talents) => vec![aimed(Aimed::CatIcon), aimed(Aimed::CatBanners), aimed(Aimed::CatLevels), aimed(Aimed::CatForms), aimed(Aimed::CatTalents)],
+        (false, DetailTab::Details) => vec![aimed(Aimed::CatIcon), aimed(Aimed::CatBanners), aimed(Aimed::CatLevels), aimed(Aimed::CatForms), aimed(Aimed::CatExplanation), aimed(Aimed::CatCombos)],
+        (false, DetailTab::Animation) => vec![Target::Animation(Unit::Cat(id, form), cat_animation::set_id(&cat, form)), aimed(Aimed::CatIcon), aimed(Aimed::CatBanners), aimed(Aimed::CatLevels), aimed(Aimed::CatForms)],
     };
 
     menu::reach(reached);

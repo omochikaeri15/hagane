@@ -886,7 +886,8 @@ img { user-select: none; -webkit-user-select: none; }
 .studio-toast-text { white-space: pre-line; }
 .studio-menu-scrim { position: fixed; inset: 0; z-index: 95; }
 .studio-menu { position: fixed; z-index: 96; display: flex; flex-direction: column; padding: 3.4px; background: var(--menu-bg); border: 1px solid var(--bg-strong); border-radius: var(--radius-sm); font-size: 11px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35); }
-.studio-menu.nested { position: absolute; left: 100%; top: -4.4px; }
+.studio-menu.nested { position: absolute; left: calc(100% + 6.1px); top: 0; }
+.studio-menu.probe { left: 0; top: 0; visibility: hidden; pointer-events: none; }
 .studio-menu-item { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 4.25px 8.5px; border-radius: var(--radius-sm); white-space: nowrap; cursor: pointer; }
 .studio-menu-item:hover { background: var(--primary); color: #fff; }
 .studio-menu-item.armed { background: var(--danger); color: #fff; }

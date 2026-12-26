@@ -439,16 +439,18 @@ fn Sidebar(data: Loaded, globals: Shared) -> Element {
                                     {
                                         let key = GlobalMapId { category: category.clone(), map: map.map_id };
                                         let selected = selected_map.as_ref() == Some(&key);
+                                        let named = Target::Edit(Aimed::MapName, Sight { map: Some(key.clone()), ..Sight::default() });
 
                                         rsx! {
-                                            button {
-                                                key: "{map.map_id}",
-                                                class: if selected { "list-row filled selected stage-row" } else { "list-row filled stage-row" },
-                                                onclick: move |_| {
-                                                    state.map.set(Some(key.clone()));
-                                                    state.stage.set(None);
-                                                },
-                                                "{map.name}"
+                                            Aim { key: "{map.map_id}", target: named,
+                                                button {
+                                                    class: if selected { "list-row filled selected stage-row" } else { "list-row filled stage-row" },
+                                                    onclick: move |_| {
+                                                        state.map.set(Some(key.clone()));
+                                                        state.stage.set(None);
+                                                    },
+                                                    "{map.name}"
+                                                }
                                             }
                                         }
                                     }
@@ -474,19 +476,21 @@ fn Sidebar(data: Loaded, globals: Shared) -> Element {
                                     {
                                         let key = GlobalStageId { category: map_id.category.clone(), map: map_id.map, stage: stage.stage_id };
                                         let selected = selected_stage.as_ref() == Some(&key);
+                                        let named = Target::Edit(Aimed::StageName, Sight { map: Some(map_id.clone()), stage: Some(key.clone()), ..Sight::default() });
 
                                         rsx! {
-                                            button {
-                                                key: "{stage.stage_id}",
-                                                class: if selected { "list-row filled selected stage-row" } else { "list-row filled stage-row" },
-                                                onclick: move |_| {
-                                                    state.stage.set(Some(key.clone()));
+                                            Aim { key: "{stage.stage_id}", target: named,
+                                                button {
+                                                    class: if selected { "list-row filled selected stage-row" } else { "list-row filled stage-row" },
+                                                    onclick: move |_| {
+                                                        state.stage.set(Some(key.clone()));
 
-                                                    if *drawers.compact.peek() {
-                                                        state.sidebar_open.set(false);
-                                                    }
-                                                },
-                                                "{stage.name}"
+                                                        if *drawers.compact.peek() {
+                                                            state.sidebar_open.set(false);
+                                                        }
+                                                    },
+                                                    "{stage.name}"
+                                                }
                                             }
                                         }
                                     }
