@@ -129,6 +129,7 @@ pub struct Offered {
     pub leaf: u32,
     pub title: Box<str>,
     pub label: Option<Box<str>>,
+    pub entry: Option<Box<str>>,
     pub file: Box<str>,
     pub maker: Maker,
     pub picture: bool,

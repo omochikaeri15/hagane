@@ -9,14 +9,11 @@ use iced::{ContentFit, Element, Length};
 use rustc_hash::FxHashMap;
 
 use foundry::common::gfx::autocrop;
-use foundry::domains::cat::combo;
 use foundry::domains::cat::files;
 use foundry::domains::cat::scanner::{self as cat_scanner, CatEntry};
 use foundry::domains::settings::EditorMode;
 use codex::cat::unit::ComboStrength;
 use foundry::Vault;
-
-pub(crate) use foundry::systems::editor::figures::*;
 
 pub(crate) use foundry::systems::editor::figures::combos::*;
 
@@ -78,7 +75,7 @@ pub(super) fn view<'a>(draft: &'a Draft, frame: Frame<'a>) -> Element<'a, Messag
     if draft.values() != EditorMode::Resolved {
         let shown: Vec<usize> = (0..draft.len()).collect();
 
-        return cards::shell(Some(heading(draft, vault)), cards::grid(draft, width, &shown, None), footing);
+        return cards::shell(None, cards::grid(draft, width, &shown, None), footing);
     }
 
     let effects = Row::new()
@@ -88,53 +85,7 @@ pub(super) fn view<'a>(draft: &'a Draft, frame: Frame<'a>) -> Element<'a, Messag
 
     let body = column![effects, slots(draft, cats, draft.anchor())].spacing(ROW_GAP);
 
-    cards::shell(
-        Some(heading(draft, vault)),
-        container(body).padding(cards::BODY_PADDING).into(),
-        footing,
-    )
-}
-
-fn heading<'a>(draft: &'a Draft, vault: &Vault) -> Element<'a, Message> {
-    let held = listing(draft, vault);
-    let current = held
-        .iter()
-        .find(|option| option.raw == aimed(draft))
-        .cloned()
-        .unwrap_or_else(|| Labeled { raw: ABSENT, text: NEW_COMBO.to_owned() });
-
-    let chooser = cards::options(held, current, |pick: Labeled| Message::Aimed(addressed(pick.raw)));
-
-    cards::header(container(chooser).width(Length::Fill).center_x(Length::Fill))
-}
-
-fn listing(draft: &Draft, vault: &Vault) -> Vec<Labeled> {
-    let mut held = vec![Labeled { raw: ABSENT, text: NEW_COMBO.to_owned() }];
-
-    let Some((unit, form)) = draft.anchor() else {
-        return held;
-    };
-
-    let (Ok(id), Ok(reached)) = (u32::try_from(unit), usize::try_from(form)) else {
-        return held;
-    };
-
-    let rows = vault.vds.cats.combos(&vault.vfs);
-    let names = vault.vds.cats.combo_names(&vault.vfs);
-
-    held.extend(
-        combo::combo_lines(vault, id, reached)
-            .into_iter()
-            .filter_map(|line| Some(Labeled { raw: i32::try_from(line).ok()?, text: titled(&rows, &names, line) })),
-    );
-
-    let current = aimed(draft);
-
-    if current >= 0 && !held.iter().any(|option| option.raw == current) {
-        held.push(Labeled { raw: current, text: named(draft, &names) });
-    }
-
-    held
+    cards::shell(None, container(body).padding(cards::BODY_PADDING).into(), footing)
 }
 
 fn picked<'a>(

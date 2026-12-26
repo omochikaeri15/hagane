@@ -3,7 +3,6 @@ use crate::domains::cat::scanner::CatEntry;
 use crate::systems::editor::figures::*;
 use super::resolved::Rule;
 use super::schema::{combo_form, combo_unit, Schema, COMBO_SLOTS};
-use super::{Address, Draft};
 
 pub(super) const SERIES: &str = "series";
 
@@ -34,28 +33,6 @@ pub const HUNT_PLACEHOLDER: &str = "Search unit ID or name...";
 pub const NO_EFFECT: &str = "None";
 
 pub const ANCHOR_HINT: &str = "The unit this combo was opened from always stays in it";
-
-pub fn aimed(draft: &Draft) -> i32 {
-    if draft.absent() {
-        return ABSENT;
-    }
-
-    i32::try_from(draft.row()).unwrap_or(ABSENT)
-}
-
-pub fn addressed(raw: i32) -> Address {
-    usize::try_from(raw).map_or(Address::Appended, Address::Line)
-}
-
-pub fn named(draft: &Draft, names: &[Option<String>]) -> String {
-    if let Some(name) = spoken(names, draft.row()) {
-        return name;
-    }
-
-    let read = |field: &str| draft.at(field).and_then(|index| draft.reads_at(index)).unwrap_or(RETIRED);
-
-    keyed(read(SERIES), read(COMBO_ID))
-}
 
 pub fn vacant_label(unit: i32, form: i32, width: usize) -> String {
     if unit < 0 {

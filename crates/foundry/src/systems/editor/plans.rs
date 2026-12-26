@@ -877,6 +877,31 @@ pub fn level_payloads(sources: &Sources<'_>, focus: &Focus, levels: bool, forms:
     roster_payloads(sources, focus, files)
 }
 
+pub const CREATE_COMBO: &str = "Create new combo";
+
+pub fn combo_roll(sources: &Sources<'_>, focus: &Focus) -> Vec<(usize, String)> {
+    let Some(id) = focus.cat.filter(|_| focus.realm == Realm::Cats) else {
+        return Vec::new();
+    };
+    let vault = sources.vault;
+    let rows = vault.vds.cats.combos(&vault.vfs);
+    let names = vault.vds.cats.combo_names(&vault.vfs);
+
+    cat_combo::combo_lines(vault, id, focus.form).into_iter().map(|line| (line, figures::titled(&rows, &names, line))).collect()
+}
+
+pub fn combo_roll_in(vfs: &Vfs, roll: &[(usize, String)], path: &Path) -> Vec<String> {
+    let names = cat_waiter::nyancombo_names(vfs, path);
+
+    roll.iter().map(|(line, title)| figures::spoken(&names, *line).unwrap_or_else(|| title.clone())).collect()
+}
+
+fn combo_label(sources: &Sources<'_>, line: Option<usize>) -> String {
+    let vault = sources.vault;
+
+    line.map_or_else(|| figures::NEW_COMBO.to_owned(), |line| figures::titled(&vault.vds.cats.combos(&vault.vfs), &vault.vds.cats.combo_names(&vault.vfs), line))
+}
+
 pub fn combo_target(sources: &Sources<'_>, focus: &Focus, line: Option<usize>) -> Option<LevelTarget> {
     if focus.realm != Realm::Cats {
         return None;
@@ -894,7 +919,7 @@ pub fn combo_target(sources: &Sources<'_>, focus: &Focus, line: Option<usize>) -
     Some(LevelTarget {
         subject: figures::Subject::Combo,
         asset: Asset::Variants { key: cat_files::NYANCOMBO_DATA.to_owned(), files },
-        label: [cat_label(sources, focus, id).as_str(), cat_files::NYANCOMBO_DATA].join(SEPARATOR),
+        label: [combo_label(sources, line).as_str(), cat_files::NYANCOMBO_DATA].join(SEPARATOR),
         columns: Vec::new(),
         address,
         anchor: combo_anchor(focus, id),
@@ -1326,7 +1351,7 @@ pub fn combo_name_target(sources: &Sources<'_>, focus: &Focus, line: Option<usiz
     Some(ProseTarget {
         subject: prose::Subject::ComboName,
         asset: Asset::Variants { key: cat_files::NYANCOMBO_NAME.to_owned(), files },
-        label: [cat_label(sources, focus, id).as_str(), cat_files::NYANCOMBO_NAME].join(SEPARATOR),
+        label: [combo_label(sources, Some(row)).as_str(), cat_files::NYANCOMBO_NAME].join(SEPARATOR),
         row,
         rows: Vec::new(),
         keyed: None,

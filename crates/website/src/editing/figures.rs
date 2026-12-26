@@ -7,12 +7,12 @@ use codex::combat::{Faction, Identity, get_ability};
 
 use foundry::Vfs;
 use foundry::domains::cat::scanner as roster;
-use foundry::domains::cat::{combo, files};
+use foundry::domains::cat::files;
 use foundry::systems::editor::figures::cards::{DISABLED_LABEL, OPAQUE_HINT, WIDE_SPAN};
 use foundry::systems::editor::figures::resolved::Face;
 use foundry::systems::editor::figures::schema::{self, BRACKET, COMBO_SLOTS, COST_HEAD, COST_LEVELS, TALENT_HEAD, TALENT_SLOTS, TALENT_STRIDE, combo_form, combo_unit};
 use foundry::systems::editor::figures::talents::values;
-use foundry::systems::editor::figures::{self, Address, NEW_COMBO, Subject, combos, costs, mapdata, talents, titled, unitlevel, wrapped_lines};
+use foundry::systems::editor::figures::{self, Address, Subject, combos, costs, mapdata, talents, unitlevel, wrapped_lines};
 use foundry::systems::editor::panel::{Action, Entry, Guard, Node, Paint, Shell, Tone, View};
 use foundry::systems::editor::{Sources, plans};
 
@@ -40,7 +40,6 @@ const COMMENT: u32 = u32::MAX - 3;
 const BACK: u32 = u32::MAX - 4;
 const REMOVE: u32 = u32::MAX - 5;
 const IDLE: u32 = u32::MAX - 6;
-const AIM: u32 = u32::MAX - 7;
 const CLEAR: u32 = (SLOT << KIND) | LOW;
 
 const ATTRIBUTE_HINT: &str = "Search Attribute...";
@@ -413,7 +412,6 @@ impl Figured {
             false => Node::button(REMOVE, combos::REMOVE_LABEL, Paint::Danger).guarded(Guard::Long).tag("narrow"),
         };
         let footing = footer(vec![Node::row(vec![removal, sync()]).tag("snugger")]);
-        let heading = header(vec![self.listed(sources)]);
 
         let effects = Node::row(vec![self.effect(sources, combos::EFFECT).tag("span2"), self.effect(sources, combos::POWER).tag("span1")]).tag("snugger");
         let anchor = draft.anchor();
@@ -436,29 +434,7 @@ impl Figured {
         let body = Node::column(vec![effects, Node::row(slots).tag("members")]).tag("cbody");
         let _ = vault;
 
-        shell(Some(heading), body, footing)
-    }
-
-    fn listed(&self, sources: &Sources<'_>) -> Node {
-        let draft = &self.draft;
-        let vault = sources.vault;
-        let mut held = vec![(combos::ABSENT, NEW_COMBO.to_owned())];
-
-        if let Some((Ok(id), Ok(reached))) = draft.anchor().map(|(unit, form)| (u32::try_from(unit), usize::try_from(form))) {
-            let rows = vault.vds.cats.combos(&vault.vfs);
-            let names = vault.vds.cats.combo_names(&vault.vfs);
-            let current = combos::aimed(draft);
-
-            held.extend(combo::combo_lines(vault, id, reached).into_iter().filter_map(|line| Some((i32::try_from(line).ok()?, titled(&rows, &names, line)))));
-
-            if current >= 0 && !held.iter().any(|(raw, _)| *raw == current) {
-                held.push((current, combos::named(draft, &names)));
-            }
-        }
-
-        let current = Some(combos::aimed(draft)).filter(|aimed| held.iter().any(|(raw, _)| raw == aimed)).unwrap_or(combos::ABSENT);
-
-        self.options(AIM, held, current, String::new()).tag("aiming")
+        shell(None, body, footing)
     }
 
     fn effect(&self, sources: &Sources<'_>, field: &'static str) -> Node {
@@ -589,13 +565,6 @@ impl Figured {
             Action::Typed(HUNT, typed) => self.hunt = typed,
             Action::Typed(COMMENT, typed) => self.draft.set_comment(typed),
             Action::Typed(id, typed) if id >> KIND == 0 => self.draft.edit(id as usize, &typed),
-            Action::Picked(AIM, at) => {
-                let raw = self.offers.borrow().get(&AIM).and_then(|raws| raws.get(at).copied());
-
-                if let Some(raw) = raw {
-                    self.aim(vfs, combos::addressed(raw));
-                }
-            }
             Action::Picked(id, at) if id >> KIND == 0 => {
                 let index = id as usize;
                 let offered = self.offers.borrow().get(&id).and_then(|raws| raws.get(at).copied());

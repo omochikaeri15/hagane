@@ -4,7 +4,7 @@ use std::path::Path;
 use foundry::common::architecture;
 use foundry::domains::settings::EditorMode;
 use foundry::systems::editor::maker::VANILLA_NOTICE;
-use foundry::systems::editor::plans::{cat_plan, enemy_plan, level_plan, mount, plans, Mount};
+use foundry::systems::editor::plans::{cat_plan, combo_roll_in, enemy_plan, level_plan, mount, plans, Mount};
 use foundry::systems::editor::tables::ANIMATION_TITLE;
 use foundry::Vfs;
 
@@ -145,7 +145,13 @@ enum Primary<'a> {
     Prose(&'a ProseTarget),
     Level(&'a LevelTarget),
     Ground(&'a GroundTarget),
+    Listed,
     Unsupported(Verb),
+}
+
+enum Listed {
+    Figures(figures::Plan),
+    Prose(prose::Plan),
 }
 
 struct Payload<'a> {
@@ -157,6 +163,7 @@ struct Payload<'a> {
     values: EditorMode,
     sitters: Vec<portrait::Sitter>,
     scribe: Option<&'a nameplate::Brief>,
+    picks: Vec<Vec<(String, Listed)>>,
 }
 
 pub(super) fn items(context: &Context, vfs: &Vfs) -> Vec<Item> {
@@ -186,7 +193,7 @@ pub(super) fn items(context: &Context, vfs: &Vfs) -> Vec<Item> {
         items.push(Item::new(REMOVE_MEMBER_LABEL.to_owned(), Action::DropMember { cell }));
     }
 
-    let payloads = payloads(context);
+    let payloads = payloads(context, vfs);
     let style = Style::for_payloads(&payloads);
 
     for payload in &payloads {
@@ -319,7 +326,7 @@ fn channels(target: &studio::Channels) -> Vec<Item> {
     ]
 }
 
-fn payloads(context: &Context) -> Vec<Payload<'_>> {
+fn payloads<'a>(context: &'a Context, vfs: &Vfs) -> Vec<Payload<'a>> {
     let mut payloads = Vec::new();
 
     if let Some(target) = context.animation.as_ref() {
@@ -331,6 +338,7 @@ fn payloads(context: &Context) -> Vec<Payload<'_>> {
             scopes: target.scopes(mount.target.is_some()),
             mount,
             primary: Primary::Animation(target),
+            picks: Vec::new(),
             values: context.values,
             sitters: Vec::new(),
             scribe: None,
@@ -348,6 +356,7 @@ fn payloads(context: &Context) -> Vec<Payload<'_>> {
                 scopes: vec![Scope { name: &cat.file, source: Some(&cat.source), present, title: None }],
                 mount,
                 primary: Primary::Cat(cat),
+                picks: Vec::new(),
                 values: context.values,
             sitters: Vec::new(),
             scribe: None,
@@ -366,6 +375,7 @@ fn payloads(context: &Context) -> Vec<Payload<'_>> {
                 scopes: vec![Scope { name: &enemy.file, source: Some(&enemy.source), present, title: None }],
                 mount,
                 primary: Primary::Enemy(enemy),
+                picks: Vec::new(),
                 values: context.values,
             sitters: Vec::new(),
             scribe: None,
@@ -385,6 +395,7 @@ fn payloads(context: &Context) -> Vec<Payload<'_>> {
             scopes,
             mount,
             primary: Primary::Replace,
+            picks: Vec::new(),
             values: context.values,
         });
     }
@@ -398,6 +409,7 @@ fn payloads(context: &Context) -> Vec<Payload<'_>> {
             scopes: target.asset.scopes(mount.target.is_some()),
             mount,
             primary: Primary::Replace,
+            picks: Vec::new(),
             values: context.values,
             sitters: Vec::new(),
             scribe: Some(&target.brief),
@@ -415,6 +427,7 @@ fn payloads(context: &Context) -> Vec<Payload<'_>> {
             scribe: None,
             mount,
             primary: Primary::Replace,
+            picks: Vec::new(),
             values: context.values,
         });
     }
@@ -428,6 +441,38 @@ fn payloads(context: &Context) -> Vec<Payload<'_>> {
             scopes: target.asset.scopes(mount.target.is_some()),
             mount,
             primary: Primary::Level(target),
+            picks: Vec::new(),
+            values: context.values,
+            sitters: Vec::new(),
+            scribe: None,
+        });
+    }
+
+    if let Some((_, first)) = context.combos.as_ref().and_then(|list| list.setups.first()) {
+        let mount = mount(first.active_mod.as_deref(), first.unlocked);
+        let scopes = first.asset.scopes(mount.target.is_some());
+        let setups = context.combos.as_ref().map_or(&[][..], |list| list.setups.as_slice());
+        let picks = scopes
+            .iter()
+            .map(|scope| {
+                setups
+                    .iter()
+                    .filter_map(|(label, level)| {
+                        let plan = level_plan(level, scope, mount.target.map(str::to_owned), context.values)?;
+
+                        Some((label.clone(), Listed::Figures(plan)))
+                    })
+                    .collect()
+            })
+            .collect();
+
+        payloads.push(Payload {
+            key: first.asset.key(),
+            title: Some(first.subject.title()),
+            scopes,
+            mount,
+            primary: Primary::Listed,
+            picks,
             values: context.values,
             sitters: Vec::new(),
             scribe: None,
@@ -443,6 +488,7 @@ fn payloads(context: &Context) -> Vec<Payload<'_>> {
             scopes: target.asset.scopes(mount.target.is_some()),
             mount,
             primary: Primary::Unsupported(Verb::Edit),
+            picks: Vec::new(),
             values: context.values,
             sitters: Vec::new(),
             scribe: None,
@@ -460,6 +506,7 @@ fn payloads(context: &Context) -> Vec<Payload<'_>> {
             scopes,
             mount,
             primary: Primary::Ground(target),
+            picks: Vec::new(),
             values: context.values,
             sitters: Vec::new(),
             scribe: None,
@@ -475,6 +522,45 @@ fn payloads(context: &Context) -> Vec<Payload<'_>> {
             scopes: target.asset.scopes(mount.target.is_some()),
             mount,
             primary: Primary::Prose(target),
+            picks: Vec::new(),
+            values: context.values,
+            sitters: Vec::new(),
+            scribe: None,
+        });
+    }
+
+    if let Some((_, _, first)) = context.combos.as_ref().and_then(|list| list.names.first()) {
+        let mount = mount(first.active_mod.as_deref(), first.unlocked);
+        let scopes = first.asset.scopes(mount.target.is_some());
+        let names = context.combos.as_ref().map_or(&[][..], |list| list.names.as_slice());
+        let roll: Vec<(usize, String)> = names.iter().map(|(line, title, _)| (*line, title.clone())).collect();
+        let picks = scopes
+            .iter()
+            .map(|scope| {
+                let labels = scope
+                    .present
+                    .or(scope.source)
+                    .map_or_else(|| roll.iter().map(|(_, title)| title.clone()).collect(), |path| combo_roll_in(vfs, &roll, path));
+
+                names
+                    .iter()
+                    .zip(labels)
+                    .filter_map(|((_, _, target), label)| {
+                        let plan = plans(vfs, target, std::slice::from_ref(scope), mount.target, context.values).pop().flatten()?;
+
+                        Some((label, Listed::Prose(plan)))
+                    })
+                    .collect()
+            })
+            .collect();
+
+        payloads.push(Payload {
+            key: first.asset.key(),
+            title: Some(first.subject.title()),
+            scopes,
+            mount,
+            primary: Primary::Listed,
+            picks,
             values: context.values,
             sitters: Vec::new(),
             scribe: None,
@@ -495,9 +581,9 @@ impl<'a> Payload<'a> {
             _ => Vec::new(),
         };
 
-        match style {
-            Style::Flat => self.flat(&mut plans),
-            Style::Nested => vec![self.nested(&mut plans)],
+        match (style, self.picks.is_empty()) {
+            (Style::Flat, true) => self.flat(&mut plans),
+            _ => vec![self.nested(&mut plans)],
         }
     }
 
@@ -632,6 +718,16 @@ impl<'a> Payload<'a> {
         match self.primary {
             Primary::Unsupported(verb) => {
                 items.push((verb, Item::unsupported(verb.label(&name, &self.mount, labeling))));
+            }
+            Primary::Listed => {
+                for (label, listed) in self.picks.get(at).into_iter().flatten() {
+                    let action = match listed {
+                        Listed::Figures(plan) => Action::EditFigures(plan.clone()),
+                        Listed::Prose(plan) => Action::EditProse(plan.clone()),
+                    };
+
+                    items.push((Verb::Edit, self.mount.item(label.clone(), action, Confirm::Never)));
+                }
             }
             Primary::Ground(target) => {
                 let plan = ground::plan(
@@ -896,11 +992,35 @@ mod tests {
             values,
             sitters: Vec::new(),
             scribe: None,
+            picks: Vec::new(),
         }
     }
 
     fn scope(name: &str) -> Scope<'_> {
         Scope { name, source: None, present: None, title: None }
+    }
+
+    // a combo list is always one Manage entry: every combo first, then what can be done to the file
+    #[test]
+    fn a_combo_list_is_one_manage_entry_with_every_combo_in_it() {
+        let source = Path::new("NyancomboData.csv");
+        let plan = |label: &str| figures::plan(figures::Subject::Combo, figures::Address::Appended, label.to_owned(), source, None, EditorMode::Resolved);
+        let held = Payload {
+            key: "NyancomboData.csv",
+            title: Some("Cat Combos"),
+            primary: Primary::Listed,
+            picks: vec![vec![("Create new combo".to_owned(), Listed::Figures(plan("new"))), ("Cat Army".to_owned(), Listed::Figures(plan("army")))]],
+            ..payload(vec![scope("NyancomboData.csv")], EditorMode::Resolved)
+        };
+        let items = held.render(Style::Flat, &Vfs::with_priority(&[]));
+
+        assert_eq!(items.len(), 1, "never spread flat across the menu");
+        assert_eq!(items[0].label, "Manage \"Cat Combos\" in \"game\"");
+
+        let labels: Vec<&str> = items[0].children.iter().map(|item| item.label.as_str()).collect();
+
+        assert_eq!(labels[..2], ["Create new combo", "Cat Army"]);
+        assert!(labels[2..].contains(&"Open in program") && labels[2..].contains(&"Delete from disk"));
     }
 
     #[test]

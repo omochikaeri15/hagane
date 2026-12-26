@@ -214,6 +214,15 @@ pub fn nyancombo_source(vfs: &Vfs, line: usize) -> Option<PathBuf> {
     fallback.or_else(|| vfs.find(table.file()))
 }
 
+pub fn nyancombo_names(vfs: &Vfs, path: &Path) -> Vec<Option<String>> {
+    let table = ComboText::Name;
+
+    vfs.read(path)
+        .ok()
+        .and_then(|bytes| Nyancombo::parse(&bytes, table.separator(path)).ok())
+        .map_or_else(Vec::new, |lines| lines.into_iter().map(|entry| entry.text).collect())
+}
+
 pub(crate) fn nyancombo(vfs: &Vfs, table: ComboText) -> Vec<Option<String>> {
     trace!(file = table.file(), "merging localized cat combo text");
     let mut merged: Vec<Option<String>> = Vec::new();

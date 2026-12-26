@@ -29,7 +29,7 @@ fn figures(subject: Subject) -> (f32, f32) {
         Subject::Cat | Subject::Enemy | Subject::Buy | Subject::Curve => (364.0, 376.0),
         Subject::Talents => (760.0, 540.0),
         Subject::Costs | Subject::MapStage | Subject::MapDrops | Subject::ExpCurve | Subject::TipRules | Subject::PopupTriggers | Subject::MapSheets | Subject::MenuTextSettings | Subject::TraitIcons | Subject::AbilityIcons | Subject::LineupRankGroups | Subject::LineupBands | Subject::LineupRatings | Subject::TipSettings | Subject::DiscoveryMedals | Subject::EnigmaGroups | Subject::EnigmaDrops | Subject::EnigmaRates | Subject::EnigmaLotteries | Subject::ZonedInSteps | Subject::ShrineOfferings | Subject::ExpeditionAreas | Subject::UnitLimits | Subject::GuideEntries | Subject::DevelopmentCosts => (364.0, 520.0),
-        Subject::Combo => (420.0, 296.0),
+        Subject::Combo => (420.0, 255.0),
         Subject::ItemBuy | Subject::MapOption | Subject::Background | Subject::Difficulty | Subject::OrbTraits | Subject::Club | Subject::Conditions | Subject::MissionUnlocks | Subject::MissionGroups | Subject::GachaOptions | Subject::ChanceAnimations => (364.0, 460.0),
         Subject::Upgrade | Subject::GamatotoLimit | Subject::GamatotoUnlock | Subject::GamatotoDrop => (364.0, 360.0),
         Subject::ComboParam | Subject::Shakes | Subject::Recipes | Subject::Shop | Subject::Missions | Subject::QuestStages | Subject::SlotLottery | Subject::LabyrinthLottery | Subject::MonthlyMissions | Subject::DojoChests | Subject::ComboCategories | Subject::FanfareTiers | Subject::FortuneOdds | Subject::PrizePatterns | Subject::MaterialMixes | Subject::DevelopmentTiers => (364.0, 380.0),

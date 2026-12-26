@@ -128,12 +128,18 @@ pub(crate) struct Context {
     assets: Vec<AssetTarget>,
     prose: Vec<ProseTarget>,
     levels: Vec<LevelTarget>,
+    combos: Option<ComboList>,
     animation: Option<AnimTarget>,
     channels: Option<ChannelTarget>,
     offsets: Option<studio::Offsets>,
     ground: Option<GroundTarget>,
     making: Option<MakeTarget>,
     lineup: Option<foundry::domains::sandbox::Cell>,
+}
+
+struct ComboList {
+    setups: Vec<(String, LevelTarget)>,
+    names: Vec<(usize, String, ProseTarget)>,
 }
 
 struct GroundTarget {
@@ -2178,6 +2184,7 @@ pub(crate) fn context(app: &HaganeApp, target: Option<Target>) -> Context {
             assets: Vec::new(),
             prose: Vec::new(),
             levels: Vec::new(),
+            combos: None,
             animation: None,
             channels: channel_target(app, target),
             offsets: matches!(target, Some(Target::AnimFields))
@@ -2206,12 +2213,13 @@ pub(crate) fn context(app: &HaganeApp, target: Option<Target>) -> Context {
         levels: level_payloads(&sources(app), focus, reached(Target::CatLevels), reached(Target::CatForms))
             .into_iter()
             .chain(talent_payloads(app, focus, reached(Target::CatTalents)))
-            .chain(combo_payloads(app, focus, target, broad))
+            .chain(combo_payloads(app, focus, target))
             .chain(stage_data_payloads(app, focus, reached(Target::StageData) || reached(Target::StageDrops)))
             .chain(map_drop_payloads(app, focus, reached(Target::MapDrops)))
             .chain(drop_chara_payloads(app, focus, reached(Target::StageDrops)))
             .chain(item_buy_payloads(app, focus, target, broad))
             .collect(),
+        combos: combo_list(app, focus, target, broad),
         animation: anim_target(app, focus, reached(Target::CatAnimation), reached(Target::EnemyAnimation)),
         channels: None,
         offsets: None,
@@ -2675,24 +2683,44 @@ fn prose_payloads(app: &HaganeApp, focus: &Focus, target: Option<Target>, broad:
 
     prose::SUBJECTS
         .into_iter()
+        .filter(|subject| *subject != prose::Subject::ComboName)
         .filter(|subject| subject.page() == focus.page && prose_tab(app, *subject))
         .filter(|subject| prose_offered(app, *subject))
         .flat_map(|subject| prose_target(&sources(app), focus, subject))
         .collect()
 }
 
-fn combo_payloads(app: &HaganeApp, focus: &Focus, target: Option<Target>, broad: bool) -> Vec<LevelTarget> {
+fn combo_payloads(app: &HaganeApp, focus: &Focus, target: Option<Target>) -> Vec<LevelTarget> {
     if !figures_tab(app, figures::Subject::Combo) {
         return Vec::new();
     }
 
-    let line = match target {
-        Some(Target::CatCombo(line)) => Some(line),
-        _ if broad || !combo_joined(app, focus) => None,
-        _ => return Vec::new(),
+    let Some(Target::CatCombo(line)) = target else {
+        return Vec::new();
     };
 
-    combo_target(&sources(app), focus, line).into_iter().collect()
+    combo_target(&sources(app), focus, Some(line)).into_iter().collect()
+}
+
+fn combo_list(app: &HaganeApp, focus: &Focus, target: Option<Target>, broad: bool) -> Option<ComboList> {
+    let carded = matches!(target, Some(Target::CatCombo(_)));
+
+    if carded || focus.page != Page::Cats || !figures_tab(app, figures::Subject::Combo) || !(broad || !combo_joined(app, focus)) {
+        return None;
+    }
+
+    let held = sources(app);
+    let roll = combo_roll(&held, focus);
+    let setups = std::iter::once((CREATE_COMBO.to_owned(), None))
+        .chain(roll.iter().map(|(line, title)| (title.clone(), Some(*line))))
+        .filter_map(|(title, line)| Some((title, combo_target(&held, focus, line)?)))
+        .collect();
+    let names = match broad {
+        true => roll.into_iter().filter_map(|(line, title)| Some((line, title, combo_name_target(&held, focus, Some(line))?))).collect(),
+        false => Vec::new(),
+    };
+
+    Some(ComboList { setups, names })
 }
 
 fn combo_joined(app: &HaganeApp, focus: &Focus) -> bool {

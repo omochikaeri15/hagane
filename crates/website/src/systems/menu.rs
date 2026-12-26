@@ -115,6 +115,7 @@ struct Scope {
     label: Option<String>,
     verbs: Vec<(Verb, Deed)>,
     owned: bool,
+    picks: Vec<(String, Deed)>,
 }
 
 impl Scope {
@@ -161,8 +162,14 @@ impl Payload {
         }
     }
 
+    fn listed(&self) -> bool {
+        self.scopes.iter().any(|scope| !scope.picks.is_empty())
+    }
+
     fn bare(&self, scope: &Scope, mount: &str) -> Vec<Item> {
-        scope.verbs.iter().map(|(verb, deed)| scope.item(verb.nested().to_owned(), *verb, *deed, mount, CONFIRM_SHORT_LABEL)).collect()
+        let picked = scope.picks.iter().map(|(label, deed)| Item::act(label.clone(), *deed));
+
+        picked.chain(scope.verbs.iter().map(|(verb, deed)| scope.item(verb.nested().to_owned(), *verb, *deed, mount, CONFIRM_SHORT_LABEL))).collect()
     }
 
     fn flat(&self, mount: &str) -> Vec<Item> {
@@ -196,7 +203,7 @@ impl Payload {
     }
 
     fn nested(&self, mount: &str) -> Item {
-        let lone = self.scopes.iter().all(|scope| scope.verbs.len() == 1);
+        let lone = !self.listed() && self.scopes.iter().all(|scope| scope.verbs.len() == 1);
 
         match (self.flat(mount).as_mut_slice(), self.scopes.as_slice()) {
             ([only], _) if lone => std::mem::replace(only, Item::list(String::new(), Vec::new())),
@@ -213,9 +220,10 @@ fn gathered(offers: Vec<Offered>) -> Vec<Payload> {
     let mut payloads: Vec<Payload> = Vec::new();
 
     for offer in offers {
-        let mut verbs = match offer.picture {
-            true => vec![(Verb::Replace, Deed::Replace(offer.leaf))],
-            false => vec![(Verb::Edit, Deed::Enter(offer.leaf))],
+        let mut verbs = match (offer.picture, offer.entry.is_some()) {
+            (true, _) => vec![(Verb::Replace, Deed::Replace(offer.leaf))],
+            (false, false) => vec![(Verb::Edit, Deed::Enter(offer.leaf))],
+            (false, true) => Vec::new(),
         };
 
         match offer.maker {
@@ -230,10 +238,14 @@ fn gathered(offers: Vec<Offered>) -> Vec<Payload> {
 
         verbs.push((Verb::Delete, Deed::Delete(offer.leaf)));
 
-        let scope = Scope { name: offer.file.into_string(), label: offer.label.map(String::from), verbs, owned: offer.owned };
+        let picks: Vec<(String, Deed)> = offer.entry.map(|entry| (entry.into_string(), Deed::Enter(offer.leaf))).into_iter().collect();
+        let scope = Scope { name: offer.file.into_string(), label: offer.label.map(String::from), verbs, owned: offer.owned, picks };
 
         match payloads.iter_mut().find(|payload| *payload.title == *offer.title) {
-            Some(payload) => payload.scopes.push(scope),
+            Some(payload) => match payload.scopes.iter_mut().find(|known| !scope.picks.is_empty() && known.name == scope.name) {
+                Some(known) => known.picks.extend(scope.picks),
+                None => payload.scopes.push(scope),
+            },
             None => payloads.push(Payload { title: offer.title.into_string(), scopes: vec![scope] }),
         }
     }
@@ -255,7 +267,7 @@ fn reeled(unit: Unit, reels: &[Reel]) -> Payload {
 
             verbs.push((Verb::Delete, Deed::DropFile(at as u32)));
 
-            Scope { name: reel.file.to_string(), label: lone.map(|title| title.to_string()), verbs, owned: reel.owned }
+            Scope { name: reel.file.to_string(), label: lone.map(|title| title.to_string()), verbs, owned: reel.owned, picks: Vec::new() }
         })
         .collect();
 
@@ -302,7 +314,7 @@ fn listed(crafts: Vec<Item>, payloads: &[Payload], mount: &str) -> Vec<Item> {
 fn rendered(payloads: &[Payload], mount: &str) -> Vec<Item> {
     match payloads {
         [] => vec![Item::idle(NO_ACTIONS_LABEL, NO_ACTIONS_NOTICE)],
-        [only] => only.flat(mount),
+        [only] if !only.listed() => only.flat(mount),
         many => many.iter().map(|payload| payload.nested(mount)).collect(),
     }
 }
@@ -432,7 +444,7 @@ impl Menu {
         let animated: Vec<Payload> = wanted
             .iter()
             .filter_map(|target| match target {
-                Target::Animation(unit, name) => Some(Payload { title: ANIMATION_TITLE.to_owned(), scopes: vec![Scope { name: name.clone(), label: None, verbs: vec![(Verb::Edit, Deed::Studio(*unit))], owned: false }] }),
+                Target::Animation(unit, name) => Some(Payload { title: ANIMATION_TITLE.to_owned(), scopes: vec![Scope { name: name.clone(), label: None, verbs: vec![(Verb::Edit, Deed::Studio(*unit))], owned: false, picks: Vec::new() }] }),
                 _ => None,
             })
             .collect();
@@ -887,7 +899,7 @@ mod tests {
     use super::*;
 
     fn offer(leaf: u32, title: &str, file: &str, maker: Maker) -> Offered {
-        Offered { leaf, title: Box::from(title), label: None, file: Box::from(file), maker, picture: file.ends_with(".png"), owned: false, sourced: true }
+        Offered { leaf, title: Box::from(title), label: None, entry: None, file: Box::from(file), maker, picture: file.ends_with(".png"), owned: false, sourced: true }
     }
 
     fn sized(pairs: &[(&[usize], Extent)]) -> Sizes {
@@ -904,6 +916,30 @@ mod tests {
 
     fn reel(title: Option<&str>, file: &str, owned: bool, sourced: bool) -> Reel {
         Reel { title: title.map(Box::from), file: Box::from(file), owned, sourced }
+    }
+
+    // a combo list is one Manage entry: every combo is its own button, then what can be done to the file
+    #[test]
+    fn a_combo_list_puts_every_combo_under_one_manage_entry() {
+        let setup = |leaf: u32, entry: &str| Offered { entry: Some(Box::from(entry)), ..offer(leaf, "Cat Combos", "NyancomboData.csv", Maker::None) };
+        let name = |leaf: u32, file: &str, entry: &str| Offered { entry: Some(Box::from(entry)), ..offer(leaf, "Combo Names", file, Maker::None) };
+        let held = gathered(vec![setup(1, "Create new combo"), setup(2, "Cat Army"), name(3, "Nyancombo_en.csv", "Cat Army"), name(4, "Nyancombo_de.csv", "Katzenarmee")]);
+
+        assert_eq!(held.len(), 2);
+        assert_eq!(held[0].scopes.len(), 1, "one file, two combos");
+
+        let lone = rendered(&held[..1], "My Mod");
+        let labels: Vec<&str> = lone[0].children.iter().map(|item| item.label.as_str()).collect();
+
+        assert_eq!(lone.len(), 1, "a list never spreads flat across the menu");
+        assert_eq!(lone[0].label, "Manage \"Cat Combos\" in \"My Mod\"");
+        assert_eq!(labels, ["Create new combo", "Cat Army", "Sync from game", "Delete from mod"]);
+        assert!(lone[0].children[1].deed == Some(Deed::Enter(2)));
+
+        let names = held[1].nested("My Mod");
+
+        assert_eq!(names.children.iter().map(|item| item.label.as_str()).collect::<Vec<_>>(), ["English", "German"]);
+        assert_eq!(names.children[1].children[0].label, "Katzenarmee", "named in that file's own language");
     }
 
     // each rig file is its own entry, named by what it is; two files with one title fall back to their file names

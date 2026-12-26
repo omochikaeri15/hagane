@@ -391,8 +391,17 @@ impl Desk {
         let leaves: Vec<u32> = anchors.iter().filter_map(|anchor| held.get(anchor)).flatten().copied().collect();
         let form = sight.form as usize;
         let joined = sight.cat.and_then(|id| plans::combo_line(&self.sources(engine), id, form));
+        let roll = match (sight.cat, aimed.iter().any(|aimed| matches!(aimed, Aimed::CatCombos | Aimed::CatComboless))) {
+            (Some(id), true) => {
+                let focus = Focus { realm: Realm::Cats, cat: Some(id), form, enemy: None, category: None, map: None, stage: None, active_mod: Some(MOD_KEY.to_owned()), unlocked: false };
 
-        let mut listed: Vec<(Offered, bool)> = Vec::new();
+                Some(plans::combo_roll(&self.sources(engine), &focus))
+            }
+            _ => None,
+        };
+        let carded = aimed.iter().any(|aimed| matches!(aimed, Aimed::CatCombo(_)));
+
+        let mut listed: Vec<(Offered, bool, Option<usize>)> = Vec::new();
 
         for leaf in leaves {
             let offered = (|| {
@@ -404,9 +413,8 @@ impl Desk {
                     (Aimed::CatForms, Pane::Figures(Subject::Buy)) => true,
                     (Aimed::CatTalents, Pane::Figures(Subject::Talents | Subject::Costs) | Pane::Prose(prose::Subject::TalentText)) => true,
                     (Aimed::CatCombo(line), Pane::Figures(Subject::Combo) | Pane::Prose(prose::Subject::ComboName)) => pick.line == Some(line as usize),
-                    (Aimed::CatCombos, Pane::Figures(Subject::Combo)) => pick.line.is_none(),
-                    (Aimed::CatCombos, Pane::Prose(prose::Subject::ComboName)) => pick.line.is_some() && pick.line == joined,
-                    (Aimed::CatComboless, Pane::Figures(Subject::Combo)) => pick.line.is_none() && joined.is_none(),
+                    (Aimed::CatCombos, Pane::Figures(Subject::Combo) | Pane::Prose(prose::Subject::ComboName)) => formed && !carded,
+                    (Aimed::CatComboless, Pane::Figures(Subject::Combo)) => formed && !carded && pick.line.is_none() && joined.is_none(),
                     (Aimed::CatIcon, Pane::Artwork(Art::DeployIcon)) => formed,
                     (Aimed::CatBanners, Pane::Artwork(Art::Banner)) => true,
                     (Aimed::CatExplanation, Pane::Prose(prose::Subject::Explanation)) => formed,
@@ -449,20 +457,43 @@ impl Desk {
                     _ => None,
                 };
 
-                kept.then(|| (Offered { leaf, title, label, file: pick.file.into_boxed_str(), maker, picture, owned, sourced }, formed))
+                let entry = match (pick.pane, roll.as_ref(), pick.line) {
+                    (Pane::Figures(Subject::Combo) | Pane::Prose(prose::Subject::ComboName), Some(roll), Some(line)) => roll.iter().find(|(held, _)| *held == line).map(|(_, title)| Box::from(title.as_str())),
+                    (Pane::Figures(Subject::Combo), Some(_), None) => Some(Box::from(plans::CREATE_COMBO)),
+                    _ => None,
+                };
+
+                kept.then(|| (Offered { leaf, title, label, entry, file: pick.file.into_boxed_str(), maker, picture, owned, sourced }, formed, pick.line))
             })();
-            let Some((offered, formed)) = offered else {
+            let Some((offered, formed, line)) = offered else {
                 continue;
             };
+            let listing = offered.entry.is_some();
 
-            match listed.iter_mut().find(|(known, _)| known.title == offered.title && known.file == offered.file) {
-                Some(known) if formed && !known.1 => *known = (offered, formed),
+            match listed.iter_mut().find(|(known, _, held)| known.title == offered.title && known.file == offered.file && (!listing || *held == line)) {
+                Some(known) if formed && !known.1 => *known = (offered, formed, line),
                 Some(_) => {}
-                None => listed.push((offered, formed)),
+                None => listed.push((offered, formed, line)),
             }
         }
 
-        listed.into_iter().map(|(offered, _)| offered).collect()
+        let vfs = &engine.vault.vfs;
+        let spoken: Vec<Box<str>> = listed.iter().filter(|(offered, _, line)| offered.entry.is_some() && line.is_some() && offered.title.as_ref() == prose::Subject::ComboName.title()).map(|(offered, _, _)| offered.file.clone()).collect();
+
+        for file in spoken.iter().collect::<BTreeSet<_>>() {
+            let Some(path) = vfs.stored(MOD_KEY, file).or_else(|| vfs.stored(GAME_KEY, file)) else {
+                continue;
+            };
+            let rows: Vec<&mut (Offered, bool, Option<usize>)> = listed.iter_mut().filter(|(offered, _, line)| offered.file == *file && offered.entry.is_some() && line.is_some()).collect();
+            let roll: Vec<(usize, String)> = rows.iter().filter_map(|(offered, _, line)| Some(((*line)?, offered.entry.as_deref()?.to_owned()))).collect();
+
+            for (row, label) in rows.into_iter().zip(plans::combo_roll_in(vfs, &roll, &path)) {
+                row.0.entry = Some(label.into_boxed_str());
+            }
+        }
+
+        listed.sort_by_key(|(offered, _, line)| offered.entry.is_some() && line.is_some() && offered.title.as_ref() == Subject::Combo.title());
+        listed.into_iter().map(|(offered, _, _)| offered).collect()
     }
 
     fn activate(&mut self, index: usize) {
