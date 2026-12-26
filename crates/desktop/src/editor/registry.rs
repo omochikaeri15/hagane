@@ -5,6 +5,7 @@ use foundry::common::architecture;
 use foundry::domains::settings::EditorMode;
 use foundry::systems::editor::maker::VANILLA_NOTICE;
 use foundry::systems::editor::plans::{cat_plan, enemy_plan, level_plan, mount, plans, Mount};
+use foundry::systems::editor::tables::ANIMATION_TITLE;
 use foundry::Vfs;
 
 pub(crate) use foundry::systems::editor::registry::*;
@@ -28,7 +29,6 @@ const EVERY_CHANNEL_NOTICE: &str = "This part already has every channel";
 const NO_MOTION_NOTICE: &str = "Select an animation to add channels";
 const NO_MOD_NOTICE: &str =
     "Creating a stage writes new files, so it needs an active Mod to write them into";
-const ANIMATION_TITLE: &str = "Animation";
 const BANNERS_TITLE: &str = "Banners";
 
 #[derive(Clone, Copy, PartialEq, Eq)]

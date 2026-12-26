@@ -6,6 +6,24 @@ pub const RIG_TITLES: [&str; 3] = ["Sprite Sheet", "Sprite Cuts", "Model"];
 
 pub const ENTRY_SUFFIX: &str = "_entry";
 
+pub const ANIMATION_TITLE: &str = "Animation";
+
+pub fn motion_title(suffix: &str, naming: fn(&str) -> Option<&'static str>) -> Option<String> {
+    if let Some(name) = naming(suffix) {
+        return Some(format!("{name} Animation"));
+    }
+
+    match suffix {
+        ENTRY_SUFFIX => Some("Entry Animation".to_owned()),
+        _ if suffix.bytes().all(|byte| byte.is_ascii_digit()) => Some("Extra Animation".to_owned()),
+        _ => None,
+    }
+}
+
+pub fn rig_titles(anims: &[(String, String)], naming: fn(&str) -> Option<&'static str>) -> Vec<Option<String>> {
+    RIG_TITLES.into_iter().map(|title| Some(title.to_owned())).chain(anims.iter().map(|(suffix, _)| motion_title(suffix, naming))).collect()
+}
+
 pub const BANNER_TITLES: [&str; 4] = ["Normal Banner", "Evolved Banner", "True Banner", "Ultra Banner"];
 
 pub const CAT_ICON_TITLE: &str = "Deploy Icon";

@@ -2420,11 +2420,7 @@ fn anim_target(app: &HaganeApp, focus: &Focus, cats: bool, enemies: bool) -> Opt
     let key = files.key.clone();
     let asset = Asset::Variants { key: files.key.clone(), files: named_files(app, focus, files.names()) };
 
-    let titles = RIG_TITLES
-        .into_iter()
-        .map(|title| Some(title.to_owned()))
-        .chain(files.anims.iter().map(|(suffix, _)| motion_title(suffix, naming)))
-        .collect();
+    let titles = rig_titles(&files.anims, naming);
 
     Some(AnimTarget {
         key,
@@ -2434,18 +2430,6 @@ fn anim_target(app: &HaganeApp, focus: &Focus, cats: bool, enemies: bool) -> Opt
         unlocked: focus.unlocked,
         active_mod: focus.active_mod.clone(),
     })
-}
-
-fn motion_title(suffix: &str, naming: fn(&str) -> Option<&'static str>) -> Option<String> {
-    if let Some(name) = naming(suffix) {
-        return Some(format!("{name} Animation"));
-    }
-
-    match suffix {
-        ENTRY_SUFFIX => Some("Entry Animation".to_owned()),
-        _ if suffix.bytes().all(|byte| byte.is_ascii_digit()) => Some("Extra Animation".to_owned()),
-        _ => None,
-    }
 }
 
 #[derive(Clone)]

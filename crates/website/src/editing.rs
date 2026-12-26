@@ -21,19 +21,19 @@ use foundry::domains::settings::{EditorMode, ScannerConfig};
 use foundry::systems::combat::NameBook;
 use foundry::systems::editor::finder::{Catalog, Entry, Filter, Lead, Line, Shift, words};
 use foundry::systems::editor::panel::{self, Action, Node, Panel, View};
-use foundry::domains::cat::{files as cat_files, scanner as cat_scanner};
-use foundry::domains::enemy::scanner as enemy_scanner;
+use foundry::domains::cat::{animation as cat_animation, files as cat_files, scanner as cat_scanner};
+use foundry::domains::enemy::{animation as enemy_animation, scanner as enemy_scanner};
 use foundry::domains::stage::scanner::{self as stage_scanner, Touch};
 use foundry::domains::stage::{GlobalMapId, GlobalStageId};
 use foundry::systems::editor::figures::Subject;
 use foundry::systems::editor::maker::{self, Offer, Offers};
-use foundry::systems::editor::{Art, Focus, Mark, Pane, artwork, Pick, Reader, Realm, Sources, SEPARATOR, file_mark, file_reset, plans, prose, registry, tables, unused};
+use foundry::systems::editor::{Art, Focus, Mark, Pane, artwork, Pick, Reader, Realm, Sources, file_mark, file_reset, plans, prose, registry, tables, unused};
 use foundry::systems::editor::figures as shared;
 use foundry::{Evicted, Lazy, Loader, Vfs};
 
 use crate::domains::stage::category;
 use crate::mods::{self, MOD_KEY};
-use crate::platform::edit::{Aimed, AuditLine, AuditView, Changed, EditCommand, EditState, Fate, FinderRow, FinderView, Made, MergeBody, MergeLine, MergeView, Maker, Offered, Patch, Piece, Reach, Sight, Slot, Stroke, Tint, Verdict};
+use crate::platform::edit::{Aimed, AuditLine, AuditView, Changed, EditCommand, EditState, Fate, FinderRow, FinderView, Made, MergeBody, MergeLine, MergeView, Maker, Offered, Patch, Piece, Reach, Reel, Sight, Slot, Stroke, Tint, Verdict};
 use crate::platform::mods::Mounted;
 use crate::protocol::Reply;
 use crate::worker::{self, Engine, Scanned};
@@ -366,11 +366,31 @@ impl Desk {
             .collect()
     }
 
+    fn rig(&self, engine: &Engine, sight: &Sight) -> Vec<Reel> {
+        type Naming = fn(&str) -> Option<&'static str>;
+
+        let vfs = &engine.vault.vfs;
+        let found = match (sight.cat, sight.enemy) {
+            (Some(id), _) => self.scans.cats.iter().find(|cat| cat.id == id).and_then(|cat| cat_animation::rig_files(cat, sight.form as usize, vfs)).map(|files| (files, cat_animation::motion_name as Naming)),
+            (None, Some(id)) => self.scans.enemies.iter().find(|enemy| enemy.id == id).and_then(|enemy| enemy_animation::rig_files(enemy, vfs)).map(|files| (files, enemy_animation::motion_name as Naming)),
+            (None, None) => None,
+        };
+
+        found.map_or_else(Vec::new, |(files, naming)| {
+            tables::rig_titles(&files.anims, naming)
+                .into_iter()
+                .zip(files.names())
+                .map(|(title, file)| Reel { title: title.map(String::into_boxed_str), owned: vfs.stored(MOD_KEY, &file).is_some(), sourced: vfs.stored(GAME_KEY, &file).is_some(), file: file.into_boxed_str() })
+                .collect()
+        })
+    }
+
     fn offers(&mut self, engine: &Engine, aimed: &[Aimed], sight: &Sight) -> Vec<Offered> {
         let anchors: Vec<Anchor> = [sight.cat.map(Anchor::Cat), sight.enemy.map(Anchor::Enemy), sight.stage.clone().map(Anchor::Stage), sight.map.clone().map(Anchor::Map)].into_iter().flatten().collect();
         let held = self.anchored();
         let leaves: Vec<u32> = anchors.iter().filter_map(|anchor| held.get(anchor)).flatten().copied().collect();
         let form = sight.form as usize;
+        let joined = sight.cat.and_then(|id| plans::combo_line(&self.sources(engine), id, form));
 
         let mut listed: Vec<(Offered, bool)> = Vec::new();
 
@@ -383,8 +403,10 @@ impl Desk {
                     (Aimed::CatLevels, Pane::Figures(Subject::Curve)) => true,
                     (Aimed::CatForms, Pane::Figures(Subject::Buy)) => true,
                     (Aimed::CatTalents, Pane::Figures(Subject::Talents | Subject::Costs) | Pane::Prose(prose::Subject::TalentText)) => true,
-                    (Aimed::CatCombo(line), Pane::Figures(Subject::Combo) | Pane::Prose(prose::Subject::ComboName)) => pick.line.is_none_or(|held| held == line as usize),
-                    (Aimed::CatCombos, Pane::Figures(Subject::Combo) | Pane::Prose(prose::Subject::ComboName)) => true,
+                    (Aimed::CatCombo(line), Pane::Figures(Subject::Combo) | Pane::Prose(prose::Subject::ComboName)) => pick.line == Some(line as usize),
+                    (Aimed::CatCombos, Pane::Figures(Subject::Combo)) => pick.line.is_none(),
+                    (Aimed::CatCombos, Pane::Prose(prose::Subject::ComboName)) => pick.line.is_some() && pick.line == joined,
+                    (Aimed::CatComboless, Pane::Figures(Subject::Combo)) => pick.line.is_none() && joined.is_none(),
                     (Aimed::CatIcon, Pane::Artwork(Art::DeployIcon)) => formed,
                     (Aimed::CatBanners, Pane::Artwork(Art::Banner)) => true,
                     (Aimed::CatExplanation, Pane::Prose(prose::Subject::Explanation)) => formed,
@@ -416,12 +438,7 @@ impl Desk {
                     Pane::Artwork(Art::StageBanner) => tables::STAGE_BANNER_TITLE,
                     pane => pane.title(),
                 };
-                let subject = pick.label.split_once(SEPARATOR).map(|(subject, _)| subject);
-                let title: Box<str> = match (pick.pane, pick.line, subject) {
-                    (Pane::Figures(Subject::Combo) | Pane::Prose(prose::Subject::ComboName), Some(_), Some(subject)) => format!("{title} ({subject})").into(),
-                    (Pane::Figures(Subject::Combo), None, Some(subject)) => Box::from(subject),
-                    _ => Box::from(title),
-                };
+                let title: Box<str> = Box::from(title);
                 let picture = matches!(pick.pane, Pane::Artwork(_));
                 let owned = engine.vault.vfs.stored(MOD_KEY, &pick.file).is_some();
                 let sourced = engine.vault.vfs.stored(GAME_KEY, &pick.file).is_some();
@@ -1356,6 +1373,23 @@ fn apply(desk: &mut Desk, engine: &Engine, call: u32, command: EditCommand, stat
         }
         EditCommand::Place(leaf) => shifted(desk, engine, call, leaf, true, state),
         EditCommand::Remove(leaf) => shifted(desk, engine, call, leaf, false, state),
+        EditCommand::Rig(sight) => state.rig = Some(desk.rig(engine, &sight)),
+        EditCommand::PlaceFile(name) => {
+            let placed = engine.loader.vanilla(&name).is_some_and(|bytes| {
+                let placed = foundry::domains::mods::lodge(vfs, MOD_KEY, &name, &bytes).map_err(|err| err.to_string()).and_then(|path| vfs.publish(MOD_KEY, &path).map_err(|err| err.to_string()));
+
+                placed.inspect_err(|err| warn!("{name} could not be synced from the game: {err}")).is_ok()
+            });
+
+            match placed {
+                true => state.changed = settle(engine, call, Some(desk)),
+                false => state.refused = Some(Box::from(UNSYNCED)),
+            }
+        }
+        EditCommand::RemoveFile(name) => match file_reset(vfs, MOD_KEY, &name) {
+            true => state.changed = settle(engine, call, Some(desk)),
+            false => state.refused = Some(Box::from(UNREMOVED)),
+        },
         EditCommand::Edit => {
             if !desk.open(engine) {
                 warn!("A finder entry could not be opened for editing");

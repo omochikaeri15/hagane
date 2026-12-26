@@ -308,7 +308,7 @@ impl Figured {
             None => skills,
         };
         let drawn = talents::image_id(named, ability);
-        let file = Some(format!("Skill_name_{drawn:03}.png")).filter(|name| drawn > 0 && sources.vault.vfs.find(name).is_some());
+        let file = (drawn > 0).then(|| sources.vault.vfs.find(&format!("Skill_name_{drawn:03}.png"))).flatten().as_deref().and_then(self::named);
         let ultra = draft.reads_at(base + talents::LIMIT).unwrap_or_default() == talents::ULTRA;
         let mut cells = vec![
             skills,
@@ -389,7 +389,7 @@ impl Figured {
             .iter()
             .enumerate()
             .map(|(at, choice)| {
-                let file = Some(format!("Skill_name_{:03}.png", choice.0)).filter(|name| choice.0 > 0 && vfs.find(name).is_some());
+                let file = (choice.0 > 0).then(|| vfs.find(&format!("Skill_name_{:03}.png", choice.0))).flatten().as_deref().and_then(named);
 
                 Node::tile((TILE << KIND) | at as u32, file, choice.to_string()).tag("trait choice")
             })

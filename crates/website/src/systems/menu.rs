@@ -5,13 +5,14 @@ use dioxus::prelude::*;
 use tracing::warn;
 
 use foundry::domains::settings::ContextScope;
+use foundry::systems::editor::tables::ANIMATION_TITLE;
 use foundry::systems::editor::{artwork, registry};
 
 use crate::app::Route;
 use crate::domains::mods::{self, Caches};
 use crate::domains::studio::{self, Unit};
 use crate::platform::Platform;
-use crate::platform::edit::{Aimed, EditCommand, Fate, Made, Maker, Offered, Sight, Slot};
+use crate::platform::edit::{Aimed, EditCommand, Fate, Made, Maker, Offered, Reel, Sight, Slot};
 use crate::systems::{context, lock, turn};
 use crate::widget::Tip;
 
@@ -43,6 +44,8 @@ enum Deed {
     Delete(u32),
     Craft(Slot),
     Studio(Unit),
+    SyncFile(u32),
+    DropFile(u32),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -238,6 +241,41 @@ fn gathered(offers: Vec<Offered>) -> Vec<Payload> {
     payloads
 }
 
+fn reeled(unit: Unit, reels: &[Reel]) -> Payload {
+    let scopes = reels
+        .iter()
+        .enumerate()
+        .map(|(at, reel)| {
+            let lone = reel.title.as_ref().filter(|title| reels.iter().filter(|other| other.title.as_ref() == Some(*title)).count() == 1);
+            let mut verbs = vec![(Verb::Edit, Deed::Studio(unit))];
+
+            if reel.sourced {
+                verbs.push((Verb::Sync, Deed::SyncFile(at as u32)));
+            }
+
+            verbs.push((Verb::Delete, Deed::DropFile(at as u32)));
+
+            Scope { name: reel.file.to_string(), label: lone.map(|title| title.to_string()), verbs, owned: reel.owned }
+        })
+        .collect();
+
+    Payload { title: ANIMATION_TITLE.to_owned(), scopes }
+}
+
+fn sighted(unit: Unit) -> Sight {
+    match unit {
+        Unit::Cat(id, form) => Sight { cat: Some(id), form: form as u32, ..Sight::default() },
+        Unit::Enemy(id) => Sight { enemy: Some(id), ..Sight::default() },
+    }
+}
+
+fn eclipsed(pressed: &Target, other: &Target) -> bool {
+    match (pressed, other) {
+        (Target::Edit(Aimed::CatCombo(_), near), Target::Edit(Aimed::CatCombos | Aimed::CatExplanation, far)) => near == far,
+        _ => false,
+    }
+}
+
 fn crafted(makes: Vec<Made>, mount: &str) -> Vec<Item> {
     makes
         .into_iter()
@@ -285,10 +323,11 @@ pub(crate) struct Menu {
     opened: Signal<Vec<usize>>,
     armed: Signal<Option<Vec<usize>>>,
     crafting: Signal<Option<Sight>>,
+    rig: Signal<Vec<Box<str>>>,
 }
 
 pub(crate) fn provide() -> Menu {
-    use_context_provider(|| Menu { shown: Signal::new(None), round: Signal::new(0), reach: Signal::new(Vec::new()), aside: Signal::new(Vec::new()), opened: Signal::new(Vec::new()), armed: Signal::new(None), crafting: Signal::new(None) })
+    use_context_provider(|| Menu { shown: Signal::new(None), round: Signal::new(0), reach: Signal::new(Vec::new()), aside: Signal::new(Vec::new()), opened: Signal::new(Vec::new()), armed: Signal::new(None), crafting: Signal::new(None), rig: Signal::new(Vec::new()) })
 }
 
 fn menu() -> Menu {
@@ -322,9 +361,7 @@ pub(crate) fn page() -> Callback<MouseEvent> {
     let menu = menu();
 
     use_callback(move |event: MouseEvent| {
-        let broad = context::settings().peek().files.context_scope == ContextScope::Broad;
-
-        if !broad || !platform.host().fine_pointer() || !menu.offers(&Target::Page) {
+        if !platform.host().fine_pointer() || !menu.offers(&Target::Page) {
             return;
         }
 
@@ -355,9 +392,18 @@ impl Menu {
 
     fn wanted(self, target: &Target) -> Vec<Target> {
         let broad = context::settings().peek().files.context_scope == ContextScope::Broad;
+        let carded = matches!(target, Target::Edit(Aimed::CatCombo(_), _));
         let mut held: Vec<Target> = match broad {
-            true => self.reach.peek().iter().chain(self.aside.peek().iter()).cloned().collect(),
-            false => Vec::new(),
+            true => self.reach.peek().iter().chain(self.aside.peek().iter()).filter(|other| !eclipsed(target, other)).cloned().collect(),
+            false => self
+                .reach
+                .peek()
+                .iter()
+                .filter_map(|other| match other {
+                    Target::Edit(Aimed::CatCombos, sight) if !carded => Some(Target::Edit(Aimed::CatComboless, sight.clone())),
+                    _ => None,
+                })
+                .collect(),
         };
 
         if *target != Target::Page && !held.contains(target) {
@@ -386,7 +432,7 @@ impl Menu {
         let animated: Vec<Payload> = wanted
             .iter()
             .filter_map(|target| match target {
-                Target::Animation(unit, name) => Some(Payload { title: name.clone(), scopes: vec![Scope { name: name.clone(), label: None, verbs: vec![(Verb::Edit, Deed::Studio(*unit))], owned: false }] }),
+                Target::Animation(unit, name) => Some(Payload { title: ANIMATION_TITLE.to_owned(), scopes: vec![Scope { name: name.clone(), label: None, verbs: vec![(Verb::Edit, Deed::Studio(*unit))], owned: false }] }),
                 _ => None,
             })
             .collect();
@@ -398,9 +444,14 @@ impl Menu {
             Target::Make(sight) => Some(sight.clone()),
             _ => None,
         });
-        let mut kept = self.crafting;
+        let rigged = wanted.iter().find_map(|held| match held {
+            Target::Animation(unit, _) => Some(*unit),
+            _ => None,
+        });
+        let (mut kept, mut rig) = (self.crafting, self.rig);
 
         kept.set(crafting.clone());
+        rig.set(Vec::new());
         let mut asked: Vec<(Sight, Vec<Aimed>)> = Vec::new();
 
         for held in &wanted {
@@ -417,7 +468,7 @@ impl Menu {
         round.set(next);
         opened.set(Vec::new());
 
-        if (asked.is_empty() && crafting.is_none()) || mounted.is_none() {
+        if (asked.is_empty() && crafting.is_none() && rigged.is_none()) || mounted.is_none() {
             let items = rendered(&animated, &mount);
 
             return shown.set(Some(Shown { at, round: next, items: Some(items) }));
@@ -457,9 +508,27 @@ impl Menu {
                 ),
                 None => Vec::new(),
             };
-            let mut payloads = animated;
+            let reels = match rigged {
+                Some(unit) => platform.host().edit(EditCommand::Rig(sighted(unit)), Box::new(|_| {})).await.map_or_else(
+                    |fault| {
+                        warn!("The context menu could not list the animation's files: {fault}");
+
+                        Vec::new()
+                    },
+                    |state| state.rig.unwrap_or_default(),
+                ),
+                None => Vec::new(),
+            };
+            let mut payloads = match (rigged, reels.is_empty()) {
+                (Some(unit), false) => vec![reeled(unit, &reels)],
+                _ => animated,
+            };
 
             payloads.extend(gathered(merged(near, wide)));
+
+            if shown.peek().as_ref().is_some_and(|held| held.round == next) {
+                rig.set(reels.into_iter().map(|reel| reel.file).collect());
+            }
 
             if shown.peek().as_ref().is_some_and(|held| held.round == next) {
                 shown.set(Some(Shown { at, round: next, items: Some(listed(crafted(makes, &mount), &payloads, &mount)) }));
@@ -730,6 +799,15 @@ pub(crate) fn Board() -> Element {
                         mods_state.tend(&platform, &caches, settings, EditCommand::Make { sight, slot });
                     }
                 }
+                Deed::SyncFile(at) | Deed::DropFile(at) => {
+                    let named = menu.rig.peek().get(at as usize).cloned();
+
+                    if let Some(name) = named {
+                        let command = if matches!(deed, Deed::SyncFile(_)) { EditCommand::PlaceFile(name) } else { EditCommand::RemoveFile(name) };
+
+                        mods_state.tend(&platform, &caches, settings, command);
+                    }
+                }
                 Deed::Sync(leaf) => mods_state.tend(&platform, &caches, settings, EditCommand::Place(leaf)),
                 Deed::Delete(leaf) => mods_state.tend(&platform, &caches, settings, EditCommand::Remove(leaf)),
                 Deed::Replace(leaf) => {
@@ -822,6 +900,44 @@ mod tests {
 
     fn leaf(label: &str) -> Item {
         Item::act(label.to_owned(), Deed::Enter(0))
+    }
+
+    fn reel(title: Option<&str>, file: &str, owned: bool, sourced: bool) -> Reel {
+        Reel { title: title.map(Box::from), file: Box::from(file), owned, sourced }
+    }
+
+    // each rig file is its own entry, named by what it is; two files with one title fall back to their file names
+    #[test]
+    fn an_animation_lists_its_files_with_edit_sync_and_delete() {
+        let reels = [reel(Some("Sprite Sheet"), "044_f.png", true, true), reel(Some("Extra Animation"), "044_f04.maanim", false, true), reel(Some("Extra Animation"), "044_f05.maanim", false, false)];
+        let held = reeled(Unit::Cat(44, 0), &reels);
+
+        assert_eq!(held.title, "Animation");
+        assert_eq!(held.short(&held.scopes[0]), "Sprite Sheet");
+        assert_eq!(held.short(&held.scopes[1]), "044_f04.maanim");
+        assert!(held.scopes[0].verbs.iter().map(|(verb, _)| *verb).eq([Verb::Edit, Verb::Sync, Verb::Delete]));
+        assert!(held.scopes[2].verbs.iter().map(|(verb, _)| *verb).eq([Verb::Edit, Verb::Delete]), "the game has no copy to sync from");
+        assert!(held.scopes[1].verbs.contains(&(Verb::Sync, Deed::SyncFile(1))));
+
+        let listed = held.nested("My Mod");
+
+        assert_eq!(listed.label, "Manage \"Animation\" in \"My Mod\"");
+        assert_eq!(listed.children.len(), 3);
+        assert_eq!(listed.children[0].children[2].asks, Some(CONFIRM_SHORT_LABEL), "deleting the mod's sheet asks first");
+        assert!(listed.children[1].children[2].deed.is_none(), "nothing to delete where the mod has no copy");
+    }
+
+    // a right-click on a combo card is about that combo: the tab's own combo and description entries step aside
+    #[test]
+    fn a_combo_card_hides_the_tabs_combo_and_description_entries() {
+        let sight = Sight { cat: Some(44), ..Sight::default() };
+        let card = Target::Edit(Aimed::CatCombo(7), sight.clone());
+
+        assert!(eclipsed(&card, &Target::Edit(Aimed::CatCombos, sight.clone())));
+        assert!(eclipsed(&card, &Target::Edit(Aimed::CatExplanation, sight.clone())));
+        assert!(!eclipsed(&card, &Target::Edit(Aimed::CatIcon, sight.clone())));
+        assert!(!eclipsed(&card, &Target::Edit(Aimed::CatCombos, Sight { cat: Some(45), ..Sight::default() })));
+        assert!(!eclipsed(&Target::Edit(Aimed::CatIcon, sight.clone()), &Target::Edit(Aimed::CatCombos, sight)));
     }
 
     // a menu that would run off the right or the bottom opens to the other side of the cursor

@@ -30,6 +30,9 @@ pub enum EditCommand {
     Enter(u32, bool),
     Place(u32),
     Remove(u32),
+    Rig(Sight),
+    PlaceFile(Box<str>),
+    RemoveFile(Box<str>),
     Making(Sight),
     Make { sight: Sight, slot: Slot },
     Upload { id: u32, file: u32 },
@@ -59,6 +62,7 @@ pub enum Aimed {
     CatTalents,
     CatCombo(u32),
     CatCombos,
+    CatComboless,
     CatIcon,
     CatBanners,
     CatExplanation,
@@ -128,6 +132,14 @@ pub struct Offered {
     pub file: Box<str>,
     pub maker: Maker,
     pub picture: bool,
+    pub owned: bool,
+    pub sourced: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Reel {
+    pub title: Option<Box<str>>,
+    pub file: Box<str>,
     pub owned: bool,
     pub sourced: bool,
 }
@@ -372,6 +384,7 @@ pub struct EditState {
     pub extent: (f32, f32),
     pub offers: Option<Vec<Offered>>,
     pub makes: Option<Vec<Made>>,
+    pub rig: Option<Vec<Reel>>,
     pub refused: Option<Box<str>>,
     pub changed: Option<Changed>,
     pub audit: Option<AuditView>,
