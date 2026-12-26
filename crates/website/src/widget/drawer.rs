@@ -177,6 +177,18 @@ impl Drawers {
         }
     }
 
+    pub(crate) fn seize(self) {
+        let (mut swipe, mut pull) = (self.swipe, self.pull);
+
+        if swipe.peek().is_some() {
+            swipe.set(None);
+        }
+
+        if pull.peek().is_some() {
+            pull.set(None);
+        }
+    }
+
     pub(crate) fn pulled(self, side: Side) -> Option<f64> {
         (self.pull)().filter(|pull| pull.side == side).map(|pull| pull.shift)
     }

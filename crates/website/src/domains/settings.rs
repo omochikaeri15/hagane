@@ -9,7 +9,7 @@ use foundry::domains::cat::files as cat_files;
 use foundry::domains::sandbox::keybind::Bind;
 use foundry::domains::sandbox::{TERMS, purpose};
 use foundry::domains::settings::Settings as GameSettings;
-use foundry::domains::settings::{AnimSettings, COMBAT_HEIGHT_FLOOR, CatDataSettings, COMBAT_OPACITY_CEILING, CombatLayer, ContextScope, HitPositions, ReplaySource, SidebarBehavior, lang};
+use foundry::domains::settings::{AnimSettings, COMBAT_HEIGHT_FLOOR, CatDataSettings, COMBAT_OPACITY_CEILING, CombatLayer, ContextScope, HitPositions, ReplaySource, SavedBcvName, SidebarBehavior, lang};
 use foundry::systems::treasure::{ARCS, Catalog, Config as TreasureConfig, FULL_PERCENT};
 
 use crate::app::{Route, remember_settings};
@@ -164,6 +164,8 @@ const LICENSES: &str = concat!(
     "\n",
     include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../foundry/assets/licenses.txt")),
 );
+const SAVED_NAME_HINT: &str = "The automatic naming convention of saved replays";
+const AUTO_SAVE_HINT: &str = "Automatically saves every battle to the replay library when it ends";
 const REPLAY_SOURCE_HINT: &str = "Hybrid plays a replay with the game files it was recorded with and your own files for anything it did not keep, BCV uses the recorded files only, VFS uses your own game files only";
 const KEY_PROMPT: &str = "Press a key...";
 const KEY_UNBOUND: &str = "Unbound";
@@ -912,6 +914,8 @@ fn SandboxTab(platform: Platform, settings: Signal<GameSettings>) -> Element {
     let held = settings.read();
     let banner_form = held.sandbox.banner_form;
     let disable_replays = held.sandbox.disable_replays;
+    let auto_save = held.sandbox.auto_save_bcv;
+    let saved_name = held.sandbox.saved_bcv_name;
     let replay_source = held.sandbox.replay_source;
     let keys = held.sandbox.keys.clone();
 
@@ -935,6 +939,8 @@ fn SandboxTab(platform: Platform, settings: Signal<GameSettings>) -> Element {
     let capture_platform = platform.clone();
     let replay_platform = platform.clone();
     let source_platform = platform.clone();
+    let naming_platform = platform.clone();
+    let saving_platform = platform.clone();
 
     rsx! {
         div { class: "settings-sections",
@@ -969,11 +975,30 @@ fn SandboxTab(platform: Platform, settings: Signal<GameSettings>) -> Element {
                         }
                     }
                 }
+                label { class: "setting-row inline",
+                    Tip { text: SAVED_NAME_HINT, hover: true, span { "Saved BCV Name" } }
+                    select { class: "combo", value: "{saved_name}",
+                        onchange: move |event| {
+                            if let Some(picked) = SavedBcvName::ALL.into_iter().find(|naming| naming.to_string() == event.value()) {
+                                apply(&naming_platform, settings, |next| next.sandbox.saved_bcv_name = picked);
+                            }
+                        },
+                        for naming in SavedBcvName::ALL {
+                            option { value: "{naming}", selected: naming == saved_name, "{naming}" }
+                        }
+                    }
+                }
                 Toggle {
                     value: disable_replays,
                     label: "Disable Replays",
                     hint: "Disables the replay set-up path\nMay improve battle start speeds",
                     onchange: move |value| apply(&replay_platform, settings, |next| next.sandbox.disable_replays = value),
+                }
+                Toggle {
+                    value: auto_save,
+                    label: "Auto-Save BCV",
+                    hint: AUTO_SAVE_HINT,
+                    onchange: move |value| apply(&saving_platform, settings, |next| next.sandbox.auto_save_bcv = value),
                 }
             }
             div { class: "settings-section",

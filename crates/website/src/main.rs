@@ -11,6 +11,7 @@ mod history;
 mod mods;
 mod platform;
 mod protocol;
+mod replays;
 mod sets;
 mod systems;
 mod theme;

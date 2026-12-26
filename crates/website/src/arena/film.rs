@@ -8,11 +8,11 @@ use wasm_bindgen_futures::spawn_local;
 
 use foundry::domains::settings::{CombatLook, ReplaySource};
 use crate::systems::host::{Backend, Clip, Equipment, Film, Playing};
-use crate::platform::battle::{AudioCommand, BattleEvent, Rolled, SheetWire};
+use crate::platform::battle::{AudioCommand, BattleEvent, Pick, Rolled, SheetWire};
 
 use crate::worker::{self, Engine};
 
-use super::{FONTS, WorkerClock, WorkerFiles, latest, layering, post};
+use super::{FONTS, WorkerClock, WorkerFiles, layering, picked, post};
 
 const GAME_FPS: f64 = 30.0;
 const GONE: &str = "the replay video is no longer running";
@@ -98,21 +98,21 @@ thread_local! {
     static REELING: RefCell<Option<Reeling>> = const { RefCell::new(None) };
 }
 
-pub(super) fn start(engine: &Rc<Engine>, source: ReplaySource, priority: Vec<String>, collision: Option<CombatLook>) {
+pub(super) fn start(engine: &Rc<Engine>, pick: Pick, source: ReplaySource, priority: Vec<String>, collision: Option<CombatLook>) {
     unroll();
 
     let engine = Rc::clone(engine);
 
     spawn_local(async move {
-        if let Err(reason) = open(&engine, source, priority, collision).await {
+        if let Err(reason) = open(&engine, pick, source, priority, collision).await {
             warn!("A replay video could not be started: {reason}");
             post(BattleEvent::Rolled(Box::new(Rolled { failure: Some(reason), over: true, ..Rolled::default() })));
         }
     });
 }
 
-async fn open(engine: &Rc<Engine>, source: ReplaySource, priority: Vec<String>, collision: Option<CombatLook>) -> Result<(), String> {
-    let kept = latest(engine).await.ok_or("there is no latest battle")?;
+async fn open(engine: &Rc<Engine>, pick: Pick, source: ReplaySource, priority: Vec<String>, collision: Option<CombatLook>) -> Result<(), String> {
+    let kept = picked(engine, pick).await?;
     let reel = kept.reel();
     let (overlay, frames) = layering(engine, &reel.footage, reel.files, reel.pinned, source);
 

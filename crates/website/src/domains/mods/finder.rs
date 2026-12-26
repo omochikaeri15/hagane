@@ -29,8 +29,33 @@ const MARKER_SIZE: f64 = ROW_HEIGHT * TRIANGLE_ROW as f64;
 const MARKER_WIDTH: f64 = 16.0;
 const LINE: f64 = 1.0;
 
-fn inset(depth: u16) -> f64 {
+pub(crate) const STRIDE: f64 = ROW_HEIGHT;
+pub(crate) const MARKER: f64 = MARKER_SIZE;
+
+pub(crate) fn inset(depth: u16) -> f64 {
     ROW_PADDING + INDENT * f64::from(depth)
+}
+
+#[component]
+pub(crate) fn Stem(depth: u16, folder: bool, open: bool, first: bool, last: bool, trunks: u64, stride: f64, #[props(default)] flush: bool) -> Element {
+    let row = FinderRow { label: Box::from(""), depth, folder, open, picked: false, tint: Tint::Same, trunks, last, first };
+
+    rsx! {
+        if depth > 0 {
+            for level in (0..depth - 1).filter(|level| trunks & (1 << level) != 0) {
+                span { key: "{level}", class: "finder-guide", style: "left: {stem(level)}px; top: 0; width: 1px; height: 100%;" }
+            }
+            span { class: "finder-guide", style: "left: {elbow(depth)}px; top: {-rise(&row, stride)}px; width: 1px; height: {foot(&row, stride) + rise(&row, stride)}px;" }
+            span { class: "finder-guide", style: "left: {elbow(depth)}px; top: {(stride * 0.5).floor()}px; width: {reach(&row)}px; height: 1px;" }
+        }
+        if !flush {
+            span { class: if open { "finder-marker symbols open" } else { "finder-marker symbols" },
+                if folder {
+                    if open { "{FOLDER_OPEN}" } else { "{FOLDER_SHUT}" }
+                }
+            }
+        }
+    }
 }
 
 fn stem(level: u16) -> f64 {

@@ -9,11 +9,13 @@ use futures_util::StreamExt;
 use tracing::{debug, warn};
 
 use foundry::domains::sandbox::keybind::Bind;
+use foundry::domains::sandbox::replay::Rack;
 use foundry::domains::sandbox::snag::Snag;
+use foundry::domains::settings::SavedBcvName;
 
 use crate::systems::host::{Action, Bounds, Canvas, Diagnostics, Phase, Touch};
 use crate::platform::Platform;
-use crate::platform::battle::{BattleCommand, BattleEvent, Filmed, Filming, Recorded, Standing};
+use crate::platform::battle::{BattleCommand, BattleEvent, Filmed, Filming, Pick, Recorded, ShelfCommand, Standing};
 use crate::systems::{context, turn};
 use crate::widget::drawer;
 
@@ -36,6 +38,7 @@ const SETTLED_MS: u32 = 3000;
 const LEAVE_HOLD_MS: u32 = 2000;
 const LEAVE_HINT: &str = "Hold to Exit";
 const BUNDLE_NAME: &str = "Replay.bcv";
+const SAVING_STAGE: &str = "Saving";
 const BUNDLE_MIME: &str = "application/octet-stream";
 const DONE_LABEL: &str = "Done";
 const EXPORTING_STAGE: &str = "Exporting";
@@ -93,6 +96,12 @@ pub(crate) struct Battle {
     pub(crate) diagnostics: Signal<Option<Diagnostics>>,
     pub(crate) diagnosing: Signal<bool>,
     pub(crate) latest: Signal<Option<Rc<Recorded>>>,
+    pub(crate) picked: Signal<Pick>,
+    pub(crate) folder: Signal<Option<String>>,
+    pub(crate) shown: Signal<Option<Rc<Recorded>>>,
+    pub(crate) rack: Signal<Rc<Rack>>,
+    pub(crate) landed: Signal<Option<(u32, String)>>,
+    pub(crate) saving: Signal<Work>,
     pub(crate) exporting: Signal<Work>,
     pub(crate) uploading: Signal<Work>,
     pub(crate) video: Signal<Video>,
@@ -104,6 +113,9 @@ pub(crate) struct Battle {
     notice_round: Signal<u32>,
     cut_round: Signal<u32>,
     export_round: Signal<u32>,
+    export_name: Signal<String>,
+    save_round: Signal<u32>,
+    shelf_round: Signal<u32>,
     upload_round: Signal<u32>,
     video_round: Signal<u32>,
     job_round: Signal<u32>,
@@ -164,24 +176,90 @@ impl Battle {
         hold(platform, self.job, self.job_round, Some(status), None, SETTLED_MS);
     }
 
-    pub(crate) fn export(self, platform: &Platform) {
-        let (mut exporting, mut round) = (self.exporting, self.export_round);
+    pub(crate) fn export(self, platform: &Platform, pick: Pick, name: String) {
+        let (mut exporting, mut round, mut named) = (self.exporting, self.export_round, self.export_name);
         let next = *round.peek() + 1;
 
         round.set(next);
+        named.set(name);
         exporting.set(Work::Running);
         self.progress(EXPORTING_STAGE, 0.0);
-        platform.host().battle(BattleCommand::ExportLatest);
+        platform.host().battle(BattleCommand::Export(pick));
     }
 
-    pub(crate) fn upload(self, platform: &Platform, name: String, bytes: Vec<u8>) {
+    pub(crate) fn upload(self, platform: &Platform, name: String, folder: String, bytes: Vec<u8>) {
         let (mut uploading, mut round) = (self.uploading, self.upload_round);
         let next = *round.peek() + 1;
 
         round.set(next);
         uploading.set(Work::Running);
         self.progress(UPLOADING_STAGE, 0.0);
-        platform.host().battle(BattleCommand::Upload { name, bytes });
+        platform.host().battle(BattleCommand::Upload { name, folder, bytes });
+    }
+
+    pub(crate) fn save(self, platform: &Platform, naming: SavedBcvName, folder: String) {
+        let (mut saving, mut round) = (self.saving, self.save_round);
+        let next = *round.peek() + 1;
+
+        round.set(next);
+        saving.set(Work::Running);
+        self.progress(SAVING_STAGE, 0.0);
+        platform.host().battle(BattleCommand::Shelf(ShelfCommand::Save { naming, folder }));
+    }
+
+    pub(crate) fn shelve(self, platform: &Platform, command: ShelfCommand) {
+        platform.host().battle(BattleCommand::Shelf(command));
+    }
+
+    pub(crate) fn pick(self, platform: &Platform, pick: Pick) {
+        let (mut picked, mut shown) = (self.picked, self.shown);
+
+        if *picked.peek() == pick {
+            return;
+        }
+
+        picked.set(pick);
+        shown.set(None);
+
+        if let Pick::Stored(id) = pick {
+            platform.host().battle(BattleCommand::Inspect(id));
+        }
+    }
+
+    pub(crate) fn viewed(self) -> Option<Rc<Recorded>> {
+        if (self.folder)().is_some() {
+            return None;
+        }
+
+        match (self.picked)() {
+            Pick::Latest => (self.latest)(),
+            Pick::Stored(_) => (self.shown)(),
+        }
+    }
+
+    fn shelved(self, platform: &Platform, rack: Rack, landed: Option<String>, refused: Option<String>) {
+        let (mut held, mut noted, mut round, mut picked, mut shown) = (self.rack, self.landed, self.shelf_round, self.picked, self.shown);
+
+        if *self.saving.peek() == Work::Running {
+            self.settle(platform, self.saving, self.save_round, refused.clone().map_or(Ok(()), Err));
+        } else if let Some(reason) = &refused {
+            debug!("The replay library refused a change: {reason}");
+        }
+
+        let current = *picked.peek();
+
+        if let Pick::Stored(id) = current
+            && rack.held(id).is_none()
+        {
+            picked.set(Pick::Latest);
+            shown.set(None);
+        }
+
+        let next = round.peek().wrapping_add(1);
+
+        round.set(next);
+        held.set(Rc::new(rack));
+        noted.set(landed.map(|path| (next, path)));
     }
 
     pub(crate) fn unreadable(self, platform: &Platform, reason: String) {
@@ -253,6 +331,12 @@ pub(crate) fn provide(platform: &Platform) -> Battle {
         diagnostics: Signal::new(None),
         diagnosing: Signal::new(false),
         latest: Signal::new(None),
+        picked: Signal::new(Pick::Latest),
+        folder: Signal::new(None),
+        shown: Signal::new(None),
+        rack: Signal::new(Rc::new(Rack::default())),
+        landed: Signal::new(None),
+        saving: Signal::new(Work::Idle),
         exporting: Signal::new(Work::Idle),
         uploading: Signal::new(Work::Idle),
         video: Signal::new(Video::Idle),
@@ -264,6 +348,9 @@ pub(crate) fn provide(platform: &Platform) -> Battle {
         notice_round: Signal::new(0),
         cut_round: Signal::new(0),
         export_round: Signal::new(0),
+        export_name: Signal::new(String::new()),
+        save_round: Signal::new(0),
+        shelf_round: Signal::new(0),
         upload_round: Signal::new(0),
         video_round: Signal::new(0),
         job_round: Signal::new(0),
@@ -341,9 +428,16 @@ pub(crate) fn provide(platform: &Platform) -> Battle {
                     }),
                     BattleEvent::Diagnostics(probe) => battle.diagnostics.set(Some(probe)),
                     BattleEvent::Latest(found) => battle.latest.set(found.map(|recorded| Rc::new(*recorded))),
+                    BattleEvent::Inspected(id, found) => {
+                        if *battle.picked.peek() == Pick::Stored(id) {
+                            battle.shown.set(found.map(|recorded| Rc::new(*recorded)));
+                        }
+                    }
+                    BattleEvent::Shelf(shelved) => battle.shelved(&platform, shelved.rack, shelved.landed, shelved.refused),
                     BattleEvent::Exporting(share) => battle.progress(EXPORTING_STAGE, share),
                     BattleEvent::Exported(exported) => {
-                        let outcome = exported.map(|bytes| platform.host().download(BUNDLE_NAME, BUNDLE_MIME, Arc::from(bytes)));
+                        let named = battle.export_name.peek().clone();
+                        let outcome = exported.map(|bytes| platform.host().download(if named.is_empty() { BUNDLE_NAME } else { &named }, BUNDLE_MIME, Arc::from(bytes)));
 
                         if let Err(reason) = &outcome {
                             warn!("The latest battle could not be exported: {reason}");

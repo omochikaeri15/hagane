@@ -5,9 +5,7 @@ use std::path::{Path, PathBuf};
 use crate::domains::settings::SavedBcvName;
 
 use super::disk::{next_bundle, playable, read_save};
-use super::{EXTENSION, clean_name};
-
-const NEW_FOLDER: &str = "New Folder";
+use super::{EXTENSION, NEW_FOLDER, clean_name, copy_name, location_title, matches};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShelfRow {
@@ -33,16 +31,6 @@ fn sort_key(path: &Path) -> String {
 
 fn stem(path: &Path) -> String {
     path.file_stem().map_or_else(String::new, |stem| stem.to_string_lossy().into_owned())
-}
-
-fn matches(name: &str, query: &str) -> bool {
-    if query.is_empty() {
-        return true;
-    }
-
-    let (name, query) = (name.as_bytes(), query.as_bytes());
-
-    name.len() >= query.len() && name.windows(query.len()).any(|window| window.eq_ignore_ascii_case(query))
 }
 
 impl Shelf {
@@ -190,18 +178,11 @@ impl Shelf {
 fn free_path(folder: &Path, name: &str, extension: Option<&str>) -> PathBuf {
     let named = |name: String| folder.join(extension.map_or_else(|| name.clone(), |extension| format!("{name}.{extension}")));
 
-    (1usize..).map(|copy| named(if copy == 1 { name.to_owned() } else { format!("{name}{copy}") })).find(|path| !path.exists()).unwrap_or_else(|| named(name.to_owned()))
+    (1usize..).map(|copy| named(copy_name(name, copy))).find(|path| !path.exists()).unwrap_or_else(|| named(name.to_owned()))
 }
 
 fn location_name(latest: &Path) -> Option<String> {
-    let save = read_save(latest).ok()?;
-    let entry = &save.setup.stage;
-    let map = if entry.map_name.is_empty() { format!("Map {}", entry.map_id) } else { entry.map_name.clone() };
-    let stage = if entry.stage_name.is_empty() { format!("Stage {}", entry.stage + 1) } else { entry.stage_name.clone() };
-    let name: String = clean_name(&format!("{map} - {stage}")).chars().filter(|part| !part.is_control()).collect();
-    let name = name.trim();
-
-    (!name.is_empty()).then(|| name.to_owned())
+    location_title(&read_save(latest).ok()?)
 }
 
 pub fn saved_bundle(library: &Path, naming: SavedBcvName, latest: &Path) -> PathBuf {

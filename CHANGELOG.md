@@ -8,6 +8,7 @@ Changes:
 - Ported "Studio" to desktop website.
 - Website has proper animation export, mobile can include debug.
 - Website now has a dedicated crash popup.
+- Website replays can now be stored and display properly.
 - Logging setting is respected better.
 
 Bug Fixes:

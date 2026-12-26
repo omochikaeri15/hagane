@@ -15,10 +15,9 @@ use crate::common::{architecture, dirs, solid};
 use crate::domains::settings::ScannerConfig;
 use crate::{Memory, Source, Vault};
 
-use super::{ASSETS, Cue, EXTENSION, clean_name, FAULT, Forgiven, INPUT, MANIFEST, SAVE, Save, Staged, Summary, bundled, escape, format_frame, frames_in, parse, parse_faults, requests, staged};
+use super::{ASSETS, BUNDLE_STEM, Cue, EXTENSION, clean_name, FAULT, Forgiven, INPUT, MANIFEST, SAVE, Save, Staged, Summary, bundled, escape, format_frame, frames_in, parse, parse_faults, requests, staged};
 
 const LATEST: &str = "sandbox";
-const BUNDLE_STEM: &str = "Replay";
 const EXPORTS: &str = "exports";
 const STAGING: &str = "replay";
 

@@ -7,8 +7,8 @@ use emulator::runtime::{BATTLE_ITEMS, BattleOptions, CatGod, PartLevels, Rogueli
 
 use foundry::domains::sandbox::purpose::Reason;
 use foundry::domains::sandbox::snag::Snag;
-use foundry::domains::sandbox::replay::Save;
-use foundry::domains::settings::{CombatLook, ReplaySource};
+use foundry::domains::sandbox::replay::{Rack, Save};
+use foundry::domains::settings::{CombatLook, ReplaySource, SavedBcvName};
 
 use crate::systems::host::{Action, Diagnostics, Frame, Lag, Phase, Touch};
 
@@ -223,6 +223,40 @@ impl From<SetupWire> for Setup {
 pub enum ReelWire {
     Latest,
     Held,
+    Stored(u32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Pick {
+    Latest,
+    Stored(u32),
+}
+
+impl Pick {
+    pub fn reel(self) -> ReelWire {
+        match self {
+            Pick::Latest => ReelWire::Latest,
+            Pick::Stored(id) => ReelWire::Stored(id),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum ShelfCommand {
+    List,
+    Save { naming: SavedBcvName, folder: String },
+    CreateFolder { parent: String, limit: Option<u32> },
+    Rename { path: String, name: String },
+    Move { item: String, folder: String, limit: Option<u32> },
+    Remove(String),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Shelved {
+    pub rack: Rack,
+    pub landed: Option<String>,
+    pub refused: Option<String>,
+    pub lasting: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -250,6 +284,7 @@ pub struct Launch {
     pub stage: String,
     pub collision: Option<CombatLook>,
     pub guarded: bool,
+    pub auto_save: Option<SavedBcvName>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -258,16 +293,19 @@ pub enum BattleCommand {
     Start(Box<Launch>),
     Watch { reel: ReelWire, checked: bool, source: ReplaySource, phone: bool, width: f32, height: f32, priority: Vec<String>, collision: Option<CombatLook> },
     Latest,
-    ExportLatest,
+    Inspect(u32),
+    Export(Pick),
     Upload {
         name: String,
+        folder: String,
         #[serde(with = "bulk::bytes")]
         bytes: Vec<u8>,
     },
     DeleteLatest,
+    Shelf(ShelfCommand),
     ExportVideo(Box<Filming>),
     AbortVideo,
-    Film { source: ReplaySource, priority: Vec<String>, collision: Option<CombatLook> },
+    Film { pick: Pick, source: ReplaySource, priority: Vec<String>, collision: Option<CombatLook> },
     Roll(u32),
     Unroll,
     Stop,
@@ -320,6 +358,8 @@ pub struct SheetWire {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Filming {
+    pub pick: Pick,
+    pub name: String,
     pub source: ReplaySource,
     pub priority: Vec<String>,
     pub quality: u32,
@@ -368,6 +408,8 @@ pub enum BattleEvent {
     Snag(Box<Snag>),
     Warming { done: usize, total: usize },
     Latest(Option<Box<Recorded>>),
+    Inspected(u32, Option<Box<Recorded>>),
+    Shelf(Box<Shelved>),
     Exporting(f32),
     Exported(#[serde(with = "bulk::outcome")] Result<Vec<u8>, String>),
     Uploading(f32),

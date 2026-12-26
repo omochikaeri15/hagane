@@ -68,8 +68,6 @@ const UNENCODABLE: &str = "the reply could not be encoded";
 pub(crate) const NAME: &str = "data";
 pub(crate) const LOGGED_NAME: &str = "data-logged";
 pub(crate) const LATEST_FILE: &str = "latest-battle.bin";
-pub(crate) const UPLOADED_FILE: &str = "latest-battle.bcv";
-pub(crate) const UPLOADED_NAME: &str = "latest-battle.name";
 pub(crate) const LATEST_FILES: &str = "latest-battle.files";
 const ETAG: &str = "etag";
 const RECHECK_SECONDS: u32 = 120;
@@ -2193,7 +2191,8 @@ async fn prepare(root: Option<&FileSystemDirectoryHandle>, catalog: &Catalog, fr
 fn kept(key: &str, catalog: &Catalog) -> bool {
     key == &*catalog.id
         || key == INDEX_FILE
-        || [LATEST_FILE, LATEST_FILES, UPLOADED_FILE, UPLOADED_NAME].contains(&key)
+        || [LATEST_FILE, LATEST_FILES].contains(&key)
+        || key == crate::replays::FOLDER
         || key == crate::mods::FOLDER
         || key == crate::sets::FOLDER
         || catalog.sidecars.iter().any(|side| *side.address == *key)

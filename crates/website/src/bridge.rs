@@ -1105,6 +1105,14 @@ impl Host for WebHost {
         }
     }
 
+    fn scroll_by(&self, element: &str, down: f64) {
+        let found = web_sys::window().and_then(|window| window.document()).and_then(|document| document.get_element_by_id(element));
+
+        if let Some(found) = found {
+            found.set_scroll_top(found.scroll_top() + down.round() as i32);
+        }
+    }
+
     fn can_publish(&self) -> bool {
         controlled()
     }
@@ -1460,7 +1468,7 @@ fn wiring(link: &Rc<Link>) -> film::Wiring {
                 watch(event);
             }
         }),
-        save: Box::new(|bytes| deliver_file(film::FILE_NAME, film::MIME, &bytes)),
+        save: Box::new(|name, bytes| deliver_file(if name.is_empty() { film::FILE_NAME } else { name }, film::MIME, &bytes)),
     }
 }
 

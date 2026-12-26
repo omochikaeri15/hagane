@@ -141,10 +141,12 @@ mod codecs {
 
 use codecs::{AudioData, AudioEncoder, EncodedChunk, VideoEncoder, VideoFrame};
 
+type Saver = Box<dyn Fn(&str, Vec<u8>)>;
+
 pub(crate) struct Wiring {
     pub(crate) send: Box<dyn Fn(BattleCommand)>,
     pub(crate) tell: Box<dyn Fn(BattleEvent)>,
-    pub(crate) save: Box<dyn Fn(Vec<u8>)>,
+    pub(crate) save: Saver,
 }
 
 struct Reel {
@@ -415,7 +417,7 @@ pub(crate) fn start(filming: Filming, wiring: Wiring) {
         let filmed = match outcome {
             Ok(Some(bytes)) => {
                 info!(bytes = bytes.len(), "A replay video was exported");
-                (wiring.save)(bytes);
+                (wiring.save)(&filming.name, bytes);
                 Filmed::Done
             }
             Ok(None) => Filmed::Aborted,
@@ -467,7 +469,7 @@ async fn shoot(filming: &Filming, wiring: &Wiring, mut receiver: UnboundedReceiv
     }
 
     (wiring.tell)(BattleEvent::Rendering(0.0));
-    (wiring.send)(BattleCommand::Film { source: filming.source, priority: filming.priority.clone(), collision: filming.collision });
+    (wiring.send)(BattleCommand::Film { pick: filming.pick, source: filming.source, priority: filming.priority.clone(), collision: filming.collision });
 
     let opened = next(&mut receiver).await?;
     let (width, height) = opened.size;

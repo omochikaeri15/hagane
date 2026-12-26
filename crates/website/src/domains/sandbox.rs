@@ -33,7 +33,7 @@ use foundry::domains::stage::{GlobalMapId, GlobalStageId, StageRegistry, navigat
 use crate::app::Route;
 use crate::domains::stage;
 use crate::platform::Platform;
-use crate::platform::battle::{BattleCommand, Launch, OptionsWire, ReelWire};
+use crate::platform::battle::{BattleCommand, Launch, OptionsWire, ReelWire, ShelfCommand};
 use crate::systems::catalog::{self, Load};
 use crate::systems::context::{self, Shared};
 use crate::systems::library::Library;
@@ -314,6 +314,7 @@ pub(crate) fn Sandbox() -> Element {
         catalogs.load_stages(&starter, config);
         starter.host().battle(BattleCommand::Prepare { fonts: theme::GAME_FONTS.iter().map(|font| Box::from(font.to_string())).collect() });
         starter.host().battle(BattleCommand::Latest);
+        starter.host().battle(BattleCommand::Shelf(ShelfCommand::List));
     });
 
     let stopper = platform.clone();
@@ -483,12 +484,14 @@ pub(crate) fn Sandbox() -> Element {
             stage,
             collision: held.show_collision.then(|| held_settings.animation.combat_look()),
             guarded: held.purpose != purpose::agreement(),
+            auto_save: (!held_settings.sandbox.disable_replays && held_settings.sandbox.auto_save_bcv).then_some(held_settings.sandbox.saved_bcv_name),
         })));
         battle.launch();
     };
     let watch_size = size;
     let watch_platform = platform.clone();
-    let watchable = (battle.latest)().is_some();
+    let watchable = battle.viewed().is_some();
+    let reel = (battle.picked)().reel();
     let launching = (battle.launching)();
     let agree_platform = platform.clone();
     let tab_platform = platform.clone();
@@ -533,7 +536,7 @@ pub(crate) fn Sandbox() -> Element {
                     button {
                         class: "btn btn-primary sandbox-play-btn",
                         disabled: !watchable || launching,
-                        onclick: move |_| watch(&watch_platform, battle, sandbox, settings, watch_size(), ReelWire::Latest, false),
+                        onclick: move |_| watch(&watch_platform, battle, sandbox, settings, watch_size(), reel.clone(), false),
                         if launching { "{LOADING}" } else { "Watch" }
                     }
                 } else {

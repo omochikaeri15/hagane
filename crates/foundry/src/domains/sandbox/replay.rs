@@ -1,4 +1,5 @@
 mod footage;
+mod rack;
 mod save;
 mod tape;
 #[cfg(all(feature = "disk", feature = "mods"))]
@@ -16,12 +17,15 @@ pub use disk::{Bundle, Recording, delete, export, index, inspect_bundle, inspect
 #[cfg(all(feature = "disk", feature = "mods"))]
 pub use shelf::{Shelf, ShelfRow, delete_folder, rebased, rename_folder, saved_bundle};
 pub use footage::{Footage, Opened, Packer};
+pub use rack::{Rack, RackRow, Racked, name_of, parent_of, rebased as rebased_name};
 pub use save::{God, Insets, Jailbreak, Level, Options, Parts, Save, Screen, Seeds, Setup, Stage, Tutorial, Unit, Variant};
 pub use tape::{Cue, Key, format_frame, parse};
 
 pub const EXTENSION: &str = "bcv";
 pub const VANILLA_APP: &str = "Vanilla";
 
+const BUNDLE_STEM: &str = "Replay";
+const NEW_FOLDER: &str = "New Folder";
 const SAVE: &str = "save";
 const INPUT: &str = "input";
 const FAULT: &str = "fault";
@@ -146,6 +150,30 @@ pub fn unit_file(name: &str) -> Option<u32> {
 
 pub fn clean_name(name: &str) -> String {
     name.chars().filter(|c| !FORBIDDEN.contains(c)).collect()
+}
+
+fn matches(name: &str, query: &str) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+
+    let (name, query) = (name.as_bytes(), query.as_bytes());
+
+    name.len() >= query.len() && name.windows(query.len()).any(|window| window.eq_ignore_ascii_case(query))
+}
+
+fn copy_name(name: &str, copy: usize) -> String {
+    if copy == 1 { name.to_owned() } else { format!("{name}{copy}") }
+}
+
+fn location_title(save: &Save) -> Option<String> {
+    let entry = &save.setup.stage;
+    let map = if entry.map_name.is_empty() { format!("Map {}", entry.map_id) } else { entry.map_name.clone() };
+    let stage = if entry.stage_name.is_empty() { format!("Stage {}", entry.stage + 1) } else { entry.stage_name.clone() };
+    let name: String = clean_name(&format!("{map} - {stage}")).chars().filter(|part| !part.is_control()).collect();
+    let name = name.trim();
+
+    (!name.is_empty()).then(|| name.to_owned())
 }
 
 #[derive(Clone, Debug, Default)]

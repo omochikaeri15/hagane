@@ -1,4 +1,6 @@
-use std::collections::HashMap;
+mod shelf;
+
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use dioxus::core::spawn_forever;
@@ -9,24 +11,30 @@ use codex::common::padded_id;
 use foundry::common::frames;
 use foundry::domains::cat::scanner::{self, CatEntry};
 use foundry::domains::sandbox::jailbreak::Board;
-use foundry::domains::sandbox::replay::{Save, Unit};
+use foundry::domains::sandbox::replay::{self as tape, Save, Unit, name_of, parent_of, rebased_name};
 use foundry::systems::treasure::{self, Bonus};
 
 use crate::domains::cat::{self, SelectedCat};
 use crate::domains::settings;
 use crate::platform::Platform;
-use crate::platform::battle::Filming;
+use crate::platform::battle::{Filming, Pick, ShelfCommand};
 use crate::systems::context::{self, Shared};
 use crate::systems::images;
 use crate::systems::picture::Pic;
-use crate::widget::{Superscript, popup};
+use crate::widget::{Superscript, drawer, popup};
 
 use super::arena::{self, Video, Work};
 use super::orbs::{self, Book, Shelf};
 use super::{Cats, Dialog};
 
 const LATEST_LABEL: &str = "Latest Battle";
-const UPLOADED_LABEL: &str = "Uploaded Battle";
+const FOLDER_HINT: &str = "Folder Name";
+const TITLE_HINT: &str = "Replay Title";
+const SAVE_LABELS: [&str; 3] = ["Save to Library", "Saving...", "Saved!"];
+const REPLAYS_LABEL: &str = "Replays";
+const ENTER: &str = "Enter";
+const MP4_SUFFIX: &str = ".mp4";
+const UNSAVED_HINT: &str = "Can't delete a replay that isn't saved!";
 const BCV_ACCEPT: &str = ".bcv";
 const BCV_SUFFIX: &str = ".bcv";
 const LABEL_SIZE: f32 = 14.0;
@@ -35,6 +43,7 @@ const COLUMNS: usize = 5;
 const LINES: usize = 2;
 const CONTENT_WIDTH: f32 = 515.0;
 const CARD_PADDING: f32 = 12.0;
+const CARD_BORDER: f32 = 3.0;
 const SMALLEST: f32 = 0.45;
 const TEXT_FLOOR: f32 = 0.8;
 const CELL_WIDTH: f32 = 110.0;
@@ -79,8 +88,94 @@ const HALF: &str = "replay-half";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Confirm {
-    Upload,
+    Folder,
     Delete,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Await {
+    Folder,
+    Replay,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Browse {
+    expanded: Signal<HashSet<String>>,
+    search: Signal<String>,
+    rename: Signal<String>,
+    dirty: Signal<bool>,
+    keeping: Signal<bool>,
+    sent: Signal<Option<(String, String)>>,
+    awaiting: Signal<Option<Await>>,
+    acted: Signal<Option<String>>,
+    title: Signal<Option<MountedEvent>>,
+    focusing: Signal<bool>,
+    open: Signal<bool>,
+    confirming: Signal<Option<Confirm>>,
+    confirm_round: Signal<u32>,
+}
+
+impl Browse {
+    fn target(self, battle: arena::Battle) -> Option<String> {
+        let folder = battle.folder.peek().clone();
+        let pick = *battle.picked.peek();
+
+        folder.or_else(|| match pick {
+            Pick::Stored(id) => battle.rack.peek().held(id).map(|racked| racked.path.clone()),
+            Pick::Latest => None,
+        })
+    }
+
+    fn creation_parent(self, battle: arena::Battle) -> String {
+        let folder = battle.folder.peek().clone();
+        let pick = *battle.picked.peek();
+
+        folder.unwrap_or_else(|| match pick {
+            Pick::Stored(id) => battle.rack.peek().held(id).map_or_else(String::new, |racked| parent_of(&racked.path).to_owned()),
+            Pick::Latest => String::new(),
+        })
+    }
+
+    fn sync(self, platform: &Platform, battle: arena::Battle) {
+        let (mut sent, mut acted) = (self.sent, self.acted);
+        let Some(target) = self.target(battle) else {
+            return;
+        };
+        let typed = self.rename.peek().clone();
+        let wanted = typed.trim();
+
+        if wanted.is_empty() || wanted == name_of(&target) {
+            return;
+        }
+
+        let attempt = (target.clone(), wanted.to_owned());
+        let tried = sent.peek().clone();
+
+        if tried.as_ref() == Some(&attempt) {
+            return;
+        }
+
+        sent.set(Some(attempt));
+        acted.set(Some(target.clone()));
+        battle.shelve(platform, ShelfCommand::Rename { path: target, name: wanted.to_owned() });
+    }
+
+    fn settle(self, battle: arena::Battle) {
+        let (mut rename, mut dirty, mut sent) = (self.rename, self.dirty, self.sent);
+        let name = self.target(battle).map_or_else(String::new, |path| name_of(&path).to_owned());
+
+        if *rename.peek() != name {
+            rename.set(name);
+        }
+
+        if *dirty.peek() {
+            dirty.set(false);
+        }
+
+        if sent.peek().is_some() {
+            sent.set(None);
+        }
+    }
 }
 const READY_LABEL: &str = "Ready";
 const MISSING: &str = "Missing";
@@ -208,10 +303,12 @@ fn bundle_name(file: &str) -> String {
     stem.unwrap_or(file).to_owned()
 }
 
-fn scale() -> f32 {
+fn scale(room: f32) -> f32 {
     let grid = CELL_WIDTH * COLUMNS as f32 + CELL_GAP * (COLUMNS as f32 - 1.0);
 
-    ((CONTENT_WIDTH - CARD_PADDING * 2.0) / grid).clamp(SMALLEST, 1.0)
+    let inner = if room >= CONTENT_WIDTH { CONTENT_WIDTH - CARD_PADDING * 2.0 } else { room - (CARD_PADDING + CARD_BORDER) * 2.0 };
+
+    (inner / grid).clamp(SMALLEST, 1.0)
 }
 
 fn talent_levels(cat: &CatEntry, talents: &[(i32, i32)]) -> HashMap<u8, u8> {
@@ -265,7 +362,11 @@ pub(crate) fn Replays(globals: Shared, cats: Option<Cats>) -> Element {
     let summons = popup::summons();
     let mut shown: Signal<Option<Rc<CatEntry>>> = use_signal(|| None);
     let mut clicked: Signal<Option<(usize, f64)>> = use_signal(|| None);
-    let latest = (battle.latest)();
+    let latest = battle.viewed();
+    let picked = (battle.picked)();
+    let folder = (battle.folder)();
+    let rack = (battle.rack)();
+    let saving = (battle.saving)();
     let exporting = (battle.exporting)();
     let uploading = (battle.uploading)();
     let job = (battle.job)();
@@ -275,6 +376,104 @@ pub(crate) fn Replays(globals: Shared, cats: Option<Cats>) -> Element {
     let collision = sandbox.read().replay_collision;
     let confirming: Signal<Option<Confirm>> = use_signal(|| None);
     let confirm_round = use_signal(|| 0u32);
+    let browse = Browse {
+        expanded: use_signal(HashSet::new),
+        search: use_signal(String::new),
+        rename: use_signal(String::new),
+        dirty: use_signal(|| false),
+        keeping: use_signal(|| false),
+        sent: use_signal(|| None),
+        awaiting: use_signal(|| None),
+        acted: use_signal(|| None),
+        title: use_signal(|| None),
+        focusing: use_signal(|| false),
+        open: use_signal(|| false),
+        confirming,
+        confirm_round,
+    };
+    let follower = platform.clone();
+
+    use_effect(move || {
+        let rack = (battle.rack)();
+        let landed = battle.landed.peek().clone().map(|(_, path)| path);
+        let exists = |path: &str| rack.find(path).is_some() || (!path.is_empty() && rack.holds_folder(path));
+        let (mut expanded, mut acted, mut awaiting, mut keeping, mut folder) = (browse.expanded, browse.acted, browse.awaiting, browse.keeping, battle.folder);
+        let moved = acted.peek().clone();
+
+        if let (Some(old), Some(new)) = (moved, landed.as_ref())
+            && !exists(&old)
+        {
+            let carried: HashSet<String> = expanded.peek().iter().map(|path| rebased_name(path, &old, new).unwrap_or_else(|| path.clone())).collect();
+            let followed = folder.peek().as_deref().and_then(|path| rebased_name(path, &old, new));
+
+            expanded.set(carried);
+            acted.set(None);
+
+            if let Some(path) = followed {
+                keeping.set(true);
+                folder.set(Some(path));
+            }
+        }
+
+        let wanted = *awaiting.peek();
+
+        match (wanted, landed) {
+            (Some(Await::Folder), Some(path)) if rack.holds_folder(&path) => {
+                let (mut focusing, shown) = (browse.focusing, browse.title.peek().clone());
+
+                expanded.with_mut(|held| {
+                    held.insert(parent_of(&path).to_owned());
+                });
+                awaiting.set(None);
+                folder.set(Some(path));
+                focusing.set(true);
+
+                if let Some(mounted) = shown {
+                    spawn(async move {
+                        let _ = mounted.set_focus(true).await;
+                    });
+                }
+            }
+            (Some(Await::Replay), Some(path)) => {
+                if let Some(found) = rack.find(&path) {
+                    expanded.with_mut(|held| {
+                        held.insert(parent_of(&path).to_owned());
+                    });
+                    awaiting.set(None);
+                    folder.set(None);
+                    battle.pick(&follower, Pick::Stored(found.id));
+                }
+            }
+            _ => {}
+        }
+
+        let lost = folder.peek().as_deref().is_some_and(|path| !rack.holds_folder(path));
+
+        if lost {
+            folder.set(None);
+        }
+
+        if *browse.dirty.peek() {
+            browse.sync(&follower, battle);
+        }
+    });
+    use_effect(move || {
+        let (pick, folder) = ((battle.picked)(), (battle.folder)());
+        let (mut rename, mut dirty, mut sent, mut keeping) = (browse.rename, browse.dirty, browse.sent, browse.keeping);
+
+        if keeping.replace(false) {
+            return;
+        }
+
+        let name = folder.as_deref().map(|path| name_of(path).to_owned()).or_else(|| match pick {
+            Pick::Stored(id) => battle.rack.peek().held(id).map(|racked| name_of(&racked.path).to_owned()),
+            Pick::Latest => None,
+        });
+
+        rename.set(name.unwrap_or_default());
+        dirty.set(false);
+        sent.set(None);
+    });
     let mut quality_text = use_signal(|| settings.peek().sandbox.video_quality.map(|value| value.to_string()).unwrap_or_default());
     let mut compression_text = use_signal(|| settings.peek().sandbox.video_compression.map(|value| value.to_string()).unwrap_or_default());
     let vault = globals.0.vault();
@@ -294,7 +493,8 @@ pub(crate) fn Replays(globals: Shared, cats: Option<Cats>) -> Element {
         path.and_then(|path| pictures.trimmed(&path)).map(|sized| sized.url)
     };
     let coin = vfs.find(NP_ICON).and_then(|path| pictures.trimmed(&path)).map(|sized| sized.url);
-    let scale = scale();
+    let mut room = use_signal(|| CONTENT_WIDTH);
+    let scale = scale(room());
     let (cell_width, cell_height, gap) = (CELL_WIDTH * scale, CELL_HEIGHT * scale, CELL_GAP * scale);
     let badge = BADGE_SIZE * scale.max(TEXT_FLOOR);
     let orb_size = ORB_SIZE * scale;
@@ -304,14 +504,35 @@ pub(crate) fn Replays(globals: Shared, cats: Option<Cats>) -> Element {
     let size = latest.as_ref().map_or_else(|| MISSING.to_owned(), |recorded| format!("{:.1} MB", recorded.bytes as f64 / MEGABYTE));
     let ready = latest.is_some();
     let filming = matches!(video, Video::Running | Video::Aborting);
-    let busy = exporting == Work::Running || uploading == Work::Running || filming;
+    let busy = exporting == Work::Running || uploading == Work::Running || saving == Work::Running || filming;
+    let stored = match picked {
+        Pick::Stored(id) => rack.held(id).cloned(),
+        Pick::Latest => None,
+    };
+    let (save_label, save_class) = work_button(saving, SAVE_LABELS, FULL);
+    let renamed = (browse.rename)();
+    let (title_platform, saver) = (platform.clone(), platform.clone());
+    let compact = (drawer::drawers().compact)();
+    let titled = folder.is_some() || stored.is_some();
+    let (mut title, mut focusing) = (browse.title, browse.focusing);
+    let latest_picked = picked == Pick::Latest;
+    let (saves, exports) = (compact || latest_picked, compact || !latest_picked);
+    let deletes = compact || !latest_picked;
+    let delete_hint = (!deletes).then_some(UNSAVED_HINT);
+    let video_name = stored.as_ref().map_or_else(String::new, |racked| format!("{}{MP4_SUFFIX}", name_of(&racked.path)));
+
+    use_effect(use_reactive!(|titled| {
+        if !titled && title.peek().is_some() {
+            title.set(None);
+        }
+    }));
+    let mut rename = browse.rename;
+    let mut dirty = browse.dirty;
+    let mut awaiting = browse.awaiting;
     let can_film = platform.host().can_film();
     let confirm = confirming();
     let (export_label, export_class) = work_button(exporting, EXPORT_LABELS, FULL);
-    let (upload_label, upload_class) = match (uploading, confirm) {
-        (Work::Idle, Some(Confirm::Upload)) => (CONFIRM_LABEL, format!("btn btn-primary {HALF}")),
-        (work, _) => work_button(work, UPLOAD_LABELS, HALF),
-    };
+    let (upload_label, upload_class) = work_button(uploading, UPLOAD_LABELS, HALF);
     let delete_label = if confirm == Some(Confirm::Delete) { CONFIRM_LABEL } else { DELETE_LABEL };
     let (video_label, video_class) = video_button(video);
     let video_enabled = match video {
@@ -321,11 +542,9 @@ pub(crate) fn Replays(globals: Shared, cats: Option<Cats>) -> Element {
     };
     let video_hint = (!can_film).then_some(NO_VIDEO_HINT);
     let (status, ratio) = job.map_or_else(|| (READY_LABEL.to_owned(), 100.0), |job| (job.label, job.ratio * 100.0));
-    let title = match latest.as_ref().and_then(|recorded| recorded.uploaded.as_deref()) {
-        Some("") => UPLOADED_LABEL.to_owned(),
-        Some(name) => name.to_owned(),
-        None => LATEST_LABEL.to_owned(),
-    };
+    let export_name = stored.as_ref().map_or_else(String::new, |racked| format!("{}{BCV_SUFFIX}", name_of(&racked.path)));
+    let delete_path = stored.as_ref().map(|racked| racked.path.clone());
+    let count = folder.as_deref().map(|path| rack.count(path));
     let exporter = platform.clone();
     let filmer = platform.clone();
     let quality_platform = platform.clone();
@@ -340,9 +559,59 @@ pub(crate) fn Replays(globals: Shared, cats: Option<Cats>) -> Element {
     let recorded = Rc::new(save.map(|save| (save.setup.stage.map_id, save.setup.stage.crown, save.setup.jailbreak.clone(), treasure::recorded_levels(&save.setup.treasures))));
 
     rsx! {
-        div { class: "replay-page scroll",
-            div { class: "input field replay-title", "{title}" }
+        div { class: "replay-layout",
+        shelf::List { browse }
+        div {
+            class: "replay-page scroll",
+            onresize: move |event| {
+                if let Ok(size) = event.data().get_content_box_size()
+                    && *room.peek() != size.width as f32
+                {
+                    room.set(size.width as f32);
+                }
+            },
+            if folder.is_some() || stored.is_some() {
+                input {
+                    class: "input replay-title",
+                    r#type: "text",
+                    placeholder: if folder.is_some() { FOLDER_HINT } else { TITLE_HINT },
+                    value: "{renamed}",
+                    oninput: move |event| {
+                        rename.set(tape::clean_name(&event.value()));
+                        dirty.set(true);
+                        browse.sync(&title_platform, battle);
+                    },
+                    onblur: move |_| {
+                        focusing.set(false);
+                        browse.settle(battle);
+                    },
+                    onmounted: move |event: MountedEvent| {
+                        let focus = *focusing.peek();
+
+                        title.set(Some(event.clone()));
+
+                        if focus {
+                            spawn(async move {
+                                let _ = event.set_focus(true).await;
+                            });
+                        }
+                    },
+                    onkeydown: move |event| {
+                        if event.data().key().to_string() == ENTER {
+                            browse.settle(battle);
+                        }
+                    },
+                }
+            } else {
+                div { class: "input field replay-title", "{LATEST_LABEL}" }
+            }
             div { class: "rule replay-rule" }
+            if let Some(count) = count {
+                Card { title: "Folder",
+                    Field { label: REPLAYS_LABEL, span { "{count}" } }
+                }
+            }
+            if folder.is_none() {
             Card { title: "Meta",
                 Field { label: "Time",
                     if latest.is_some() {
@@ -485,7 +754,21 @@ pub(crate) fn Replays(globals: Shared, cats: Option<Cats>) -> Element {
                                 option { value: OFF, selected: !collision, "{OFF}" }
                             }
                         }
-                        button { class: "{export_class}", disabled: !ready || busy, onclick: move |_| battle.export(&exporter), "{export_label}" }
+                        if saves {
+                            button {
+                                class: "{save_class}",
+                                disabled: !ready || busy || !latest_picked,
+                                onclick: move |_| {
+                                    let naming = settings.peek().sandbox.saved_bcv_name;
+
+                                    battle.save(&saver, naming, String::new());
+                                },
+                                "{save_label}"
+                            }
+                        }
+                        if exports {
+                            button { class: "{export_class}", disabled: !ready || busy, onclick: move |_| battle.export(&exporter, picked, export_name.clone()), "{export_label}" }
+                        }
                         div { class: "replay-hint", title: video_hint,
                             button {
                                 class: "{video_class}",
@@ -496,6 +779,8 @@ pub(crate) fn Replays(globals: Shared, cats: Option<Cats>) -> Element {
                                     _ => {
                                         let held = settings.peek();
                                         let filming = Filming {
+                                            pick: picked,
+                                            name: video_name.clone(),
                                             source: held.sandbox.replay_source,
                                             priority: held.general.language_priority.clone(),
                                             quality: held.sandbox.video_quality.unwrap_or(DEFAULT_QUALITY),
@@ -548,17 +833,15 @@ pub(crate) fn Replays(globals: Shared, cats: Option<Cats>) -> Element {
                                 disabled: busy,
                                 onclick: move |_| {
                                     let platform = uploader.clone();
-
-                                    if ready && !arm(&platform, confirming, confirm_round, Confirm::Upload) {
-                                        return;
-                                    }
-
+                                    let parent = browse.creation_parent(battle);
                                     let picking = platform.host().pick_file(BCV_ACCEPT, u64::MAX);
+
+                                    awaiting.set(Some(Await::Replay));
 
                                     spawn_forever(async move {
                                         match picking.await {
                                             Ok(Some(picked)) => match picked.bytes {
-                                                Some(bytes) => battle.upload(&platform, bundle_name(&picked.name), bytes.to_vec()),
+                                                Some(bytes) => battle.upload(&platform, bundle_name(&picked.name), parent, bytes.to_vec()),
                                                 None => battle.unreadable(&platform, format!("the file is {} bytes, too large to read", picked.size)),
                                             },
                                             Ok(None) => {}
@@ -568,15 +851,20 @@ pub(crate) fn Replays(globals: Shared, cats: Option<Cats>) -> Element {
                                 },
                                 "{upload_label}"
                             }
-                            button {
-                                class: "btn btn-danger {HALF}",
-                                disabled: !ready || busy,
-                                onclick: move |_| {
-                                    if arm(&deleter, confirming, confirm_round, Confirm::Delete) {
-                                        battle.delete(&deleter);
-                                    }
-                                },
-                                "{delete_label}"
+                            div { class: "replay-hint", title: delete_hint,
+                                button {
+                                    class: "btn btn-danger {HALF}",
+                                    disabled: !ready || busy || !deletes,
+                                    onclick: move |_| {
+                                        if arm(&deleter, confirming, confirm_round, Confirm::Delete) {
+                                            match delete_path.clone() {
+                                                Some(path) => battle.shelve(&deleter, ShelfCommand::Remove(path)),
+                                                None => battle.delete(&deleter),
+                                            }
+                                        }
+                                    },
+                                    "{delete_label}"
+                                }
                             }
                         }
                     }
@@ -584,6 +872,8 @@ pub(crate) fn Replays(globals: Shared, cats: Option<Cats>) -> Element {
                     div { class: "progress", div { style: "width: {ratio}%;" } }
                 }
             }
+            }
+        }
         }
         if let Some((held, cat)) = opened {
             {

@@ -1,7 +1,7 @@
 mod add;
 mod edit;
 mod export;
-mod finder;
+pub(crate) mod finder;
 mod form;
 mod list;
 mod manage;

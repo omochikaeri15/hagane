@@ -176,6 +176,7 @@ pub trait Host {
     fn copy_image(&self, png: Bytes) -> Pending<Result<(), Fault>>;
     fn copy_text(&self, text: String) -> Pending<Result<(), Fault>>;
     fn capture_pointer(&self, element: &str, pointer: i32);
+    fn scroll_by(&self, element: &str, down: f64);
     fn pick_file(&self, accept: &str, limit: u64) -> Pending<Result<Option<Picked>, Fault>>;
     fn pick_files(&self, accept: &str, limit: u64) -> Pending<Result<Vec<Picked>, Fault>>;
     fn choose_file(&self, accept: &str) -> Pending<Result<Option<Chosen>, Fault>>;

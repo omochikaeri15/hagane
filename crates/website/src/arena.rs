@@ -11,12 +11,13 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
 
-use foundry::domains::sandbox::replay::{self as tape, Footage, Opened};
-use foundry::domains::settings::{CombatLook, ReplaySource};
+use foundry::domains::sandbox::replay::{self as tape, Footage, Opened, name_of};
+use foundry::domains::settings::{CombatLook, ReplaySource, SavedBcvName};
 use crate::systems::host::{Backend, Clip, Clock, Equipment, Files, Guard, Label, Phase, Playing, Session, VERSION};
-use crate::platform::battle::{AudioCommand, BattleCommand, BattleEvent, Launch, Recorded, ReelWire, SheetWire, Standing};
+use crate::platform::battle::{AudioCommand, BattleCommand, BattleEvent, Launch, Pick, Recorded, ReelWire, SheetWire, ShelfCommand, Shelved, Standing};
 
 use crate::mods;
+use crate::replays;
 use crate::protocol::{Answer, HELLO, Reply};
 use crate::worker::{self, ChunkLoader, Engine};
 
@@ -283,12 +284,15 @@ struct Arena {
     overlay: Vault,
     ticker: Option<Ticker>,
     interval: Option<i32>,
+    auto_save: Option<SavedBcvName>,
 }
 
 thread_local! {
     static ARENA: RefCell<Option<Arena>> = const { RefCell::new(None) };
     static FONTS: RefCell<Vec<Arc<[u8]>>> = const { RefCell::new(Vec::new()) };
     static LATEST: RefCell<Option<Option<Kept>>> = const { RefCell::new(None) };
+    static STORED: RefCell<Option<(u32, Kept)>> = const { RefCell::new(None) };
+    static SHELVING: Cell<bool> = const { Cell::new(false) };
     static HELD: RefCell<Option<Reel>> = const { RefCell::new(None) };
 }
 
@@ -340,16 +344,34 @@ pub(crate) fn command(engine: &Rc<Engine>, command: BattleCommand) {
                 post(BattleEvent::Latest(latest.map(|kept| Box::new(recorded(&engine, &kept)))));
             });
         }
-        BattleCommand::ExportLatest => {
-            let engine = Rc::clone(engine);
-
-            spawn_local(async move { post(BattleEvent::Exported(export(&engine).await)) });
-        }
-        BattleCommand::Upload { name, bytes } => {
+        BattleCommand::Inspect(id) => {
             let engine = Rc::clone(engine);
 
             spawn_local(async move {
-                let uploaded = upload(&engine, name, bytes).await;
+                let found = picked(&engine, Pick::Stored(id)).await.inspect_err(|reason| warn!("A saved replay could not be read: {reason}")).ok();
+
+                post(BattleEvent::Inspected(id, found.map(|kept| Box::new(recorded(&engine, &kept)))));
+            });
+        }
+        BattleCommand::Shelf(command) => {
+            let engine = Rc::clone(engine);
+
+            spawn_local(async move {
+                let _turn = shelving().await;
+
+                post(BattleEvent::Shelf(Box::new(shelf(&engine, command).await)));
+            });
+        }
+        BattleCommand::Export(pick) => {
+            let engine = Rc::clone(engine);
+
+            spawn_local(async move { post(BattleEvent::Exported(export(&engine, pick).await)) });
+        }
+        BattleCommand::Upload { name, folder, bytes } => {
+            let engine = Rc::clone(engine);
+
+            spawn_local(async move {
+                let uploaded = upload(&engine, name, folder, bytes).await;
 
                 if let Err(reason) = &uploaded {
                     warn!("A replay could not be uploaded: {reason}");
@@ -358,7 +380,7 @@ pub(crate) fn command(engine: &Rc<Engine>, command: BattleCommand) {
                 post(BattleEvent::Uploaded(uploaded));
             });
         }
-        BattleCommand::Film { source, priority, collision } => film::start(engine, source, priority, collision),
+        BattleCommand::Film { pick, source, priority, collision } => film::start(engine, pick, source, priority, collision),
         BattleCommand::Roll(count) => film::roll(count),
         BattleCommand::Unroll => film::unroll(),
         BattleCommand::ExportVideo(_) | BattleCommand::AbortVideo => warn!("A page-side video command reached the data worker"),
@@ -436,7 +458,7 @@ fn ensure(engine: &Rc<Engine>, priority: Vec<String>) {
 
         ARENA.with(|slot| {
             *slot.borrow_mut() =
-                Some(Arena { session, audio, sent: HashSet::new(), released: 0, standing: None, diagnosing: false, forgetting: false, warming: None, priority, overlay, ticker: None, interval: None })
+                Some(Arena { session, audio, sent: HashSet::new(), released: 0, standing: None, diagnosing: false, forgetting: false, warming: None, priority, overlay, auto_save: None, ticker: None, interval: None })
         });
 
         return;
@@ -452,7 +474,7 @@ fn ensure(engine: &Rc<Engine>, priority: Vec<String>) {
 }
 
 fn start(engine: &Rc<Engine>, launch: Launch) {
-    let Launch { setup, options, phone, width, height, prefixes, pools, priority, record, app, map, stage, collision, guarded } = launch;
+    let Launch { setup, options, phone, width, height, prefixes, pools, priority, record, app, map, stage, collision, guarded, auto_save } = launch;
     let guard = guarded.then(|| if mods::enabled() { Guard::Modded } else { Guard::Unmodded });
     let frames = engine.loader.warmable(&prefixes, &pools);
 
@@ -464,6 +486,7 @@ fn start(engine: &Rc<Engine>, launch: Launch) {
         arena.session.resize(width, height);
         arena.session.configure(options.into());
         arena.session.set_recording(record);
+        arena.auto_save = auto_save;
         arena.session.guard(guard);
         arena.session.label(Label { app, map, stage });
         arena.session.expect_warmth();
@@ -479,38 +502,123 @@ async fn latest(engine: &Rc<Engine>) -> Option<Kept> {
         return known;
     }
 
-    let name: Rc<str> = worker::recall(engine, worker::UPLOADED_NAME).await.and_then(|bytes| String::from_utf8(bytes).ok()).map_or_else(|| Rc::from(""), Rc::from);
-    let uploaded = worker::recall(engine, worker::UPLOADED_FILE).await.and_then(|bytes| {
-        Footage::open(&bytes)
-            .inspect_err(|err| warn!("The uploaded battle could not be read back: {err}"))
-            .ok()
-            .map(|opened| Kept::opened(opened, name, Rc::from(bytes)))
+    let footage = worker::recall(engine, worker::LATEST_FILE).await.and_then(|bytes| {
+        postcard::from_bytes::<Footage>(&bytes).inspect_err(|err| warn!("The latest battle could not be read back: {err}")).ok()
     });
-    let held = match uploaded {
-        Some(kept) => Some(kept),
-        None => {
-            let footage = worker::recall(engine, worker::LATEST_FILE).await.and_then(|bytes| {
-                postcard::from_bytes::<Footage>(&bytes).inspect_err(|err| warn!("The latest battle could not be read back: {err}")).ok()
-            });
-            let read = match footage {
-                Some(_) => worker::recall(engine, worker::LATEST_FILES).await.map_or_else(Vec::new, |bytes| {
-                    postcard::from_bytes::<Vec<(Box<str>, Vec<u8>)>>(&bytes)
-                        .inspect_err(|err| warn!("The mod files the latest battle read could not be read back: {err}"))
-                        .unwrap_or_default()
-                }),
-                None => Vec::new(),
-            };
-
-            footage.map(|footage| Kept::recorded(footage, read.into_iter().map(|(name, bytes)| (name, Arc::from(bytes))).collect()))
-        }
+    let read = match footage {
+        Some(_) => worker::recall(engine, worker::LATEST_FILES).await.map_or_else(Vec::new, |bytes| {
+            postcard::from_bytes::<Vec<(Box<str>, Vec<u8>)>>(&bytes)
+                .inspect_err(|err| warn!("The mod files the latest battle read could not be read back: {err}"))
+                .unwrap_or_default()
+        }),
+        None => Vec::new(),
     };
+    let held = footage.map(|footage| Kept::recorded(footage, read.into_iter().map(|(name, bytes)| (name, Arc::from(bytes))).collect()));
 
     LATEST.with(|latest| *latest.borrow_mut() = Some(held.clone()));
 
     held
 }
 
-fn remember(engine: &Rc<Engine>, footage: Footage) {
+type Carrying = Vec<(Box<str>, Vec<u8>)>;
+
+struct Shelving;
+
+impl Drop for Shelving {
+    fn drop(&mut self) {
+        SHELVING.with(|busy| busy.set(false));
+    }
+}
+
+async fn shelving() -> Shelving {
+    while SHELVING.with(Cell::get) {
+        worker::breathe().await;
+    }
+
+    SHELVING.with(|busy| busy.set(true));
+
+    Shelving
+}
+
+fn packed(kept: &Kept) -> Result<Vec<u8>, String> {
+    let footage = kept.footage.as_ref();
+    let names: BTreeSet<&str> = footage.stored();
+    let files: Carrying = kept.carried.as_ref().map_or_else(Vec::new, |carried| names.into_iter().filter_map(|name| carried.get(name).map(|bytes| (Box::from(name), bytes.to_vec()))).collect());
+
+    postcard::to_allocvec(&(footage, files)).map_err(|err| format!("the replay could not be encoded: {err}"))
+}
+
+fn unpacked(racked: &tape::Racked, bytes: Vec<u8>) -> Result<Kept, String> {
+    if racked.bundle {
+        let opened = Footage::open(&bytes)?;
+
+        return Ok(Kept::opened(opened, Rc::from(name_of(&racked.path)), Rc::from(bytes)));
+    }
+
+    let (footage, files) = postcard::from_bytes::<(Footage, Carrying)>(&bytes).map_err(|err| format!("the replay could not be read back: {err}"))?;
+
+    Ok(Kept::recorded(footage, files.into_iter().map(|(name, bytes)| (name, Arc::from(bytes))).collect()))
+}
+
+async fn picked(engine: &Rc<Engine>, pick: Pick) -> Result<Kept, String> {
+    let id = match pick {
+        Pick::Latest => return latest(engine).await.ok_or_else(|| "there is no latest battle".to_owned()),
+        Pick::Stored(id) => id,
+    };
+
+    if let Some(kept) = STORED.with(|stored| stored.borrow().as_ref().filter(|(held, _)| *held == id).map(|(_, kept)| kept.clone())) {
+        return Ok(kept);
+    }
+
+    let (racked, bytes) = replays::load(engine, id).await?;
+    let kept = unpacked(&racked, bytes)?;
+
+    STORED.with(|stored| *stored.borrow_mut() = Some((id, kept.clone())));
+
+    Ok(kept)
+}
+
+async fn save(engine: &Rc<Engine>, naming: SavedBcvName, folder: &str) -> Shelved {
+    let saved = match latest(engine).await {
+        Some(kept) => match packed(&kept) {
+            Ok(bytes) => {
+                let name = replays::rack(engine).await.saved_name(naming, &kept.footage.save);
+
+                replays::shelve(engine, folder, &name, false, &bytes).await.map(|racked| (racked, kept))
+            }
+            Err(reason) => Err(reason),
+        },
+        None => Err("there is no latest battle".to_owned()),
+    };
+
+    match saved {
+        Ok((racked, kept)) => {
+            STORED.with(|stored| *stored.borrow_mut() = Some((racked.id, kept)));
+
+            replays::listed(engine, Some(racked.path), None).await
+        }
+        Err(reason) => {
+            warn!("The latest battle could not be saved to the library: {reason}");
+
+            replays::listed(engine, None, Some(reason)).await
+        }
+    }
+}
+
+async fn shelf(engine: &Rc<Engine>, command: ShelfCommand) -> Shelved {
+    match command {
+        ShelfCommand::List => replays::listed(engine, None, None).await,
+        ShelfCommand::Save { naming, folder } => save(engine, naming, &folder).await,
+        ShelfCommand::Remove(path) => {
+            STORED.with(|stored| *stored.borrow_mut() = None);
+
+            replays::change(engine, ShelfCommand::Remove(path)).await
+        }
+        other => replays::change(engine, other).await,
+    }
+}
+
+fn remember(engine: &Rc<Engine>, footage: Footage, auto_save: Option<SavedBcvName>) {
     let read = engine.loader.modded(footage.stored());
     let stored: Vec<(Box<str>, Vec<u8>)> = read.iter().map(|(name, bytes)| (name.clone(), bytes.to_vec())).collect();
     let kept = Kept::recorded(footage, read);
@@ -542,10 +650,10 @@ fn remember(engine: &Rc<Engine>, footage: Footage) {
             warn!("The mod files the latest battle read could not be kept in browser storage: {reason}");
         }
 
-        for name in [worker::UPLOADED_FILE, worker::UPLOADED_NAME] {
-            if let Err(reason) = worker::discard(&engine, name).await {
-                warn!("{name} could not be dropped from browser storage: {reason}");
-            }
+        if let Some(naming) = auto_save {
+            let _turn = shelving().await;
+
+            post(BattleEvent::Shelf(Box::new(save(&engine, naming, "").await)));
         }
     });
 }
@@ -565,7 +673,7 @@ fn recorded(engine: &Rc<Engine>, kept: &Kept) -> Recorded {
     Recorded { save: footage.save.clone(), frames: footage.frames, assets: footage.stored().len(), bytes, uploaded }
 }
 
-async fn upload(engine: &Rc<Engine>, name: String, bytes: Vec<u8>) -> Result<(), String> {
+async fn upload(engine: &Rc<Engine>, name: String, folder: String, bytes: Vec<u8>) -> Result<(), String> {
     let shown = Cell::new(0u32);
 
     post(BattleEvent::Uploading(0.0));
@@ -579,31 +687,19 @@ async fn upload(engine: &Rc<Engine>, name: String, bytes: Vec<u8>) -> Result<(),
 
         shown.set(shown.get().max(percent));
     })?;
-    let bytes: Rc<[u8]> = Rc::from(bytes);
-    let kept = Kept::opened(opened, Rc::from(name.as_str()), Rc::clone(&bytes));
-
     post(BattleEvent::Uploading(UNPACK_SHARE));
 
-    let stored = match worker::keep(engine, worker::UPLOADED_FILE, &bytes).await {
-        Ok(()) => worker::keep(engine, worker::UPLOADED_NAME, name.as_bytes()).await,
-        Err(reason) => Err(reason),
-    };
+    let turn = shelving().await;
+    let racked = replays::shelve(engine, &folder, &name, true, &bytes).await?;
 
-    match stored {
-        Ok(()) => {
-            for name in [worker::LATEST_FILE, worker::LATEST_FILES] {
-                if let Err(reason) = worker::discard(engine, name).await {
-                    warn!("{name} could not be dropped from browser storage: {reason}");
-                }
-            }
-        }
-        Err(reason) => warn!("The uploaded battle could not be kept in browser storage and lasts only until the page closes: {reason}"),
-    }
+    drop(turn);
 
-    info!(bytes = bytes.len(), frames = kept.footage.frames, "A replay was uploaded as the latest battle");
-    LATEST.with(|latest| *latest.borrow_mut() = Some(Some(kept.clone())));
+    let kept = Kept::opened(opened, Rc::from(name_of(&racked.path)), Rc::from(bytes));
+
+    info!(id = racked.id, frames = kept.footage.frames, "A replay was uploaded to the library");
+    STORED.with(|stored| *stored.borrow_mut() = Some((racked.id, kept)));
     post(BattleEvent::Uploading(1.0));
-    post(BattleEvent::Latest(Some(Box::new(recorded(engine, &kept)))));
+    post(BattleEvent::Shelf(Box::new(replays::listed(engine, Some(racked.path), None).await)));
 
     Ok(())
 }
@@ -612,7 +708,7 @@ async fn delete(engine: &Rc<Engine>) {
     LATEST.with(|latest| *latest.borrow_mut() = Some(None));
     post(BattleEvent::Latest(None));
 
-    for name in [worker::LATEST_FILE, worker::LATEST_FILES, worker::UPLOADED_FILE, worker::UPLOADED_NAME] {
+    for name in [worker::LATEST_FILE, worker::LATEST_FILES] {
         if let Err(reason) = worker::discard(engine, name).await {
             warn!("{name} could not be dropped from browser storage: {reason}");
         }
@@ -621,8 +717,8 @@ async fn delete(engine: &Rc<Engine>) {
     info!("The latest battle was deleted");
 }
 
-async fn export(engine: &Rc<Engine>) -> Result<Vec<u8>, String> {
-    let kept = latest(engine).await.ok_or("there is no latest battle")?;
+async fn export(engine: &Rc<Engine>, pick: Pick) -> Result<Vec<u8>, String> {
+    let kept = picked(engine, pick).await?;
 
     if let Some(bundle) = &kept.bundle {
         post(BattleEvent::Exporting(1.0));
@@ -676,7 +772,8 @@ struct Showing {
 async fn watch(engine: &Rc<Engine>, reel: ReelWire, checked: bool, showing: Showing) {
     let Showing { source, phone, size, priority, collision } = showing;
     let opened = match reel {
-        ReelWire::Latest => latest(engine).await.map(|kept| kept.reel()).ok_or_else(|| "there is no latest battle".to_owned()),
+        ReelWire::Latest => picked(engine, Pick::Latest).await.map(|kept| kept.reel()),
+        ReelWire::Stored(id) => picked(engine, Pick::Stored(id)).await.map(|kept| kept.reel()),
         ReelWire::Held => HELD.with(|held| held.borrow_mut().take()).ok_or_else(|| "the replay is no longer held".to_owned()),
     };
     let reel = match opened {
@@ -820,6 +917,7 @@ fn tick(engine: &Rc<Engine>) {
     let mut idle = false;
     let mut pending: Option<Vec<usize>> = None;
     let mut filmed: Option<Footage> = None;
+    let mut naming: Option<SavedBcvName> = None;
 
     ARENA.with(|slot| {
         let mut held = slot.borrow_mut();
@@ -833,6 +931,7 @@ fn tick(engine: &Rc<Engine>) {
         }
 
         filmed = arena.session.take_footage();
+        naming = arena.auto_save;
 
         if arena.session.take_cut() {
             post(BattleEvent::Cut);
@@ -894,7 +993,7 @@ fn tick(engine: &Rc<Engine>) {
     }
 
     if let Some(footage) = filmed {
-        remember(engine, footage);
+        remember(engine, footage, naming);
     }
 
     if idle {
