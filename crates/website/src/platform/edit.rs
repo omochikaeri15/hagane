@@ -30,6 +30,8 @@ pub enum EditCommand {
     Enter(u32, bool),
     Place(u32),
     Remove(u32),
+    Making(Sight),
+    Make { sight: Sight, slot: Slot },
     Upload { id: u32, file: u32 },
     Bcu(BcuCommand),
     Stored { name: Box<str>, bytes: Vec<u8> },
@@ -81,6 +83,41 @@ pub struct Sight {
     pub enemy: Option<u32>,
     pub map: Option<GlobalMapId>,
     pub stage: Option<GlobalStageId>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Slot {
+    AddStage,
+    AddMap,
+    DropStage,
+    DropMap,
+}
+
+impl Slot {
+    pub fn adds(self) -> bool {
+        matches!(self, Slot::AddStage | Slot::AddMap)
+    }
+
+    pub fn noun(self) -> &'static str {
+        match self {
+            Slot::AddStage | Slot::DropStage => "stage",
+            Slot::AddMap | Slot::DropMap => "map",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Fate {
+    Ready,
+    Shipped,
+    Barred(Box<str>),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Made {
+    pub slot: Slot,
+    pub subject: Box<str>,
+    pub fate: Fate,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -334,6 +371,7 @@ pub struct EditState {
     pub form: Option<View>,
     pub extent: (f32, f32),
     pub offers: Option<Vec<Offered>>,
+    pub makes: Option<Vec<Made>>,
     pub refused: Option<Box<str>>,
     pub changed: Option<Changed>,
     pub audit: Option<AuditView>,

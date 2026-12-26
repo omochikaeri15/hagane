@@ -45,13 +45,12 @@ use foundry::common::architecture;
 use foundry::domains::import::engine::rules;
 use foundry::domains::mods;
 use foundry::domains::stage::files as stage_files;
-use foundry::domains::stage::authoring as stage_authoring;
 
-use foundry::domains::stage::{names, GlobalMapId};
+use foundry::domains::stage::GlobalMapId;
 use foundry::domains::settings::{ContextScope, EditorMode};
 use foundry::systems::editor::tables::*;
 use foundry::systems::editor::plans::*;
-use foundry::systems::editor::maker::{self, Bar, Making};
+use foundry::systems::editor::maker::{self, Making, Offer, Offers as MakeTarget};
 use foundry::systems::editor::{self as core};
 use foundry::Vfs;
 use codex::graphics::tools::crash::Side;
@@ -135,19 +134,6 @@ pub(crate) struct Context {
     ground: Option<GroundTarget>,
     making: Option<MakeTarget>,
     lineup: Option<foundry::domains::sandbox::Cell>,
-}
-
-pub(crate) struct MakeTarget {
-    add_stage: Offer,
-    drop_stage: Offer,
-    add_map: Offer,
-    drop_map: Offer,
-}
-
-pub(crate) enum Offer {
-    Ready(Box<Making>),
-    Barred(Bar),
-    Hidden,
 }
 
 struct GroundTarget {
@@ -2339,67 +2325,7 @@ fn make_target(app: &HaganeApp, focus: &Focus, reached: bool) -> Option<MakeTarg
         return None;
     }
 
-    let data = &app.stage_state.data;
-    let map = focus.map.clone()?;
-    let registry = &data.registry;
-    let held = registry.addresses.get(&map)?;
-    let prefix = map.category.map_prefix();
-
-    if names::named_by_stage(&prefix) {
-        return Some(MakeTarget {
-            add_stage: Offer::Barred(Bar::Chapter),
-            drop_stage: Offer::Hidden,
-            add_map: Offer::Barred(Bar::Chapter),
-            drop_map: Offer::Hidden,
-        });
-    }
-
-    let taken: Vec<u32> = registry
-        .stages
-        .keys()
-        .filter(|key| key.category == map.category && key.map == map.map)
-        .map(|key| key.stage)
-        .collect();
-
-    let maps: Vec<u32> =
-        registry.maps.keys().filter(|key| key.category == map.category).map(|key| key.map).collect();
-
-    let seed = |stage: u32, whole_map: bool, at: u32| {
-        maker::making(&sources(app), focus, &map, held, stage, whole_map, at).map_or(Offer::Hidden, |made| Offer::Ready(Box::new(made)))
-    };
-
-    let survey = held.data_file.as_deref().and_then(|name| maker::read_named(&app.vault.vfs, name)).map(|table| maker::survey(&app.vault.vfs, &prefix, &table));
-    let drawn = survey.as_ref().and_then(|seen| seen.layout).is_some_and(stage_authoring::drawn_by_layout);
-
-    let next_stage = stage_authoring::next_after(&taken);
-
-    let add_stage = match survey.as_ref().map(|seen| maker::stage_bar(seen, next_stage, taken.len(), drawn)) {
-        None => Offer::Hidden,
-        Some(Some(bar)) => Offer::Barred(bar),
-        Some(None) => seed(next_stage, false, map.map),
-    };
-
-    let chosen = focus.stage.as_ref().filter(|chosen| chosen.map == map.map && chosen.category == map.category);
-
-    let drop_stage = match chosen {
-        None => Offer::Hidden,
-        Some(chosen) if Some(chosen.stage) != taken.iter().max().copied() => Offer::Barred(Bar::Inner),
-        Some(chosen) if chosen.stage == 0 => Offer::Barred(Bar::Alone),
-        Some(chosen) => seed(chosen.stage, false, map.map),
-    };
-
-    let next_map = stage_authoring::next_after(&maps);
-
-    let add_map = match stage_authoring::map_room(&prefix) {
-        None => Offer::Barred(Bar::Scheduled),
-        Some(room) if next_map >= room => Offer::Barred(Bar::Full),
-        Some(_) if drawn => Offer::Barred(Bar::Drawn),
-        Some(_) => seed(0, true, next_map),
-    };
-
-    let drop_map = if maps.iter().max() == Some(&map.map) { seed(0, true, map.map) } else { Offer::Barred(Bar::Inner) };
-
-    Some(MakeTarget { add_stage, drop_stage, add_map, drop_map })
+    maker::offers(&sources(app), focus)
 }
 
 fn ground_target(app: &HaganeApp, focus: &Focus, reached: bool) -> Option<GroundTarget> {

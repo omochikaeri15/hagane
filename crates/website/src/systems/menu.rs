@@ -11,7 +11,7 @@ use crate::app::Route;
 use crate::domains::mods::{self, Caches};
 use crate::domains::studio::{self, Unit};
 use crate::platform::Platform;
-use crate::platform::edit::{Aimed, EditCommand, Maker, Offered, Sight};
+use crate::platform::edit::{Aimed, EditCommand, Fate, Made, Maker, Offered, Sight, Slot};
 use crate::systems::{context, lock, turn};
 use crate::widget::Tip;
 
@@ -22,12 +22,14 @@ const NO_ACTIONS_NOTICE: &str = "Couldn't find any actions within this Context S
 const ARROW: &str = "\u{25b6}";
 const CONFIRM_LABEL: &str = "Are You Sure?";
 const CONFIRM_SHORT_LABEL: &str = "Confirm?";
+const SHIPPED_NOTICE: &str = "The game ships this one, and a Mod can't hide a file the game ships";
 const FRAME: f64 = 4.4;
 const SUBMENU_GAP: f64 = 1.7;
 
 #[derive(Clone, PartialEq)]
 pub(crate) enum Target {
     Edit(Aimed, Sight),
+    Make(Sight),
     Animation(Unit, String),
     Page,
 }
@@ -39,6 +41,7 @@ enum Deed {
     Replace(u32),
     Sync(u32),
     Delete(u32),
+    Craft(Slot),
     Studio(Unit),
 }
 
@@ -235,6 +238,29 @@ fn gathered(offers: Vec<Offered>) -> Vec<Payload> {
     payloads
 }
 
+fn crafted(makes: Vec<Made>, mount: &str) -> Vec<Item> {
+    makes
+        .into_iter()
+        .map(|made| {
+            let (verb, noun) = (if made.slot.adds() { "New" } else { "Remove" }, made.slot.noun());
+
+            match (made.fate, made.slot.adds()) {
+                (Fate::Barred(notice), _) => Item::idle(format!("{verb} {noun}"), notice),
+                (Fate::Ready | Fate::Shipped, true) => Item::act(format!("New \"{}\"", made.subject), Deed::Craft(made.slot)),
+                (Fate::Shipped, false) => Item::idle(format!("Remove \"{}\" from \"{mount}\"", made.subject), SHIPPED_NOTICE),
+                (Fate::Ready, false) => Item::act(format!("Remove \"{}\" from \"{mount}\"", made.subject), Deed::Craft(made.slot)).asking(true, CONFIRM_LABEL),
+            }
+        })
+        .collect()
+}
+
+fn listed(crafts: Vec<Item>, payloads: &[Payload], mount: &str) -> Vec<Item> {
+    match (crafts.is_empty(), payloads.is_empty()) {
+        (false, true) => crafts,
+        _ => crafts.into_iter().chain(rendered(payloads, mount)).collect(),
+    }
+}
+
 fn rendered(payloads: &[Payload], mount: &str) -> Vec<Item> {
     match payloads {
         [] => vec![Item::idle(NO_ACTIONS_LABEL, NO_ACTIONS_NOTICE)],
@@ -255,12 +281,14 @@ pub(crate) struct Menu {
     shown: Signal<Option<Shown>>,
     round: Signal<u32>,
     reach: Signal<Vec<Target>>,
+    aside: Signal<Vec<Target>>,
     opened: Signal<Vec<usize>>,
     armed: Signal<Option<Vec<usize>>>,
+    crafting: Signal<Option<Sight>>,
 }
 
 pub(crate) fn provide() -> Menu {
-    use_context_provider(|| Menu { shown: Signal::new(None), round: Signal::new(0), reach: Signal::new(Vec::new()), opened: Signal::new(Vec::new()), armed: Signal::new(None) })
+    use_context_provider(|| Menu { shown: Signal::new(None), round: Signal::new(0), reach: Signal::new(Vec::new()), aside: Signal::new(Vec::new()), opened: Signal::new(Vec::new()), armed: Signal::new(None), crafting: Signal::new(None) })
 }
 
 fn menu() -> Menu {
@@ -269,6 +297,17 @@ fn menu() -> Menu {
 
 pub(crate) fn reach(targets: Vec<Target>) {
     let mut held = menu().reach;
+
+    use_effect(use_reactive!(|targets| {
+        if *held.peek() != targets {
+            held.set(targets);
+        }
+    }));
+    use_drop(move || held.set(Vec::new()));
+}
+
+pub(crate) fn aside(targets: Vec<Target>) {
+    let mut held = menu().aside;
 
     use_effect(use_reactive!(|targets| {
         if *held.peek() != targets {
@@ -316,21 +355,16 @@ impl Menu {
 
     fn wanted(self, target: &Target) -> Vec<Target> {
         let broad = context::settings().peek().files.context_scope == ContextScope::Broad;
+        let mut held: Vec<Target> = match broad {
+            true => self.reach.peek().iter().chain(self.aside.peek().iter()).cloned().collect(),
+            false => Vec::new(),
+        };
 
-        match (broad, target) {
-            (true, Target::Page) => self.reach.peek().clone(),
-            (true, target) => {
-                let mut held = self.reach.peek().clone();
-
-                if !held.contains(target) {
-                    held.push(target.clone());
-                }
-
-                held
-            }
-            (false, Target::Page) => Vec::new(),
-            (false, target) => vec![target.clone()],
+        if *target != Target::Page && !held.contains(target) {
+            held.push(target.clone());
         }
+
+        held
     }
 
     fn offers(self, target: &Target) -> bool {
@@ -360,6 +394,13 @@ impl Menu {
             Target::Edit(_, sight) => Some(sight.clone()),
             _ => None,
         };
+        let crafting = wanted.iter().find_map(|held| match held {
+            Target::Make(sight) => Some(sight.clone()),
+            _ => None,
+        });
+        let mut kept = self.crafting;
+
+        kept.set(crafting.clone());
         let mut asked: Vec<(Sight, Vec<Aimed>)> = Vec::new();
 
         for held in &wanted {
@@ -376,7 +417,7 @@ impl Menu {
         round.set(next);
         opened.set(Vec::new());
 
-        if asked.is_empty() || mounted.is_none() {
+        if (asked.is_empty() && crafting.is_none()) || mounted.is_none() {
             let items = rendered(&animated, &mount);
 
             return shown.set(Some(Shown { at, round: next, items: Some(items) }));
@@ -405,12 +446,23 @@ impl Menu {
                 }
             }
 
+            let makes = match crafting {
+                Some(sight) => platform.host().edit(EditCommand::Making(sight), Box::new(|_| {})).await.map_or_else(
+                    |fault| {
+                        warn!("The context menu could not list what can be made: {fault}");
+
+                        Vec::new()
+                    },
+                    |state| state.makes.unwrap_or_default(),
+                ),
+                None => Vec::new(),
+            };
             let mut payloads = animated;
 
             payloads.extend(gathered(merged(near, wide)));
 
             if shown.peek().as_ref().is_some_and(|held| held.round == next) {
-                shown.set(Some(Shown { at, round: next, items: Some(rendered(&payloads, &mount)) }));
+                shown.set(Some(Shown { at, round: next, items: Some(listed(crafted(makes, &mount), &payloads, &mount)) }));
             }
         });
     }
@@ -673,6 +725,11 @@ pub(crate) fn Board() -> Element {
             match deed {
                 Deed::Enter(leaf) => mods_state.enter(&platform, &caches, settings, leaf, false),
                 Deed::Make(leaf) => mods_state.enter(&platform, &caches, settings, leaf, true),
+                Deed::Craft(slot) => {
+                    if let Some(sight) = menu.crafting.peek().clone() {
+                        mods_state.tend(&platform, &caches, settings, EditCommand::Make { sight, slot });
+                    }
+                }
                 Deed::Sync(leaf) => mods_state.tend(&platform, &caches, settings, EditCommand::Place(leaf)),
                 Deed::Delete(leaf) => mods_state.tend(&platform, &caches, settings, EditCommand::Remove(leaf)),
                 Deed::Replace(leaf) => {
@@ -815,6 +872,28 @@ mod tests {
         let held = merged(near, wide);
 
         assert_eq!(held.iter().map(|offer| offer.leaf).collect::<Vec<_>>(), [1, 3]);
+    }
+
+    // the stage list offers what desktop does: a new one, or the last one gone, each with its reason when it cannot
+    #[test]
+    fn making_entries_follow_what_the_worker_allows() {
+        let makes = vec![
+            Made { slot: Slot::AddStage, subject: Box::from("Stage 05"), fate: Fate::Ready },
+            Made { slot: Slot::AddMap, subject: Box::from(""), fate: Fate::Barred(Box::from("no room")) },
+            Made { slot: Slot::DropStage, subject: Box::from("Stage 04"), fate: Fate::Ready },
+            Made { slot: Slot::DropMap, subject: Box::from("Map 003"), fate: Fate::Shipped },
+        ];
+        let items = crafted(makes, "mine");
+
+        assert_eq!(labels(&items), ["New \"Stage 05\"", "New map", "Remove \"Stage 04\" from \"mine\"", "Remove \"Map 003\" from \"mine\""]);
+        assert!(items[0].deed.is_some() && items[0].asks.is_none());
+        assert_eq!(items[1].hint.as_deref(), Some("no room"));
+        assert_eq!(items[2].asks, Some(CONFIRM_LABEL), "removing asks first");
+        assert!(items[3].deed.is_none(), "one the game ships cannot be removed by a mod");
+
+        let alone = listed(crafted(vec![Made { slot: Slot::AddStage, subject: Box::from("Stage 01"), fate: Fate::Ready }], "mine"), &[], "mine");
+
+        assert_eq!(labels(&alone), ["New \"Stage 01\""], "nothing else to list adds no filler entry");
     }
 
     fn labels(items: &[Item]) -> Vec<&str> {

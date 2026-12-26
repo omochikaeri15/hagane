@@ -50,7 +50,7 @@ impl Making {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Bar {
     Chapter,
     Full,
@@ -59,6 +59,81 @@ pub enum Bar {
     Alone,
     Tangled,
     Drawn,
+}
+
+pub const VANILLA_NOTICE: &str = "The game ships this one, and a Mod can't hide a file the game ships\nUnlock the game mount to remove it for real";
+
+impl Bar {
+    pub fn notice(self) -> &'static str {
+        match self {
+            Bar::Chapter => "The story chapters declare their stages in stageNormal files the engine names itself, so no stage or map can be added to one",
+            Bar::Full => "Every slot the save can hold is taken\nThe save keeps a fixed number of maps, and of stages per map",
+            Bar::Scheduled => "The game only lists these maps from its event schedule or the stage that leads to them\nA new one would never show up on its own",
+            Bar::Inner => "Only the last one can go\nThe game counts them by position, so removing one shifts the rest",
+            Bar::Alone => "A map needs at least one stage\nRemove the map instead",
+            Bar::Tangled => "The game and the files disagree on how many stages this map has\nLine them up before adding one\nShow Invalid Stages in Settings lists the ones the game skips",
+            Bar::Drawn => "The game draws this map's art with code tied to its layout\nA copy of the layout would show a blank map",
+        }
+    }
+}
+
+pub enum Offer {
+    Ready(Box<Making>),
+    Barred(Bar),
+    Hidden,
+}
+
+pub struct Offers {
+    pub add_stage: Offer,
+    pub drop_stage: Offer,
+    pub add_map: Offer,
+    pub drop_map: Offer,
+}
+
+pub fn offers(sources: &Sources<'_>, focus: &Focus) -> Option<Offers> {
+    let map = focus.map.clone()?;
+    let registry = sources.registry;
+    let held = registry.addresses.get(&map)?;
+    let prefix = map.category.map_prefix();
+
+    if names::named_by_stage(&prefix) {
+        return Some(Offers { add_stage: Offer::Barred(Bar::Chapter), drop_stage: Offer::Hidden, add_map: Offer::Barred(Bar::Chapter), drop_map: Offer::Hidden });
+    }
+
+    let taken: Vec<u32> = registry.stages.keys().filter(|key| key.category == map.category && key.map == map.map).map(|key| key.stage).collect();
+    let maps: Vec<u32> = registry.maps.keys().filter(|key| key.category == map.category).map(|key| key.map).collect();
+    let seed = |stage: u32, whole_map: bool, at: u32| making(sources, focus, &map, held, stage, whole_map, at).map_or(Offer::Hidden, |made| Offer::Ready(Box::new(made)));
+    let seen = held.data_file.as_deref().and_then(|name| read_named(&sources.vault.vfs, name)).map(|table| survey(&sources.vault.vfs, &prefix, &table));
+    let drawn = seen.as_ref().and_then(|seen| seen.layout).is_some_and(authoring::drawn_by_layout);
+    let next_stage = authoring::next_after(&taken);
+
+    let add_stage = match seen.as_ref().map(|seen| stage_bar(seen, next_stage, taken.len(), drawn)) {
+        None => Offer::Hidden,
+        Some(Some(bar)) => Offer::Barred(bar),
+        Some(None) => seed(next_stage, false, map.map),
+    };
+
+    let chosen = focus.stage.as_ref().filter(|chosen| chosen.map == map.map && chosen.category == map.category);
+
+    let drop_stage = match chosen {
+        None => Offer::Hidden,
+        Some(chosen) if Some(chosen.stage) != taken.iter().max().copied() => Offer::Barred(Bar::Inner),
+        Some(chosen) if chosen.stage == 0 => Offer::Barred(Bar::Alone),
+        Some(chosen) => seed(chosen.stage, false, map.map),
+    };
+
+    let next_map = authoring::next_after(&maps);
+
+    let add_map = match authoring::map_room(&prefix) {
+        None => Offer::Barred(Bar::Scheduled),
+        Some(room) if next_map >= room => Offer::Barred(Bar::Full),
+        Some(_) if drawn => Offer::Barred(Bar::Drawn),
+        Some(_) => seed(0, true, next_map),
+    };
+
+    let drop_map = if maps.iter().max() == Some(&map.map) { seed(0, true, map.map) } else { Offer::Barred(Bar::Inner) };
+
+    Some(Offers { add_stage, drop_stage, add_map, drop_map })
 }
 
 pub struct Survey {

@@ -344,6 +344,7 @@ pub(crate) fn Browser(#[props(default)] routed: bool) -> Element {
 
 #[component]
 fn Sidebar(data: Loaded, globals: Shared) -> Element {
+    let routed = matches!(use_route::<Route>(), Route::Stages { .. });
     let mut state = state();
     let drawers = drawer::drawers();
     let filter = state.filter.read().clone();
@@ -393,11 +394,21 @@ fn Sidebar(data: Loaded, globals: Shared) -> Element {
         selected_category.as_ref().map(category::display_name).unwrap_or_default(),
         selected_map.as_ref().map_or(0, |map_id| map_id.map)
     );
+    let crafting = match (routed, selected_map.as_ref()) {
+        (true, Some(map)) => Target::Make(Sight { map: Some(map.clone()), stage: selected_stage.clone(), ..Sight::default() }),
+        _ => Target::Page,
+    };
+
+    menu::aside(match &crafting {
+        Target::Make(_) => vec![crafting.clone()],
+        _ => Vec::new(),
+    });
 
     rsx! {
         button { class: "{filter_class}", onclick: move |_| state.filter_open.set(true), "Filter" }
         div { class: "rule" }
         Hold { stamp,
+            Aim { target: crafting,
             div { class: "stage-columns",
                 div { class: "stage-column categories scroll",
                     if shown_categories.is_empty() {
@@ -499,6 +510,7 @@ fn Sidebar(data: Loaded, globals: Shared) -> Element {
                         }
                     }
                 }
+            }
             }
         }
     }

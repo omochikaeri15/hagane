@@ -3,6 +3,7 @@ use std::path::Path;
 
 use foundry::common::architecture;
 use foundry::domains::settings::EditorMode;
+use foundry::systems::editor::maker::VANILLA_NOTICE;
 use foundry::systems::editor::plans::{cat_plan, enemy_plan, level_plan, mount, plans, Mount};
 use foundry::Vfs;
 
@@ -15,7 +16,7 @@ use foundry::systems::animation::authoring;
 
 use crate::domains::studio;
 
-use super::{classify, figures, ground, nameplate, portrait, prose, Action, AnimTarget, Bar, CatTarget, Context, EnemyTarget, FileTarget, Format, GroundTarget, Item, LevelTarget, MakeTarget, Offer, ProseTarget, Scope};
+use super::{classify, figures, ground, nameplate, portrait, prose, Action, AnimTarget, CatTarget, Context, EnemyTarget, FileTarget, Format, GroundTarget, Item, LevelTarget, MakeTarget, Offer, ProseTarget, Scope};
 
 const BINARY_NOTICE: &str = "Cannot open binary format";
 const NO_CHANNEL_NOTICE: &str = "This part has no channels in this animation";
@@ -25,21 +26,10 @@ const NO_OFFSET_NOTICE: &str = "This model declares no offset rows to remove";
 const NOT_DRAWN_NOTICE: &str = "This part is not drawn on the current frame";
 const EVERY_CHANNEL_NOTICE: &str = "This part already has every channel";
 const NO_MOTION_NOTICE: &str = "Select an animation to add channels";
-const FULL_NOTICE: &str = "Every slot the save can hold is taken\nThe save keeps a fixed number of maps, and of stages per map";
-const SCHEDULED_NOTICE: &str =
-    "The game only lists these maps from its event schedule or the stage that leads to them\nA new one would never show up on its own";
-const TANGLED_NOTICE: &str = "The game and the files disagree on how many stages this map has\nLine them up before adding one\nShow Invalid Stages in Settings lists the ones the game skips";
-const DRAWN_NOTICE: &str = "The game draws this map's art with code tied to its layout\nA copy of the layout would show a blank map";
-const INNER_NOTICE: &str = "Only the last one can go\nThe game counts them by position, so removing one shifts the rest";
-const ALONE_NOTICE: &str = "A map needs at least one stage\nRemove the map instead";
-const VANILLA_NOTICE: &str =
-    "The game ships this one, and a Mod can't hide a file the game ships\nUnlock the game mount to remove it for real";
 const NO_MOD_NOTICE: &str =
     "Creating a stage writes new files, so it needs an active Mod to write them into";
 const ANIMATION_TITLE: &str = "Animation";
 const BANNERS_TITLE: &str = "Banners";
-const FIXED_CHAPTER_NOTICE: &str =
-    "The story chapters declare their stages in stageNormal files the engine names itself, so no stage or map can be added to one";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Verb {
@@ -219,7 +209,7 @@ fn making(target: &MakeTarget) -> Vec<Item> {
                     None => Item::disabled(format!("New {what}"), NO_MOD_NOTICE),
                 });
             }
-            Offer::Barred(bar) => items.push(Item::disabled(format!("New {what}"), barred(*bar))),
+            Offer::Barred(bar) => items.push(Item::disabled(format!("New {what}"), bar.notice())),
             Offer::Hidden => {}
         }
     }
@@ -238,24 +228,12 @@ fn making(target: &MakeTarget) -> Vec<Item> {
 
                 items.push(seat.item(label, Action::Unmake(held.clone()), Confirm::Overwrite));
             }
-            Offer::Barred(bar) => items.push(Item::disabled(format!("Remove {what}"), barred(*bar))),
+            Offer::Barred(bar) => items.push(Item::disabled(format!("Remove {what}"), bar.notice())),
             Offer::Hidden => {}
         }
     }
 
     items
-}
-
-fn barred(bar: Bar) -> &'static str {
-    match bar {
-        Bar::Chapter => FIXED_CHAPTER_NOTICE,
-        Bar::Full => FULL_NOTICE,
-        Bar::Scheduled => SCHEDULED_NOTICE,
-        Bar::Inner => INNER_NOTICE,
-        Bar::Alone => ALONE_NOTICE,
-        Bar::Tangled => TANGLED_NOTICE,
-        Bar::Drawn => DRAWN_NOTICE,
-    }
 }
 
 fn offsets(target: &studio::Offsets) -> Vec<Item> {

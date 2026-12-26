@@ -26,13 +26,14 @@ use foundry::domains::enemy::scanner as enemy_scanner;
 use foundry::domains::stage::scanner::{self as stage_scanner, Touch};
 use foundry::domains::stage::{GlobalMapId, GlobalStageId};
 use foundry::systems::editor::figures::Subject;
-use foundry::systems::editor::{Art, Mark, Pane, artwork, Pick, Reader, Sources, SEPARATOR, file_mark, file_reset, plans, prose, registry, tables, unused};
+use foundry::systems::editor::maker::{self, Offer, Offers};
+use foundry::systems::editor::{Art, Focus, Mark, Pane, artwork, Pick, Reader, Realm, Sources, SEPARATOR, file_mark, file_reset, plans, prose, registry, tables, unused};
 use foundry::systems::editor::figures as shared;
 use foundry::{Evicted, Lazy, Loader, Vfs};
 
 use crate::domains::stage::category;
 use crate::mods::{self, MOD_KEY};
-use crate::platform::edit::{Aimed, AuditLine, AuditView, Changed, EditCommand, EditState, FinderRow, FinderView, MergeBody, MergeLine, MergeView, Maker, Offered, Patch, Piece, Reach, Sight, Stroke, Tint, Verdict};
+use crate::platform::edit::{Aimed, AuditLine, AuditView, Changed, EditCommand, EditState, Fate, FinderRow, FinderView, Made, MergeBody, MergeLine, MergeView, Maker, Offered, Patch, Piece, Reach, Sight, Slot, Stroke, Tint, Verdict};
 use crate::platform::mods::Mounted;
 use crate::protocol::Reply;
 use crate::worker::{self, Engine, Scanned};
@@ -43,6 +44,7 @@ const UNMOUNTED: &str = "Enable this mod to edit it";
 const UNOPENED: &str = "This entry could not be opened";
 const UNWRITTEN: &str = "The change could not be saved";
 const UNSYNCED: &str = "This entry could not be synced";
+const UNMADE: &str = "That could not be done, check the log";
 const BANNERS_TITLE: &str = "Banners";
 const VALUES: EditorMode = EditorMode::Resolved;
 const UNREMOVED: &str = "This file could not be deleted";
@@ -328,6 +330,40 @@ impl Desk {
 
             held
         })
+    }
+
+    fn making(&self, engine: &Engine, sight: &Sight) -> Option<Offers> {
+        let map = sight.map.clone()?;
+        let focus = Focus {
+            realm: Realm::Stages,
+            cat: None,
+            form: 0,
+            enemy: None,
+            category: Some(map.category.clone()),
+            map: Some(map),
+            stage: sight.stage.clone(),
+            active_mod: Some(MOD_KEY.to_owned()),
+            unlocked: false,
+        };
+
+        maker::offers(&self.sources(engine), &focus)
+    }
+
+    fn makes(&self, engine: &Engine, sight: &Sight) -> Vec<Made> {
+        let Some(held) = self.making(engine, sight) else {
+            return Vec::new();
+        };
+        let Offers { add_stage, drop_stage, add_map, drop_map } = held;
+
+        [(Slot::AddStage, add_stage), (Slot::AddMap, add_map), (Slot::DropStage, drop_stage), (Slot::DropMap, drop_map)]
+            .into_iter()
+            .filter_map(|(slot, offer)| match offer {
+                Offer::Hidden => None,
+                Offer::Barred(bar) => Some(Made { slot, subject: Box::from(""), fate: Fate::Barred(Box::from(bar.notice())) }),
+                Offer::Ready(made) if made.vanilla && !slot.adds() => Some(Made { slot, subject: made.subject().into_boxed_str(), fate: Fate::Shipped }),
+                Offer::Ready(made) => Some(Made { slot, subject: made.subject().into_boxed_str(), fate: Fate::Ready }),
+            })
+            .collect()
     }
 
     fn offers(&mut self, engine: &Engine, aimed: &[Aimed], sight: &Sight) -> Vec<Offered> {
@@ -1293,6 +1329,19 @@ fn apply(desk: &mut Desk, engine: &Engine, call: u32, command: EditCommand, stat
         EditCommand::Activate(index) => desk.activate(index as usize),
         EditCommand::Window { from, count } => desk.window = (from as usize, count as usize),
         EditCommand::Offer { aimed, sight } => state.offers = Some(desk.offers(engine, &aimed, &sight)),
+        EditCommand::Making(sight) => state.makes = Some(desk.makes(engine, &sight)),
+        EditCommand::Make { sight, slot } => {
+            let done = desk.making(engine, &sight).is_some_and(|held| match (slot, held) {
+                (Slot::AddStage, Offers { add_stage: Offer::Ready(made), .. }) | (Slot::AddMap, Offers { add_map: Offer::Ready(made), .. }) => maker::make(&made, vfs),
+                (Slot::DropStage, Offers { drop_stage: Offer::Ready(made), .. }) | (Slot::DropMap, Offers { drop_map: Offer::Ready(made), .. }) => !made.vanilla && maker::unmake(&made, vfs),
+                _ => false,
+            });
+
+            match done {
+                true => state.changed = settle(engine, call, Some(desk)),
+                false => state.refused = Some(Box::from(UNMADE)),
+            }
+        }
         EditCommand::Enter(leaf, making) => {
             desk.picked = Some(leaf);
 
