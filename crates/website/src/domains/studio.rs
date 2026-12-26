@@ -1373,7 +1373,7 @@ fn checksum(bytes: &[u8]) -> u32 {
     !sum
 }
 
-fn zipped(files: &[(Box<str>, Vec<u8>)]) -> Vec<u8> {
+pub(crate) fn zipped(files: &[(Box<str>, Vec<u8>)]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut directory = Vec::new();
     let short = |value: usize| (value as u16).to_le_bytes();

@@ -24,6 +24,7 @@ use foundry::domains::stage::scanner::StageBundle;
 use crate::systems::host::Phase as BattlePhase;
 use crate::platform::battle::{BattleCommand, BattleEvent, BattleWatch};
 use crate::platform::edit::{BcuCommand, EditCommand, EditState};
+use crate::platform::export::{Event as ExportEvent, Job as ExportJob};
 use crate::platform::studio::{StudioCommand, StudioShelf};
 use crate::platform::mods::{ModCommand, ModState};
 use crate::platform::{LOGGING_KEY, LOGGING_ON};
@@ -32,7 +33,7 @@ use crate::platform::{Bytes, Chosen, Fault, Fetched, Host, Kept, Listing, Pendin
 use crate::battle::{self, Screen, SharedScreen};
 use crate::film;
 use crate::protocol::{self, Answer, Call, HELLO, PictureKind, Reply, Request, RigWire};
-use crate::{viewer, worker};
+use crate::{exporter, viewer, worker};
 
 struct Waiting {
     reply: oneshot::Sender<Reply>,
@@ -442,6 +443,10 @@ fn engine() -> Result<(Worker, Vec<JsValue>), JsValue> {
 }
 
 fn start() -> Result<Worker, JsValue> {
+    hired(if logging() { worker::LOGGED_NAME } else { worker::NAME })
+}
+
+fn hired(name: &str) -> Result<Worker, JsValue> {
     let document = web_sys::window().and_then(|window| window.document()).ok_or_else(|| JsValue::from_str("no document"))?;
     let script: HtmlScriptElement = document
         .query_selector("script[type=module]")?
@@ -451,9 +456,106 @@ fn start() -> Result<Worker, JsValue> {
     let worker_options = WorkerOptions::new();
 
     worker_options.set_type(WorkerType::Module);
-    worker_options.set_name(if logging() { worker::LOGGED_NAME } else { worker::NAME });
+    worker_options.set_name(name);
 
     Worker::new_with_options(&glue, &worker_options)
+}
+
+struct Exporting {
+    worker: Worker,
+    message: Closure<dyn FnMut(MessageEvent)>,
+    error: Closure<dyn FnMut(ErrorEvent)>,
+}
+
+thread_local! {
+    static EXPORTS: RefCell<HashMap<u32, Exporting>> = RefCell::new(HashMap::new());
+    static EXPORT_ROUND: Cell<u32> = const { Cell::new(0) };
+}
+
+const EXPORT_STOPPED: &str = "The export worker stopped";
+const EXPORT_UNREAD: &str = "The export worker sent something unreadable";
+
+fn dismiss(id: u32) {
+    let Some(held) = EXPORTS.with(|exports| exports.borrow_mut().remove(&id)) else {
+        return;
+    };
+
+    held.worker.terminate();
+    held.worker.set_onmessage(None);
+    held.worker.set_onerror(None);
+    wasm_bindgen_futures::spawn_local(async move { drop((held.message, held.error)) });
+}
+
+fn told(data: JsValue) -> Option<ExportEvent> {
+    let (head, attachment) = match Array::is_array(&data) {
+        true => {
+            let parts: Array = data.unchecked_into();
+
+            (parts.get(0), Some(parts.get(1)))
+        }
+        false => (data, None),
+    };
+    let buffer: ArrayBuffer = head.dyn_into().ok()?;
+    let mut event = postcard::from_bytes::<ExportEvent>(&Uint8Array::new(&buffer).to_vec()).ok()?;
+
+    if let (ExportEvent::Done { bytes, .. }, Some(payload)) = (&mut event, attachment.and_then(|held| held.dyn_into::<ArrayBuffer>().ok())) {
+        *bytes = Bytes::from(Uint8Array::new(&payload).to_vec());
+    }
+
+    Some(event)
+}
+
+fn exporting(job: &ExportJob, watch: Rc<dyn Fn(ExportEvent)>) -> Result<u32, Fault> {
+    let packed = postcard::to_stdvec(job).map_err(|err| Fault(format!("the export could not be packed: {err}")))?;
+    let worker = hired(exporter::NAME).map_err(describe)?;
+    let id = EXPORT_ROUND.with(|round| {
+        round.set(round.get().wrapping_add(1));
+        round.get()
+    });
+    let (sender, heard) = (worker.clone(), Rc::clone(&watch));
+    let waiting = RefCell::new(Some(packed));
+    let message = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
+        let Some(event) = told(event.data()) else {
+            warn!("{EXPORT_UNREAD}");
+            dismiss(id);
+
+            return heard(ExportEvent::Failed(EXPORT_UNREAD.to_owned()));
+        };
+
+        if matches!(event, ExportEvent::Ready) {
+            let Some(packed) = waiting.borrow_mut().take() else {
+                return;
+            };
+            let buffer = Uint8Array::from(&packed[..]).buffer();
+
+            if let Err(err) = sender.post_message_with_transfer(&buffer, &Array::of1(&buffer)) {
+                let fault = describe(err);
+
+                warn!("An export could not be handed to its worker: {fault}");
+                dismiss(id);
+                heard(ExportEvent::Failed(fault.0));
+            }
+
+            return;
+        }
+
+        if event.ends() {
+            dismiss(id);
+        }
+
+        heard(event);
+    });
+    let error = Closure::<dyn FnMut(ErrorEvent)>::new(move |event: ErrorEvent| {
+        warn!("An export worker failed: {}", event.message());
+        dismiss(id);
+        watch(ExportEvent::Failed(EXPORT_STOPPED.to_owned()));
+    });
+
+    worker.set_onmessage(Some(message.as_ref().unchecked_ref()));
+    worker.set_onerror(Some(error.as_ref().unchecked_ref()));
+    EXPORTS.with(|exports| exports.borrow_mut().insert(id, Exporting { worker, message, error }));
+
+    Ok(id)
 }
 
 pub(crate) const EARLY_ENGINE: &str = "haganeEngine";
@@ -834,6 +936,18 @@ impl Host for WebHost {
 
     fn hush_track(&self) {
         hush();
+    }
+
+    fn export(&self, job: ExportJob, watch: Rc<dyn Fn(ExportEvent)>) -> Result<u32, Fault> {
+        exporting(&job, watch)
+    }
+
+    fn abort_export(&self, id: u32) {
+        dismiss(id);
+    }
+
+    fn films(&self) -> bool {
+        film::films()
     }
 
     fn has_address_bar(&self) -> bool {

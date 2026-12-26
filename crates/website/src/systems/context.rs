@@ -64,6 +64,10 @@ pub(crate) fn globals() -> Option<Shared> {
     use_context::<Memo<Option<Shared>>>()()
 }
 
+pub(crate) fn shared() -> Memo<Option<Shared>> {
+    use_context::<Memo<Option<Shared>>>()
+}
+
 pub(crate) fn settings() -> Signal<Settings> {
     use_context::<Signal<Settings>>()
 }

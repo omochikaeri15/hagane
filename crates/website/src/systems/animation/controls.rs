@@ -7,7 +7,7 @@ use foundry::systems::animation::Placement;
 use crate::platform::{Platform, Surface};
 use crate::systems::export::{self as feedback, Phase, class};
 
-use super::{COLUMNS, HOLD_DELAY_MS, Held, Motions, Staged, ViewerState, clamp_frame, export, offset_choices, offset_of, selected_index, state, step};
+use super::{COLUMNS, HOLD_DELAY_MS, Held, Motions, Staged, ViewerState, clamp_frame, export, offset_choices, offset_of, quick, selected_index, state, step};
 
 const DISPLAY_CEILING: i32 = 999_999;
 const ANIM_TEXT_STEPS: [f32; 6] = [13.0, 12.0, 11.0, 10.0, 9.0, 8.0];
@@ -19,6 +19,7 @@ const GLYPH_ADVANCE: f32 = 0.52;
 const LINE_HEIGHT: f32 = 1.1;
 const GRID_ROWS: usize = 2;
 const PLAY_GLYPH: &str = "\u{25B6}";
+const EXPORT_LABEL: &str = "Export";
 const PAUSE_GLYPH: &str = "\u{25AE}\u{25AE}";
 
 fn fitted_size(label: &str) -> f32 {
@@ -175,7 +176,12 @@ pub(super) fn Controls(motions: Memo<Motions>, loaded: Memo<Held>, slots: Memo<V
     let platform = use_context::<Platform>();
     let mut phase = use_signal(|| Phase::Idle);
     let exporting = phase() == Phase::Busy;
-    let export_label = feedback::label(phase(), if playing { "Export WebP" } else { "Export PNG" }, "Exporting...", "Exported!");
+    let exports = export::exports();
+    let quick = motions.recipe.is_none();
+    let export_label = match quick {
+        true => feedback::label(phase(), if playing { "Export WebP" } else { "Export PNG" }, "Exporting...", "Exported!"),
+        false => EXPORT_LABEL.to_owned(),
+    };
     let export_class = format!("{} viewer-export", class(phase()));
     let shooter = platform.clone();
 
@@ -184,14 +190,14 @@ pub(super) fn Controls(motions: Memo<Motions>, loaded: Memo<Held>, slots: Memo<V
             return;
         };
 
-        if *phase.peek() != Phase::Idle {
+        if *phase.peek() != Phase::Idle || motions_memo.peek().recipe.is_some() {
             return;
         }
 
         let (motions, loaded, slots) = (motions_memo.peek().clone(), loaded_memo.peek().clone(), slots_memo.peek().clone());
 
         phase.set(Phase::Busy);
-        spawn(export::run(shooter.clone(), state, surface, motions, loaded, slots, phase));
+        spawn(quick::run(shooter.clone(), state, surface, motions, loaded, slots, phase));
     });
 
     rsx! {
@@ -287,6 +293,10 @@ pub(super) fn Controls(motions: Memo<Motions>, loaded: Memo<Held>, slots: Memo<V
                             onclick: move |_| {
                                 if exporting {
                                     return;
+                                }
+
+                                if !quick {
+                                    return exports.show();
                                 }
 
                                 state.region.set(None);

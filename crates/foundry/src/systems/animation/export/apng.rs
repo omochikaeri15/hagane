@@ -1,6 +1,4 @@
-use std::fs;
-use std::io::{self, BufWriter, Write};
-use std::path::Path;
+use std::io::{self, Write};
 
 use flate2::write::ZlibEncoder;
 use flate2::{Compression, Crc};
@@ -256,8 +254,7 @@ fn chunk(out: &mut impl Write, kind: &[u8; 4], parts: &[&[u8]]) -> io::Result<()
     out.write_all(&crc.sum().to_be_bytes())
 }
 
-fn write(path: &Path, width: u32, height: u32, fps: u32, takes: &[Take<Cel>]) -> io::Result<()> {
-    let mut out = BufWriter::new(fs::File::create(path)?);
+fn write(mut out: impl Write, width: u32, height: u32, fps: u32, takes: &[Take<Cel>]) -> io::Result<()> {
     let rate = u16::try_from(fps.max(1)).unwrap_or(u16::MAX);
     let mut sequence = 0u32;
 
@@ -293,16 +290,34 @@ fn write(path: &Path, width: u32, height: u32, fps: u32, takes: &[Take<Cel>]) ->
     out.flush()
 }
 
-pub(crate) fn export(intake: Intake<'_>, path: &Path) -> bool {
+fn takes(intake: Intake<'_>) -> Option<Vec<Take<Cel>>> {
     let config = intake.config;
     let plan = Plan::new(config.compression_percent);
     let (width, height, opaque) = (config.width, config.height, config.background);
     let finish = |draft: Draft| compress(&draft.pixels, draft.rect.width as usize, plan).map(|data| Cel { data, rect: draft.rect, dispose: draft.dispose, blend: draft.blend });
-    let Some(takes) = frames::runs(intake, RUN_LENGTH, |_, opening| Strip { width, height, opaque, opening }, finish, None) else {
+
+    frames::runs(intake, RUN_LENGTH, |_, opening| Strip { width, height, opaque, opening }, finish, None)
+}
+
+#[cfg(feature = "export")]
+pub(crate) fn export(intake: Intake<'_>, path: &std::path::Path) -> bool {
+    let config = intake.config;
+    let Some(takes) = takes(intake) else {
         return false;
     };
+    let filed = std::fs::File::create(path).and_then(|file| write(io::BufWriter::new(file), config.width, config.height, config.fps, &takes));
 
-    write(path, width, height, config.fps, &takes).inspect_err(|err| error!("Failed to write the APNG: {err}")).is_ok()
+    filed.inspect_err(|err| error!("Failed to write the APNG: {err}")).is_ok()
+}
+
+pub(crate) fn pack(intake: Intake<'_>) -> Option<Vec<u8>> {
+    let config = intake.config;
+    let takes = takes(intake)?;
+    let mut out = Vec::new();
+
+    write(&mut out, config.width, config.height, config.fps, &takes).inspect_err(|err| error!("Failed to write the APNG: {err}")).ok()?;
+
+    Some(out)
 }
 
 #[cfg(test)]
@@ -313,7 +328,7 @@ mod tests {
     use image::AnimationDecoder;
     use image::codecs::png::PngDecoder;
 
-    use crate::systems::animation::export::{EncoderMessage, ExportConfig, ExportFormat};
+    use crate::systems::animation::export::{EncoderMessage, ExportConfig, ExportFormat, Feed};
 
     use super::*;
 
@@ -354,11 +369,8 @@ mod tests {
             tx.send(EncoderMessage::Finish).unwrap();
 
             let abort = AtomicBool::new(false);
-            assert!(export(Intake { config: &config, receiver: rx, emit: &|_| {}, abort: &abort }, &path));
-
-            let file = io::BufReader::new(fs::File::open(&path).unwrap());
-            let decoded = PngDecoder::new(file).unwrap().apng().unwrap().into_frames().collect_frames().unwrap();
-            let _ = fs::remove_file(&path);
+            let bytes = pack(Intake { config: &config, feed: Feed::Channel(rx), emit: &|_| {}, abort: &abort }).unwrap();
+            let decoded = PngDecoder::new(io::Cursor::new(bytes)).unwrap().apng().unwrap().into_frames().collect_frames().unwrap();
 
             // the two identical neighbors become one frame shown twice as long
             let expected = [(&first, 1), (&second, 2), (&empty, 1), (&first, 1)];

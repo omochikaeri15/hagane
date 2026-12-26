@@ -2,13 +2,18 @@ mod apng;
 mod avif;
 pub mod encoding;
 pub mod find_bounds;
+#[cfg(feature = "export")]
 pub mod find_loop;
 mod frames;
 mod gif;
 mod jxl;
+#[cfg(feature = "export")]
 pub mod leader;
 pub mod process;
+pub mod shoot;
 mod webp;
+
+pub use frames::Feed;
 
 use std::path::PathBuf;
 
@@ -19,7 +24,7 @@ use super::Role;
 
 pub const BACKGROUND: [u8; 4] = [80, 80, 80, 255];
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub enum ExportMode {
     Manual,
     Loop,
@@ -40,7 +45,7 @@ pub enum BoundsOutcome {
     Aborted,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct ShowcaseLengths {
     pub walk: i32,
     pub idle: i32,
@@ -64,14 +69,14 @@ impl ShowcaseLengths {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FrameTiming {
     pub mode: ExportMode,
     pub frame_start: i32,
     pub frame_end: i32,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ExportRequest {
     pub timing: FrameTiming,
     pub showcase: ShowcaseLengths,

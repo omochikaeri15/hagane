@@ -1,5 +1,6 @@
 mod controls;
 mod export;
+mod quick;
 pub(crate) mod gizmo;
 mod overlay;
 
@@ -18,7 +19,9 @@ use codex::graphics::animate::{FrameData, resolve_frame};
 use codex::graphics::rig::{self, Animation, BoundingBox, Model, Rig};
 use codex::graphics::tools::{joint, part};
 use foundry::domains::cat::animation as cat_animation;
+use foundry::domains::cat::scanner::CatEntry;
 use foundry::domains::enemy::animation as enemy_animation;
+use foundry::domains::enemy::scanner::EnemyEntry;
 use foundry::domains::settings::{CombatLayer, Overlays, Scope, ScrubBehavior, Settings, StudioSettings};
 use foundry::{Source, Vfs};
 use foundry::systems::animation::collision::{self, Combatant};
@@ -69,7 +72,9 @@ const NO_TINT: [f32; 4] = [0.0, 0.0, 0.0, 0.0];
 const CULL_SCALE: f32 = 100.0;
 const MIN_SELECTION_AREA: f32 = 25.0;
 const TOUCH: &str = "touch";
+const MOUSE: &str = "mouse";
 const SELECT_HINT: &str = "Drag to set the camera";
+const MOUSE_SELECT_HINT: &str = "Right click & drag to set camera";
 const EXPANDED_LABEL: &str = "Animation Expanded";
 const RESTORE_LABEL: &str = "Restore View";
 const EXPAND_SPAN: f32 = 14.0;
@@ -131,6 +136,8 @@ pub(super) struct Region {
 }
 
 pub(crate) fn provide() -> ViewerState {
+    export::provide();
+
     use_context_provider(|| ViewerState {
         selected_label: Signal::new(None),
         playing: Signal::new(true),
@@ -232,17 +239,28 @@ impl ViewerState {
 }
 
 #[derive(Clone)]
+pub(crate) enum Recipe {
+    Cat(Rc<CatEntry>, usize),
+    Enemy(Rc<EnemyEntry>),
+}
+
+#[derive(Clone)]
 pub(crate) struct Motions {
     key: String,
     set: Rc<MotionSet>,
     reads: Rc<[Box<str>]>,
+    recipe: Option<Recipe>,
 }
 
 impl Motions {
     pub(crate) fn of(key: String, build: impl FnOnce() -> MotionSet) -> Self {
         let (set, reads) = Vfs::witnessed(build);
 
-        Self { key, set: Rc::new(set), reads: reads.into_iter().collect() }
+        Self { key, set: Rc::new(set), reads: reads.into_iter().collect(), recipe: None }
+    }
+
+    fn cooked(self, recipe: Recipe) -> Self {
+        Self { recipe: Some(recipe), ..self }
     }
 
     pub(crate) fn set(&self) -> &MotionSet {
@@ -724,7 +742,7 @@ pub(crate) fn CatViewer(cat: SelectedCat, globals: Shared) -> Element {
     let library = use_context::<Library>();
     let generation = library.generation();
     let key = format!("{}:{generation}", cat_animation::set_id(&cat.0, form));
-    let motions = use_memo(use_reactive!(|(cat, form, key, globals)| Motions::of(key, || cat_animation::motions(&cat.0, form, &globals.0.vault().vfs))));
+    let motions = use_memo(use_reactive!(|(cat, form, key, globals)| Motions::of(key, || cat_animation::motions(&cat.0, form, &globals.0.vault().vfs)).cooked(Recipe::Cat(Rc::clone(&cat.0), form))));
 
     rsx! {
         Viewer { motions }
@@ -736,7 +754,7 @@ pub(crate) fn EnemyViewer(enemy: SelectedEnemy, globals: Shared) -> Element {
     let library = use_context::<Library>();
     let generation = library.generation();
     let key = format!("{}:{generation}", enemy_animation::set_id(&enemy.0));
-    let motions = use_memo(use_reactive!(|(enemy, key, globals)| Motions::of(key, || enemy_animation::motions(&enemy.0, &globals.0.vault().vfs))));
+    let motions = use_memo(use_reactive!(|(enemy, key, globals)| Motions::of(key, || enemy_animation::motions(&enemy.0, &globals.0.vault().vfs)).cooked(Recipe::Enemy(Rc::clone(&enemy.0)))));
 
     rsx! {
         Viewer { motions }
@@ -888,8 +906,10 @@ pub(crate) fn Viewer(motions: Memo<Motions>) -> Element {
         }
     };
     let captured_id = overlay_id.clone();
+    let hinter = capturer.clone();
     let mut track = use_signal(Track::default);
     let mut idle: Signal<Option<(f32, f32)>> = use_signal(|| None);
+    let mut swallowed = use_signal(|| false);
     let mut hover: Signal<Option<Grip>> = use_signal(|| None);
     let lens = move || View { size: *state.size.peek(), pan: *state.pan.peek(), zoom: *state.zoom.peek() };
     let reach = move |staged: &Staged| staged.placed(settings.peek().studio.entity);
@@ -964,6 +984,21 @@ pub(crate) fn Viewer(motions: Memo<Motions>) -> Element {
                             return;
                         }
 
+                        let framing = *state.selecting.peek();
+                        let moused = event.data().pointer_type() == MOUSE;
+
+                        swallowed.set(false);
+
+                        if framing && moused && event.data().trigger_button() == Some(MouseButton::Secondary) {
+                            swallowed.set(true);
+                            drawers.claim(event.data().pointer_id());
+                            capturer.host().capture_pointer(&captured_id, event.data().pointer_id());
+                            state.drag.set(None);
+                            state.selection.set(Some((at, at)));
+
+                            return;
+                        }
+
                         if event.data().trigger_button() != Some(MouseButton::Primary) {
                             return;
                         }
@@ -988,7 +1023,7 @@ pub(crate) fn Viewer(motions: Memo<Motions>) -> Element {
                             }
                         }
 
-                        if *state.selecting.peek() {
+                        if framing && !moused {
                             state.selection.set(Some((at, at)));
                         } else {
                             state.drag.set(Some(at));
@@ -1017,12 +1052,10 @@ pub(crate) fn Viewer(motions: Memo<Motions>) -> Element {
                             }
                         }
 
-                        if *state.selecting.peek() {
-                            let started = state.selection.peek().as_ref().map(|(start, _)| *start);
+                        let started = state.selection.peek().as_ref().map(|(start, _)| *start);
 
-                            if let Some(start) = started {
-                                state.selection.set(Some((start, (x, y))));
-                            }
+                        if let Some(start) = started.filter(|_| *state.selecting.peek()) {
+                            state.selection.set(Some((start, (x, y))));
 
                             return;
                         }
@@ -1073,7 +1106,7 @@ pub(crate) fn Viewer(motions: Memo<Motions>) -> Element {
                             }
                         }
 
-                        if *state.selecting.peek() {
+                        if *state.selecting.peek() && state.selection.peek().is_some() {
                             finish_selection(state);
                         }
                     },
@@ -1106,7 +1139,14 @@ pub(crate) fn Viewer(motions: Memo<Motions>) -> Element {
                             cancel_selection(state);
                         }
                     },
-                    oncontextmenu: move |event| event.prevent_default(),
+                    oncontextmenu: move |event| {
+                        event.prevent_default();
+
+                        if swallowed() {
+                            swallowed.set(false);
+                            event.stop_propagation();
+                        }
+                    },
                     onpointerleave: move |_| {
                         if hover.peek().is_some() && track.peek().grip.is_none() {
                             hover.set(None);
@@ -1134,7 +1174,7 @@ pub(crate) fn Viewer(motions: Memo<Motions>) -> Element {
                 }
             }
             if selecting {
-                div { class: "viewer-hint", div { class: "toast hint-banner", "{SELECT_HINT}" } }
+                div { class: "viewer-hint", div { class: "toast hint-banner", {if hinter.host().fine_pointer() { MOUSE_SELECT_HINT } else { SELECT_HINT }} } }
             }
             if !failed {
                 button { class: "{expand_class}", onclick: move |_| state.expanded.toggle(),
@@ -1146,6 +1186,7 @@ pub(crate) fn Viewer(motions: Memo<Motions>) -> Element {
                 }
             }
             Controls { motions, loaded, slots, surface }
+            export::Exporter { motions, loaded }
         }
     }
 }

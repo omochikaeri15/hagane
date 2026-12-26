@@ -1,5 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(feature = "export")]
 use std::thread;
+#[cfg(feature = "export")]
 use std::time::Duration;
 
 use codex::graphics::rig::{Animation, BoundingBox, Rig, Tolerance};
@@ -58,13 +60,21 @@ pub fn search(
             }
 
             if progress.advance().is_multiple_of(YIELD_INTERVAL) {
-                thread::sleep(Duration::from_millis(1));
+                rest();
             }
         }
     }
 
     settle(bounds)
 }
+
+#[cfg(feature = "export")]
+fn rest() {
+    thread::sleep(Duration::from_millis(1));
+}
+
+#[cfg(not(feature = "export"))]
+fn rest() {}
 
 fn resting(unit: &Rig, strictness: Tolerance, offset: Option<usize>, progress: &ProgressCounter) -> BoundsOutcome {
     info!("No animation to sweep, measuring the rig's resting pose instead");

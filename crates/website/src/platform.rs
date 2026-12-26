@@ -1,6 +1,7 @@
 pub mod battle;
 pub mod bulk;
 pub mod edit;
+pub mod export;
 pub mod mods;
 pub mod studio;
 
@@ -166,6 +167,9 @@ pub trait Host {
     fn download(&self, name: &str, mime: &str, bytes: Bytes);
     fn loop_track(&self, bytes: Bytes, mime: &str) -> Pending<bool>;
     fn hush_track(&self);
+    fn export(&self, job: export::Job, watch: Rc<dyn Fn(export::Event)>) -> Result<u32, Fault>;
+    fn abort_export(&self, id: u32);
+    fn films(&self) -> bool;
     fn can_copy(&self) -> bool;
     fn has_address_bar(&self) -> bool;
     fn copy_image(&self, png: Bytes) -> Pending<Result<(), Fault>>;

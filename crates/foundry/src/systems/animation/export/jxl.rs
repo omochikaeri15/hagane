@@ -10,8 +10,6 @@ mod tables;
 mod vardct;
 mod weighted;
 
-use std::{fs, path::Path};
-
 use tracing::error;
 
 use bits::BitWriter;
@@ -293,20 +291,18 @@ fn assemble(width: u32, height: u32, ticks_per_second: u32, frames: &[Placed<'_>
     writer.finish()
 }
 
-pub(crate) fn export(intake: Intake<'_>, path: &Path) -> bool {
+pub(crate) fn pack(intake: Intake<'_>) -> Option<Vec<u8>> {
     let config = intake.config;
     let options = Options { quality: config.quality_percent.clamp(1, 100) as u8, effort: config.compression_percent.min(100) as u8 };
     let (width, height) = (config.width, config.height);
     let deferred = rayon::current_num_threads() > 1;
-    let Some(takes) = frames::runs(intake, run_length(options), |before, _| Planner { run: Run::new(width, height, options, before.map(bounds)), deferred }, |draft: Draft| Some(draft.render()), None) else {
-        return false;
-    };
+    let takes = frames::runs(intake, run_length(options), |before, _| Planner { run: Run::new(width, height, options, before.map(bounds)), deferred }, |draft: Draft| Some(draft.render()), None)?;
     let Some(placed) = takes.iter().map(|take| take.payload.payload().map(|payload| Placed { ticks: take.ticks, payload })).collect::<Option<Vec<Placed<'_>>>>() else {
         error!("A JXL frame was left without a payload.");
-        return false;
+        return None;
     };
 
-    fs::write(path, assemble(width, height, config.fps, &placed)).inspect_err(|err| error!("Failed to write the JXL: {err}")).is_ok()
+    Some(assemble(width, height, config.fps, &placed))
 }
 
 fn bounds(rect: frames::Rect) -> Bounds {

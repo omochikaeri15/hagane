@@ -4,6 +4,7 @@ mod battle;
 mod bridge;
 mod domains;
 mod editing;
+mod exporter;
 mod film;
 mod history;
 mod mods;
@@ -31,7 +32,11 @@ use platform::Platform;
 
 fn main() {
     if let Ok(scope) = js_sys::global().dyn_into::<DedicatedWorkerGlobalScope>() {
-        worker::run(scope);
+        match scope.name() == exporter::NAME {
+            true => exporter::run(scope),
+            false => worker::run(scope),
+        }
+
         return;
     }
 

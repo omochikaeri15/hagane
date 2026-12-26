@@ -2,8 +2,6 @@ mod container;
 mod lossless;
 mod lossy;
 
-use std::{fs, path::Path};
-
 use tracing::error;
 
 use container::Rect;
@@ -286,21 +284,19 @@ fn encode_once(out: &mut Vec<u8>, rgba: &[u8], rect: Rect, options: Options, can
     container::chunk(out, *b"VP8 ", &color);
 }
 
-pub(crate) fn export(intake: Intake<'_>, path: &Path) -> bool {
+pub(crate) fn pack(intake: Intake<'_>) -> Option<Vec<u8>> {
     let config = intake.config;
     let options = Options { quality: config.quality_percent.clamp(1, 100) as u8, effort: config.compression_percent.min(100) as u8 };
     let (width, height) = (config.width, config.height);
     let deferred = rayon::current_num_threads() > 1;
-    let Some(takes) = frames::runs(intake, run_length(options), |before, _| Planner { run: Run::new(width, height, options, before.map(bounds)), deferred }, |draft: Draft| Some(draft.render()), None) else {
-        return false;
-    };
+    let takes = frames::runs(intake, run_length(options), |before, _| Planner { run: Run::new(width, height, options, before.map(bounds)), deferred }, |draft: Draft| Some(draft.render()), None)?;
     let mut payloads: Vec<&[u8]> = Vec::with_capacity(takes.len());
 
     for take in &takes {
         let earlier = take.payload.back().and_then(|back| payloads.len().checked_sub(back)).and_then(|from| payloads.get(from).copied());
         let Some(payload) = take.payload.payload().or(earlier) else {
             error!("A WebP frame was left without a payload.");
-            return false;
+            return None;
         };
 
         payloads.push(payload);
@@ -308,7 +304,7 @@ pub(crate) fn export(intake: Intake<'_>, path: &Path) -> bool {
 
     let placed: Vec<Placed<'_>> = takes.iter().zip(payloads).map(|(take, payload)| Placed { ticks: take.ticks, payload }).collect();
 
-    fs::write(path, assemble(width, height, config.fps, &placed)).inspect_err(|err| error!("Failed to write the WebP: {err}")).is_ok()
+    Some(assemble(width, height, config.fps, &placed))
 }
 
 fn bounds(rect: frames::Rect) -> Bounds {

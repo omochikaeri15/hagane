@@ -1,7 +1,7 @@
 pub mod alpha;
 pub mod authoring;
 pub mod collision;
-#[cfg(feature = "export")]
+#[cfg(feature = "encode")]
 pub mod export;
 pub mod overlay;
 pub mod paint;

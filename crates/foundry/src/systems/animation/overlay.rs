@@ -8,7 +8,7 @@ use image::RgbaImage;
 use crate::domains::settings::AnimSettings;
 use crate::systems::raster::{self, Alpha, Batch, Texture, Vertex};
 
-use super::collision::{Mark, LINE_WIDTH, OUTLINE_WIDTH};
+use super::collision::{self, Combatant, Mark, LINE_WIDTH, OUTLINE_WIDTH};
 use super::multiply_mat3;
 use super::paint::part_vertices;
 
@@ -47,7 +47,20 @@ pub struct Pose<'a> {
     pub frames: &'a [FrameData],
 }
 
+pub struct Marking<'a> {
+    pub show: &'a AnimSettings,
+    pub combat: Option<&'a Combatant>,
+    pub attacking: bool,
+    pub reach: Option<BoundingBox>,
+    pub period: Option<i32>,
+    pub played: f32,
+}
+
 impl View {
+    pub fn exported(width: f32, height: f32, region_x: f32, region_y: f32, zoom: f32) -> Self {
+        Self { size: (width, height), pan: (-region_x - width / (2.0 * zoom), -region_y - height / (2.0 * zoom)), zoom }
+    }
+
     pub fn to_screen(self, x: f32, y: f32) -> (f32, f32) {
         (self.size.0 / 2.0 + (x + self.pan.0) * self.zoom, self.size.1 / 2.0 + (y + self.pan.1) * self.zoom)
     }
@@ -71,6 +84,31 @@ pub fn combat(marks: Vec<Mark>) -> impl Iterator<Item = Shape> {
             stroke: Some((color, OUTLINE_WIDTH)),
         },
     })
+}
+
+pub fn marked(pose: &Pose<'_>, view: &View, marking: &Marking<'_>) -> Vec<Shape> {
+    let look = marking.show.combat_look();
+    let mut held = Vec::new();
+
+    if let Some(combatant) = marking.combat.filter(|_| marking.show.show_combat) {
+        let stance = collision::Pose { rig: pose.rig, anim: pose.anim, frame: pose.frame, offset: pose.offset, zoom: view.zoom, crest: marking.reach.map(|reach| reach.min_y) };
+        let glow = |_: usize, landed: i32| match marking.attacking {
+            true => collision::glow(look.fade, marking.period, marking.played, landed),
+            false => 0.0,
+        };
+
+        held.extend(combat(collision::posed(&combatant.profile, look, &stance, |x, y| view.to_screen(x, y), glow)));
+    }
+
+    held.extend(shapes(pose, marking.reach, view, marking.show));
+    held
+}
+
+pub fn render(sheet: Option<&RgbaImage>, frames: &[FrameData], view: &View, shapes: &[Shape], background: [u8; 4], width: u32, height: u32) -> Vec<u8> {
+    let mut pixels = background.repeat(width as usize * height as usize);
+
+    paint(&mut pixels, width, height, sheet, frames, view, shapes);
+    pixels.chunks_exact(width as usize * 4).rev().flatten().copied().collect()
 }
 
 pub fn shapes(pose: &Pose<'_>, reach: Option<BoundingBox>, view: &View, show: &AnimSettings) -> Vec<Shape> {

@@ -12,9 +12,7 @@ mod tables;
 mod tile;
 mod transform;
 
-use std::{fs, num::NonZero, panic, path::Path, thread};
-
-use tracing::error;
+use std::{num::NonZero, panic, thread};
 
 use header::{Controls, Stream};
 use model::Model;
@@ -247,16 +245,14 @@ fn assemble(width: u32, height: u32, ticks_per_second: u32, frames: &[Placed<'_>
     container::assemble(width, height, ticks_per_second, frames)
 }
 
-pub(crate) fn export(intake: Intake<'_>, path: &Path) -> bool {
+pub(crate) fn pack(intake: Intake<'_>) -> Option<Vec<u8>> {
     let config = intake.config;
     let options = Options { quality: config.quality_percent.clamp(1, 100) as u8, effort: config.compression_percent.min(100) as u8 };
     let (width, height) = (config.width, config.height);
-    let Some(takes) = frames::runs(intake, run_length(options), |before, _| Run::new(width, height, options, before.map(bounds)), Some, Some(Vec::clone)) else {
-        return false;
-    };
+    let takes = frames::runs(intake, run_length(options), |before, _| Run::new(width, height, options, before.map(bounds)), Some, Some(Vec::clone))?;
     let placed: Vec<Placed<'_>> = takes.iter().map(|take| Placed { ticks: take.ticks, payload: &take.payload }).collect();
 
-    fs::write(path, assemble(width, height, config.fps, &placed)).inspect_err(|err| error!("Failed to write the AVIF: {err}")).is_ok()
+    Some(assemble(width, height, config.fps, &placed))
 }
 
 fn bounds(rect: frames::Rect) -> Bounds {

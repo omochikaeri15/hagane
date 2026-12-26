@@ -28,6 +28,7 @@ pub struct Remembered {
     pub export_quality: Option<i32>,
     pub export_compression: Option<i32>,
     pub export_background: bool,
+    pub export_debug: bool,
     pub background_quality: Option<i32>,
     pub background_compression: Option<i32>,
     pub background_format: u8,

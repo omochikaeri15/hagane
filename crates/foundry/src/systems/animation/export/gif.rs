@@ -1,9 +1,7 @@
 mod lzw;
 mod quantize;
 
-use std::fs;
-use std::io::{self, BufWriter, Write};
-use std::path::Path;
+use std::io::{self, Write};
 
 use tracing::error;
 
@@ -206,9 +204,8 @@ fn hundredths(ticks: u32, fps: u32) -> u32 {
     ((u64::from(ticks) * 200 + u64::from(fps)) / (u64::from(fps) * 2)) as u32
 }
 
-fn write(path: &Path, width: u32, height: u32, fps: u32, takes: &[Take<Picture>]) -> io::Result<()> {
+fn write(mut out: impl Write, width: u32, height: u32, fps: u32, takes: &[Take<Picture>]) -> io::Result<()> {
     let side = |value: u32| u16::try_from(value).map(u16::to_le_bytes).map_err(|_| io::Error::other("the canvas is too large for a GIF"));
-    let mut out = BufWriter::new(fs::File::create(path)?);
     let rate = fps.max(1);
     let mut elapsed = 0u32;
     let mut written = 0u32;
@@ -249,16 +246,34 @@ fn write(path: &Path, width: u32, height: u32, fps: u32, takes: &[Take<Picture>]
     out.flush()
 }
 
-pub(crate) fn export(intake: Intake<'_>, path: &Path) -> bool {
+fn takes(intake: Intake<'_>) -> Option<Vec<Take<Picture>>> {
     let config = intake.config;
     let tuning = Tuning::new(config.quality_percent, config.compression_percent);
     let (width, opaque) = (config.width as usize, config.background);
     let finish = |draft: Draft| Some(draw(&draft.pixels, tuning, draft.rect, draft.dispose));
-    let Some(takes) = frames::runs(intake, RUN_LENGTH, |_, _| Strip { width, opaque, cleared: None, canvas: Vec::new() }, finish, None) else {
+
+    frames::runs(intake, RUN_LENGTH, |_, _| Strip { width, opaque, cleared: None, canvas: Vec::new() }, finish, None)
+}
+
+#[cfg(feature = "export")]
+pub(crate) fn export(intake: Intake<'_>, path: &std::path::Path) -> bool {
+    let config = intake.config;
+    let Some(takes) = takes(intake) else {
         return false;
     };
+    let filed = std::fs::File::create(path).and_then(|file| write(std::io::BufWriter::new(file), config.width, config.height, config.fps, &takes));
 
-    write(path, config.width, config.height, config.fps, &takes).inspect_err(|err| error!("Failed to write the GIF: {err}")).is_ok()
+    filed.inspect_err(|err| error!("Failed to write the GIF: {err}")).is_ok()
+}
+
+pub(crate) fn pack(intake: Intake<'_>) -> Option<Vec<u8>> {
+    let config = intake.config;
+    let takes = takes(intake)?;
+    let mut out = Vec::new();
+
+    write(&mut out, config.width, config.height, config.fps, &takes).inspect_err(|err| error!("Failed to write the GIF: {err}")).ok()?;
+
+    Some(out)
 }
 
 #[cfg(test)]

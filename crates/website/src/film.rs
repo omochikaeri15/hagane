@@ -89,6 +89,9 @@ mod codecs {
         #[wasm_bindgen(constructor, catch)]
         pub fn new(source: &HtmlCanvasElement, init: &Object) -> Result<VideoFrame, JsValue>;
 
+        #[wasm_bindgen(constructor, catch)]
+        pub fn from_pixels(pixels: &Uint8Array, init: &Object) -> Result<VideoFrame, JsValue>;
+
         #[wasm_bindgen(method)]
         pub fn close(this: &VideoFrame);
 
@@ -206,6 +209,100 @@ pub(crate) fn supported() -> bool {
     ["VideoEncoder", "VideoFrame", "AudioEncoder", "AudioData", "OfflineAudioContext"].iter().all(|name| global_has(name))
 }
 
+pub(crate) fn films() -> bool {
+    ["VideoEncoder", "VideoFrame"].iter().all(|name| global_has(name))
+}
+
+pub(crate) struct Clip {
+    encoder: VideoEncoder,
+    chunks: Chunks,
+    broken: Broken,
+    hooks: (Output, Failure),
+    size: (u32, u32),
+    drawn: usize,
+}
+
+impl Clip {
+    pub(crate) async fn open(width: u32, height: u32, quality: u32, compression: u32) -> Result<Self, String> {
+        if !films() {
+            return Err("this browser cannot encode video".to_owned());
+        }
+
+        let config = video_config(width, height, quality, compression).await?;
+        let chunks: Chunks = Rc::default();
+        let broken: Broken = Rc::default();
+        let hooks = collector(&chunks, &broken);
+        let encoder = VideoEncoder::new(&object(&[("output", hooks.0.as_ref().clone()), ("error", hooks.1.as_ref().clone())])).map_err(describe)?;
+
+        encoder.configure(&config).map_err(describe)?;
+
+        Ok(Self { encoder, chunks, broken, hooks, size: (width, height), drawn: 0 })
+    }
+
+    pub(crate) fn add(&mut self, pixels: &[u8]) -> Result<(), String> {
+        if let Some(reason) = self.broken.borrow().clone() {
+            return Err(reason);
+        }
+
+        let init = object(&[
+            ("format", JsValue::from_str("RGBA")),
+            ("codedWidth", JsValue::from(self.size.0)),
+            ("codedHeight", JsValue::from(self.size.1)),
+            ("timestamp", JsValue::from((self.drawn as f64 * MICROS / FPS).round())),
+            ("duration", JsValue::from((MICROS / FPS).round())),
+        ]);
+        let shot = VideoFrame::from_pixels(&Uint8Array::from(pixels), &init).map_err(describe)?;
+        let encoded = self.encoder.encode(&shot, &object(&[("keyFrame", JsValue::from(self.drawn.is_multiple_of(KEY_EVERY)))]));
+
+        shot.close();
+        encoded.map_err(describe)?;
+        self.drawn += 1;
+
+        Ok(())
+    }
+
+    pub(crate) fn crowded(&self) -> bool {
+        self.encoder.encode_queue_size() > QUEUE_LIMIT
+    }
+
+    pub(crate) async fn finish(self) -> Result<Vec<u8>, String> {
+        JsFuture::from(self.encoder.flush()).await.map_err(describe)?;
+
+        let _ = self.encoder.close();
+
+        if let Some(reason) = self.broken.borrow().clone() {
+            return Err(reason);
+        }
+
+        drop(self.hooks);
+
+        let mut video = std::mem::take(&mut *self.chunks.borrow_mut());
+        let sink = Sink::default();
+
+        steady(&mut video);
+
+        if video.windows(2).any(|pair| pair[1].at < pair[0].at) {
+            return Err(REORDERED.to_owned());
+        }
+
+        let mut muxer = MuxerBuilder::new(sink.clone()).video(VideoCodec::H264, self.size.0, self.size.1, FPS).build().map_err(|err| format!("the video could not be started: {err}"))?;
+        let step = MICROS / FPS;
+        let delay = video.iter().enumerate().map(|(index, chunk)| index as f64 * step - chunk.at).fold(0.0, f64::max).ceil();
+
+        for (index, chunk) in video.into_iter().enumerate() {
+            muxer
+                .write_video_with_dts((chunk.at + delay) / MICROS, index as f64 * step / MICROS, &chunk.data, chunk.key)
+                .map_err(|err| format!("a frame could not be written: {err}"))?;
+        }
+
+        muxer.finish().map_err(|err| format!("the video could not be finished: {err}"))?;
+
+        let bytes = std::mem::take(&mut *sink.0.borrow_mut());
+
+        Ok(bytes)
+    }
+}
+
 fn clock() -> f64 {
     web_sys::window().and_then(|window| window.performance()).map_or(0.0, |performance| performance.now())
 }
@@ -249,16 +346,16 @@ fn level(width: u32, height: u32) -> u8 {
     LEVELS.iter().find(|(_, frame, second)| blocks <= *frame && rate <= *second).map_or(0x3c, |(level, _, _)| *level)
 }
 
-async fn video_config(width: u32, height: u32, filming: &Filming) -> Result<Object, String> {
+async fn video_config(width: u32, height: u32, quality: u32, compression: u32) -> Result<Object, String> {
     let level = level(width, height);
-    let latency = if filming.compression >= QUALITY_MODE { "quality" } else { "realtime" };
+    let latency = if compression >= QUALITY_MODE { "quality" } else { "realtime" };
 
     for profile in PROFILES {
         let config = object(&[
             ("codec", JsValue::from_str(&format!("avc1.{profile}{level:02x}"))),
             ("width", JsValue::from(width)),
             ("height", JsValue::from(height)),
-            ("bitrate", JsValue::from(bitrate(width, height, filming.quality))),
+            ("bitrate", JsValue::from(bitrate(width, height, quality))),
             ("bitrateMode", JsValue::from_str("variable")),
             ("framerate", JsValue::from(FPS)),
             ("latencyMode", JsValue::from_str(latency)),
@@ -374,7 +471,7 @@ async fn shoot(filming: &Filming, wiring: &Wiring, mut receiver: UnboundedReceiv
 
     let opened = next(&mut receiver).await?;
     let (width, height) = opened.size;
-    let video_config = video_config(width, height, filming).await?;
+    let video_config = video_config(width, height, filming.quality, filming.compression).await?;
     let (audio_config, sound) = audio_config().await?;
     let mut room = Darkroom::open(width, height).await?;
     let video_chunks: Chunks = Rc::default();

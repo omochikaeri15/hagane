@@ -1,17 +1,41 @@
+#[cfg(feature = "export")]
 use std::fs;
+#[cfg(feature = "export")]
 use std::io::{BufWriter, Cursor, Write};
+#[cfg(feature = "export")]
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
+#[cfg(feature = "export")]
+use std::sync::atomic::Ordering;
+#[cfg(feature = "export")]
 use std::sync::mpsc;
 
 use image::RgbaImage;
-use tracing::{error, info, warn};
+use tracing::error;
+#[cfg(feature = "export")]
+use tracing::{info, warn};
 
 use crate::systems::animation::alpha;
 
 use super::frames::Intake;
-use super::{apng, avif, gif, jxl, webp, EncoderMessage, EncoderStatus, ExportConfig, ExportFormat};
+use super::{apng, avif, gif, jxl, webp, EncoderStatus, ExportConfig, ExportFormat, Feed};
+#[cfg(feature = "export")]
+use super::EncoderMessage;
 
+pub fn encode(config: &ExportConfig, feed: Feed<'_>, emit: &(dyn Fn(EncoderStatus) + Sync), abort: &AtomicBool) -> Option<Vec<u8>> {
+    let intake = Intake { config, feed, emit, abort };
+
+    match config.format {
+        ExportFormat::Gif => gif::pack(intake),
+        ExportFormat::Png => apng::pack(intake),
+        ExportFormat::Avif => avif::pack(intake),
+        ExportFormat::Jxl => jxl::pack(intake),
+        ExportFormat::WebP => webp::pack(intake),
+        ExportFormat::Mp4 | ExportFormat::Mkv | ExportFormat::Webm | ExportFormat::Zip => None,
+    }
+}
+
+#[cfg(feature = "export")]
 pub(crate) fn encode_native(
     config: ExportConfig,
     receiver: mpsc::Receiver<EncoderMessage>,
@@ -20,11 +44,11 @@ pub(crate) fn encode_native(
     abort_signal: &AtomicBool
 ) -> bool {
     match config.format {
-        ExportFormat::Gif => return gif::export(Intake { config: &config, receiver, emit, abort: abort_signal }, temp_path),
-        ExportFormat::Png => return apng::export(Intake { config: &config, receiver, emit, abort: abort_signal }, temp_path),
-        ExportFormat::Avif => return avif::export(Intake { config: &config, receiver, emit, abort: abort_signal }, temp_path),
-        ExportFormat::Jxl => return jxl::export(Intake { config: &config, receiver, emit, abort: abort_signal }, temp_path),
-        ExportFormat::WebP => return webp::export(Intake { config: &config, receiver, emit, abort: abort_signal }, temp_path),
+        ExportFormat::Gif => return gif::export(Intake { config: &config, feed: Feed::Channel(receiver), emit, abort: abort_signal }, temp_path),
+        ExportFormat::Png => return apng::export(Intake { config: &config, feed: Feed::Channel(receiver), emit, abort: abort_signal }, temp_path),
+        ExportFormat::Avif | ExportFormat::Jxl | ExportFormat::WebP => {
+            return encode(&config, Feed::Channel(receiver), emit, abort_signal).is_some_and(|bytes| fs::write(temp_path, bytes).inspect_err(|err| error!("Failed to write the export: {err}")).is_ok());
+        }
         _ => {}
     }
 
@@ -102,7 +126,7 @@ pub(crate) fn encode_native(
     is_success
 }
 
-pub(crate) fn prepare_image(mut pixel_buffer: Vec<u8>, width: u32, height: u32, is_opaque_background: bool) -> RgbaImage {
+pub fn prepare_image(mut pixel_buffer: Vec<u8>, width: u32, height: u32, is_opaque_background: bool) -> RgbaImage {
     if is_opaque_background {
         for chunk in pixel_buffer.as_chunks_mut::<4>().0 {
             chunk[3] = 255;

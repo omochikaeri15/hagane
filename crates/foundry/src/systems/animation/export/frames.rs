@@ -25,9 +25,30 @@ pub(crate) struct Rect {
     pub height: u32,
 }
 
+pub enum Feed<'a> {
+    Channel(Receiver<EncoderMessage>),
+    Pull(Box<dyn FnMut() -> Option<EncoderMessage> + 'a>),
+}
+
+impl Feed<'_> {
+    fn recv(&mut self) -> Option<EncoderMessage> {
+        match self {
+            Feed::Channel(receiver) => receiver.recv().ok(),
+            Feed::Pull(next) => Some(next().unwrap_or(EncoderMessage::Finish)),
+        }
+    }
+
+    fn try_recv(&mut self) -> Option<EncoderMessage> {
+        match self {
+            Feed::Channel(receiver) => receiver.try_recv().ok(),
+            Feed::Pull(_) => None,
+        }
+    }
+}
+
 pub(crate) struct Intake<'a> {
     pub config: &'a ExportConfig,
-    pub receiver: Receiver<EncoderMessage>,
+    pub feed: Feed<'a>,
     pub emit: &'a (dyn Fn(EncoderStatus) + Sync),
     pub abort: &'a AtomicBool,
 }
@@ -134,20 +155,20 @@ fn prepare(raw: &[u8], width: u32, height: u32, opaque: bool) -> Ready {
     Ready { pixels, content, hash: digest.finish() }
 }
 
-fn gather(receiver: &Receiver<EncoderMessage>, limit: usize) -> (Vec<(Vec<u8>, u32, u32)>, bool) {
+fn gather(feed: &mut Feed<'_>, limit: usize) -> (Vec<(Vec<u8>, u32, u32)>, bool) {
     let mut batch = Vec::with_capacity(limit);
 
-    match receiver.recv() {
-        Ok(EncoderMessage::Frame(raw, width, height, _)) => batch.push((raw, width, height)),
-        Ok(EncoderMessage::Finish) => return (batch, true),
-        Err(_) => return (batch, false),
+    match feed.recv() {
+        Some(EncoderMessage::Frame(raw, width, height, _)) => batch.push((raw, width, height)),
+        Some(EncoderMessage::Finish) => return (batch, true),
+        None => return (batch, false),
     }
 
     while batch.len() < limit {
-        match receiver.try_recv() {
-            Ok(EncoderMessage::Frame(raw, width, height, _)) => batch.push((raw, width, height)),
-            Ok(EncoderMessage::Finish) => return (batch, true),
-            Err(_) => break,
+        match feed.try_recv() {
+            Some(EncoderMessage::Frame(raw, width, height, _)) => batch.push((raw, width, height)),
+            Some(EncoderMessage::Finish) => return (batch, true),
+            None => break,
         }
     }
 
@@ -225,7 +246,7 @@ fn stretch<C: Chain>(stretch: &Stretch, weights: &[u32], tally: &Tally<'_>, star
 }
 
 pub(crate) fn runs<C: Chain, P: Send + Weighed>(intake: Intake<'_>, length: usize, start: impl Fn(Option<Rect>, bool) -> C + Sync, finish: impl Fn(C::Payload) -> Option<P> + Sync, reuse: Option<fn(&P) -> P>) -> Option<Vec<Take<P>>> {
-    let Intake { config, receiver, emit, abort } = intake;
+    let Intake { config, mut feed, emit, abort } = intake;
     let (width, height) = (config.width, config.height);
     let wanted = width as usize * height as usize * PIXEL;
     let length = length.max(1);
@@ -247,7 +268,7 @@ pub(crate) fn runs<C: Chain, P: Send + Weighed>(intake: Intake<'_>, length: usiz
     let mut written = 0u64;
 
     loop {
-        let (batch, finished) = gather(&receiver, threads * 2);
+        let (batch, finished) = gather(&mut feed, threads * 2);
 
         if abort.load(Ordering::Relaxed) {
             info!("Export encoding aborted after {seen} frames.");
@@ -475,7 +496,7 @@ mod tests {
         tx.send(EncoderMessage::Finish).unwrap();
 
         let abort = AtomicBool::new(false);
-        runs(Intake { config: &config, receiver: rx, emit, abort: &abort }, length, |before, opening| Echo { before, opening, pushed: 0 }, Some, reuse).unwrap()
+        runs(Intake { config: &config, feed: Feed::Channel(rx), emit, abort: &abort }, length, |before, opening| Echo { before, opening, pushed: 0 }, Some, reuse).unwrap()
     }
 
     fn spot(x: u32, y: u32) -> Option<Rect> {

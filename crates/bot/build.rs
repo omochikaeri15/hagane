@@ -91,13 +91,14 @@ const STAGE: [&str; 7] = [
     "../foundry/src/common/gfx.rs",
 ];
 
-const NOT_DRAWING: [&str; 7] = [
+const NOT_DRAWING: [&str; 8] = [
     "../codex/src/graphics/backdrop.rs",
     "../foundry/src/systems/animation/authoring.rs",
     "../foundry/src/systems/animation/posing.rs",
     "../foundry/src/systems/animation/export/apng.rs",
     "../foundry/src/systems/animation/export/find_loop.rs",
     "../foundry/src/systems/animation/export/jxl.rs",
+    "../foundry/src/systems/animation/export/shoot.rs",
     "../foundry/src/common/formats/json.rs",
 ];
 

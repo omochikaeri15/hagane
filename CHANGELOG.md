@@ -6,6 +6,7 @@ Changes:
 - Bot can now play audio by wiki-defined name.
 - Overhauled website "Mods" feature, website can now make mods.
 - Ported "Studio" to desktop website.
+- Website has proper animation export, mobile can include debug.
 
 Bug Fixes:
 - Fixed a bug that caused certain letters to sit too high for generated nameplates.

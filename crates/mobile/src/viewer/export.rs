@@ -7,13 +7,14 @@ use std::time::{Duration, Instant};
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use tracing::{error, warn};
 
-use codex::graphics::animate::resolve_frame;
 use codex::graphics::rig::{Animation, Rig};
 use foundry::Source;
 use foundry::common::job::ProgressCounter;
-use foundry::systems::animation::export::process::calculate_export_time;
-use foundry::systems::animation::export::{BACKGROUND, BoundsOutcome, EncoderMessage, EncoderStatus, ExportFormat, ExportMode, ExportRequest, FrameTiming, LoopStatus, ShowcaseLengths, find_bounds, find_loop, leader, process};
-use foundry::systems::animation::{Loop, Role, name_prefix, paint};
+use foundry::domains::settings::AnimSettings;
+use foundry::systems::animation::collision::Combatant;
+use foundry::systems::animation::export::shoot::{Marks, Shoot, Showcase};
+use foundry::systems::animation::export::{BoundsOutcome, EncoderMessage, EncoderStatus, ExportFormat, ExportMode, ExportRequest, FrameTiming, LoopStatus, ShowcaseLengths, find_bounds, find_loop, leader, process};
+use foundry::systems::animation::{Loop, Role, name_prefix};
 
 use crate::pages::Context;
 use crate::{AppWindow, DialogKind, Export, Shell, Tone, bridge, delivery};
@@ -29,7 +30,6 @@ const PERCENT_MAX: i32 = 100;
 const SHOWN_SECS: f32 = 3.0;
 const POLL_MS: u64 = 100;
 const FORMATS: [ExportFormat; 6] = [ExportFormat::Gif, ExportFormat::WebP, ExportFormat::Zip, ExportFormat::Png, ExportFormat::Jxl, ExportFormat::Avif];
-const CLEAR: [u8; 4] = [0, 0, 0, 0];
 
 enum Outcome {
     Completed,
@@ -113,6 +113,7 @@ pub struct Form {
     compression_percent_str: String,
     background: bool,
     user_bg_preference: bool,
+    debug: bool,
     job: Option<Job>,
     loop_job: Option<Search>,
     bounds_job: Option<Search>,
@@ -174,6 +175,7 @@ impl Default for Form {
             compression_percent_str: String::new(),
             background: false,
             user_bg_preference: false,
+            debug: false,
             job: None,
             loop_job: None,
             bounds_job: None,
@@ -248,6 +250,7 @@ impl Form {
             mode: previous.mode.clone(),
             background: memory.export_background,
             user_bg_preference: memory.export_background,
+            debug: memory.export_debug,
             quality_percent: memory.export_quality.unwrap_or(80),
             quality_percent_str: memory.export_quality.map_or_else(String::new, |value| value.to_string()),
             compression_percent: memory.export_compression.unwrap_or(30),
@@ -657,6 +660,16 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) {
     });
 
     let (ctx, weak) = on(context, window);
+    export.on_toggle_debug(move |enabled| {
+        form(&ctx).export.debug = enabled;
+        ctx.memory.update(|memory| memory.export_debug = enabled);
+
+        if let Some(ui) = weak.upgrade() {
+            refresh(&ui, &ctx);
+        }
+    });
+
+    let (ctx, weak) = on(context, window);
     export.on_begin(move || {
         if let Some(ui) = weak.upgrade() {
             begin(&ui, &ctx);
@@ -970,6 +983,7 @@ pub fn refresh(ui: &AppWindow, context: &Rc<Context>) {
     export.set_quality(f.quality_percent_str.as_str().into());
     export.set_compression(f.compression_percent_str.as_str().into());
     export.set_background(f.background);
+    export.set_debug(f.debug);
     export.set_status(status.into());
     export.set_ratio(ratio);
     export.set_export_label(export_label.into());
@@ -1010,62 +1024,43 @@ struct RenderJob {
     height: u32,
     fps: i32,
     background: bool,
+    marks: Option<(AnimSettings, Option<Combatant>)>,
     tx: mpsc::Sender<EncoderMessage>,
     abort: Arc<AtomicBool>,
     progress: Arc<AtomicI32>,
 }
 
-struct ShowcaseMotions {
-    walk: Option<(Animation, Loop)>,
-    idle: Option<(Animation, Loop)>,
-    attack: Option<(Animation, Loop)>,
-    kb: Option<(Animation, Loop)>,
-}
+fn staged(roles: &[(Role, Loop, Source)]) -> Showcase {
+    let parse = |role: Role| -> Option<(Animation, Loop)> {
+        let (_, looping, source) = roles.iter().find(|(known, _, _)| *known == role)?;
+        let bytes = source.read().ok()?;
 
-impl ShowcaseMotions {
-    fn load(roles: &[(Role, Loop, Source)]) -> Self {
-        let parse = |role: Role| -> Option<(Animation, Loop)> {
-            let (_, looping, source) = roles.iter().find(|(known, _, _)| *known == role)?;
-            let bytes = source.read().ok()?;
+        Animation::parse(&bytes).ok().map(|anim| (anim, *looping))
+    };
 
-            Animation::parse(&bytes).ok().map(|anim| (anim, *looping))
-        };
-
-        Self { walk: parse(Role::Walk), idle: parse(Role::Idle), attack: parse(Role::Attack), kb: parse(Role::Knockback) }
-    }
-
-    fn get(&self, role: Role) -> Option<(&Animation, Loop)> {
-        let shown = match role {
-            Role::Walk => &self.walk,
-            Role::Idle => &self.idle,
-            Role::Attack => &self.attack,
-            Role::Knockback => &self.kb,
-        };
-
-        shown.as_ref().map(|(anim, looping)| (anim, *looping))
-    }
+    Showcase { walk: parse(Role::Walk), idle: parse(Role::Idle), attack: parse(Role::Attack), kb: parse(Role::Knockback) }
 }
 
 fn render(job: RenderJob) {
-    let motions = (job.timing.mode == ExportMode::Showcase).then(|| ShowcaseMotions::load(&job.roles));
-    let frame_count = (job.timing.frame_end - job.timing.frame_start).abs() + 1;
+    let motions = (job.timing.mode == ExportMode::Showcase).then(|| staged(&job.roles));
     let delay_ms = (1000.0 / job.fps.max(1) as f32) as u32;
-    let background = if job.background { BACKGROUND } else { CLEAR };
-    let view_proj = paint::export_view_proj(job.width as f32, job.height as f32, job.region.0, job.region.1, job.zoom);
-    let seat = |progress: i32| match &motions {
-        Some(motions) => {
-            let (role, time) = job.lengths.segment(progress);
-            let shown = motions.get(role);
-            let at = shown.map_or(0.0, |(anim, looping)| calculate_export_time(&job.timing, Some(anim), looping, time, progress));
-
-            (shown.map(|(anim, _)| anim), at)
-        }
-        None => {
-            let animation = job.animation.as_deref();
-
-            (animation, calculate_export_time(&job.timing, animation, job.looping, 0.0, progress))
-        }
+    let shoot = Shoot {
+        rig: &job.rig,
+        animation: job.animation.as_deref(),
+        looping: job.looping,
+        showcase: motions.as_ref(),
+        offset: job.offset,
+        timing: &job.timing,
+        lengths: job.lengths,
+        region: job.region,
+        zoom: job.zoom,
+        width: job.width,
+        height: job.height,
+        background: job.background,
+        marks: job.marks.as_ref().map(|(show, combat)| Marks { show, combat: combat.as_ref() }),
     };
+    let frame_count = shoot.length();
+    let reach = shoot.reach();
 
     for progress in 0..frame_count {
         if job.abort.load(Ordering::Relaxed) {
@@ -1073,12 +1068,7 @@ fn render(job: RenderJob) {
             return;
         }
 
-        let (animation, frame_time) = seat(progress);
-        let mut parts = resolve_frame(&job.rig, animation, frame_time.floor() as i32, job.offset);
-
-        paint::flatten_glow(&mut parts);
-
-        let pixels = paint::render_parts(job.rig.sheet.image_data.as_deref(), &parts, &view_proj, background, job.width, job.height);
+        let pixels = shoot.frame(progress, reach);
 
         if job.tx.send(EncoderMessage::Frame(pixels, job.width, job.height, delay_ms)).is_err() {
             warn!("The encoder closed mid-export, the render loop stops");
@@ -1168,6 +1158,7 @@ fn begin(ui: &AppWindow, context: &Rc<Context>) {
             height: request.height.max(1),
             fps: state.export.fps,
             background: state.export.background,
+            marks: state.export.debug.then(|| (context.state.settings().animation.clone(), state.motion().and_then(|motion| motion.combat.clone()))),
             tx: frame_tx,
             abort: Arc::clone(&abort),
             progress: Arc::clone(&progress),

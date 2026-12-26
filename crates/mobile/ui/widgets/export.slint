@@ -41,6 +41,7 @@ export global Export {
     in-out property <string> quality;
     in-out property <string> compression;
     in-out property <bool> background;
+    in-out property <bool> debug;
     in property <string> status: "Ready";
     in property <float> ratio: 1.0;
     in property <string> export-label: "No Camera Set";
@@ -63,6 +64,7 @@ export global Export {
     callback set-quality(string);
     callback set-compression(string);
     callback toggle-background(bool);
+    callback toggle-debug(bool);
     callback begin();
     callback find-loop();
     callback use-bounds();
@@ -167,6 +169,7 @@ export component ExportDialog inherits Dialog {
                     Field { label: "Quality %"; Small { placeholder: "80"; text <=> Export.quality; edited(value) => { Export.set-quality(value); } } }
                     Field { label: "Compress %"; Small { placeholder: "30"; text <=> Export.compression; edited(value) => { Export.set-compression(value); } } }
                     Toggle { value: Export.background; label: "Background"; text-size: 13px; track-width: 40px; track-height: 20px; changed(value) => { Export.toggle-background(value); } }
+                    Toggle { value: Export.debug; label: "Include Debug"; text-size: 13px; track-width: 40px; track-height: 20px; changed(value) => { Export.toggle-debug(value); } }
                 }
             }
         }
