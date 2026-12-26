@@ -523,6 +523,57 @@ pub(crate) fn Generate(request: Callback<(), Option<Shot>>, text: Callback<Forma
     }
 }
 
+#[component]
+pub(crate) fn LineupGenerate(request: Callback<(), Option<Rc<LineupShot>>>, text: Callback<Format, Option<Written>>, action: Signal<loadout::Action>, format: Signal<Format>, #[props(default)] idle: bool) -> Element {
+    let platform = use_context::<Platform>();
+    let typefaces = use_context::<Typefaces>();
+    let library = use_context::<Library>();
+    let phase = use_signal(|| Phase::Idle);
+    let mut ran = use_signal(loadout::Action::default);
+    let can_copy = platform.host().can_copy();
+    let run = use_callback(move |()| {
+        let platform = platform.clone();
+        let typefaces = typefaces.clone();
+        let mut phase = phase;
+
+        if *phase.peek() == Phase::Busy {
+            return;
+        }
+
+        let chosen = if can_copy { *action.peek() } else { loadout::Action::File };
+        let shape = *format.peek();
+
+        ran.set(chosen);
+
+        if shape != Format::Image {
+            start_text(platform, library, phase, text, shape, chosen);
+            return;
+        }
+
+        let Some(first) = request.call(()) else {
+            spawn(settle(platform, phase, false));
+            return;
+        };
+
+        phase.set(Phase::Busy);
+
+        spawn(async move {
+            let outcome = deliver_lineup(&platform, &typefaces, library, request, first, chosen).await;
+
+            if let Err(fault) = &outcome {
+                error!("The lineup image export failed: {fault}");
+            }
+
+            settle(platform, phase, outcome.is_ok()).await;
+        });
+    });
+    let (busy, success) = action_labels(ran());
+
+    rsx! {
+        button { class: "{class(phase())} paired", disabled: idle || phase() == Phase::Busy, onclick: move |_| run.call(()), {label(phase(), GENERATE_LABEL, busy, success)} }
+    }
+}
+
 fn stage_file(sheet: &StageSheet) -> String {
     format!("{}.{}crown.stage.png", sheet.id, u32::from(sheet.crown) + 1)
 }

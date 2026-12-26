@@ -1,18 +1,21 @@
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
 
 use tracing::warn;
 
 use codex::combat::Worn;
 use codex::combat::orb::FIRST_FORM;
+use codex::files::{Localizable, Param};
 
+use crate::Vault;
 use crate::common::context::GlobalContext;
-use crate::common::region;
+use crate::common::{formats, region};
 use crate::domains::cat::game::stats::seeded_level;
 use crate::domains::cat::scanner::{self, CatEntry};
 use crate::domains::cat::statblock::{self, Subject};
 use crate::domains::cat::{files, level, orbs, waiter};
-use crate::domains::settings::{lang, Settings};
+use crate::domains::settings::{lang, ScannerConfig, Settings};
 use crate::systems::combat::NameBook;
 use crate::systems::combat::lens::Lens;
 use crate::systems::loadout::{self, folded, Format, ENGLISH};
@@ -23,6 +26,10 @@ use crate::systems::treasure;
 use super::base::{self, Parts};
 use super::config::{self, Config, ITEMS};
 use super::lineup::{Lineup, Member, LINEUP_SLOTS, UNNAMED};
+use super::replay;
+
+pub const ICON_SHEET: &str = "img015";
+pub const ITEM_SHEET: &str = "img019";
 
 const BARE: i32 = 0;
 
@@ -110,6 +117,63 @@ fn base(sources: &Sources<'_>, names: &NameBook) -> loadout::Base {
     }
 }
 
+fn enlisted(unit: &replay::Unit, cats: &[CatEntry]) -> Member {
+    let id = u32::try_from(unit.unit).unwrap_or(0);
+    let groups = cats.iter().find(|cat| cat.id == id).and_then(|cat| cat.talent_data.as_ref());
+    let talents = unit
+        .talents
+        .iter()
+        .filter_map(|(ability, level)| {
+            let index = groups?.groups.iter().position(|group| i32::from(group.ability_id) == *ability)?;
+
+            Some((u8::try_from(index).ok()?, u8::try_from(*level).ok()?))
+        })
+        .collect();
+    let mut orbs: Vec<Option<u32>> = Vec::new();
+
+    for (slot, orb) in &unit.orbs {
+        if let (Ok(slot), Ok(orb)) = (usize::try_from(*slot), u32::try_from(*orb)) {
+            if orbs.len() <= slot {
+                orbs.resize(slot + 1, None);
+            }
+
+            orbs[slot] = Some(orb);
+        }
+    }
+
+    Member { id, form: usize::try_from(unit.form).unwrap_or(0), level: loadout::level(unit.level, unit.plus), talents, orbs }
+}
+
+pub fn recorded(setup: &replay::Setup, cats: &[CatEntry], name: &str, castle_part: i32) -> (Lineup, Config) {
+    let held = |id: i32| setup.parts.get(&id).copied().unwrap_or_default();
+    let fitted = |id: i32| (id != BARE).then_some(id);
+    let leveled = |id: i32, level: i32| if id == BARE { String::new() } else { level.to_string() };
+    let mut config = Config { treasure: treasure::Config::recorded(&treasure::recorded_levels(&setup.treasures)), ..Config::default() };
+
+    for (index, tech) in TECHS.iter().enumerate() {
+        if let (Some(entry), Some(level)) = (config.techs.get_mut(index), setup.tech.get(tech.slot)) {
+            *entry = loadout::level(level.level, level.plus);
+        }
+    }
+
+    for (off, stocked) in config.items_off.iter_mut().zip(&setup.items) {
+        *off = !stocked;
+    }
+
+    config.cannon = fitted(setup.cannon);
+    config.style = fitted(setup.style);
+    config.foundation = fitted(setup.foundation);
+    config.cannon_level = leveled(setup.cannon, held(setup.cannon).cannon);
+    config.style_level = leveled(setup.style, held(setup.style).style);
+    config.foundation_level = leveled(setup.foundation, held(setup.foundation).foundation);
+    config.castle_level = setup.parts.get(&castle_part).map_or_else(String::new, |parts| parts.cannon.to_string());
+    config.altar_level = setup.altar.map_or_else(String::new, |level| level.to_string());
+
+    let lineup = Lineup { name: name.to_owned(), slots: setup.lineup.iter().map(|unit| enlisted(unit, cats)).collect(), ..Lineup::default() };
+
+    (lineup, config)
+}
+
 pub fn lineup(lineup: &Lineup, sources: &Sources<'_>, format: Format) -> loadout::Lineup {
     let global = sources.global;
     let spoken = global.vault.vds.names.book(&global.vault.vfs, global.localizable);
@@ -121,6 +185,33 @@ pub fn lineup(lineup: &Lineup, sources: &Sources<'_>, format: Format) -> loadout
         base: base(sources, &spoken),
         units: lineup.slots.iter().map(|member| unit(member, sources, format, &spoken)).collect(),
     }
+}
+
+pub fn rehearse(staged: &replay::Staged, castle_part: i32) {
+    let Some(save) = staged.summary.save.as_ref() else {
+        return;
+    };
+    let vault = &staged.vault;
+    let (param, localizable, treasure, names) = (Param::default(), Localizable::default(), treasure::Bonus::default(), NameBook::default());
+    let (held, config) = recorded(&save.setup, &staged.cats, UNNAMED, castle_part);
+    let parts = Parts::load(&vault.vfs);
+    let treasures = vault.vds.treasures.catalog(&vault.vfs);
+    let global = GlobalContext { param: &param, localizable: &localizable, vault, treasure: &treasure, names: &names };
+    let sources = Sources { cats: &staged.cats, config: &config, parts: &parts, treasures: &treasures, global, version: &save.version };
+
+    drop(lineup(&held, &sources, Format::WikiText));
+    drop(picture(&held, &sources));
+
+    for sheet in [ICON_SHEET, ITEM_SHEET] {
+        drop(formats::sheets(&vault.vfs, sheet));
+    }
+}
+
+pub fn keepsakes(vault: &Vault, save: replay::Save, config: &ScannerConfig, castle_part: i32) -> Vec<(Box<str>, PathBuf)> {
+    let staged = replay::staged(replay::Summary { save: Some(save), ..replay::Summary::default() }, vault.fork(), config);
+
+    rehearse(&staged, castle_part);
+    replay::kept(&staged.vault)
 }
 
 const CASTLE_NAME: &str = "Cat Base";
@@ -476,4 +567,51 @@ pub fn import(text: &str, sources: &Sources<'_>, settings: &Settings) -> Option<
     let config = sheet.base.as_ref().map(|base| reader.settle(base, sheet.format));
 
     Some(Imported { lineup, config })
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::systems::tech::TechCaps;
+
+    use super::*;
+
+    const CASTLE: i32 = 0;
+
+    // a replay only holds what the engine was handed, so the lineup and base read back from it have to hand the engine the same again
+    #[test]
+    fn a_recorded_setup_reads_back_as_the_lineup_and_base_it_was() {
+        let mut setup = replay::Setup {
+            lineup: vec![replay::Unit { unit: 43, form: 2, level: 50, plus: 70, talents: vec![(99, 5)], orbs: vec![(1, 7)] }, replay::Unit { unit: 1, form: 0, level: 20, plus: 0, ..replay::Unit::default() }],
+            tech: vec![replay::Level::default(); 11],
+            treasures: vec![vec![3, 2, 0], vec![1]],
+            cannon: 4,
+            style: 0,
+            foundation: 2,
+            items: vec![true, false, false, true, false, false],
+            altar: Some(12),
+            ..replay::Setup::default()
+        };
+
+        setup.tech[TECHS[0].slot] = replay::Level { level: 12, plus: 3 };
+        setup.tech[TECHS[1].slot] = replay::Level { level: 7, plus: 0 };
+        setup.parts.insert(4, replay::Parts { cannon: 9, ..replay::Parts::default() });
+        setup.parts.insert(2, replay::Parts { foundation: 5, ..replay::Parts::default() });
+        setup.parts.insert(CASTLE, replay::Parts { cannon: 17, ..replay::Parts::default() });
+
+        let (lineup, config) = recorded(&setup, &[], "Great Escape", CASTLE);
+        let caps = TechCaps::default();
+
+        assert_eq!(lineup.name, "Great Escape");
+        assert_eq!(lineup.slots.iter().map(|member| (member.id, member.form, member.level.as_str())).collect::<Vec<_>>(), [(43, 2, "50+70"), (1, 0, "20")]);
+        assert_eq!(lineup.slots[0].orbs, [None, Some(7)]);
+        assert!(lineup.slots[0].talents.is_empty(), "a talent of a cat that is not known cannot be placed");
+        assert_eq!(config.tech(0, &caps), (12, 3));
+        assert_eq!(config.tech(1, &caps), (7, 0));
+        assert_eq!(config.treasure.levels(), treasure::recorded_levels(&setup.treasures));
+        assert_eq!((config.cannon, config.style, config.foundation), (Some(4), None, Some(2)));
+        assert_eq!((config::level(&config.cannon_level, 30), config::level(&config.foundation_level, 30), config.castle(30)), (9, 5, 17));
+        assert_eq!(config.style_level, "");
+        assert_eq!(config.items_off, [false, true, true, false, true, true]);
+        assert_eq!(config.altar(), Some(12));
+    }
 }

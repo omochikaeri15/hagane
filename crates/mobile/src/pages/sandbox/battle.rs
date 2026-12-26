@@ -6,17 +6,18 @@ use std::time::{Duration, Instant};
 use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, StyledText, Timer, TimerMode, VecModel};
 use tracing::{error, info, warn};
 
-use emulator::runtime::{VERSION, phone_activity};
+use emulator::runtime::{CASTLE_PART, VERSION, phone_activity};
 use foundry::common::dirs;
 use foundry::common::ids::IdWidths;
+use foundry::domains::sandbox::loadout as sheet;
 use foundry::domains::sandbox::purpose::{self, Reason};
-use foundry::domains::sandbox::replay::Insets;
+use foundry::domains::sandbox::replay::{Insets, Save};
 use foundry::domains::sandbox::snag::{self, Snag};
 use foundry::domains::sandbox::vintage;
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
 use crate::picker;
-use crate::{logging, paths, platform};
+use crate::{bridge, logging, paths, platform};
 use crate::host::{self, Canvas, Command, Diagnostics, Event, Launch, Occupant, Phase, Standing, Touch};
 use crate::pages::Context;
 use crate::settings::Orientation;
@@ -44,6 +45,7 @@ pub struct Part {
     pub files: Option<String>,
     pub frame: Option<Image>,
     pub scene_live: bool,
+    gathering: u32,
     pub immersed: bool,
     pub canvas: Canvas,
     pub bounds: (f32, f32),
@@ -67,6 +69,7 @@ impl Default for Part {
             files: None,
             frame: None,
             scene_live: false,
+            gathering: 0,
             immersed: false,
             canvas: Canvas { surfaced: false, scale: 1.0, padded: false, aspect: 0.0 },
             bounds: (0.0, 0.0),
@@ -96,7 +99,42 @@ pub fn device_insets(fullscreen: bool, width: f32, height: f32, density: f32) ->
     if fullscreen { insets } else { Insets { side: 0, top: 0, bottom: 0, ..insets } }
 }
 
+fn gather(ui: &AppWindow, state: &Shared, context: &Rc<Context>, launch: &Launch) {
+    let round = {
+        let mut held = state.borrow_mut();
+
+        held.battle.gathering = held.battle.gathering.wrapping_add(1);
+        held.battle.gathering
+    };
+
+    if !launch.record {
+        return;
+    }
+
+    let save = Save { setup: host::tape_setup(&launch.setup, "", ""), ..Save::default() };
+    let vault = context.engine.vault();
+    let config = context.state.settings().scanner_config(context.engine.mounted());
+    let landing = Rc::clone(state);
+
+    bridge::offload(
+        ui,
+        "keepsakes",
+        move || sheet::keepsakes(&vault, save, &config, CASTLE_PART),
+        move |_, files| {
+            let held = landing.borrow();
+
+            if held.battle.gathering == round
+                && let Some(arena) = &held.arena
+            {
+                arena.send(Command::Keepsakes(files));
+            }
+        },
+    );
+}
+
 pub fn launch(ui: &AppWindow, state: &Shared, context: &Rc<Context>, launch: Launch) {
+    gather(ui, state, context, &launch);
+
     {
         let mut held = state.borrow_mut();
         let (scale, padded) = {

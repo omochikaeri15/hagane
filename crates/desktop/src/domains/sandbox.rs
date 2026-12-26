@@ -1566,7 +1566,7 @@ impl State {
         let body: Element<'a, Message> = match (options.tab, staged) {
             (SandboxTab::Stage, Some(staged)) => staged.map(Message::Stage),
             (SandboxTab::Config, _) => self.config.view(options, catalog, PLAY_RESERVE).map(Message::Config),
-            (SandboxTab::Replay, _) => self.replay.view(PLAY_RESERVE).map(Message::Replay),
+            (SandboxTab::Replay, _) => self.replay.view(PLAY_RESERVE, options.replay_action, options.replay_format).map(Message::Replay),
             _ if self.jailbreak.ready() => self.jailbreak.view().map(jailbroken),
             _ => self.lineup.view(app_state).map(Message::Lineup),
         };

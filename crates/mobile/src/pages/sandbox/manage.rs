@@ -4,25 +4,28 @@ use std::time::Duration;
 use slint::{ComponentHandle, Model, ModelRc, Timer, TimerMode, VecModel};
 use tracing::{error, info};
 
+use emulator::runtime::{CASTLE_PART, VERSION};
 use foundry::common::formats::{self, SpriteSheet};
+use foundry::domains::sandbox::config::Config;
 use foundry::domains::sandbox::loadout::{self as sheet, Sources};
-use foundry::domains::sandbox::{Lineup, Roster, mount_of};
+use foundry::domains::sandbox::{Roster, mount_of};
 use foundry::domains::settings::Settings;
 use foundry::systems::loadout::{self, Format};
-use foundry::systems::statblock::{self, PageFonts};
+use foundry::systems::statblock::{self, LineupSheet, PageFonts};
 
 use crate::pages::Context;
 use crate::pages::detail::IMG015;
 use crate::{AppWindow, ManageFace, Sandbox, Tone, bridge, delivery, picker, platform};
 
-use super::{Shared, battle, config, jailbreak, lineup, parts, refresh};
+use super::{Shared, battle, config, jailbreak, lineup, parts, refresh, replay};
 
 const FORMATS: [Format; 3] = [Format::Image, Format::Yaml, Format::WikiText];
-const ITEM_SHEET: &str = "img019";
 const IMPORT_TYPES: [&str; 3] = ["yaml", "wikitext", "png"];
 const PICK_TITLE: &str = "Select Lineup";
 const FILE_LABEL: &str = "File";
 const PASTE_LABEL: &str = "Paste";
+const GENERATE_LABEL: &str = "Generate";
+const UNREADY: &str = "The cats are still loading";
 const EXPORTING: &str = "Exporting...";
 const EXPORTED: &str = "Exported!";
 const IMPORTED: &str = "Imported!";
@@ -34,6 +37,7 @@ enum Slot {
     Export(usize),
     File,
     Paste,
+    Replay,
 }
 
 fn idle(slot: Slot) -> &'static str {
@@ -41,6 +45,7 @@ fn idle(slot: Slot) -> &'static str {
         Slot::Export(index) => FORMATS.get(index).map_or("", |format| format.label()),
         Slot::File => FILE_LABEL,
         Slot::Paste => PASTE_LABEL,
+        Slot::Replay => GENERATE_LABEL,
     }
 }
 
@@ -52,6 +57,7 @@ fn face(ui: &AppWindow, slot: Slot, label: &str, tone: Tone) {
         Slot::Export(index) => sandbox.get_manage_exports().set_row_data(index, shown),
         Slot::File => sandbox.set_manage_file(shown),
         Slot::Paste => sandbox.set_manage_paste(shown),
+        Slot::Replay => sandbox.set_share(shown),
     }
 }
 
@@ -61,6 +67,7 @@ fn resting(ui: &AppWindow, slot: Slot) -> bool {
         Slot::Export(index) => sandbox.get_manage_exports().row_data(index).map(|held| held.tone),
         Slot::File => Some(sandbox.get_manage_file().tone),
         Slot::Paste => Some(sandbox.get_manage_paste().tone),
+        Slot::Replay => Some(sandbox.get_share().tone),
     };
 
     tone == Some(Tone::Primary)
@@ -84,14 +91,18 @@ fn settle(ui: &AppWindow, context: &Rc<Context>, slot: Slot, done: Option<&str>)
 }
 
 fn sourced<T>(state: &Shared, context: &Rc<Context>, run: impl FnOnce(&Sources<'_>, &Settings) -> T) -> Option<T> {
+    let config = state.borrow().saved().config.clone();
+
+    sourced_from(state, context, &config, VERSION, run)
+}
+
+fn sourced_from<T>(state: &Shared, context: &Rc<Context>, config: &Config, version: &str, run: impl FnOnce(&Sources<'_>, &Settings) -> T) -> Option<T> {
     let parts = parts(state, context);
     let globals = context.globals()?;
     let vault = context.engine.vault();
-    let held = state.borrow();
-    let cats = held.cats.clone()?;
-    let saved = held.saved();
+    let cats = state.borrow().cats.clone()?;
     let settings = context.state.settings();
-    let sources = Sources { cats: &cats, config: &saved.config, parts: &parts, treasures: &globals.catalog, global: globals.context(&vault), version: emulator::runtime::VERSION };
+    let sources = Sources { cats: &cats, config, parts: &parts, treasures: &globals.catalog, global: globals.context(&vault), version };
 
     Some(run(&sources, &settings))
 }
@@ -108,14 +119,14 @@ fn finish(ui: &AppWindow, context: &Rc<Context>, slot: Slot, outcome: Result<(),
     }
 }
 
-fn draw(ui: &AppWindow, state: &Shared, context: &Rc<Context>, slot: Slot, lineup: &Lineup) {
-    let Some(data) = sourced(state, context, |sources, _| sheet::picture(lineup, sources)) else {
-        return finish(ui, context, slot, Err("The cats are still loading".to_owned()));
+fn draw(ui: &AppWindow, context: &Rc<Context>, slot: Slot, data: Option<LineupSheet>) {
+    let Some(data) = data else {
+        return finish(ui, context, slot, Err(UNREADY.to_owned()));
     };
 
     let vault = context.engine.vault();
     let layers: Vec<SpriteSheet> = context.images.sheets(&vault, IMG015).iter().cloned().collect();
-    let items = formats::sheets(&vault.vfs, ITEM_SHEET);
+    let items = formats::sheets(&vault.vfs, sheet::ITEM_SHEET);
     let priority = context.state.settings().general.language_priority.clone();
     let ctx = Rc::clone(context);
 
@@ -146,7 +157,7 @@ fn export(ui: &AppWindow, state: &Shared, context: &Rc<Context>, index: usize) {
     };
 
     if format == Format::Image {
-        return draw(ui, state, context, slot, &lineup);
+        return draw(ui, context, slot, sourced(state, context, |sources, _| sheet::picture(&lineup, sources)));
     }
 
     let written = sourced(state, context, |sources, _| {
@@ -154,9 +165,42 @@ fn export(ui: &AppWindow, state: &Shared, context: &Rc<Context>, index: usize) {
 
         Some((loadout::lineup_text(&written, format)?, loadout::lineup_file_name(&written, format)?))
     });
-    let outcome = written.flatten().ok_or_else(|| "The cats are still loading".to_owned()).and_then(|(body, file)| loadout::save(&body, &file).map(|_| ()));
+    let outcome = written.flatten().ok_or_else(|| UNREADY.to_owned()).and_then(|(body, file)| loadout::save(&body, &file).map(|_| ()));
 
     finish(ui, context, slot, outcome);
+}
+
+fn share(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
+    if !resting(ui, Slot::Replay) {
+        return;
+    }
+
+    let format = FORMATS.get(usize::from(context.memory.get().replay_export_format)).copied().unwrap_or_default();
+    let recorded = {
+        let held = state.borrow();
+
+        held.cats.as_ref().zip(replay::recorded(&held)).map(|(cats, (save, name))| {
+            let version = if save.version.is_empty() { VERSION.to_owned() } else { save.version.clone() };
+
+            (sheet::recorded(&save.setup, cats, &name, CASTLE_PART), version)
+        })
+    };
+    let Some(((lineup, config), version)) = recorded else {
+        return finish(ui, context, Slot::Replay, Err(UNREADY.to_owned()));
+    };
+
+    if format == Format::Image {
+        return draw(ui, context, Slot::Replay, sourced_from(state, context, &config, &version, |sources, _| sheet::picture(&lineup, sources)));
+    }
+
+    let written = sourced_from(state, context, &config, &version, |sources, _| {
+        let written = sheet::lineup(&lineup, sources, format);
+
+        Some((loadout::lineup_text(&written, format)?, loadout::lineup_file_name(&written, format)?))
+    });
+    let outcome = written.flatten().ok_or_else(|| UNREADY.to_owned()).and_then(|(body, file)| loadout::save(&body, &file).map(|_| ()));
+
+    finish(ui, context, Slot::Replay, outcome);
 }
 
 fn adopt(ui: &AppWindow, state: &Shared, context: &Rc<Context>, slot: Slot, text: Option<String>) {
@@ -194,6 +238,21 @@ pub fn wire(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
 
     sandbox.set_can_paste(platform::PASTE);
     sandbox.set_manage_exports(ModelRc::new(VecModel::from(faces)));
+    sandbox.set_share_format(i32::from(context.memory.get().replay_export_format));
+
+    let ctx = Rc::clone(context);
+    sandbox.on_share_format_set(move |index| {
+        let picked = u8::try_from(index).ok().filter(|index| usize::from(*index) < FORMATS.len()).unwrap_or(0);
+
+        ctx.memory.update(|held| held.replay_export_format = picked);
+    });
+
+    let (held, ctx, weak) = on(state, context, window);
+    sandbox.on_share_generate(move || {
+        if let Some(ui) = weak.upgrade() {
+            share(&ui, &held, &ctx);
+        }
+    });
 
     let (held, ctx, weak) = on(state, context, window);
     sandbox.on_lineup_duplicate(move || {

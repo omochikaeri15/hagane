@@ -397,6 +397,10 @@ impl Session {
         self.driver.label(label);
     }
 
+    pub(super) fn keepsakes(&mut self, files: Vec<(Box<str>, PathBuf)>) {
+        self.driver.add_keepsakes(files);
+    }
+
     pub fn set_collision(&mut self, look: Option<foundry::domains::settings::CombatLook>) {
         self.driver.set_collision(look);
     }

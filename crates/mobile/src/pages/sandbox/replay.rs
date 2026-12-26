@@ -25,7 +25,7 @@ use crate::pages::{Context, cats, detail};
 use crate::{AppWindow, Cats, DeckCell, DialogKind, Field, OrbSlot, ReplayRow, Sandbox, Shell, Tone, bridge, delivery, paths};
 
 use super::state::{Device, Tab, Volume};
-use super::{Shared, battle, play, refresh};
+use super::{Shared, State, battle, play, refresh};
 
 const NP_ICON: &str = "gatyaitemD_07_f.png";
 const LATEST_LABEL: &str = "Latest Battle";
@@ -116,6 +116,12 @@ fn label_of(pick: &Pick) -> String {
         Pick::Bundle(path) => path.file_stem().map_or_else(String::new, |stem| stem.to_string_lossy().into_owned()),
         Pick::Folder(path) => path.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
     }
+}
+
+pub fn recorded(state: &State) -> Option<(&Save, String)> {
+    let part = &state.replay;
+
+    Some((part.summary.as_ref()?.save.as_ref()?, label_of(part.picked.as_ref()?)))
 }
 
 impl Part {

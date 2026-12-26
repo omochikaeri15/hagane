@@ -53,6 +53,9 @@ export global Sandbox {
     in property <ManageFace> manage-file: { label: "File", tone: Tone.primary };
     in property <ManageFace> manage-paste: { label: "Paste", tone: Tone.primary };
     in property <bool> can-paste;
+    in property <ManageFace> share: { label: "Generate", tone: Tone.primary };
+    in-out property <int> share-format;
+    in property <[string]> share-formats: ["Image", "YAML", "WikiText"];
     in property <[SavedRow]> saved;
     in-out property <string> saved-search;
     in property <string> delete-label: "Delete";
@@ -232,6 +235,8 @@ export global Sandbox {
     callback manage-export(int);
     callback manage-import();
     callback manage-pasted();
+    callback share-format-set(int);
+    callback share-generate();
     callback saved-search-changed(string);
     callback unit-closed();
     callback orb-type-set(int);
@@ -942,6 +947,12 @@ component TileCard inherits Card {
         spacing: root.gap;
         Label { text: "Lineup"; bold: true; font-size: 16px; }
         Rule { }
+        HorizontalLayout {
+            spacing: root.gap;
+            Combo { height: 32px; text-size: 13px; horizontal-stretch: 1; preferred-width: 0px; enabled: false; options: ["File"]; current: 0; }
+            Combo { height: 32px; text-size: 13px; horizontal-stretch: 1; preferred-width: 0px; options: Sandbox.share-formats; current <=> Sandbox.share-format; selected(index) => { Sandbox.share-format-set(index); } }
+        }
+        Btn { label: Sandbox.share.label; tone: Sandbox.share.tone; enabled: Sandbox.replay-ready; height: 32px; text-size: 13px; clicked => { Sandbox.share-generate(); } }
         for row in [0, 1]: HorizontalLayout {
             spacing: root.gap;
             alignment: center;

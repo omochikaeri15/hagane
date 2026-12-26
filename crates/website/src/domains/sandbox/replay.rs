@@ -10,15 +10,19 @@ use codex::combat::Switch;
 use codex::common::padded_id;
 use foundry::common::frames;
 use foundry::domains::cat::scanner::{self, CatEntry};
+use foundry::domains::sandbox::base::Parts;
 use foundry::domains::sandbox::jailbreak::Board;
+use foundry::domains::sandbox::loadout::{self as sheet, Sources};
 use foundry::domains::sandbox::replay::{self as tape, Save, Unit, name_of, parent_of, rebased_name};
+use foundry::systems::loadout::{self, Action, Format};
 use foundry::systems::treasure::{self, Bonus};
 
-use crate::domains::cat::{self, SelectedCat};
+use crate::domains::cat::{self, SelectedCat, icons};
 use crate::domains::settings;
 use crate::platform::Platform;
 use crate::platform::battle::{Filming, Pick, ShelfCommand};
 use crate::systems::context::{self, Shared};
+use crate::systems::export::{self, Written};
 use crate::systems::images;
 use crate::systems::picture::Pic;
 use crate::widget::{Superscript, drawer, popup};
@@ -34,6 +38,9 @@ const SAVE_LABELS: [&str; 3] = ["Save to Library", "Saving...", "Saved!"];
 const REPLAYS_LABEL: &str = "Replays";
 const ENTER: &str = "Enter";
 const MP4_SUFFIX: &str = ".mp4";
+const ITEM_SHEET: &str = "img019";
+const SHARE_ACTION_KEY: &str = "replay-export-action";
+const SHARE_FORMAT_KEY: &str = "replay-export-format";
 const UNSAVED_HINT: &str = "Can't delete a replay that isn't saved!";
 const BCV_ACCEPT: &str = ".bcv";
 const BCV_SUFFIX: &str = ".bcv";
@@ -520,6 +527,40 @@ pub(crate) fn Replays(globals: Shared, cats: Option<Cats>) -> Element {
     let deletes = compact || !latest_picked;
     let delete_hint = (!deletes).then_some(UNSAVED_HINT);
     let video_name = stored.as_ref().map_or_else(String::new, |racked| format!("{}{MP4_SUFFIX}", name_of(&racked.path)));
+    let share_action = use_signal(|| platform.host().recall(SHARE_ACTION_KEY).and_then(|held| Action::named(&held)).unwrap_or_default());
+    let share_format = use_signal(|| platform.host().recall(SHARE_FORMAT_KEY).and_then(|held| Format::named(&held)).unwrap_or_default());
+    let shared_name = stored.as_ref().map_or_else(|| LATEST_LABEL.to_owned(), |racked| name_of(&racked.path).to_owned());
+    let scanned = roster.is_some();
+    let (text_cats, text_globals, text_seen, text_name) = (roster.clone(), globals.clone(), latest.clone(), shared_name.clone());
+    let share_text = use_callback(move |format: Format| {
+        let (cats, recorded) = (text_cats.as_ref()?, text_seen.as_ref()?);
+        let vault = text_globals.0.vault();
+        let (lineup, config) = sheet::recorded(&recorded.save.setup, cats, &text_name, emulator::runtime::CASTLE_PART);
+        let parts = Parts::load(&vault.vfs);
+        let treasures = vault.vds.treasures.catalog(&vault.vfs);
+        let version = if recorded.save.version.is_empty() { emulator::runtime::VERSION } else { recorded.save.version.as_str() };
+        let sources = Sources { cats, config: &config, parts: &parts, treasures: &treasures, global: text_globals.0.context(), version };
+        let written = sheet::lineup(&lineup, &sources, format);
+
+        Some(Written { body: loadout::lineup_text(&written, format)?, file: loadout::lineup_file_name(&written, format)? })
+    });
+    let (shot_cats, shot_globals, shot_seen, shot_pictures) = (roster.clone(), globals.clone(), latest.clone(), pictures.clone());
+    let share_shot = use_callback(move |()| {
+        let (cats, recorded) = (shot_cats.as_ref()?, shot_seen.as_ref()?);
+        let vault = shot_globals.0.vault();
+        let (lineup, config) = sheet::recorded(&recorded.save.setup, cats, &shared_name, emulator::runtime::CASTLE_PART);
+        let parts = Parts::load(&vault.vfs);
+        let treasures = vault.vds.treasures.catalog(&vault.vfs);
+        let version = if recorded.save.version.is_empty() { emulator::runtime::VERSION } else { recorded.save.version.as_str() };
+        let sources = Sources { cats, config: &config, parts: &parts, treasures: &treasures, global: shot_globals.0.context(), version };
+
+        Some(Rc::new(export::LineupShot {
+            data: sheet::picture(&lineup, &sources),
+            sheets: icons::sheets(&shot_pictures, &shot_globals, icons::IMG015),
+            items: icons::sheets(&shot_pictures, &shot_globals, ITEM_SHEET),
+            priority: settings.peek().general.language_priority.clone(),
+        }))
+    });
 
     use_effect(use_reactive!(|titled| {
         if !titled && title.peek().is_some() {
@@ -653,6 +694,12 @@ pub(crate) fn Replays(globals: Shared, cats: Option<Cats>) -> Element {
                 }
             }
             Card { title: "Lineup",
+                div { class: "replay-share",
+                    div { class: "replay-share-row",
+                        export::ExportChoices { action: share_action, format: share_format, action_key: SHARE_ACTION_KEY, format_key: SHARE_FORMAT_KEY }
+                    }
+                    export::LineupGenerate { request: share_shot, text: share_text, action: share_action, format: share_format, idle: !ready || !scanned }
+                }
                 div { class: "deck-grid", style: "gap: {gap}px;",
                     for line in 0..LINES {
                         div { key: "{line}", class: "deck-row", style: "gap: {gap}px;",

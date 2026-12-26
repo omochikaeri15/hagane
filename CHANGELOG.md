@@ -9,6 +9,7 @@ Changes:
 - Website has proper animation export, mobile can include debug.
 - Website now has a dedicated crash popup.
 - Website replays can now be stored and display properly.
+- You can now export lineups from replays.
 - Logging setting is respected better.
 
 Bug Fixes:

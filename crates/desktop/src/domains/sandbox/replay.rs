@@ -11,16 +11,21 @@ use std::time::{Duration, Instant};
 
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::image::Handle;
-use iced::widget::{column, container, image as iced_image, mouse_area, row, rule, scrollable, stack, text, text_input, Column, Row, Space};
+use arboard::Clipboard;
+use iced::widget::{button, column, container, image as iced_image, mouse_area, pick_list, row, rule, scrollable, stack, text, text_input, Column, Row, Space};
+use image::RgbaImage;
 use iced::{mouse, Border, Color, Element, Length, Padding, Point, Size, Task, Theme};
-use tracing::warn;
+use tracing::{error, warn};
 
-use emulator::runtime::VERSION;
+use emulator::runtime::{CASTLE_PART, VERSION};
 use foundry::common::context::GlobalContext;
 use foundry::systems::combat::NameBook;
-use foundry::common::frames;
+use foundry::common::{formats, frames};
 use foundry::domains::cat::scanner;
+use foundry::domains::sandbox::base::Parts;
 use foundry::domains::sandbox::jailbreak::{self, Board, Run};
+use foundry::domains::sandbox::loadout::{self as sheet, Sources};
+use foundry::systems::loadout::{self, Action, Format};
 use foundry::domains::sandbox::replay::{self as tape, Staged, Summary, Unit};
 use foundry::domains::settings::{ScannerConfig, Settings};
 use foundry::systems::treasure::{self, Bonus};
@@ -31,14 +36,15 @@ use foundry::common::gfx::open_image;
 
 use crate::app::state::AppState;
 use crate::app::theme;
-use crate::common::feedback::Slot;
+use crate::common::feedback::{Slot, FAILURE_LABEL};
 use crate::common::{fonts, header_icon};
 use crate::domains::cat;
 use crate::domains::stage::CROWN_GLYPH;
 use crate::systems::host::Reel;
+use crate::widget::statblock_export::copy_to_clipboard;
 use crate::widget::{popup, section, smooth_scroll, text_with_superscript};
 
-use super::lineup::{Metrics, SMALLEST};
+use super::lineup::{self, Metrics, SMALLEST};
 
 pub(super) use keepsakes::gather as gather_keepsakes;
 
@@ -74,6 +80,12 @@ const COIN_SIZE: f32 = 18.0;
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 const NP_ICON: &str = "gatyaitemD_07_f.png";
 const FORM_LETTERS: [char; 4] = ['f', 'c', 's', 'u'];
+const SHARE_WIDTH: f32 = 100.0;
+const SHARE_HEIGHT: f32 = 24.0;
+const SHARE_GAP: f32 = 6.0;
+const SHARE_TEXT_SIZE: f32 = 12.0;
+const SHARE_PADDING: Padding = Padding { top: 4.0, right: 6.0, bottom: 4.0, left: 6.0 };
+const GENERATE_LABEL: &str = "Generate";
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Pick {
@@ -98,6 +110,12 @@ pub enum Message {
     CreateFolder,
     DeleteFolder,
     DeleteFolderExpired,
+    SharePick(Action),
+    ShareFormat(Format),
+    ShareGenerate,
+    ShareDrawn(Action, Result<Option<Arc<RgbaImage>>, String>),
+    ShareWritten(Result<(), String>),
+    ShareExpired,
 }
 
 impl fmt::Debug for Message {
@@ -118,6 +136,12 @@ impl fmt::Debug for Message {
             Self::CreateFolder => write!(f, "CreateFolder"),
             Self::DeleteFolder => write!(f, "DeleteFolder"),
             Self::DeleteFolderExpired => write!(f, "DeleteFolderExpired"),
+            Self::SharePick(action) => write!(f, "SharePick({action:?})"),
+            Self::ShareFormat(format) => write!(f, "ShareFormat({format:?})"),
+            Self::ShareGenerate => write!(f, "ShareGenerate"),
+            Self::ShareDrawn(..) => write!(f, "ShareDrawn"),
+            Self::ShareWritten(_) => write!(f, "ShareWritten"),
+            Self::ShareExpired => write!(f, "ShareExpired"),
         }
     }
 }
@@ -177,6 +201,9 @@ pub struct State {
     treasure: Bonus,
     glossary: NameBook,
     pub(super) names_dynamic: bool,
+    sharing: Option<Action>,
+    shared: Slot<(Action, bool)>,
+    clipboard: Option<Clipboard>,
 }
 
 pub fn touches_library(path: &Path) -> bool {
@@ -619,6 +646,37 @@ impl State {
 
                 Task::none()
             }
+            Message::SharePick(action) => {
+                app_state.sandbox.replay_action = action;
+                Task::none()
+            }
+            Message::ShareFormat(format) => {
+                app_state.sandbox.replay_format = format;
+                Task::none()
+            }
+            Message::ShareGenerate => self.share(settings, app_state, ctx),
+            Message::ShareDrawn(action, drawn) => {
+                let outcome = match drawn {
+                    Ok(Some(image)) => self.ensure_clipboard().map_or_else(|| Err("Clipboard unavailable".to_owned()), |clipboard| copy_to_clipboard(clipboard, &image)),
+                    Ok(None) => Ok(()),
+                    Err(reason) => Err(reason),
+                };
+
+                if let Err(reason) = &outcome {
+                    error!("The replay's lineup image could not be made: {reason}");
+                }
+
+                self.sharing = None;
+                self.shared.set((action, outcome.is_ok()), Message::ShareExpired)
+            }
+            Message::ShareWritten(written) => {
+                self.sharing = None;
+                self.shared.set((Action::File, written.is_ok()), Message::ShareExpired)
+            }
+            Message::ShareExpired => {
+                self.shared.expire();
+                Task::none()
+            }
             Message::CreateFolder => self.create_folder(),
             Message::DeleteFolder => self.delete_folder(settings, ctx.localizable),
             Message::DeleteFolderExpired => {
@@ -686,6 +744,115 @@ impl State {
                 }
             }
         }
+    }
+
+    fn ensure_clipboard(&mut self) -> Option<&mut Clipboard> {
+        if self.clipboard.is_none() {
+            match Clipboard::new() {
+                Ok(clipboard) => self.clipboard = Some(clipboard),
+                Err(err) => error!("Failed to open the system clipboard: {err}"),
+            }
+        }
+
+        self.clipboard.as_mut()
+    }
+
+    fn share(&mut self, settings: &Settings, app_state: &AppState, ctx: GlobalContext<'_>) -> Task<Message> {
+        if self.sharing.is_some() {
+            return Task::none();
+        }
+
+        let Some(staged) = self.staged.clone() else {
+            return Task::none();
+        };
+        let Some(save) = staged.summary.save.as_ref() else {
+            return Task::none();
+        };
+        let (action, format) = (app_state.sandbox.replay_action, app_state.sandbox.replay_format);
+        let scoped = GlobalContext { vault: &staged.vault, treasure: &self.treasure, names: &self.glossary, ..ctx };
+        let (recorded, config) = sheet::recorded(&save.setup, &staged.cats, &self.title(), CASTLE_PART);
+        let parts = Parts::load(&staged.vault.vfs);
+        let treasures = staged.vault.vds.treasures.catalog(&staged.vault.vfs);
+        let version = if save.version.is_empty() { VERSION } else { save.version.as_str() };
+        let sources = Sources { cats: &staged.cats, config: &config, parts: &parts, treasures: &treasures, global: scoped, version };
+
+        if format == Format::Image {
+            self.sharing = Some(action);
+            self.shared.clear();
+
+            let data = sheet::picture(&recorded, &sources);
+            let held = Arc::clone(&staged);
+            let art = move || (formats::sheets(&held.vault.vfs, sheet::ICON_SHEET), formats::sheets(&held.vault.vfs, sheet::ITEM_SHEET));
+
+            return Task::perform(lineup::drawn(art, data, settings, action), move |drawn| Message::ShareDrawn(action, drawn));
+        }
+
+        let written = sheet::lineup(&recorded, &sources, format);
+        let (Some(body), Some(file)) = (loadout::lineup_text(&written, format), loadout::lineup_file_name(&written, format)) else {
+            return Task::none();
+        };
+
+        if action == Action::Copy {
+            let copied = self.ensure_clipboard().map_or_else(|| Err("Clipboard unavailable".to_owned()), |clipboard| clipboard.set_text(body).map_err(|err| err.to_string()));
+
+            if let Err(err) = &copied {
+                error!("The replay's lineup could not be copied: {err}");
+            }
+
+            return self.shared.set((action, copied.is_ok()), Message::ShareExpired);
+        }
+
+        self.sharing = Some(action);
+        self.shared.clear();
+
+        Task::perform(
+            smol::unblock(move || loadout::save(&body, &file).map(|_| ()).inspect_err(|err| error!("The replay's lineup could not be written to a file: {err}"))),
+            Message::ShareWritten,
+        )
+    }
+
+    fn view_share(&self, action: Action, format: Format, ready: bool) -> Element<'_, Message> {
+        let actions = pick_list(Action::ALL, Some(action), Message::SharePick)
+            .width(Length::Fixed(SHARE_WIDTH))
+            .text_size(SHARE_TEXT_SIZE)
+            .padding(SHARE_PADDING)
+            .style(theme::combo_box)
+            .menu_style(theme::combo_box_menu);
+        let formats = pick_list(Format::ALL, Some(format), Message::ShareFormat)
+            .width(Length::Fixed(SHARE_WIDTH))
+            .text_size(SHARE_TEXT_SIZE)
+            .padding(SHARE_PADDING)
+            .style(theme::combo_box)
+            .menu_style(theme::combo_box_menu);
+        let ended = self.shared.get().copied();
+        let label = match (self.sharing, ended) {
+            (Some(Action::Copy), _) => "Copying...",
+            (Some(Action::File), _) => "Exporting...",
+            (None, Some((Action::Copy, true))) => "Copied!",
+            (None, Some((Action::File, true))) => "Exported!",
+            (None, Some((_, false))) => FAILURE_LABEL,
+            (None, None) => GENERATE_LABEL,
+        };
+        let (running, passed) = (self.sharing.is_some(), ended.map(|(_, passed)| passed));
+        let generate = button(theme::centered_text(label).size(SHARE_TEXT_SIZE).width(Length::Fill).height(Length::Fill))
+            .width(Length::Fixed(SHARE_WIDTH * 2.0 + SHARE_GAP))
+            .height(Length::Fixed(SHARE_HEIGHT))
+            .padding(0)
+            .on_press_maybe((ready && !running).then_some(Message::ShareGenerate))
+            .style(move |theme: &Theme, _| {
+                let palette = theme.palette();
+                let fill = match (running, passed) {
+                    (true, _) => palette.warning,
+                    (false, Some(true)) => palette.success,
+                    (false, Some(false)) => palette.danger,
+                    (false, None) if ready => palette.primary,
+                    (false, None) => theme.extended_palette().background.strong.color,
+                };
+
+                button::Style { background: Some(fill.into()), text_color: Color::WHITE, border: Border::default().rounded(4.0), ..button::Style::default() }
+            });
+
+        column![row![actions, formats].spacing(SHARE_GAP), generate].spacing(SHARE_GAP).into()
     }
 
     fn release_row(&mut self, settings: &Settings, localizable: &Localizable) -> Task<Message> {
@@ -959,7 +1126,7 @@ impl State {
         grid.into()
     }
 
-    fn view_details(&self) -> Element<'_, Message> {
+    fn view_details(&self, action: Action, format: Format) -> Element<'_, Message> {
         let Some(details) = &self.details else {
             return Space::new().into();
         };
@@ -1017,7 +1184,7 @@ impl State {
             Space::new().height(SECTION_GAP),
             content_card("Game", game),
             Space::new().height(SECTION_GAP),
-            content_card("Lineup", self.view_lineup()),
+            content_card("Lineup", column![self.view_share(action, format, details.ready), self.view_lineup()].spacing(ROW_SPACING)),
             Space::new().height(SECTION_GAP),
             content_card("Manage", self.manage.view(self.picked.as_ref(), details.ready).map(Message::Manage)),
         ];
@@ -1030,8 +1197,8 @@ impl State {
         content.into()
     }
 
-    pub fn view(&self, bottom: f32) -> Element<'_, Message> {
-        let page = container(self.view_details()).padding(Padding { bottom, ..Padding::new(DETAILS_PADDING) }).width(Length::Fill);
+    pub fn view(&self, bottom: f32, action: Action, format: Format) -> Element<'_, Message> {
+        let page = container(self.view_details(action, format)).padding(Padding { bottom, ..Padding::new(DETAILS_PADDING) }).width(Length::Fill);
 
         self.with_drag(
             row![self.view_list(), smooth_scroll(scrollable(page).width(Length::Fill).height(Length::Fill))]

@@ -11,8 +11,11 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
 
-use foundry::domains::sandbox::replay::{self as tape, Footage, Opened, name_of};
-use foundry::domains::settings::{CombatLook, ReplaySource, SavedBcvName};
+use emulator::runtime::CASTLE_PART;
+use foundry::Lazy;
+use foundry::domains::sandbox::replay::{self as tape, Footage, Opened, Setup, name_of};
+use foundry::domains::sandbox::{base, loadout as sheet};
+use foundry::domains::settings::{CombatLook, ReplaySource, SavedBcvName, Settings};
 use crate::systems::host::{Backend, Clip, Clock, Equipment, Files, Guard, Label, Phase, Playing, Session, VERSION};
 use crate::platform::battle::{AudioCommand, BattleCommand, BattleEvent, Launch, Pick, Recorded, ReelWire, SheetWire, ShelfCommand, Shelved, Standing};
 
@@ -717,6 +720,31 @@ async fn delete(engine: &Rc<Engine>) {
     info!("The latest battle was deleted");
 }
 
+fn foreseen(engine: &Engine, setup: &Setup) -> Vec<usize> {
+    let sheets = [Box::from(sheet::ICON_SHEET), Box::from(sheet::ITEM_SHEET)];
+    let art = [base::cannon_art(setup.cannon), base::foundation_art(setup.foundation), base::style_art(setup.style)];
+    let mut frames = engine.loader.warmable(&sheets, &[]);
+
+    frames.extend(engine.loader.frames_of(art.iter().map(String::as_str)));
+    frames
+}
+
+fn completed(engine: &Engine, footage: &Footage) -> Footage {
+    let mut footage = footage.clone();
+    let vault = engine.vault.fork();
+
+    vault.vfs.destroy(Lazy { key: mods::MOD_KEY, names: Vec::new(), withheld: Vec::new() });
+
+    let named: Vec<Box<str>> = sheet::keepsakes(&vault, footage.save.clone(), &Settings::default().scanner_config(None), CASTLE_PART).into_iter().map(|(name, _)| name).collect();
+    let held: HashSet<Box<str>> = footage.stored().into_iter().map(Box::from).collect();
+
+    for name in named.iter().filter(|name| !held.contains(*name)) {
+        footage.keep(name, name);
+    }
+
+    footage
+}
+
 async fn export(engine: &Rc<Engine>, pick: Pick) -> Result<Vec<u8>, String> {
     let kept = picked(engine, pick).await?;
 
@@ -726,8 +754,7 @@ async fn export(engine: &Rc<Engine>, pick: Pick) -> Result<Vec<u8>, String> {
         return Ok(bundle.bytes.to_vec());
     }
 
-    let footage = &kept.footage;
-    let frames = engine.loader.frames_of(footage.stored());
+    let mut frames = engine.loader.frames_of(kept.footage.stored());
     let shown = Cell::new(0u32);
     let show = |share: f32| {
         let percent = (share.clamp(0.0, 1.0) * PERCENT) as u32;
@@ -739,8 +766,13 @@ async fn export(engine: &Rc<Engine>, pick: Pick) -> Result<Vec<u8>, String> {
         shown.set(shown.get().max(percent));
     };
 
+    frames.extend(foreseen(engine, &kept.footage.save.setup));
     post(BattleEvent::Exporting(0.0));
     worker::warm_frames(engine, frames, false, |_, done, total| show(FETCH_SHARE * done as f32 / total.max(1) as f32)).await;
+
+    let footage = completed(engine, &kept.footage);
+
+    worker::warm_frames(engine, engine.loader.frames_of(footage.stored()), false, |_, _, _| {}).await;
 
     let (mut packer, missing) = footage.packer(|name| kept.read(engine, name))?;
 

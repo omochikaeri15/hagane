@@ -44,7 +44,7 @@ pub(super) fn options_from(options: tape::Options) -> BattleOptions {
     BattleOptions { music: options.music, effects: options.effects, two_rows: options.two_rows, vibrate: options.vibrate }
 }
 
-pub(super) fn setup_to(setup: &Setup, map_name: &str, stage_name: &str) -> tape::Setup {
+pub fn setup_to(setup: &Setup, map_name: &str, stage_name: &str) -> tape::Setup {
     tape::Setup {
         stage: tape::Stage {
             map_id: setup.stage.map_id,

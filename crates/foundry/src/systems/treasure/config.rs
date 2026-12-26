@@ -30,6 +30,12 @@ impl Config {
         self.grades.get(&key(slot, stage)).copied().unwrap_or_else(|| self.derived(slot, stage))
     }
 
+    pub fn recorded(levels: &TreasureLevels) -> Self {
+        let grades = levels.iter().enumerate().flat_map(|(slot, row)| row.iter().enumerate().map(move |(stage, level)| (key(slot, stage), *level))).collect();
+
+        Self { grades, ..Self::default() }
+    }
+
     pub fn levels(&self) -> TreasureLevels {
         let mut levels = [[0; STAGES]; SLOTS];
 

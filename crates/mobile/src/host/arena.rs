@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
@@ -54,6 +55,7 @@ pub enum Command {
     Volumes(i32, i32),
     Lag(Lag),
     Collision(Option<CombatLook>),
+    Keepsakes(Vec<(Box<str>, PathBuf)>),
     Display { scale: f32, padded: bool },
     Density(f32),
     Insets(Insets),
@@ -229,6 +231,11 @@ impl Stage {
                 }
             }
             Command::Collision(look) => self.session().set_collision(look),
+            Command::Keepsakes(files) => {
+                if let Some(session) = self.session.as_mut() {
+                    session.keepsakes(files);
+                }
+            }
             Command::Display { scale, padded } => {
                 self.scale = scale;
                 self.padded = padded;

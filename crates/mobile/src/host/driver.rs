@@ -94,6 +94,7 @@ pub struct Label {
     pub app: String,
     pub map: String,
     pub stage: String,
+    pub keepsakes: Vec<(Box<str>, PathBuf)>,
 }
 
 pub(super) struct Driver {
@@ -364,9 +365,30 @@ impl Driver {
             return;
         }
 
-        self.ledger.borrow_mut().arm();
+        {
+            let mut ledger = self.ledger.borrow_mut();
+
+            ledger.arm();
+
+            for (name, path) in &self.label.keepsakes {
+                ledger.note(name, path);
+            }
+        }
+
         self.tape = Tape::Recording(recording);
         self.recorded = Some(save);
+    }
+
+    pub(super) fn add_keepsakes(&mut self, files: Vec<(Box<str>, PathBuf)>) {
+        if matches!(self.tape, Tape::Recording(_)) {
+            let mut ledger = self.ledger.borrow_mut();
+
+            for (name, path) in &files {
+                ledger.note(name, path);
+            }
+        }
+
+        self.label.keepsakes.extend(files);
     }
 
     pub(super) fn stamp_deck(&mut self) {

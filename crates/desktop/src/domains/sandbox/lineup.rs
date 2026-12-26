@@ -22,7 +22,7 @@ use foundry::domains::sandbox::{mount_of, Arrangement, Cell, Edge, Lineup, Membe
 use foundry::domains::settings::Settings;
 use foundry::common::formats;
 use foundry::systems::loadout::{self, Action, Format};
-use foundry::systems::statblock;
+use foundry::systems::statblock::{self, LineupSheet};
 use foundry::Vfs;
 use foundry::Source;
 use foundry::common::gfx::open_image;
@@ -49,8 +49,6 @@ const UNIT_POPUP: popup::Spec = popup::Spec::new(popup::Kind::SandboxUnit, Size:
 const MANAGE_POPUP: popup::Spec = popup::Spec::new(popup::Kind::LineupManage, Size::new(348.0, 296.0));
 const IMPORT_FILTER: &str = "Lineup";
 const IMPORT_EXTENSIONS: [&str; 3] = ["yaml", "wikitext", "png"];
-const ITEM_SHEET: &str = "img019";
-const ICON_SHEET: &str = "img015";
 const PASTE_HINT: &str = "Paste...";
 const IMPORTED_LABEL: &str = "Imported!";
 const MANAGE_SPAN: f32 = 316.0;
@@ -420,6 +418,26 @@ pub struct State {
     importing: bool,
     imported: Confirm<(Entry, bool)>,
     clipboard: Option<Clipboard>,
+}
+
+pub(super) type Layers = Vec<formats::SpriteSheet>;
+
+pub(super) fn drawn(art: impl FnOnce() -> (Layers, Layers) + Send + 'static, data: LineupSheet, settings: &Settings, action: Action) -> smol::Task<Result<Option<Arc<RgbaImage>>, String>> {
+    let priority = settings.general.language_priority.clone();
+    let file = loadout::named_file(&data.name, Format::Image);
+
+    smol::unblock(move || {
+        let (layers, items) = art();
+        let image = statblock::build_lineup_image(&priority, &layers, &items, &data, &statblock::PageFonts::embedded())?;
+
+        if action == Action::Copy {
+            return Ok(Some(Arc::new(image)));
+        }
+
+        let bytes = statblock::lineup_png(&image, &data)?;
+
+        loadout::save_bytes(&bytes, &file.ok_or("The lineup image has no file name")?).map(|_| None)
+    })
 }
 
 impl State {
@@ -1056,29 +1074,13 @@ impl State {
     fn drawing(sheets: &[SpriteSheet], lineup: &Lineup, sources: &Sources<'_>, settings: &Settings, action: Action) -> Task<Message> {
         let format = Format::Image;
         let vfs = &sources.global.vault.vfs;
-        let data = sheet::picture(lineup, sources);
-        let layers: Vec<_> = match !sheets.is_empty() && sheets.iter().all(SpriteSheet::is_settled) {
+        let layers: Layers = match !sheets.is_empty() && sheets.iter().all(SpriteSheet::is_settled) {
             true => sheets.iter().map(|sheet| sheet.core.clone()).collect(),
-            false => formats::sheets(vfs, ICON_SHEET),
+            false => formats::sheets(vfs, sheet::ICON_SHEET),
         };
-        let items = formats::sheets(vfs, ITEM_SHEET);
-        let priority = settings.general.language_priority.clone();
-        let file = loadout::named_file(&data.name, format);
+        let items = formats::sheets(vfs, sheet::ITEM_SHEET);
 
-        Task::perform(
-            smol::unblock(move || {
-                let image = statblock::build_lineup_image(&priority, &layers, &items, &data, &statblock::PageFonts::embedded())?;
-
-                if action == Action::Copy {
-                    return Ok(Some(Arc::new(image)));
-                }
-
-                let bytes = statblock::lineup_png(&image, &data)?;
-
-                loadout::save_bytes(&bytes, &file.ok_or("The lineup image has no file name")?).map(|_| None)
-            }),
-            move |drawn: Result<Option<Arc<RgbaImage>>, String>| Message::ManageDrawn(format, drawn),
-        )
+        Task::perform(drawn(move || (layers, items), sheet::picture(lineup, sources), settings, action), move |drawn: Result<Option<Arc<RgbaImage>>, String>| Message::ManageDrawn(format, drawn))
     }
 
     fn generate(&mut self, format: Format, settings: &Settings, app_state: &AppState, ctx: GlobalContext<'_>) -> Task<Message> {

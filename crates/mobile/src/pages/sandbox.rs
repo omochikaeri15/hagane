@@ -610,7 +610,7 @@ fn play(ui: &AppWindow, state: &Shared, context: &Rc<Context>, checked: bool) {
             lag: saved.lag,
             width,
             height,
-            label: Label { app: context.engine.mounted().unwrap_or_else(|| VANILLA_APP.to_owned()), map: staging.map, stage: staging.stage },
+            label: Label { app: context.engine.mounted().unwrap_or_else(|| VANILLA_APP.to_owned()), map: staging.map, stage: staging.stage, keepsakes: Vec::new() },
             record: !settings.sandbox.disable_replays,
             auto_save: settings.sandbox.auto_save_bcv.then_some(settings.sandbox.saved_bcv_name),
             guard: (saved.purpose != purpose::agreement()).then(|| context.engine.mounted().map_or(Guard::Unmodded, Guard::Mod)),

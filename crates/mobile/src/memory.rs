@@ -34,6 +34,7 @@ pub struct Remembered {
     pub background_format: u8,
     pub cat_versus: bool,
     pub cat_export_format: u8,
+    pub replay_export_format: u8,
     pub enemy_versus: bool,
     pub acknowledged: Vec<String>,
 }
