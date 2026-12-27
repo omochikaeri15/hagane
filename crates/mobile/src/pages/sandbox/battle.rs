@@ -1,5 +1,3 @@
-use std::fs;
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -7,7 +5,6 @@ use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, Styl
 use tracing::{error, info, warn};
 
 use emulator::runtime::{CASTLE_PART, VERSION, phone_activity};
-use foundry::common::dirs;
 use foundry::common::ids::IdWidths;
 use foundry::domains::sandbox::loadout as sheet;
 use foundry::domains::sandbox::purpose::{self, Reason};
@@ -15,9 +12,7 @@ use foundry::domains::sandbox::replay::{Insets, Save};
 use foundry::domains::sandbox::snag::{self, Snag};
 use foundry::domains::sandbox::vintage;
 
-#[cfg(any(target_os = "android", target_os = "ios"))]
-use crate::picker;
-use crate::{bridge, logging, paths, platform};
+use crate::{bridge, delivery, logging, platform};
 use crate::host::{self, Canvas, Command, Diagnostics, Event, Launch, Occupant, Phase, Standing, Touch};
 use crate::pages::Context;
 use crate::settings::Orientation;
@@ -34,8 +29,6 @@ const TOUCH_DOWN: i32 = 0;
 const TOUCH_MOVE: i32 = 1;
 const TOUCH_UP: i32 = 2;
 const DOUBLE_TAP: Duration = Duration::from_millis(400);
-const REPORT_DIR: &str = "report";
-const NO_FOLDER: &str = "there is no folder to stage it in";
 
 pub struct Part {
     pub standing: Standing,
@@ -206,32 +199,6 @@ fn notify(ui: &AppWindow, text: &str) {
     sandbox.set_snag_saved_open(true);
 }
 
-#[cfg(any(target_os = "android", target_os = "ios"))]
-fn deliver(ui: &AppWindow, context: &Rc<Context>, path: PathBuf) {
-    let staged = path.clone();
-
-    picker::save(
-        ui,
-        context,
-        path,
-        Box::new(move |ui, _, done| {
-            if let Err(err) = fs::remove_file(&staged) {
-                warn!("The staged sandbox error report {} could not be removed: {err}", staged.display());
-            }
-
-            if done {
-                notify(ui, snag::SAVED);
-            }
-        }),
-    );
-}
-
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-fn deliver(ui: &AppWindow, _context: &Rc<Context>, path: PathBuf) {
-    info!(file = %path.display(), "The sandbox error report was written");
-    notify(ui, snag::SAVED);
-}
-
 fn report_snag(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
     if !logging::running() {
         return notify(ui, snag::LOGLESS);
@@ -246,15 +213,9 @@ fn report_snag(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
 
         snag::Report { platform: std::env::consts::OS, replicated: VERSION, files: held.battle.files.as_deref(), modded: modded.as_deref(), snag }.text()
     };
-    let folder = if platform::SAVE_DIALOG { dirs::cache().map(|cache| cache.join(REPORT_DIR)) } else { Some(PathBuf::from(paths::EXPORTS)) };
-    let written = folder.ok_or_else(|| NO_FOLDER.to_owned()).and_then(|folder| {
-        let path = folder.join(snag::FILE);
 
-        fs::create_dir_all(&folder).and_then(|()| fs::write(&path, text)).map(|()| path).map_err(|err| err.to_string())
-    });
-
-    match written {
-        Ok(path) => deliver(ui, context, path),
+    match delivery::stage(snag::FILE, &text) {
+        Ok(path) => delivery::hand(ui, context, path, |ui| notify(ui, snag::SAVED)),
         Err(reason) => {
             error!("The sandbox error report could not be written: {reason}");
             notify(ui, &format!("{}: {reason}", snag::UNSAVED));

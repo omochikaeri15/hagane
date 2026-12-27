@@ -171,6 +171,7 @@ pub trait Host {
     fn abort_export(&self, id: u32);
     fn films(&self) -> bool;
     fn logged(&self) -> bool;
+    fn log(&self) -> Option<String>;
     fn can_copy(&self) -> bool;
     fn has_address_bar(&self) -> bool;
     fn copy_image(&self, png: Bytes) -> Pending<Result<(), Fault>>;

@@ -402,13 +402,13 @@ mod tests {
     // the crash popup lives in the template so it still works once the app's code is dead
     #[test]
     fn the_page_template_keeps_the_crash_popup_the_code_arms() {
-        use crate::crash::{ARM, FIELDS, KEEPER, NOTE, RAISE};
+        use crate::crash::{ARM, FIELDS, KEEPER, LOG, NOTE, RAISE};
 
         let page = include_str!("../index.html");
 
         assert!(page.contains(&format!("window.{KEEPER} = {{")));
 
-        for method in [ARM, NOTE, RAISE] {
+        for method in [ARM, NOTE, LOG, RAISE] {
             assert!(page.contains(&format!("\n    {method}: function (")), "{method} is not on the crash keeper");
         }
 

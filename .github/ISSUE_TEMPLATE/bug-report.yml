@@ -1,0 +1,138 @@
+name: Bug Report
+description: Something in Hagane is broken, wrong, or crashing.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        - Please only report one bug at a time.
+        - All fields except the last are required, **including the log file**.
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before You Post
+      options:
+        - label: I am using the latest version of Hagane
+          required: true
+        - label: I have made sure this bug is not already reported
+          required: true
+        - label: My attachments do not contain keys, IVs, APKs, or game files
+          required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Windows
+        - Linux
+        - macOS
+        - Android
+        - iOS
+        - Website (Desktop)
+        - Website (Mobile)
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Hagane Version
+      description: Found at the bottom of the Home page.
+      placeholder: v26.12.25
+    validations:
+      required: true
+
+  - type: input
+    id: system
+    attributes:
+      label: Device
+      description: Your OS and its version. Include your phone model or browser if applicable.
+      placeholder: Windows 11, or Pixel 8 on Android 16, or Firefox on Linux
+    validations:
+      required: true
+
+  - type: dropdown
+    id: page
+    attributes:
+      label: Page
+      description: Where in Hagane does it happen?
+      options:
+        - Home
+        - Sandbox
+        - Cats
+        - Enemies
+        - Stages
+        - Seedtrack
+        - Mods
+        - Files
+        - Import
+        - Mining
+        - Studio
+        - Utilities
+        - Prototype
+        - Manual
+        - Settings
+        - Everywhere
+        - It won't open
+    validations:
+      required: true
+
+  - type: dropdown
+    id: modded
+    attributes:
+      label: Mods
+      description: Does it happen with a mod enabled?
+      options:
+        - I had no mod enabled
+        - It only happens with a mod enabled
+        - It happens with and without a mod
+        - I had a mod enabled and can't test without it
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What Happened
+      description: Include the exact text of any error you saw.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What Should Have Happened
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: List every step required to cause the bug. Include the exact cat, enemy, stage, or file used.
+      placeholder: |
+        1. Open the Cats page
+        2. Pick Tathagata Cat
+        3. Navigate to Animation tab
+        4. Press Export
+    validations:
+      required: true
+
+  - type: upload
+    id: logs
+    attributes:
+      label: Log File
+      description: Attach the file from Settings > General > Download Logs. If logging is off, toggle on Enable Logging, restart Hagane, and cause the bug again.
+    validations:
+      required: true
+      accept: ".txt,.log,.zip"
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything Else
+      description: Screenshots, videos, game version and region, or a zip containing the replay (BCV) or mod (BCM) that causes the bug.
+    validations:
+      required: false

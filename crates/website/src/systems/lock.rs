@@ -19,7 +19,7 @@ const KEYS_LIMIT: u64 = 1024 * 1024;
 const NOTICE_WIDTH: f32 = 460.0;
 const KEYS_WIDTH: f32 = 650.0;
 const KEYS_NARROW_WIDTH: f32 = 380.0;
-const ENDED_MS: u32 = 2000;
+pub(crate) const ENDED_MS: u32 = 2000;
 const CONFIRM_MS: u32 = 2000;
 const VALID_FILL: &str = "background: #1e5028;";
 const INVALID_FILL: &str = "background: #781e1e;";
@@ -102,7 +102,7 @@ fn regions(keys: &UserKeys) -> [&RegionKey; 4] {
     [&keys.ja, &keys.en, &keys.tw, &keys.ko]
 }
 
-fn flash<T: Copy + 'static>(platform: &Platform, mut slot: Signal<Option<T>>, mut round: Signal<u32>, shown: T, millis: u32) {
+pub(crate) fn flash<T: Copy + 'static>(platform: &Platform, mut slot: Signal<Option<T>>, mut round: Signal<u32>, shown: T, millis: u32) {
     let next = *round.peek() + 1;
     let sleeper = platform.clone();
 

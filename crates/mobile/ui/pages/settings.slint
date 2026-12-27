@@ -22,6 +22,8 @@ export global Settings {
     in property <[string]> tabs: ["General", "Sandbox", "Cats", "Enemies", "Stages", "Mods", "Files", "Import", "Utilities", "Animation", "About"];
 
     in property <bool> logging;
+    in property <string> logs-label: "Download Logs";
+    in property <Tone> logs-tone: Tone.primary;
     in property <[LangRow]> languages;
     in property <[ArcRow]> arcs;
     in property <[ChapterFold]> chapters;
@@ -120,6 +122,7 @@ export global Settings {
     callback tab-set(int);
     in property <int> source-mode;
     callback toggle-logging(bool);
+    callback download-logs();
     callback source-mode-set(int);
     in-out property <int> lang-drag: -1;
     in-out property <int> lang-target;
@@ -276,6 +279,7 @@ component General inherits VerticalLayout {
     Section {
         title: "System";
         Btn { label: Updater.label; tone: Updater.tone; enabled: Updater.enabled; width: 210px; height: 32px; text-size: 14px; clicked => { Updater.check(); } }
+        Btn { label: Settings.logs-label; tone: Settings.logs-tone; width: 210px; height: 32px; text-size: 14px; clicked => { Settings.download-logs(); } }
         Row { label: "Orientation"; Combo { width: 130px; height: 30px; text-size: 13px; options: ["Automatic", "Portrait", "Landscape"]; current: Settings.orientation; selected(index) => { Settings.orientation-set(index); } } }
         Row { label: "Exports"; Combo { width: 130px; height: 30px; text-size: 13px; options: ["App Folder", "Ask Where"]; current: Settings.exports; selected(index) => { Settings.exports-set(index); } } }
         Toggle { value: Settings.fullscreen; label: "Fullscreen"; changed(value) => { Settings.toggle-fullscreen(value); } }

@@ -9,7 +9,7 @@ publish = false
 
 [features]
 default = ["disk", "source", "import", "mods", "addons", "export", "studio", "sandbox", "editor", "seedtrack", "bcu"]
-disk = ["dep:directories", "dep:serde_ignored"]
+disk = ["dep:directories", "dep:serde_ignored", "dep:chrono"]
 source = ["disk", "dep:reqwest", "dep:rustls", "dep:webpki-roots", "dep:zstd", "dep:zip"]
 import = ["disk", "addons", "studio", "codex/pack", "dep:zip", "dep:tar", "dep:zstd", "dep:regex", "dep:rsa", "dep:rasn", "dep:rasn-pkix", "dep:base64", "dep:sha2", "dep:byteorder", "dep:resand"]
 mods = ["disk", "addons", "codex/pack", "dep:zip", "dep:resand", "dep:tar", "dep:zstd", "dep:hex", "dep:sha1", "dep:sha2", "dep:rsa", "dep:rasn", "dep:rasn-pkix", "dep:base64", "dep:byteorder", "dep:chrono"]

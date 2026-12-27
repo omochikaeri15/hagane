@@ -27,7 +27,7 @@ pub fn main() -> iced::Result {
 
     panic::set_hook(Box::new(|panic_info| {
         let msg = format!("Hagane crashed!\n{}\n", panic_info);
-        let _ = fs::write("crash.txt", msg);
+        let _ = fs::write(app::logging::CRASH, msg);
     }));
 
     let (size, fullscreen) = app::startup::saved_window();

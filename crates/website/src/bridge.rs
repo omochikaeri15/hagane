@@ -332,6 +332,11 @@ fn failed(calls: &Calls, link: &Link, event: JsValue) {
 }
 
 fn received(calls: &Calls, link: &Link, data: &JsValue) {
+    if let Some(line) = data.as_string() {
+        crash::note(&line);
+        return;
+    }
+
     let (data, attachment) = match data.dyn_ref::<Array>() {
         Some(parts) => (parts.get(0), Some(parts.get(1))),
         None => (data.clone(), None),
@@ -953,6 +958,10 @@ impl Host for WebHost {
 
     fn logged(&self) -> bool {
         crash::logged()
+    }
+
+    fn log(&self) -> Option<String> {
+        crash::kept()
     }
 
     fn has_address_bar(&self) -> bool {

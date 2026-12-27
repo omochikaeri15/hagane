@@ -1,5 +1,6 @@
 use std::env;
 use std::fs::{self, File, OpenOptions};
+use std::iter;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
@@ -12,6 +13,7 @@ use foundry::common::dirs;
 static LAUNCHED: OnceLock<bool> = OnceLock::new();
 static RUNNING: OnceLock<bool> = OnceLock::new();
 
+pub(crate) const CRASH: &str = "crash.txt";
 const LOG: &str = "log.txt";
 const PREVIOUS_LOG: &str = "log.prev.txt";
 
@@ -31,6 +33,12 @@ fn rotate(dir: &Path) -> PathBuf {
     }
 
     log_file
+}
+
+pub(crate) fn files() -> Vec<PathBuf> {
+    let logs = dirs::data().into_iter().flat_map(|dir| [dir.join(PREVIOUS_LOG), dir.join(LOG)]);
+
+    iter::once(PathBuf::from(CRASH)).chain(logs).collect()
 }
 
 pub(crate) fn launched() -> Option<bool> {

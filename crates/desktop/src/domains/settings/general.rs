@@ -3,8 +3,9 @@ use iced::border::Radius;
 use iced::mouse::Interaction;
 use iced::widget::{column, container, mouse_area, pick_list, row, text};
 use iced::{Alignment, Border, Color, Element, Length, Point, Task, Theme};
-use tracing::debug;
+use tracing::{debug, error};
 
+use foundry::common::logs::{self, Outcome};
 use foundry::domains::settings::{lang, nightly};
 use foundry::domains::settings::{GraphicsBackend, Settings as CoreSettings, UpdateMode};
 use foundry::systems::treasure::Catalog;
@@ -13,17 +14,18 @@ use crate::app::graphics::{self, Report};
 use crate::app::logging;
 use crate::app::theme;
 use crate::app::{CheckFailure, UpdateStatus};
-use crate::common::fonts;
+use crate::common::feedback::Slot;
+use crate::common::{dialog, fonts};
 use crate::systems::treasure;
 use crate::widget::{toast, toggle_row, Tone};
-#[cfg(target_os = "linux")]
-use crate::common::feedback::Slot;
 
 use super::{header_section, hover_hint, SECTION_SPACING};
 
 const ROW_HEIGHT: f32 = 32.0;
 const ROW_WIDTH: f32 = 140.0;
 const DRAG_HIGHLIGHT_ALPHA: f32 = 0.25;
+const LOGS_FILTER: &str = "Text";
+const LOGS_EXTENSIONS: [&str; 1] = ["txt"];
 const RESTART_REQUIRED: &str = "!! Restart Required !!";
 const RESTART_DETAIL: &str = "The new Graphics Backend applies the next time the app starts";
 const LOGGING_DETAIL: &str = "The Logging change applies the next time the app starts";
@@ -73,6 +75,9 @@ pub enum Message {
     DesktopFeedbackExpired,
     ManualUpdateCheck,
     ShowUpdatePopup,
+    DownloadLogs,
+    LogsDownloaded(Option<Outcome>),
+    LogsExpired,
     Treasure(treasure::Message),
 }
 
@@ -84,6 +89,7 @@ pub struct State {
     treasure: treasure::State,
     graphics: Option<Report>,
     backends: Option<Vec<GraphicsBackend>>,
+    logs: Slot<Outcome>,
 
     #[cfg(target_os = "linux")]
     desktop_feedback: Slot<DesktopFeedback>,
@@ -195,6 +201,14 @@ impl State {
                 debug!("Updater popup re-open requested, deferring to root app");
                 Task::none()
             }
+            Message::DownloadLogs => Task::perform(download_logs(), Message::LogsDownloaded),
+            Message::LogsDownloaded(outcome) => {
+                outcome.map_or_else(Task::none, |outcome| self.logs.set(outcome, Message::LogsExpired))
+            }
+            Message::LogsExpired => {
+                self.logs.expire();
+                Task::none()
+            }
             Message::Treasure(message) => {
                 self.treasure.update(message, &mut core_settings.general.treasures);
                 Task::none()
@@ -272,6 +286,17 @@ impl State {
         system_content = system_content.push(
             theme::sized_button(update_label, theme::STATUS_BUTTON_WIDTH, update_style).on_press_maybe(update_msg)
         );
+
+        let downloaded = self.logs.get().copied();
+        let (logs_style, logs_msg): (theme::ButtonStyleFn, Option<Message>) = match downloaded {
+            None => (theme::primary_button, Some(Message::DownloadLogs)),
+            Some(Outcome::Saved) => (theme::success_status, None),
+            Some(Outcome::Off | Outcome::Failed) => (theme::danger_status, None),
+        };
+        system_content = system_content.push(hover_hint(
+            theme::sized_button(logs::label(downloaded), theme::STATUS_BUTTON_WIDTH, logs_style).on_press_maybe(logs_msg),
+            logs::HINT,
+        ));
 
         let nightly_available = nightly::features_available();
         let weak = |theme: &Theme| iced::widget::text::Style { color: Some(theme::weak_text_color(theme)) };
@@ -371,6 +396,16 @@ impl State {
             .style(theme::card_container_outlined)
             .into()
     }
+}
+
+async fn download_logs() -> Option<Outcome> {
+    let Some(text) = logs::gather(std::env::consts::OS, &logging::files()) else {
+        return Some(if logging::running() { Outcome::Failed } else { Outcome::Off });
+    };
+    let path = dialog::save(logs::FILE, LOGS_FILTER, &LOGS_EXTENSIONS).await?;
+    let written = std::fs::write(&path, text).inspect_err(|err| error!("The logs could not be saved to {}: {err}", path.display()));
+
+    Some(written.map_or(Outcome::Failed, |()| Outcome::Saved))
 }
 
 fn language_row<'a>(index: usize, code: &'a str, is_none: bool, is_weak: bool, is_dragging: bool) -> Element<'a, Message> {

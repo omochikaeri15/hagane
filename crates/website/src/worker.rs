@@ -9,7 +9,6 @@ use js_sys::{Array, AsyncIterator, Function, Promise, Reflect, Uint8Array};
 use structured_zstd::decoding::StreamingDecoder;
 use serde::{Deserialize, Serialize};
 use tracing::{debug, error, info, warn};
-use tracing_wasm::WASMLayerConfigBuilder;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use futures_channel::oneshot;
@@ -34,6 +33,7 @@ use foundry::domains::stage::scanner::StageBundle;
 use foundry::domains::{cat, enemy, stage};
 use foundry::{Evicted, Lazy, Loader, Scribe, Vault};
 
+use crate::crash;
 use crate::platform::edit::{EditCommand, Patch};
 use crate::protocol::{self, Answer, Call, HELLO, PictureKind, Prepared, Reply, Request, RigWire};
 
@@ -285,7 +285,7 @@ pub(crate) fn run(scope: DedicatedWorkerGlobalScope) {
     console_error_panic_hook::set_once();
 
     if scope.name() == LOGGED_NAME {
-        tracing_wasm::set_as_global_default_with_config(WASMLayerConfigBuilder::new().set_report_logs_in_timings(false).build());
+        crash::journal_worker();
     }
 
     let listener = Listener::new(|event: MessageEvent| received(event));

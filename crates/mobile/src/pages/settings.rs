@@ -15,6 +15,7 @@ use codex::chapter::treasure::ARC_SLOTS;
 use foundry::common::architecture;
 use foundry::common::io::APP_LANGUAGES;
 use foundry::common::keys::sanitize;
+use foundry::common::logs::{self, Outcome};
 use foundry::domains::cat::files as cat_files;
 use foundry::domains::import;
 use foundry::domains::settings::{
@@ -24,11 +25,13 @@ use foundry::systems::treasure::{self, ARCS, Catalog};
 
 use crate::pages::Context;
 use crate::settings::{Exports, Orientation};
-use crate::{AppWindow, ArcRow, ChapterFold, DialogKind, KeyRow, LangRow, LangToggle, RuleRow, Settings, Shell, Tone, TreasureItem, TreasureSet, bridge, delivery, picker, platform};
+use crate::{AppWindow, ArcRow, ChapterFold, DialogKind, KeyRow, LangRow, LangToggle, RuleRow, Settings, Shell, Tone, TreasureItem, TreasureSet, bridge, delivery, logging, picker, platform};
 
 use super::sandbox;
 
 const FEEDBACK_MS: u64 = 2000;
+const RESTART_REQUIRED: &str = "!! Restart Required !!";
+const LOGGING_DETAIL: &str = "The Logging change applies the next time the app starts";
 const OPEN_FILES_LABEL: &str = "Open \"files\" Folder";
 const CONFIRM_MS: u64 = 3000;
 const ENTRY_DIGITS: usize = 4;
@@ -73,6 +76,7 @@ pub struct State {
     game: Phase,
     confirm_game: bool,
     open_failed: bool,
+    logs: Option<Outcome>,
     default_level: String,
     showcase: [String; 3],
     combat: [String; 4],
@@ -176,6 +180,7 @@ impl State {
             game: Phase::Idle,
             confirm_game: false,
             open_failed: false,
+            logs: None,
             default_level: shown(settings.cat_data.default_level, CatDataSettings::default().default_level),
             showcase: [
                 shown(settings.animation.default_showcase_walk, AnimSettings::default().default_showcase_walk),
@@ -297,7 +302,18 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
         ctx.state.apply(|settings| settings.general.enable_logging = value);
 
         if let Some(ui) = weak.upgrade() {
+            if value != logging::running() {
+                ctx.toast_detail(&ui, RESTART_REQUIRED, LOGGING_DETAIL, true);
+            }
+
             refresh(&ui, &held, &ctx);
+        }
+    });
+
+    let (held, ctx, weak) = on(&state, context, window);
+    settings.on_download_logs(move || {
+        if let Some(ui) = weak.upgrade() {
+            download_logs(&ui, &held, &ctx);
         }
     });
 
@@ -1236,6 +1252,34 @@ fn delete_game(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
     );
 }
 
+fn download_logs(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
+    let (held, ctx) = (Rc::clone(state), Rc::clone(context));
+
+    bridge::offload(
+        ui,
+        "logs",
+        || logs::gather(std::env::consts::OS, &[logging::file()]).map(|text| delivery::stage(logs::FILE, &text)),
+        move |ui, staged| match staged {
+            Some(Ok(path)) => {
+                let landing = Rc::clone(&ctx);
+
+                delivery::hand(ui, &ctx, path, move |ui| logs_ended(ui, &held, &landing, Outcome::Saved));
+            }
+            Some(Err(reason)) => {
+                error!("The logs could not be written: {reason}");
+                logs_ended(ui, &held, &ctx, Outcome::Failed);
+            }
+            None => logs_ended(ui, &held, &ctx, if logging::running() { Outcome::Failed } else { Outcome::Off }),
+        },
+    );
+}
+
+fn logs_ended(ui: &AppWindow, state: &Shared, context: &Rc<Context>, outcome: Outcome) {
+    state.borrow_mut().logs = Some(outcome);
+    later(state, ui, context, FEEDBACK_MS, |state| state.logs = None);
+    refresh(ui, state, context);
+}
+
 fn feedback(face: Option<bool>, idle: &str, done: &str) -> (SharedString, Tone) {
     match face {
         Some(true) => (done.into(), Tone::StatusSuccess),
@@ -1281,6 +1325,12 @@ fn refresh(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
 
     settings.set_tab(held.tab as i32);
     settings.set_logging(core.general.enable_logging);
+    settings.set_logs_label(logs::label(held.logs).into());
+    settings.set_logs_tone(match held.logs {
+        None => Tone::Primary,
+        Some(Outcome::Saved) => Tone::StatusSuccess,
+        Some(Outcome::Off | Outcome::Failed) => Tone::StatusDanger,
+    });
     settings.set_fullscreen(context.state.fullscreen());
 
     let none_index = core.general.language_priority.iter().position(|code| code == "--");

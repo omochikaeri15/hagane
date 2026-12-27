@@ -5,8 +5,11 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::SystemTime;
 
+use tracing::info;
 #[cfg(any(target_os = "android", target_os = "ios"))]
-use tracing::{info, warn};
+use tracing::warn;
+
+use foundry::common::dirs;
 
 use crate::pages::Context;
 use crate::settings::Exports;
@@ -15,6 +18,8 @@ use crate::picker;
 use crate::{AppWindow, paths, platform};
 
 const KEPT_HERE: &str = "Saved to the exports folder";
+const REPORT_DIR: &str = "report";
+const NO_FOLDER: &str = "there is no folder to stage it in";
 #[cfg(any(target_os = "android", target_os = "ios"))]
 const SENT: &str = "Saved where you chose";
 #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -92,6 +97,43 @@ fn prune(dir: &Path, root: &Path) {
             }
         }
     }
+}
+
+pub fn stage(name: &str, text: &str) -> Result<PathBuf, String> {
+    let folder = if platform::SAVE_DIALOG { dirs::cache().map(|cache| cache.join(REPORT_DIR)) } else { Some(PathBuf::from(paths::EXPORTS)) };
+    let folder = folder.ok_or_else(|| NO_FOLDER.to_owned())?;
+    let path = folder.join(name);
+
+    fs::create_dir_all(&folder).and_then(|()| fs::write(&path, text)).map_err(|err| err.to_string())?;
+
+    Ok(path)
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub fn hand(ui: &AppWindow, context: &Rc<Context>, path: PathBuf, then: impl FnOnce(&AppWindow) + 'static) {
+    let staged = path.clone();
+
+    picker::save(
+        ui,
+        context,
+        path,
+        Box::new(move |ui, _, done| {
+            if let Err(err) = fs::remove_file(&staged) {
+                warn!("The staged copy {} could not be removed: {err}", staged.display());
+            }
+
+            if done {
+                info!(file = %staged.display(), "Saved through the system dialog");
+                then(ui);
+            }
+        }),
+    );
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn hand(ui: &AppWindow, _context: &Rc<Context>, path: PathBuf, then: impl FnOnce(&AppWindow) + 'static) {
+    info!(file = %path.display(), "Saved to the exports folder");
+    then(ui);
 }
 
 pub fn announce(ui: &AppWindow, context: &Rc<Context>) {

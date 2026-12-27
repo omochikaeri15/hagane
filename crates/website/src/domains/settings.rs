@@ -5,6 +5,7 @@ use dioxus::prelude::*;
 use tracing::{info, warn};
 
 use codex::chapter::treasure::ARC_SLOTS;
+use foundry::common::logs::{self, Outcome};
 use foundry::domains::cat::files as cat_files;
 use foundry::domains::sandbox::keybind::Bind;
 use foundry::domains::sandbox::{TERMS, purpose};
@@ -20,7 +21,7 @@ use crate::systems::catalog;
 use crate::systems::context::{self, Shared};
 use crate::systems::library::Library;
 use crate::systems::images;
-use crate::systems::lock::ManageKeys;
+use crate::systems::lock::{self, ManageKeys};
 use crate::systems::turn::{self, Orientation};
 use crate::widget::{Drawer, Tip, Toggle, drawer};
 
@@ -268,6 +269,20 @@ pub(crate) fn Settings() -> Element {
     }
 }
 
+fn download_logs(platform: &Platform) -> Outcome {
+    let host = platform.host();
+
+    if !host.logged() {
+        return Outcome::Off;
+    }
+
+    host.log().map_or(Outcome::Failed, |text| {
+        host.download(logs::FILE, logs::MIME, Arc::from(text.into_bytes()));
+
+        Outcome::Saved
+    })
+}
+
 fn relocalize(platform: &Platform, settings: Signal<GameSettings>, library: Library, catalogs: catalog::Catalogs, pictures: &images::Pictures, rigs: &Rigs, order: Vec<String>) {
     let mut library = library;
     let mut catalogs = catalogs;
@@ -308,6 +323,14 @@ fn General(platform: Platform, settings: Signal<GameSettings>, globals: Option<S
     let orientation = turn.mode();
     let mut logged = use_context::<Logging>().chosen;
     let logging = logged();
+    let downloaded: Signal<Option<Outcome>> = use_signal(|| None);
+    let download_round = use_signal(|| 0);
+    let logs_label = logs::label(downloaded());
+    let logs_class = match downloaded() {
+        None => "btn btn-primary btn-status",
+        Some(Outcome::Saved) => "btn btn-status-success btn-status",
+        Some(Outcome::Off | Outcome::Failed) => "btn btn-status-danger btn-status",
+    };
     let navigator = use_navigator();
     let route = use_route::<Route>();
     let addressed = platform.host().has_address_bar();
@@ -377,6 +400,16 @@ fn General(platform: Platform, settings: Signal<GameSettings>, globals: Option<S
             }
             div { class: "settings-section",
                 div { class: "settings-heading", "System" }
+                button {
+                    class: "{logs_class}",
+                    title: logs::HINT,
+                    onclick: {
+                        let platform = platform.clone();
+
+                        move |_| lock::flash(&platform, downloaded, download_round, download_logs(&platform), lock::ENDED_MS)
+                    },
+                    "{logs_label}"
+                }
                 if addressed {
                     label { class: "setting-row inline",
                         span { "URL Type" }
