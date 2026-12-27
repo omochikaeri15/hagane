@@ -305,13 +305,13 @@ component AddDialog inherits Dialog {
         }
         if Mods.add-tab == 1: VerticalLayout {
             spacing: 8px;
-            Label { text: "Import packaged .bcm or .zip mod archives placed in the import folder"; font-size: 14px; wrap: word-wrap; }
+            Label { text: "Import packaged .bcm or .zip mod archives"; font-size: 14px; wrap: word-wrap; }
             Btn { width: 150px; height: 30px; text-size: 13px; label: Mods.bcm-label; tone: Mods.bcm-tone; enabled: !Mods.import-running; clicked => { Mods.pick-bcm(); } }
             Btn { width: 150px; height: 30px; text-size: 13px; label: "Start Import"; tone: Mods.can-import ? Tone.primary : Tone.neutral; enabled: Mods.can-import && !Mods.import-running; clicked => { Mods.start-import(); } }
         }
         if Mods.add-tab == 2: VerticalLayout {
             spacing: 8px;
-            Label { text: "Import modded files directly from game formats placed in the import folder"; font-size: 14px; wrap: word-wrap; }
+            Label { text: "Import modded files directly from game formats"; font-size: 14px; wrap: word-wrap; }
             Field { label: "Format"; Combo { width: 120px; height: 30px; text-size: 13px; options: ["APK", "Pack"]; current: Mods.pack-type; selected(index) => { Mods.pack-type-set(index); } } }
             Field { label: "Source"; Btn { width: 150px; height: 30px; text-size: 13px; label: Mods.pack-label; tone: Mods.pack-tone; enabled: !Mods.import-running; clicked => { Mods.pick-pack(); } } }
             Btn { width: 150px; height: 30px; text-size: 13px; label: "Start Import"; tone: Mods.can-import ? Tone.primary : Tone.neutral; enabled: Mods.can-import && !Mods.import-running; clicked => { Mods.start-import(); } }

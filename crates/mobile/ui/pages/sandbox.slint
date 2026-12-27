@@ -1115,11 +1115,12 @@ component ReplayTab inherits Rectangle {
                     width: parent.width;
                     height: self.preferred-height;
                     spacing: 10px;
-                    if Sandbox.replay-is-folder: Card { height: folder.preferred-height; folder := VerticalLayout { padding: 12px; spacing: 6px; Label { text: "Folder"; bold: true; font-size: 16px; } Rule { } Label { text: Sandbox.replay-folder-note; font-size: 14px; } } }
-                    if !Sandbox.replay-is-folder: Card { height: meta.preferred-height; meta := VerticalLayout { padding: 12px; spacing: 6px; Label { text: "Meta"; bold: true; font-size: 16px; } Rule { } FieldRows { fields: Sandbox.meta; } } }
-                    if !Sandbox.replay-is-folder: Card { height: game.preferred-height; game := VerticalLayout { padding: 12px; spacing: 6px; Label { text: "Game"; bold: true; font-size: 16px; } Rule { } FieldRows { fields: Sandbox.game; } } }
-                    if !Sandbox.replay-is-folder: TileCard { avail: root.width - 20px; }
+                    if Sandbox.replay-is-folder: Card { outlined: true; height: folder.preferred-height; folder := VerticalLayout { padding: 12px; spacing: 6px; Label { text: "Folder"; bold: true; font-size: 16px; } Rule { } Label { text: Sandbox.replay-folder-note; font-size: 14px; } } }
+                    if !Sandbox.replay-is-folder: Card { outlined: true; height: meta.preferred-height; meta := VerticalLayout { padding: 12px; spacing: 6px; Label { text: "Meta"; bold: true; font-size: 16px; } Rule { } FieldRows { fields: Sandbox.meta; } } }
+                    if !Sandbox.replay-is-folder: Card { outlined: true; height: game.preferred-height; game := VerticalLayout { padding: 12px; spacing: 6px; Label { text: "Game"; bold: true; font-size: 16px; } Rule { } FieldRows { fields: Sandbox.game; } } }
+                    if !Sandbox.replay-is-folder: TileCard { outlined: true; avail: root.width - 20px; }
                     if !Sandbox.replay-is-folder: Card {
+                        outlined: true;
                         height: manage.preferred-height;
                         manage := VerticalLayout {
                             padding: 12px;

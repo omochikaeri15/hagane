@@ -220,7 +220,7 @@ impl State {
     fn view_setup_guide(&self) -> Element<'_, Message> {
         column![
             Space::new().height(10.0),
-            text("To get started, you will need to populate the \"game\" folder with game files using the \"Data\" page.\nAlternatively, you can put decrypted files in the \"game\" folder using any folder structure you desire.").size(15.0).align_x(Alignment::Center),
+            text("To get started, you will need to populate the \"game\" folder with game files using the \"Import\" page.\nAlternatively, you can put decrypted files in the \"game\" folder using any folder structure you desire.").size(15.0).align_x(Alignment::Center),
             Space::new().height(8.0),
             button(text("Import").size(15.0))
                 .style(button::primary)
@@ -228,9 +228,9 @@ impl State {
 
             Space::new().height(35.0),
 
-            text("To import encrypted \"pack\" files, you will need to provide Decryption Keys and Initialization Vectors\nusing the \"Manage Keys\" button under the \"Data\" tab in the \"Settings\" page.").size(15.0).align_x(Alignment::Center),
+            text("To import encrypted \"pack\" files, you will need to provide Decryption Keys and Initialization Vectors\nusing the \"Manage Keys\" button under the \"General\" tab in the \"Settings\" page.").size(15.0).align_x(Alignment::Center),
             Space::new().height(8.0),
-            button(text("Settings > Data > Manage Keys").size(15.0))
+            button(text("Settings > General > Manage Keys").size(15.0))
                 .style(button::primary)
                 .on_press(Message::NavigateSettingsKeys),
 

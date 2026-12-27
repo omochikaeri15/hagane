@@ -1,7 +1,7 @@
 # Studio
 The `Studio` page edits an Entity's animation files directly: its sprite sheet (`.png`), its cut list (`.imgcut`), its model (`.mamodel`), and its animations (`.maanim`). Every change is written to disk as you make it.
 
-**Disclaimer:** Studio writes files in place and has no save step, only a per-set 25-change-history undo. Back up a set before working on it.
+**Disclaimer:** Studio writes files in place and has no save step, only an undo with a limited history. Back up a set before working on it.
 
 ## Sets
 A **set** is the group of files that make up one entity. Sets live in the `Studio` folder, one folder per set. A set under `Studio` is edited in place.
@@ -18,11 +18,12 @@ Renaming a set renames its folder, and is only allowed while the set is in `Stud
 
 `Set` holds the three files that define the entity.
 - The name field renames the set, and is read-only for a set living in a Mod.
-- **Import Set** copies an existing entity's files input into it.
+- **Import Set** brings in an existing entity. Pick one of its files, and the files next to it that share its name are imported alongside it.
 - **New Set** creates an empty set to build from scratch.
 - The folder list picks any set already in `Studio`.
 - **PNG**, **IMGCUT**, and **MAMODEL** replace a single file. A loaded file shows green with its name.
 - **Open Folder** reveals the set on disk, and is only available for sets in `Studio`.
+- **Delete Set** deletes the set from disk, and is only available for sets in `Studio`.
 
 `Animation` holds the set's `.maanim` files.
 - The name field renames the selected animation.
@@ -42,7 +43,7 @@ You can also Select parts by clicking on them in the Atlas viewer.
 ## Export
 Unless a mod is enabled, `Export` zips the loaded set into the `exports` folder.
 
-When a Mod is enabled, export will instead ask for you to give the zip a name, or to input the name or ID for a Cat or Enemy. If given a Cat or Enemy, the exporter will copy the target Entities file names as well as sheet ID and be added to the enabled Mod under the target Entities' identity.
+When a Mod is enabled, export will instead ask for you to give the zip a name, or to input the name or ID for a Cat or Enemy. If given a Cat or Enemy, the exporter will copy the target Entity's file names as well as sheet ID and be added to the enabled Mod under the target Entity's identity.
 
 ## Entity
 `Entity` edits the model and the selected animation together. The left tree lists the model's parts; expanding a part lists the **channels** animating it. Selecting either fills the table on the right.
@@ -128,7 +129,7 @@ Studio marks the parts and channels the game would crash on, as row backgrounds 
 
 The animation buttons are marked too. An animation carrying a fault draws red, and the `Model` button draws red for a fault the rig holds on its own rather than one an animation brings.
 
-Selecting a marked row explains it. Eight faults are detected: a zero scale divisor, a zero opacity divisor, two keyframes of one curved run sharing a frame, a part drawing from a sprite sheet the entity never loads, an offset row the game reads but the model does not declare, an offset row naming a part the model does not hold, an attack animation measuring no frames, and an attack animation that never ends and never leaves frame 0.
+Selecting a marked row explains it. Nine faults are detected: a zero scale divisor, a zero opacity divisor, two keyframes of one curved run sharing a frame, a part drawing from a sprite sheet the entity never loads, a sprite sheet that is not really a PNG, an offset row the game reads but the model does not declare, an offset row naming a part the model does not hold, an attack animation measuring no frames, and an attack animation that never ends and never leaves frame 0.
 
 ### Fault
 `Fault` in the `Option` column picks the side the rig is checked against, as the game keeps one placement per side and faults on different things for each.

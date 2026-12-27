@@ -37,7 +37,7 @@ const QUALITY_HINT: &str = "80";
 const COMPRESSION_HINT: &str = "30";
 const READY_LABEL: &str = "Ready";
 const DONE_LABEL: &str = "Done";
-const NO_FFMPEG_HINT: &str = "Requires the FFMPEG Addon\nInstall under Settings > Addons > FFMPEG";
+const NO_FFMPEG_HINT: &str = "Requires the FFMPEG Add-On\nInstall under Settings > Add-Ons > FFMPEG";
 const COLLISION_HINT: &str = "Draws every unit's collision boxes over this replay and its exported video.\nFollows the Combat options under Settings > Animation";
 const UNSAVED_HINT: &str = "Can't delete a replay that isn't saved!";
 

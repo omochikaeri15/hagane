@@ -80,3 +80,16 @@ fn refresh(ui: &AppWindow, state: &Shared) {
         help.set_body(body.clone());
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // One mark Slint does not know turns the whole page into plain text without a word.
+    #[test]
+    fn every_page_is_markdown_slint_accepts() {
+        for (label, body) in PAGES {
+            assert!(StyledText::from_markdown(&adapt(body)).is_ok(), "{label} falls back to plain text");
+        }
+    }
+}

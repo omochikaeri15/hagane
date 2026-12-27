@@ -10,8 +10,8 @@ pub(crate) enum Fault {
 impl Fault {
     pub(crate) fn explain(&self) -> &'static str {
         match self {
-            Self::Missing => "Missing keys, add them at Settings > Data > Manage Keys",
-            Self::Mismatch => "The keys do not match their expected hash. If they changed recently, turn off Enforce Key Validation in Settings > Data",
+            Self::Missing => "Missing keys, add them at Settings > General > Manage Keys",
+            Self::Mismatch => "The keys do not match their expected hash. If they changed recently, turn off Enforce Key Validation in Settings > General",
         }
     }
 }
@@ -44,12 +44,12 @@ pub(crate) fn verify(enforce_validation: bool, emit_log: &(dyn Fn(String) + Sync
             Ok(user_keys)
         }
         Err(Fault::Missing) => {
-            emit_log("ERROR: Missing keys. Add keys at Settings > Data > Manage Keys".to_string());
+            emit_log("ERROR: Missing keys. Add keys at Settings > General > Manage Keys".to_string());
             Err("Missing keys".to_string())
         }
         Err(Fault::Mismatch) => {
             emit_log("ERROR: Keys do not match expected hash. Make sure you have the correct keys.".to_string());
-            emit_log("If the keys have recently changed, you can continue by disabling Enforce Key Validation in Settings > Data".to_string());
+            emit_log("If the keys have recently changed, you can continue by disabling Enforce Key Validation in Settings > General".to_string());
             Err("Validation failed".to_string())
         }
     }

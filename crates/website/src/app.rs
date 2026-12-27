@@ -11,6 +11,7 @@ use foundry::domains::stage::GlobalStageId;
 use crate::domains::cat::{self, Cats};
 use crate::domains::enemy::{self, Enemies};
 use crate::domains::home::Home;
+use crate::domains::manual::Manual;
 use crate::domains::mods::{self, Mods};
 use crate::domains::sandbox::{self, Sandbox};
 use crate::domains::settings::{self, Settings};
@@ -35,7 +36,7 @@ const LAYOUT_PROBE: f64 = 1.5;
 const OUTDATED_TITLE: &str = "New files available";
 const OUTDATED_DETAIL: &str = "Please refresh the page";
 
-const TABS: [Route; 8] = [
+const TABS: [Route; 9] = [
     Route::Home {},
     Route::Sandbox {},
     Route::Cats { segments: Vec::new() },
@@ -43,6 +44,7 @@ const TABS: [Route; 8] = [
     Route::Stages { segments: Vec::new() },
     Route::Mods {},
     Route::Studio {},
+    Route::Manual {},
     Route::Settings {},
 ];
 
@@ -111,6 +113,7 @@ impl Route {
             Self::Mods {} => "Mods",
             Self::Studio {} => "Studio",
             Self::Sandbox {} => "Sandbox",
+            Self::Manual {} => "Manual",
             Self::Settings {} => "Settings",
         }
     }

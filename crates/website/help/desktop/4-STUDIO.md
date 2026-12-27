@@ -1,0 +1,155 @@
+# Studio
+The `Studio` page edits an Entity's animation files directly: its sprite sheet (`.png`), its cut list (`.imgcut`), its model (`.mamodel`), and its animations (`.maanim`). Every change is saved as you make it.
+
+**Disclaimer:** Studio has no save step, only an undo that is lost once you close the page. Export a set before working on it.
+
+## Sets
+A **set** is the group of files that make up one entity. Sets are kept inside of your browser's storage and are edited in place.
+
+You can also right-click on a Cat's or Enemy's animation to open it in Studio:
+- **Mod Enabled:** the files are copied into that Mod, then edited there.
+- **No Mod:** the files are copied into a new set named after the unit.
+
+### Manage
+`Manage` handles the files in a set, split into `Set` and `Animation`.
+
+`Set` holds the three files that define the entity.
+- The name field renames the set, and is read-only for a set living in a Mod.
+- **Import Set** brings an existing entity's files into Studio. Select all of its files together.
+- **New Set** creates an empty set to build from scratch.
+- The set list picks any set you already have.
+- **PNG**, **IMGCUT**, and **MAMODEL** replace a single file. A loaded file shows green with its name.
+- **Delete Set** deletes the loaded set.
+
+`Animation` holds the set's `.maanim` files.
+- The name field renames the selected animation.
+- **Add MAANIM** brings existing animation files into the set.
+- **New MAANIM** creates an empty animation and loads it.
+- **Remove MAANIM** deletes the selected animation.
+
+## Atlas
+`Atlas` edits the sprite sheet's cut list. `Add Cut` appends a new region.
+- **Set:** Allows you to right-click and drag to set the bounds of that cut.
+- **Trim:** Resize the cut to remove any dead space.
+- **Find:** Centers your camera on the part.
+- **Select:** Selects the part, making its row entry blue and outline bold.
+
+You can also Select parts by clicking on them in the Atlas viewer.
+
+## Export
+Unless a mod is enabled, `Export` downloads the loaded set as a zip.
+
+When a Mod is enabled, export will instead ask for you to give the zip a name, or to input the name or ID for a Cat or Enemy. If given a Cat or Enemy, the set will be added to the enabled Mod under that Entity's identity.
+
+## Entity
+`Entity` edits the model and the selected animation together. The left tree lists the model's parts; expanding a part lists the **channels** animating it. Selecting either fills the table on the right.
+
+A **channel** is one animated property of one part, such as its angle or opacity, holding the keyframes that drive it. A part may carry two channels of the same kind, in which case the earlier one is marked `overridden`, as only the last one takes effect.
+
+Right-clicking a part offers to add a part beneath it, add or remove a channel, or delete it. Right-clicking the field table offers to add or remove an offset row.
+
+`View` jumps the playhead to a keyframe. `Bound` loops playback across the segment that keyframe begins.
+
+## Offset
+The combo above `Export` picks the offset row the viewer places the entity by. The game always places an entity by one of these rows, so `None` shows a position the game never draws.
+
+Studio lists the rows by number, as the file states them. Cats and Enemies name them instead: `Combat` and `Gacha` for a cat, `Combat` and `Base HP` for an enemy, with `Raw` for no row at all. A row the page does not name still appears by number.
+
+The row is pinned to the part its first column names, usually the root. That part cannot be moved: the offset moves with it and the game draws it unmoved. Rotating and scaling it still work.
+
+## Option
+The `Option` column sits beside the table in `Entity` mode. Each row is a name and a value; clicking the name cycles the value, which can also be picked from its list. Rows are split across pages, stepped through by the arrows at the bottom of the column. `Gizmo` is covered under Gizmo, `Module` under Timeline, `Fault` under Warnings, and `Rig`, `Hierarchy`, `Selected`, `World` and `Origin` under Colors.
+
+### Onionskin
+Draws the frames around the current one as faded ghosts. Setting it to `Enabled` opens its settings, and closing those sets it back to `Disabled`.
+
+`Before` and `After` are the two directions, each carrying:
+- **Duration:** how many frames a ghost lasts before it fades away. Leave it empty to turn that direction off.
+- **Color:** the tint applied to that direction's ghosts, as hex.
+
+`Ghost` applies to both directions:
+- **Delay:** how many frames apart ghosts are laid down.
+- **Opacity:** how transparent the ghost is.
+
+A direction draws as many ghosts as its `Delay` fits inside its `Duration`, so a `Delay` longer than the `Duration` leaves gaps where no ghost is alive.
+
+### Entity
+Picks which parts the viewer draws at all, rather than which overlays it draws over them.
+- **Rig:** every part. The default option.
+- **Hierarchy:** the selected part and its children.
+- **Selected:** the selected part alone.
+- **None:** nothing.
+
+## Timeline
+The table on the bottom has two readouts, switched by `Module` in the `Option` column. `Table` lists the selected part's values; `Timeline` draws its channels as lanes.
+
+Each lane is one channel of the selected part, named on a card at its left and split into blocks between its keyframes. An `overridden` channel is drawn faded. Blocks past the end of a looping channel are its repeats, and cannot be grabbed.
+- **Left Drag** moves the view. Sideways pans through frames, up and down scrolls through lanes; there is no scrollbar.
+- **Scrolling** zooms around the cursor.
+- **Left Click** to the right of the name cards moves the playhead.
+- **Right Click** on a lane selects that channel and fills the keyframe table.
+- **Right Drag** on the ends of or edge between two blocks moves that keyframe, and is the only edit the Timeline offers. A keyframe is held between its neighbors and cannot cross them, and reaches only as far as the frames on screen. Zoom out first to extend a channel further.
+
+A green line marks frame 0, and a lime line marks the frame a loop restarts on, which sits under the green one whenever the two agree. The playhead is red while it matches the frame being played, and amber once the part's own channels have folded it, either resting on its last keyframe or wrapped back inside a loop. When amber the line sits where the part resolves while the frame count carries on past it, and an animation the file never ends stays amber from its first fold.
+
+## Colors
+The viewer draws its overlays in a fixed set of colors. Which ones appear is toggled in the `Option` column.
+- **Red** outlines parts. Every part is outlined faintly; the selected one is outlined boldly.
+- **Cyan** marks origins. Each part gets a dot at the point it rotates and scales around, and the selected part is joined to its parent's origin by a line.
+- **Yellow** is the selected part's own direction, running from its origin out through the top of the part.
+- **Purple** is the Gizmo. Enables live entity edits. It brightens while you work with it.
+- **Green** is the world rather than any part: the ground line, the entity's height, and a mark at the world's origin.
+
+## Gizmo
+Parts can be posed directly in the viewer. Left click selects a part and reveals it in the tree; left click it again to deselect. Right-click pauses the viewer and allows you to right-click drag on certain areas of the selected part to pose it:
+- **Middle** moves the part.
+- **Edges & Corners** stretch it. Dragging an edge past the opposite one flips it.
+- **The Ring** on the part's axis rotates it.
+- **The Dot** is the joint that moves the pivot point.
+- **Scrolling** while holding changes its opacity.
+
+The `Option` column picks what the Gizmo writes. This is disabled and forced to `Model` when no animation is loaded.
+
+A root part, one with no parent, ignores its model X and Y; the game reads those columns only for a part that has a parent. The two fields are grayed in the table and the Gizmo refuses the drag on `Model`, pointing you at `Channel` instead. A part the offset row is pinned to cannot be moved on either setting, as covered under Offset.
+
+### Channel
+Writes to the selected animation, keyframing the current frame only. If the part has no channel for the property, one is created. This is the default option.
+
+### Model
+Writes to the model's rest pose, which affects every frame of every animation.
+
+## Warnings
+Studio marks the parts and channels the game would crash on, as row backgrounds in the `Entity` tree.
+- **Red** is the part or channel that causes the crash.
+- **Yellow** is a part holding a marked descendant, so a mark is visible without expanding the tree.
+
+The animation buttons are marked too. An animation carrying a fault draws red, and the `Model` button draws red for a fault the rig holds on its own rather than one an animation brings.
+
+Selecting a marked row explains it. The following are detected:
+- A zero scale divisor or a zero opacity divisor.
+- Two keyframes of one curved run sharing a frame.
+- A part drawing from a sprite sheet the entity never loads.
+- A sprite sheet that is not really a PNG.
+- An offset row the game reads but the model does not declare.
+- An offset row naming a part the model does not hold.
+- An attack animation measuring no frames.
+- An attack animation that never ends and never leaves frame 0.
+
+### Fault
+`Fault` in the `Option` column picks the side the rig is checked against, as the game keeps one placement per side and faults on different things for each.
+- **None:** no checking, and no marks.
+- **Attack:** reads every animation as though it were the attack slot, which is the only way to reach the two attack faults on a set that is not installed. A fault found this way says so, as it only matters if that animation really is the unit's attack.
+- **Both:** everything either side would fault on. The default option.
+- **Cat:** forms and souls.
+- **Enemy:** enemies.
+
+Opening a cat or an enemy sets this for you, as the files say which side they belong to.
+
+## Keybinds
+There are a few keybinds that introduce unique behavior or shortcuts.
+
+### Undo
+`Ctrl+Z` reverts the last change, up to 25 changes back.
+
+### Delete
+`Delete` when a part or its channel are selected removes the entire part, or the part's selected channel. Shortcut for `Context Menu > Delete "Part N"` and `Context Menu > Remove channel from "Part N"`.

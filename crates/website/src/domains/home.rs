@@ -97,6 +97,7 @@ pub(crate) fn Home() -> Element {
                     if moused {
                         Link { to: Route::Studio {}, class: "btn btn-primary home-nav", "Studio" }
                     }
+                    Link { to: Route::Manual {}, class: "btn btn-primary home-nav", "Manual" }
                     Link { to: Route::Settings {}, class: "btn btn-primary home-nav", "Settings" }
                 }
             }

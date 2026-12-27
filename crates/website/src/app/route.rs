@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
 
-use super::{Cats, Enemies, Home, Mods, Sandbox, Settings, Shell, Stages, Studio};
+use super::{Cats, Enemies, Home, Manual, Mods, Sandbox, Settings, Shell, Stages, Studio};
 
 #[derive(Clone, Debug, PartialEq, Routable)]
 #[rustfmt::skip]
@@ -20,6 +20,8 @@ pub enum Route {
         Studio {},
         #[route("/sandbox")]
         Sandbox {},
+        #[route("/manual")]
+        Manual {},
         #[route("/settings")]
         Settings {},
 }

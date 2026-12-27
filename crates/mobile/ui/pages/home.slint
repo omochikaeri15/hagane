@@ -128,11 +128,11 @@ export component HomePage inherits Rectangle {
                 HorizontalLayout { alignment: center; NavButton { cell: root.cell; label: "Import"; page: Page.import; } }
                 Rectangle { height: 27px; }
                 Label {
-                    text: "To import encrypted \"pack\" files or an APK, you will need to provide Decryption Keys and Initialization Vectors using the \"Manage Keys\" button under the \"Import\" tab in the \"Settings\" page.";
+                    text: "To import encrypted \"pack\" files or an APK, you will need to provide Decryption Keys and Initialization Vectors using the \"Manage Keys\" button under the \"General\" tab in the \"Settings\" page.";
                     font-size: 15px;
                     horizontal-alignment: center;
                 }
-                HorizontalLayout { alignment: center; Btn { label: "Settings > Import > Manage Keys"; text-size: 15px; clicked => { Shell.navigate(Page.settings); } } }
+                HorizontalLayout { alignment: center; Btn { label: "Settings > General > Manage Keys"; text-size: 15px; clicked => { Shell.navigate(Page.settings); } } }
                 Rectangle { height: 27px; }
                 Label {
                     text: "Without an APK you can download the vanilla game files from a file host under \"Source\" in the \"Files\" tab of the \"Settings\" page.";

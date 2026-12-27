@@ -37,8 +37,8 @@ const DEFAULT_COMPRESSION: i32 = 30;
 const REPLAY_CEILING: i32 = 100_000;
 
 const EMPTY_NOTICE: &str = "Enter a Background ID to load a background";
-const FFMPEG_MISSING_HINT: &str = "FFMPEG Addon missing, so video file formats are unavailable";
-const ADDONS_HINT: &str = "Download and manage Addons under Settings > Addons";
+const FFMPEG_MISSING_HINT: &str = "FFMPEG Add-On missing, so video file formats are unavailable";
+const ADDONS_HINT: &str = "Download and manage Add-Ons under Settings > Add-Ons";
 
 fn frame_border<'a>() -> Element<'a, Message> {
     container(Space::new().width(Length::Fill).height(Length::Fill))
