@@ -230,12 +230,16 @@ impl Tally<'_> {
     }
 }
 
-fn stretch<C: Chain>(stretch: &Stretch, weights: &[u32], tally: &Tally<'_>, start: &(impl Fn(Option<Rect>, bool) -> C + Sync)) -> Option<Vec<C::Payload>> {
+fn stretch<C: Chain>(stretch: &Stretch, weights: &[u32], tally: &Tally<'_>, abort: &AtomicBool, start: &(impl Fn(Option<Rect>, bool) -> C + Sync)) -> Option<Vec<C::Payload>> {
     let stills: Vec<Still<'_>> = stretch.frames.iter().map(|ready| Still { pixels: &ready.pixels, content: ready.content }).collect();
     let mut chain = start(stretch.before, stretch.first == 0);
     let mut out = Vec::with_capacity(stills.len());
 
     for (at, now) in stills.iter().enumerate() {
+        if abort.load(Ordering::Relaxed) {
+            return None;
+        }
+
         let payload = chain.push(at.checked_sub(1).and_then(|back| stills.get(back)), now, stills.get(at + 1));
 
         tally.advance(weights.get(stretch.first + at).copied().unwrap_or(1));
@@ -371,7 +375,13 @@ pub(crate) fn runs<C: Chain, P: Send + Weighed>(intake: Intake<'_>, length: usiz
 
         if closed.len() >= flight || (finished && !closed.is_empty()) {
             let weights = ticks.clone();
-            let done: Vec<(usize, Option<Vec<C::Payload>>)> = closed.par_drain(..).map(|held| (held.first, stretch(&held, &weights, &tally, &start))).collect();
+            let halted = || abort.load(Ordering::Relaxed);
+            let done: Vec<(usize, Option<Vec<C::Payload>>)> = closed.par_drain(..).map(|held| (held.first, if halted() { None } else { stretch(&held, &weights, &tally, abort, &start) })).collect();
+
+            if halted() {
+                info!("Export encoding aborted after {seen} frames.");
+                return None;
+            }
 
             payloads.resize_with(ticks.len(), || None);
 
@@ -386,7 +396,12 @@ pub(crate) fn runs<C: Chain, P: Send + Weighed>(intake: Intake<'_>, length: usiz
                 drafts.extend(encoded.into_iter().enumerate().map(|(at, draft)| (first + at, draft)));
             }
 
-            let finished: Vec<(usize, Option<P>)> = drafts.into_par_iter().map(|(at, draft)| (at, finish(draft))).collect();
+            let finished: Vec<(usize, Option<P>)> = drafts.into_par_iter().map(|(at, draft)| (at, if halted() { None } else { finish(draft) })).collect();
+
+            if halted() {
+                info!("Export encoding aborted after {seen} frames.");
+                return None;
+            }
 
             for (at, payload) in finished {
                 let Some(payload) = payload else {
@@ -501,6 +516,38 @@ mod tests {
 
     fn spot(x: u32, y: u32) -> Option<Rect> {
         Some(Rect { x, y, width: 1, height: 1 })
+    }
+
+    // Every frame can already be in hand when Abort is pressed, so the encode itself has
+    // to look at the flag: it used to finish the whole clip and only then call it off.
+    #[test]
+    fn an_abort_stops_the_encode_of_frames_already_in_hand() {
+        let frames: Vec<Vec<u8>> = (0..40).map(|x| frame(&[(x % WIDTH, x / WIDTH)])).collect();
+        let config = ExportConfig { width: WIDTH, height: HEIGHT, format: ExportFormat::Png, quality_percent: 80, compression_percent: 30, fps: 30, start_frame: 0, end_frame: 0, output_path: PathBuf::new(), base_name: String::new(), background: false };
+        let (tx, rx) = mpsc::channel();
+
+        for pixels in &frames {
+            tx.send(EncoderMessage::Frame(pixels.clone(), WIDTH, HEIGHT, 33)).unwrap();
+        }
+        tx.send(EncoderMessage::Finish).unwrap();
+
+        let abort = AtomicBool::new(false);
+        let finished = AtomicU32::new(0);
+        let taken = runs(
+            Intake { config: &config, feed: Feed::Channel(rx), emit: &|_| {}, abort: &abort },
+            1,
+            |before, opening| Echo { before, opening, pushed: 0 },
+            |draft: Seen| {
+                finished.fetch_add(1, Ordering::Relaxed);
+                abort.store(true, Ordering::Relaxed);
+
+                Some(draft)
+            },
+            None,
+        );
+
+        assert!(taken.is_none());
+        assert!(finished.load(Ordering::Relaxed) < frames.len() as u32, "the rest of the clip was still encoded");
     }
 
     // The size so far only grows, and a frame merged into the one before it adds nothing.

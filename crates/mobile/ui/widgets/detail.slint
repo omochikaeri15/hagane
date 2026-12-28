@@ -19,7 +19,7 @@ component LineText inherits Text {
     font-size: root.seg.raised ? max(root.size - Theme.raised-shrink, 1px) : root.size;
     font-family: root.seg.symbol ? "Miscellaneous-Symbols" : "";
     font-weight: root.bold ? 700 : 400;
-    vertical-alignment: top;
+    vertical-alignment: root.seg.raised ? top : center;
     opacity: root.seg.raised ? Theme.raised-alpha : 1.0;
 }
 
@@ -230,9 +230,9 @@ export component StatGrid inherits VerticalLayout {
                         size: Theme.cell-text;
                         align: center;
                         x: 0;
-                        y: (parent.height - self.height) / 2;
+                        y: 0;
                         width: parent.width;
-                        height: self.preferred-height;
+                        height: parent.height;
                     }
                 }
             }
@@ -266,9 +266,9 @@ export component OrbPicture inherits Rectangle {
 }
 
 export component HeaderSplit inherits Rectangle {
-    width: 21px;
-    height: 96px;
-    VRule { x: 10px; height: parent.height; }
+    width: Theme.rule-gap * 2 + 1px;
+    height: Theme.icon-height;
+    VRule { x: Theme.rule-gap; height: parent.height; }
 }
 
 export component HeaderScroll inherits Rectangle {

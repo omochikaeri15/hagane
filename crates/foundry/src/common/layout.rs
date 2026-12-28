@@ -24,6 +24,7 @@ pub const ICON_WIDTH: f32 = 110.0;
 pub const ICON_HEIGHT: f32 = 96.0;
 pub const HEADER_GAP: f32 = 12.0;
 pub const NAME_GAP: f32 = 8.0;
+pub const RULE_GAP: f32 = 10.0;
 pub const INFO_TEXT_SIZE: f32 = 11.0;
 
 pub const NAME_WIDTH: f32 = 123.0;

@@ -64,8 +64,12 @@ pub(crate) fn drawers() -> Drawers {
 }
 
 impl Drawers {
+    fn host(self) -> Option<Signal<bool>> {
+        (*self.hosted.peek()).filter(|open| open.try_peek().is_ok())
+    }
+
     pub(crate) fn shut(self) {
-        if let Some(mut open) = *self.hosted.peek()
+        if let Some(mut open) = self.host()
             && *open.peek()
         {
             open.set(false);
@@ -153,7 +157,7 @@ impl Drawers {
             return;
         };
         let target = match side {
-            Side::Left => *self.hosted.peek(),
+            Side::Left => self.host(),
             Side::Right => Some(self.nav),
         };
         let Some(mut open) = target else {
@@ -194,7 +198,7 @@ impl Drawers {
     }
 
     fn aim(self, dx: f64) -> Option<Side> {
-        let hosted = *self.hosted.peek();
+        let hosted = self.host();
         let left_open = hosted.is_some_and(|open| *open.peek());
 
         match (left_open, *self.nav.peek()) {
@@ -229,7 +233,7 @@ pub(crate) fn Drawer(open: Signal<bool>, children: Element) -> Element {
     use_effect(move || hosted.set(Some(open)));
     use_drop(move || {
         if *hosted.peek() == Some(open) {
-            hosted.set(before.filter(|held| *held != open));
+            hosted.set(before.filter(|held| *held != open && held.try_peek().is_ok()));
         }
     });
 

@@ -31,7 +31,7 @@ use crate::systems::images::{self, Pictures};
 use crate::systems::library::Library;
 use crate::systems::menu::{self, Aim, Target};
 use crate::systems::picture::Pic;
-use crate::widget::{Drawer, FitWidth, HALTED, HEADER, Halted, Hold, NameBox, Settled, StatFrames, StatHeader, StatValue, Status, span};
+use crate::widget::{Drawer, FitWidth, HALTED, HEADER, Halted, Hold, NameBox, Settled, Sideways, StatFrames, StatHeader, StatValue, Status, span};
 
 pub(crate) use filter::FilterPopup;
 
@@ -292,7 +292,7 @@ fn Detail(enemy: SelectedEnemy, globals: Shared) -> Element {
                         }
                     }
                     div { class: "vrule tall" }
-                    div { class: "header-scroll scroll",
+                    Sideways { class: "header-scroll scroll", stamp: format!("{id}:{tab:?}"),
                         match tab {
                             DetailTab::Abilities => rsx! {
                                 div { class: "dials",

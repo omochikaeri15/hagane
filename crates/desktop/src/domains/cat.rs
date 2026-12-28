@@ -57,8 +57,7 @@ use crate::widget::{grid_frames, grid_header, grid_pair, grid_value, hover_hint,
 const HEADER_BUTTON_WIDTH: f32 = 65.0;
 const HEADER_BUTTON_HEIGHT: f32 = 26.0;
 const HEADER_BUTTON_TOP_PADDING: f32 = 5.0;
-const EXPORT_BUTTON_RULE_GAP: f32 = 2.0;
-const ACTION_RULE_GAP: f32 = 14.0;
+const ACTION_RULE_GAP: f32 = layout::RULE_GAP;
 const TALENT_HISTORY_CAP: usize = 3;
 const EMPTY_CAT_ICON: &str = "uni.png";
 const ICON_BOX_WIDTH: f32 = layout::ICON_WIDTH;
@@ -1427,12 +1426,10 @@ impl State {
             return identity.into();
         }
 
-        groups.insert(0, Space::new().width(Length::Fixed(EXPORT_BUTTON_RULE_GAP)).into());
-
-        let lead = row![Space::new().width(Length::Fixed(15.0)), container(rule::vertical(1)).height(Length::Fixed(96.0))].spacing(12).align_y(Vertical::Center);
         let flow = Row::with_children(groups).align_y(Vertical::Center);
+        let ruled = row![container(rule::vertical(1)).height(Length::Fixed(96.0)), sideways(flow)].spacing(ACTION_RULE_GAP).align_y(Vertical::Center);
 
-        row![identity, lead, sideways(flow)].spacing(12).align_y(Vertical::Center).into()
+        row![identity, Space::new().width(Length::Fixed(15.0)), ruled].spacing(12).align_y(Vertical::Center).into()
     }
 
     fn divided<'a>(body: Element<'a, Message>) -> Element<'a, Message> {

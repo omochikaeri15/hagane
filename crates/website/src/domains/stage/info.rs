@@ -77,7 +77,7 @@ fn banner(found: Option<PathBuf>, height: f32, fallback: &str) -> Element {
         Some(sized) => {
             let width = sized.width as f32 * (height / sized.height.max(1) as f32);
 
-            rsx! { Pic { url: sized.url, class: "stage-banner", style: format!("width: {width}px; height: {height}px;"), alt: fallback.to_owned() } }
+            rsx! { Pic { url: sized.url, class: "stage-banner", style: format!("width: {width}px; aspect-ratio: {} / {};", sized.width, sized.height.max(1)), alt: fallback.to_owned() } }
         }
         None => rsx! { span { class: "banner-fallback bold", style: format!("height: {height}px; font-size: {}px;", height * FALLBACK_SHARE), "{fallback}" } },
     }

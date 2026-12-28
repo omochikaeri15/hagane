@@ -223,7 +223,7 @@ impl Entity {
     }
 
     pub fn weakens(&self, foe: Foe) -> bool {
-        let aimed = if foe.is_empty() { TARGETED.iter().any(|label| self.aims_at(*label)) } else { self.targets(foe) };
+        let aimed = if foe.targetable() { self.targets(foe) } else { TARGETED.iter().any(|label| self.aims_at(*label)) };
 
         aimed && self.holds(Identity::Weaken)
     }
@@ -613,6 +613,8 @@ mod tests {
         assert_eq!(drained.taken(foe(&[Identity::TraitRed]), TERMS, &[&drained]), 0.0, "a mod can weaken a foe to nothing");
         assert!(unit.weakens(foe(&[Identity::TraitRed])) && !unit.weakens(foe(&[Identity::TraitAngel])));
         assert!(unit.weakens(Foe::default()));
+        assert!(unit.weakens(foe(&[Identity::TraitSage])), "a foe named only by a trait nobody targets says nothing about who weakens it");
+        assert!(unit.weakens(foe(&[Identity::TraitSage, Identity::TraitRed])) && !unit.weakens(foe(&[Identity::TraitSage, Identity::TraitAngel])));
         assert_eq!(unit.taken(Foe::default(), TERMS, &[&unit]), 0.5);
         assert_eq!(unit.taken(Foe::default(), TERMS, &[]), 1.0);
         assert!(!Entity { trait_red: 0, ..unit.clone() }.weakens(Foe::default()), "a cat with no target never weakens anything");

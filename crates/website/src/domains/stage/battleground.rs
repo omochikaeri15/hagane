@@ -14,7 +14,7 @@ use crate::domains::enemy;
 use crate::systems::context::Shared;
 use crate::systems::images;
 use crate::systems::picture::Pic;
-use crate::widget::Tip;
+use crate::widget::{Sideways, Tip};
 
 const LABEL_WIDTH: f64 = 48.0;
 const LABEL_HEIGHT: f64 = 28.0;
@@ -183,7 +183,7 @@ pub(crate) fn view(stage: &Stage, map: &Map, crown: u8, savings: Savings, data: 
             if stage.enemies.is_empty() {
                 div { "No enemies defined for this stage." }
             } else {
-                div { class: "ground-scroll scroll",
+                Sideways { class: "ground-scroll scroll",
                     table { class: "ground-table",
                         thead {
                             tr { class: "zebra-header",

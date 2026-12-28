@@ -337,7 +337,7 @@ pub fn stylesheet() -> String {
     }
     let _ = writeln!(css, ":root {{");
 
-    let tokens: [(&str, String); 29] = [
+    let tokens: [(&str, String); 30] = [
         ("text-size", format!("{TEXT_SIZE}px")),
         ("radius-sm", format!("{RADIUS_SM}px")),
         ("radius-md", format!("{RADIUS_MD}px")),
@@ -359,6 +359,7 @@ pub fn stylesheet() -> String {
         ("icon-height", format!("{}px", px(layout::ICON_HEIGHT))),
         ("header-gap", format!("{}px", px(layout::HEADER_GAP))),
         ("name-gap", format!("{}px", px(layout::NAME_GAP))),
+        ("rule-gap", format!("{}px", px(layout::RULE_GAP))),
         ("info-text", format!("{}px", px(layout::INFO_TEXT_SIZE))),
         ("cell-width", format!("{}px", px(layout::CELL_WIDTH))),
         ("cell-height", format!("{}px", px(layout::CELL_HEIGHT))),
@@ -396,6 +397,7 @@ mod tests {
             ("icon-height", layout::ICON_HEIGHT),
             ("header-gap", layout::HEADER_GAP),
             ("name-gap", layout::NAME_GAP),
+            ("rule-gap", layout::RULE_GAP),
             ("info-text", layout::INFO_TEXT_SIZE),
             ("cell-width", layout::CELL_WIDTH),
             ("cell-height", layout::CELL_HEIGHT),

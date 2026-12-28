@@ -49,8 +49,7 @@ use crate::widget::{grid_frames, grid_header, grid_value, name_box, popup, roste
 const HEADER_BUTTON_WIDTH: f32 = 65.0;
 const HEADER_BUTTON_HEIGHT: f32 = 26.0;
 const HEADER_BUTTON_TOP_PADDING: f32 = 5.0;
-const EXPORT_BUTTON_RULE_GAP: f32 = 2.0;
-const ACTION_RULE_GAP: f32 = 14.0;
+const ACTION_RULE_GAP: f32 = layout::RULE_GAP;
 const DETAIL_RULE_GAP: f32 = 15.0;
 const DETAIL_RULE_HEIGHT: f32 = 96.0;
 const DIALS_GAP: f32 = 6.0;
@@ -743,12 +742,10 @@ impl EnemyState {
         }
 
         let ruled = || container(rule::vertical(1)).height(Length::Fixed(DETAIL_RULE_HEIGHT));
-        let gap = || Space::new().width(Length::Fixed(EXPORT_BUTTON_RULE_GAP));
         let split = || Space::new().width(Length::Fixed(ACTION_RULE_GAP));
 
         let flow = match self.selected_tab {
             DetailTab::Abilities => row![
-                gap(),
                 column![
                     self.dials.hits_card(&enemy.stats, !self.versus).map(Message::Dials),
                     self.dials.mode_card(!self.versus).map(Message::Dials),
@@ -760,7 +757,6 @@ impl EnemyState {
                 self.export.view().map(Message::Export),
             ],
             DetailTab::Details => row![
-                gap(),
                 self.view_appearances_button(enemy.id),
                 split(),
                 ruled(),
@@ -768,18 +764,13 @@ impl EnemyState {
                 self.export.view().map(Message::Export),
             ],
             DetailTab::Animation => row![
-                gap(),
                 animation::debug_toggles(settings, Message::ToggleOrigin, Message::ToggleParts, Message::ToggleWorld, Some(Message::ToggleCombat)),
             ],
         };
 
         let identity = row![self.view_enemy_icon(enemy, vfs), self.view_info_box(enemy)].spacing(layout::NAME_GAP).align_y(Vertical::Center);
-        let detail_row = row![
-            identity,
-            Space::new().width(Length::Fixed(DETAIL_RULE_GAP)),
-            ruled(),
-            sideways(flow.align_y(Vertical::Center)),
-        ].spacing(layout::HEADER_GAP).align_y(Vertical::Center);
+        let split_flow = row![ruled(), sideways(flow.align_y(Vertical::Center))].spacing(ACTION_RULE_GAP).align_y(Vertical::Center);
+        let detail_row = row![identity, Space::new().width(Length::Fixed(DETAIL_RULE_GAP)), split_flow].spacing(layout::HEADER_GAP).align_y(Vertical::Center);
 
         column![
             Space::new().height(Length::Fixed(HEADER_BUTTON_TOP_PADDING)),

@@ -42,7 +42,7 @@ use crate::systems::images::{self, Pictures};
 use crate::systems::library::Library;
 use crate::systems::menu::{self, Aim, Target};
 use crate::systems::picture::Pic;
-use crate::widget::{Drawer, HALTED, HEADER, Halted, Hold, NameBox, Settled, Status};
+use crate::widget::{Drawer, HALTED, HEADER, Halted, Hold, NameBox, Settled, Sideways, Status};
 
 pub(crate) use filter::FilterPopup;
 
@@ -726,7 +726,7 @@ pub(crate) fn Detail(cat: SelectedCat, globals: Shared, #[props(default)] extra:
                     }
                     if tab != DetailTab::Talents || cat.talent_data.is_some() {
                         div { class: "vrule tall" }
-                        div { class: "header-scroll scroll",
+                        Sideways { class: "header-scroll scroll", stamp: format!("{id}:{form}:{tab:?}"),
                             match tab {
                                 DetailTab::Animation => rsx! { crate::systems::animation::DebugToggles {} },
                                 DetailTab::Abilities => rsx! {
