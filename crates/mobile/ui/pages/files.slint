@@ -85,7 +85,7 @@ component SoundBar inherits Rectangle {
                 Text { width: parent.width; height: parent.height; text: Files.player-total; color: Theme.text; font-size: Theme.player-time; horizontal-alignment: center; vertical-alignment: center; }
             }
         }
-        Btn { width: Theme.player-button; height: Theme.player-height; tone: Tone.toggle; symbols: Files.player-repeat-symbol; bold: !Files.player-repeat-symbol; text-size: Files.player-repeat-symbol ? Theme.player-loop : Theme.player-glyph; label: Files.player-repeat; pad-x: 0px; pad-y: 0px; clicked => { Files.player-repeat-toggle(); } }
+        Btn { width: Theme.player-button; height: Theme.player-height; tone: Tone.toggle; symbols: Files.player-repeat-symbol; bold: !Files.player-repeat-symbol; text-size: Files.player-repeat-symbol ? Theme.player-loop : Theme.player-glyph; drop: Files.player-repeat-symbol ? 0.5px : 0px; label: Files.player-repeat; pad-x: 0px; pad-y: 0px; clicked => { Files.player-repeat-toggle(); } }
         Btn { width: Theme.player-volume; height: Theme.player-height; tone: Tone.toggle; text-size: Theme.player-text; label: Files.player-volume; pad-x: 0px; pad-y: 0px; clicked => { Files.player-volume-cycle(); } }
     }
 }

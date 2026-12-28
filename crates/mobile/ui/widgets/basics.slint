@@ -13,6 +13,7 @@ export component Btn inherits Rectangle {
     in property <bool> bold;
     in property <length> pad-x: 10px;
     in property <length> pad-y: 5px;
+    in property <length> drop;
     callback clicked;
 
     out property <bool> down: ta.pressed;
@@ -42,7 +43,7 @@ export component Btn inherits Rectangle {
     HorizontalLayout {
         padding-left: root.pad-x;
         padding-right: root.pad-x;
-        padding-top: root.pad-y;
+        padding-top: root.pad-y + root.drop * 2;
         padding-bottom: root.pad-y;
         alignment: center;
         Text {
