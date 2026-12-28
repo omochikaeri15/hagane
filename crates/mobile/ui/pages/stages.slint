@@ -372,9 +372,9 @@ component Info inherits VerticalLayout {
     }
     Rule { }
     HorizontalLayout {
-        spacing: 4px;
+        spacing: Theme.crown-gap;
         alignment: start;
-        for crown[index] in Stages.crowns.length > 1 ? Stages.crowns : []: HeaderToggle { label: crown.label; symbol: "\u{1f732}"; available: crown.enabled; selected: Stages.crown == index; square: true; width: 56px; clicked => { Stages.pick-crown(index); } }
+        for crown[index] in Stages.crowns.length > 1 ? Stages.crowns : []: HeaderToggle { label: crown.label; symbol: "\u{1f732}"; available: crown.enabled; selected: Stages.crown == index; square: true; width: Theme.crown-width; height: Theme.crown-height; text-size: Theme.crown-text; clicked => { Stages.pick-crown(index); } }
         if Stages.crowns.length > 1: Rectangle { width: 4px; }
         if Stages.crowns.length > 1: VRule { }
         if Stages.crowns.length > 1: Rectangle { width: 4px; }

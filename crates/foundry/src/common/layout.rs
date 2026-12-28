@@ -39,6 +39,11 @@ pub const NAME_STEP: f32 = 0.5;
 pub const NAME_LINES: f32 = 2.0;
 pub const NAME_UNBROKEN_LINES: f32 = 1.0;
 
+pub const CROWN_WIDTH: f32 = 50.0;
+pub const CROWN_HEIGHT: f32 = 30.0;
+pub const CROWN_GAP: f32 = 5.0;
+pub const CROWN_TEXT_SIZE: f32 = 14.0;
+
 pub const CELL_WIDTH: f32 = 82.0;
 pub const CELL_HEIGHT: f32 = 28.0;
 pub const CELL_GAP: f32 = 4.0;

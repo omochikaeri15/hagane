@@ -35,6 +35,10 @@ pub(crate) fn dress(window: &AppWindow) {
     theme.set_icon_height(px(layout::ICON_HEIGHT));
     theme.set_name_gap(px(layout::NAME_GAP));
     theme.set_rule_gap(px(layout::RULE_GAP));
+    theme.set_crown_width(px(layout::CROWN_WIDTH));
+    theme.set_crown_height(px(layout::CROWN_HEIGHT));
+    theme.set_crown_gap(px(layout::CROWN_GAP));
+    theme.set_crown_text(px(layout::CROWN_TEXT_SIZE));
     theme.set_cell_width(px(layout::CELL_WIDTH));
     theme.set_cell_height(px(layout::CELL_HEIGHT));
     theme.set_cell_gap(px(layout::CELL_GAP));

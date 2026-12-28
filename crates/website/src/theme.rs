@@ -337,7 +337,7 @@ pub fn stylesheet() -> String {
     }
     let _ = writeln!(css, ":root {{");
 
-    let tokens: [(&str, String); 30] = [
+    let tokens: [(&str, String); 34] = [
         ("text-size", format!("{TEXT_SIZE}px")),
         ("radius-sm", format!("{RADIUS_SM}px")),
         ("radius-md", format!("{RADIUS_MD}px")),
@@ -360,6 +360,10 @@ pub fn stylesheet() -> String {
         ("header-gap", format!("{}px", px(layout::HEADER_GAP))),
         ("name-gap", format!("{}px", px(layout::NAME_GAP))),
         ("rule-gap", format!("{}px", px(layout::RULE_GAP))),
+        ("crown-width", format!("{}px", px(layout::CROWN_WIDTH))),
+        ("crown-height", format!("{}px", px(layout::CROWN_HEIGHT))),
+        ("crown-gap", format!("{}px", px(layout::CROWN_GAP))),
+        ("crown-text", format!("{}px", px(layout::CROWN_TEXT_SIZE))),
         ("info-text", format!("{}px", px(layout::INFO_TEXT_SIZE))),
         ("cell-width", format!("{}px", px(layout::CELL_WIDTH))),
         ("cell-height", format!("{}px", px(layout::CELL_HEIGHT))),
@@ -398,6 +402,10 @@ mod tests {
             ("header-gap", layout::HEADER_GAP),
             ("name-gap", layout::NAME_GAP),
             ("rule-gap", layout::RULE_GAP),
+            ("crown-width", layout::CROWN_WIDTH),
+            ("crown-height", layout::CROWN_HEIGHT),
+            ("crown-gap", layout::CROWN_GAP),
+            ("crown-text", layout::CROWN_TEXT_SIZE),
             ("info-text", layout::INFO_TEXT_SIZE),
             ("cell-width", layout::CELL_WIDTH),
             ("cell-height", layout::CELL_HEIGHT),

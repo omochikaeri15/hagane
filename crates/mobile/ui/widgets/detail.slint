@@ -311,6 +311,7 @@ export component HeaderToggle inherits Rectangle {
     in property <bool> selected;
     in property <bool> available: true;
     in property <bool> square;
+    in property <length> text-size: 13px;
     callback clicked;
     min-width: 65px;
     height: 32px;
@@ -322,8 +323,8 @@ export component HeaderToggle inherits Rectangle {
     HorizontalLayout {
         alignment: center;
         spacing: 0px;
-        Text { text: root.label; color: root.ink; font-size: 13px; vertical-alignment: center; }
-        if root.symbol != "": Text { text: root.symbol; color: root.ink; font-size: 13px; font-family: "Miscellaneous-Symbols"; vertical-alignment: center; }
+        Text { text: root.label; color: root.ink; font-size: root.text-size; vertical-alignment: center; }
+        if root.symbol != "": Text { text: root.symbol; color: root.ink; font-size: root.text-size; font-family: "Miscellaneous-Symbols"; vertical-alignment: center; }
     }
     ta := Tap {
         enabled: (root.available) && !Shell.swiping;

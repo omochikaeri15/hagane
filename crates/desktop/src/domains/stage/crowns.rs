@@ -2,15 +2,16 @@ use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{button, container, row, space, text};
 use iced::{Element, Length, Theme};
 
+use foundry::common::layout;
 use foundry::domains::stage::Stage;
 
 use crate::app::theme;
 use crate::common::fonts;
 
-const CROWN_BTN_WIDTH: f32 = 50.0;
-const CROWN_BTN_HEIGHT: f32 = 30.0;
-const CROWN_BTN_SPACING: f32 = 5.0;
-const CROWN_TEXT_SIZE: f32 = 14.0;
+const CROWN_BTN_WIDTH: f32 = layout::CROWN_WIDTH;
+const CROWN_BTN_HEIGHT: f32 = layout::CROWN_HEIGHT;
+const CROWN_BTN_SPACING: f32 = layout::CROWN_GAP;
+const CROWN_TEXT_SIZE: f32 = layout::CROWN_TEXT_SIZE;
 
 pub(crate) const CROWN_GLYPH: &str = "\u{1F732}";
 

@@ -397,10 +397,10 @@ img { user-select: none; -webkit-user-select: none; }
 .banner-row { display: flex; align-items: flex-end; gap: 12px; min-width: 0; }
 .stage-banner { flex: 0 1 auto; min-width: 0; height: auto; }
 .banner-fallback { display: flex; align-items: flex-end; white-space: nowrap; flex-shrink: 0; }
-.crown-row { display: flex; gap: 5px; }
+.crown-row { display: flex; gap: var(--crown-gap); }
 .crown-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .crown-divider { width: 1px; align-self: stretch; min-height: 24px; background: var(--bg-strong); }
-.crown-btn { width: 50px; height: 30px; min-height: 30px; font-size: 14px; display: inline-flex; align-items: center; justify-content: center; gap: 2px; }
+.btn.crown-btn { flex: 0 0 auto; width: var(--crown-width); min-width: 0; height: var(--crown-height); min-height: var(--crown-height); padding: 0; font-size: var(--crown-text); display: inline-flex; align-items: center; justify-content: center; gap: 0; }
 .drop-tables { display: flex; gap: 15px; flex-wrap: wrap; align-items: flex-start; }
 .drop-table { width: 345px; max-width: 100%; }
 .treasure-stack { display: flex; flex-direction: column; gap: 15px; }
