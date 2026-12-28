@@ -51,9 +51,6 @@ const DISABLED_ALPHA: f32 = 0.5;
 const ALARM_TINT: f32 = 0.3;
 const ALARM_EDGE: f32 = 1.0;
 
-const PLAY_GLYPH: &str = "\u{25B6}";
-const PAUSE_GLYPH: &str = "\u{25AE}\u{25AE}";
-
 #[derive(Default)]
 pub struct State {
     range_start_input: String,
@@ -535,7 +532,7 @@ impl State {
         let base_available = data.held_unit.is_some();
         let anim_loaded = base_available && data.current_motion().is_some();
 
-        let play_icon = if canvas.is_playing { PAUSE_GLYPH } else { PLAY_GLYPH };
+        let play_icon = if canvas.is_playing { fonts::PAUSE } else { fonts::PLAY };
 
         let orient = control_button("Orient", Font::DEFAULT, TILE_TEXT_SIZE, ICON_W, base_available.then_some(Message::ResetPan));
 

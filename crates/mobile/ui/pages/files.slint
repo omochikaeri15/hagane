@@ -1,7 +1,7 @@
 import { ListView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { SwipeGuard, Tap } from "../shell.slint";
-import { Arrow, Btn, Tone, Input, TextBox, Combo, Label, Panel, Rule, Workspace, Toast } from "../widgets/basics.slint";
+import { Arrow, Btn, Tone, Input, TextBox, Combo, Label, Panel, Rule, Slider, Workspace, Toast } from "../widgets/basics.slint";
 import { Drawer, EdgeGrab } from "../widgets/drawer.slint";
 import { Shell } from "../shell.slint";
 
@@ -25,6 +25,16 @@ export global Files {
     in property <string> notice;
     in property <string> toast;
     in property <bool> toast-shown;
+    in property <bool> player-playing;
+    in property <bool> player-ready: true;
+    in property <bool> player-seekable;
+    in property <int> player-steps;
+    in property <int> player-step;
+    in property <string> player-elapsed;
+    in property <string> player-total;
+    in property <string> player-repeat;
+    in property <bool> player-repeat-symbol;
+    in property <string> player-volume;
     callback mount-set(int);
     callback mode-set(int);
     callback search-changed(string);
@@ -32,6 +42,52 @@ export global Files {
     callback text-edited(string);
     callback save();
     callback upload();
+    callback player-toggle();
+    callback player-scrub(int);
+    callback player-seek(int);
+    callback player-repeat-toggle();
+    callback player-volume-cycle();
+}
+
+component SoundBar inherits Rectangle {
+    property <length> chip: Theme.player-time-width + 2 * Theme.player-time-pad-x;
+    property <length> lead: Theme.player-scrub-gap - Theme.player-gap;
+    property <length> room: self.width - 2 * Theme.player-padding - 2 * Theme.player-button - Theme.player-volume - 2 * (root.chip + root.lead) - 5 * Theme.player-gap;
+    height: Theme.player-height + 2 * Theme.player-padding;
+    background: Theme.card-bg;
+    border-radius: Theme.radius-md;
+    HorizontalLayout {
+        padding: Theme.player-padding;
+        spacing: Theme.player-gap;
+        Btn { width: Theme.player-button; height: Theme.player-height; tone: Tone.toggle; symbols: true; text-size: Theme.player-glyph; label: Files.player-playing ? "\u{25ae}\u{25ae}" : "\u{25b6}"; enabled: Files.player-ready; pad-x: 0px; pad-y: 0px; clicked => { Files.player-toggle(); } }
+        Rectangle {
+            width: root.chip + root.lead;
+            Rectangle {
+                x: 0;
+                y: (parent.height - self.height) / 2;
+                width: root.chip;
+                height: Theme.player-time-line + 2 * Theme.player-time-pad-y;
+                background: Theme.bg-weak;
+                border-radius: Theme.radius-sm;
+                Text { width: parent.width; height: parent.height; text: Files.player-elapsed; color: Theme.text; font-size: Theme.player-time; horizontal-alignment: center; vertical-alignment: center; }
+            }
+        }
+        Slider { width: max(0px, root.room); height: Theme.player-height; maximum: Files.player-steps; value: Files.player-step; enabled: Files.player-seekable; moving(step) => { Files.player-scrub(step); } changed(step) => { Files.player-seek(step); } }
+        Rectangle {
+            width: root.chip + root.lead;
+            Rectangle {
+                x: root.lead;
+                y: (parent.height - self.height) / 2;
+                width: root.chip;
+                height: Theme.player-time-line + 2 * Theme.player-time-pad-y;
+                background: Theme.bg-weak;
+                border-radius: Theme.radius-sm;
+                Text { width: parent.width; height: parent.height; text: Files.player-total; color: Theme.text; font-size: Theme.player-time; horizontal-alignment: center; vertical-alignment: center; }
+            }
+        }
+        Btn { width: Theme.player-button; height: Theme.player-height; tone: Tone.toggle; symbols: Files.player-repeat-symbol; bold: !Files.player-repeat-symbol; text-size: Files.player-repeat-symbol ? Theme.player-loop : Theme.player-glyph; label: Files.player-repeat; pad-x: 0px; pad-y: 0px; clicked => { Files.player-repeat-toggle(); } }
+        Btn { width: Theme.player-volume; height: Theme.player-height; tone: Tone.toggle; text-size: Theme.player-text; label: Files.player-volume; pad-x: 0px; pad-y: 0px; clicked => { Files.player-volume-cycle(); } }
+    }
 }
 
 component Browser inherits Panel {
@@ -148,6 +204,15 @@ export component FilesPage inherits Rectangle {
                         }
                     }
                     if Files.writable: Btn { x: parent.width - self.width - 10px; y: 10px; width: 100px; height: 28px; text-size: 12px; label: "Replace PNG"; clicked => { Files.upload(); } }
+                }
+                if Files.body == 4: Rectangle {
+                    width: parent.width;
+                    height: parent.height;
+                    SoundBar {
+                        width: min(parent.width - 2 * Theme.player-padding, Theme.player-width);
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                    }
                 }
                 if Files.body == 3: Label { text: Files.notice; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; wrap: word-wrap; }
             }

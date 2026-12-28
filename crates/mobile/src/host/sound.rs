@@ -4,12 +4,13 @@ use std::io::Cursor;
 use std::num::NonZero;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use rodio::buffer::SamplesBuffer;
 #[cfg(target_os = "android")]
 use rodio::cpal::BufferSize;
+use rodio::decoder::DecoderError;
 use rodio::{ChannelCount, Decoder, DeviceSinkBuilder, DeviceSinkError, MixerDeviceSink, Player, SampleRate, Source};
 use tracing::{debug, info, warn};
 
@@ -24,6 +25,8 @@ const STREAM_PRIORITY: i32 = -1;
 const FILES_DIR: &[u8] = b"files";
 const QUIETEST: f32 = 0.001;
 const AUDITION_LEVEL: f32 = 1.0;
+const UNSOUGHT: u64 = u64::MAX;
+const CAF_MAGIC: &[u8; 4] = b"caff";
 const CAF_HEADER: usize = 8;
 const CHUNK_HEADER: usize = 12;
 const DESCRIPTION: &[u8; 4] = b"desc";
@@ -174,6 +177,7 @@ impl Speaker {
 pub struct Audition {
     speaker: Option<Rc<Speaker>>,
     playing: Option<Box<dyn Playing>>,
+    spin: Option<Spin>,
 }
 
 impl Audition {
@@ -186,9 +190,81 @@ impl Audition {
         self.playing.is_some()
     }
 
+    pub fn spin(&mut self, name: &str, bytes: &Arc<[u8]>, from: Duration, looped: bool, level: f32) -> bool {
+        self.stop();
+
+        let clip = match bytes.starts_with(CAF_MAGIC) {
+            true => parse_caf(bytes).map(|effect| Clip::Effect { name: name.to_owned(), effect }),
+            false => Some(Clip::Track { name: name.to_owned(), bytes: Arc::clone(bytes) }),
+        };
+
+        let Some(clip) = clip else {
+            warn!("Sound preview could not read {name}");
+
+            return false;
+        };
+
+        let speaker = self.speaker.get_or_insert_with(Speaker::open);
+
+        self.spin = speaker.spin(&clip, from, looped, audible(level));
+
+        if self.spin.is_none() {
+            self.speaker = None;
+        }
+
+        self.spin.is_some()
+    }
+
+    pub fn spinning(&self) -> bool {
+        self.spin.is_some()
+    }
+
+    pub fn pause(&self, paused: bool) {
+        let Some(spin) = &self.spin else {
+            return;
+        };
+
+        if paused {
+            spin.player.pause();
+        } else {
+            spin.player.play();
+        }
+    }
+
+    pub fn seek(&self, to: Duration) {
+        if let Some(spin) = &self.spin {
+            spin.dial.sought.store(nanos(to), Ordering::Relaxed);
+        }
+    }
+
+    pub fn repeat(&self, looped: bool) {
+        if let Some(spin) = &self.spin {
+            spin.dial.looped.store(looped, Ordering::Relaxed);
+        }
+    }
+
+    pub fn tune(&self, level: f32) {
+        if let Some(spin) = &self.spin {
+            spin.player.set_volume(audible(level));
+        }
+    }
+
+    pub fn position(&self) -> Option<Duration> {
+        self.spin.as_ref().map(|spin| spin.dial.position())
+    }
+
+    pub fn ended(&self) -> bool {
+        self.spin.as_ref().is_some_and(|spin| spin.dial.ended.load(Ordering::Relaxed))
+    }
+
     pub fn stop(&mut self) {
         if let Some(playing) = self.playing.take() {
             playing.stop();
+        }
+
+        if let Some(spin) = self.spin.take() {
+            spin.dial.cut.store(true, Ordering::Relaxed);
+            spin.player.stop();
         }
 
         self.speaker = None;
@@ -198,6 +274,228 @@ impl Audition {
         if let Some(playing) = &self.playing {
             playing.hold(held);
         }
+    }
+}
+
+struct Dial {
+    pace: u64,
+    played: AtomicU64,
+    sought: AtomicU64,
+    looped: AtomicBool,
+    ended: AtomicBool,
+    cut: AtomicBool,
+}
+
+impl Dial {
+    fn new(pace: u64, from: Duration, looped: bool) -> Self {
+        Self {
+            pace,
+            played: AtomicU64::new(0),
+            sought: AtomicU64::new(if from.is_zero() { UNSOUGHT } else { nanos(from) }),
+            looped: AtomicBool::new(looped),
+            ended: AtomicBool::new(false),
+            cut: AtomicBool::new(false),
+        }
+    }
+
+    fn position(&self) -> Duration {
+        match self.sought.load(Ordering::Relaxed) {
+            UNSOUGHT => Duration::try_from_secs_f64(self.played.load(Ordering::Relaxed) as f64 / self.pace as f64).unwrap_or_default(),
+            sought => Duration::from_nanos(sought),
+        }
+    }
+}
+
+fn nanos(at: Duration) -> u64 {
+    u64::try_from(at.as_nanos()).map_or(UNSOUGHT - 1, |nanos| nanos.min(UNSOUGHT - 1))
+}
+
+fn audible(volume: f32) -> f32 {
+    if volume > QUIETEST { volume.min(1.0) } else { 0.0 }
+}
+
+enum Feed {
+    Effect { effect: Effect, channels: ChannelCount, rate: SampleRate, at: usize },
+    Track { bytes: Arc<[u8]>, decoder: Box<Decoder<Cursor<Arc<[u8]>>>> },
+}
+
+impl Feed {
+    fn open(clip: &Clip) -> Option<Self> {
+        match clip {
+            Clip::Effect { name, effect } => {
+                let (Some(channels), Some(rate)) = (NonZero::new(effect.channels), NonZero::new(effect.rate)) else {
+                    warn!("emu: {name} has no channels or no sample rate");
+
+                    return None;
+                };
+
+                Some(Self::Effect { effect: effect.clone(), channels, rate, at: 0 })
+            }
+            Clip::Track { name, bytes } => Self::decode(bytes)
+                .inspect_err(|error| warn!("emu: {name} could not be decoded: {error}"))
+                .ok()
+                .map(|decoder| Self::Track { bytes: Arc::clone(bytes), decoder: Box::new(decoder) }),
+        }
+    }
+
+    fn decode(bytes: &Arc<[u8]>) -> Result<Decoder<Cursor<Arc<[u8]>>>, DecoderError> {
+        Decoder::builder().with_data(Cursor::new(Arc::clone(bytes))).with_byte_len(bytes.len() as u64).with_seekable(true).with_gapless(false).build()
+    }
+
+    fn channels(&self) -> ChannelCount {
+        match self {
+            Self::Effect { channels, .. } => *channels,
+            Self::Track { decoder, .. } => decoder.channels(),
+        }
+    }
+
+    fn rate(&self) -> SampleRate {
+        match self {
+            Self::Effect { rate, .. } => *rate,
+            Self::Track { decoder, .. } => decoder.sample_rate(),
+        }
+    }
+
+    fn pace(&self) -> u64 {
+        u64::from(self.channels().get()) * u64::from(self.rate().get())
+    }
+
+    fn sample_at(&self, at: Duration) -> u64 {
+        (at.as_secs_f64() * f64::from(self.rate().get())) as u64 * u64::from(self.channels().get())
+    }
+
+    fn rewind(&mut self) -> bool {
+        match self {
+            Self::Effect { at, .. } => {
+                *at = 0;
+
+                true
+            }
+            Self::Track { bytes, decoder } => Self::decode(bytes)
+                .inspect_err(|error| warn!("emu: a looping track could not be reopened: {error}"))
+                .map(|fresh| **decoder = fresh)
+                .is_ok(),
+        }
+    }
+
+    fn seek(&mut self, to: Duration) -> Option<u64> {
+        let sample = self.sample_at(to);
+
+        match self {
+            Self::Effect { effect, at, .. } => {
+                *at = usize::try_from(sample).map_or(effect.samples.len(), |sample| sample.min(effect.samples.len()));
+
+                Some(*at as u64)
+            }
+            Self::Track { decoder, .. } => decoder
+                .try_seek(to)
+                .inspect_err(|error| warn!("emu: a track could not be moved to {to:?}: {error}"))
+                .ok()
+                .map(|()| sample),
+        }
+    }
+
+    fn next(&mut self) -> Option<f32> {
+        match self {
+            Self::Effect { effect, at, .. } => {
+                let sample = effect.samples.get(*at).copied()?;
+
+                *at += 1;
+
+                Some(sample)
+            }
+            Self::Track { decoder, .. } => decoder.next(),
+        }
+    }
+}
+
+struct Scrubbed {
+    feed: Feed,
+    dial: Arc<Dial>,
+}
+
+impl Scrubbed {
+    fn settle(&mut self) {
+        let sought = self.dial.sought.load(Ordering::Relaxed);
+
+        if sought == UNSOUGHT {
+            return;
+        }
+
+        if let Some(sample) = self.feed.seek(Duration::from_nanos(sought)) {
+            self.dial.played.store(sample, Ordering::Relaxed);
+        }
+
+        self.dial.sought.compare_exchange(sought, UNSOUGHT, Ordering::Relaxed, Ordering::Relaxed).ok();
+    }
+}
+
+impl Iterator for Scrubbed {
+    type Item = f32;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.dial.cut.load(Ordering::Relaxed) {
+            return None;
+        }
+
+        self.settle();
+
+        if let Some(sample) = self.feed.next() {
+            self.dial.played.fetch_add(1, Ordering::Relaxed);
+
+            return Some(sample);
+        }
+
+        let wrapped = self.dial.looped.load(Ordering::Relaxed) && self.feed.rewind();
+        let sample = wrapped.then(|| self.feed.next()).flatten();
+
+        match sample {
+            Some(_) => self.dial.played.store(1, Ordering::Relaxed),
+            None => self.dial.ended.store(true, Ordering::Relaxed),
+        }
+
+        sample
+    }
+}
+
+impl Source for Scrubbed {
+    fn current_span_len(&self) -> Option<usize> {
+        match &self.feed {
+            Feed::Effect { .. } => None,
+            Feed::Track { decoder, .. } => decoder.current_span_len(),
+        }
+    }
+
+    fn channels(&self) -> ChannelCount {
+        self.feed.channels()
+    }
+
+    fn sample_rate(&self) -> SampleRate {
+        self.feed.rate()
+    }
+
+    fn total_duration(&self) -> Option<Duration> {
+        None
+    }
+}
+
+struct Spin {
+    player: Player,
+    dial: Arc<Dial>,
+}
+
+impl Speaker {
+    fn spin(&self, clip: &Clip, from: Duration, looped: bool, level: f32) -> Option<Spin> {
+        let mixer = self.output.as_ref()?.mixer();
+        let feed = Feed::open(clip)?;
+        let dial = Arc::new(Dial::new(feed.pace(), from, looped));
+        let (player, queue) = Player::new();
+
+        player.set_volume(level);
+        player.append(Scrubbed { feed, dial: Arc::clone(&dial) });
+        mixer.add(queue);
+
+        Some(Spin { player, dial })
     }
 }
 
@@ -297,7 +595,7 @@ impl AudioSource for Voice {
     }
 
     fn set_volume(&self, volume: f32) {
-        let level = if volume > QUIETEST { volume.min(1.0) } else { 0.0 };
+        let level = audible(volume);
 
         self.level.set(level);
 
@@ -480,4 +778,90 @@ fn parse_caf(bytes: &[u8]) -> Option<Effect> {
     }
 
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scrubbed(samples: &[f32], channels: u16, from: Duration, looped: bool) -> (Scrubbed, Arc<Dial>) {
+        let effect = Effect { channels, rate: 10, samples: Arc::from(samples) };
+        let feed = Feed::open(&Clip::Effect { name: "ramp".to_owned(), effect }).unwrap();
+        let dial = Arc::new(Dial::new(feed.pace(), from, looped));
+
+        (Scrubbed { feed, dial: Arc::clone(&dial) }, dial)
+    }
+
+    // The game's looping voices start over at their first sample with nothing in between.
+    #[test]
+    fn a_looped_sound_starts_over_at_its_first_sample() {
+        let (source, dial) = scrubbed(&[0.1, 0.2, 0.3], 1, Duration::ZERO, true);
+        let heard: Vec<f32> = source.take(7).collect();
+
+        assert_eq!(heard, [0.1, 0.2, 0.3, 0.1, 0.2, 0.3, 0.1]);
+        assert_eq!(dial.position(), Duration::from_millis(100));
+        assert!(!dial.ended.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn a_single_sound_ends_and_says_so() {
+        let (mut source, dial) = scrubbed(&[0.1, 0.2, 0.3], 1, Duration::ZERO, false);
+
+        assert_eq!(source.by_ref().count(), 3);
+        assert!(dial.ended.load(Ordering::Relaxed));
+        assert_eq!(dial.position(), Duration::from_millis(300));
+    }
+
+    // The button can be pressed mid-track, and the end has to follow whatever it says by then.
+    #[test]
+    fn the_loop_switch_is_read_when_the_sound_ends() {
+        let (mut source, dial) = scrubbed(&[0.1, 0.2], 1, Duration::ZERO, false);
+
+        assert_eq!(source.next(), Some(0.1));
+
+        dial.looped.store(true, Ordering::Relaxed);
+
+        assert_eq!(source.by_ref().take(3).collect::<Vec<_>>(), [0.2, 0.1, 0.2]);
+
+        dial.looped.store(false, Ordering::Relaxed);
+
+        assert_eq!(source.next(), None);
+    }
+
+    // A seek waits for the audio thread, and until it is taken the bar shows where it will land.
+    #[test]
+    fn a_seek_lands_on_a_whole_frame_and_reports_itself_meanwhile() {
+        let stereo = [0.0, 0.0, 0.1, 0.1, 0.2, 0.2, 0.3, 0.3];
+        let (mut source, dial) = scrubbed(&stereo, 2, Duration::from_millis(200), false);
+
+        assert_eq!(dial.position(), Duration::from_millis(200));
+        assert_eq!((source.next(), source.next()), (Some(0.2), Some(0.2)));
+        assert_eq!(dial.position(), Duration::from_millis(300));
+
+        dial.sought.store(nanos(Duration::from_millis(100)), Ordering::Relaxed);
+
+        assert_eq!(dial.position(), Duration::from_millis(100));
+        assert_eq!(source.next(), Some(0.1));
+
+        dial.sought.store(nanos(Duration::from_secs(60)), Ordering::Relaxed);
+
+        assert_eq!(source.next(), None);
+        assert!(dial.ended.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn a_cut_sound_goes_quiet_at_once() {
+        let (mut source, dial) = scrubbed(&[0.1, 0.2, 0.3], 1, Duration::ZERO, true);
+
+        assert_eq!(source.next(), Some(0.1));
+
+        dial.cut.store(true, Ordering::Relaxed);
+
+        assert_eq!(source.next(), None);
+    }
+
+    #[test]
+    fn the_quietest_levels_are_silence_and_nothing_is_louder_than_full() {
+        assert_eq!([0.0005, 0.25, 1.0, 1.5].map(audible), [0.0, 0.25, 1.0, 1.0]);
+    }
 }

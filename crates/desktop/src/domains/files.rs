@@ -1,4 +1,5 @@
 mod body;
+mod player;
 mod tree;
 
 use std::collections::HashMap;
@@ -9,7 +10,7 @@ use std::time::{Duration, SystemTime};
 
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{button, column, container, mouse_area, pick_list, row, scrollable, space, stack, text_input};
-use iced::{font, Alignment, Element, Font, Length, Padding, Task, Theme};
+use iced::{font, Alignment, Element, Font, Length, Padding, Subscription, Task, Theme};
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use tracing::info;
@@ -360,6 +361,10 @@ impl State {
         Task::batch([self.probe_packs(), self.reindex(vfs)])
     }
 
+    pub(crate) fn subscription(&self) -> Subscription<Message> {
+        self.body.subscription().map(Message::Body)
+    }
+
     pub(crate) fn update(&mut self, message: Message, vfs: &Vfs, files: &FilesSettings) -> Task<Message> {
         self.adopt(files);
         match message {
@@ -585,6 +590,7 @@ impl State {
 
     pub(crate) fn leave(&mut self, vfs: &Vfs) {
         self.body.commit(vfs, self.mount.as_deref(), self.selected.as_deref());
+        self.body.hush();
     }
 
     fn adopt(&mut self, files: &FilesSettings) {

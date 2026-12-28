@@ -10,6 +10,8 @@ pub(crate) const TRIANGLE_REACH: f32 = 0.194;
 pub(crate) const TRIANGLE_ROW: f32 = 6.0 / 7.0;
 pub(crate) const TRIANGLE_GAP: f32 = 0.125;
 
+pub(crate) const PLAY: &str = "\u{25B6}";
+pub(crate) const PAUSE: &str = "\u{25AE}\u{25AE}";
 pub(crate) const UPLOAD: &str = "\u{E000}";
 pub(crate) const MOON_OPEN: &str = "\u{263E}";
 pub(crate) const MOON_CLOSE: &str = "\u{263D}";

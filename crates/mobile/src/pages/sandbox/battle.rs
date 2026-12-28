@@ -14,7 +14,7 @@ use foundry::domains::sandbox::vintage;
 
 use crate::{bridge, delivery, logging, platform};
 use crate::host::{self, Canvas, Command, Diagnostics, Event, Launch, Occupant, Phase, Standing, Touch};
-use crate::pages::Context;
+use crate::pages::{Context, files};
 use crate::settings::Orientation;
 use crate::{AppWindow, Page, Sandbox, Shell, VitalRow};
 
@@ -292,6 +292,10 @@ pub fn wire(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
     let (held, ctx, _) = on(state, context, window);
     platform::on_shown(move |shown| {
         ctx.bulletin.hold(!shown);
+
+        if let Some(pages) = ctx.pages() {
+            files::hold(&pages.files, !shown);
+        }
 
         if let Some(arena) = &held.borrow().arena {
             arena.send(Command::Hold(!shown));

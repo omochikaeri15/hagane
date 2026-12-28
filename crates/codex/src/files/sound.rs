@@ -19,6 +19,14 @@ const PAGE: &[u8; 4] = b"OggS";
 const PAGE_HEADER: usize = 27;
 const PAGE_SEGMENTS: usize = 26;
 const VORBIS: &[u8; 7] = b"\x01vorbis";
+const TRACK_LEVEL: i32 = 100;
+const FULL_SCALE: f32 = 10000.0;
+
+pub const STARTING_VOLUME: i32 = 100;
+
+pub fn gain(volume: i32) -> f32 {
+    TRACK_LEVEL.wrapping_mul(volume) as f32 / FULL_SCALE
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -171,6 +179,14 @@ mod tests {
         bytes.extend(0u32.to_be_bytes());
         bytes.extend(samples);
         bytes
+    }
+
+    // A sound plays at its own level of 100 times the volume setting, over 10000,
+    // and a fresh sound manager starts with the setting at 100.
+    #[test]
+    fn a_volume_setting_is_a_percentage_of_full_scale() {
+        assert_eq!([0, 20, 50, 100].map(gain), [0.0, 0.2, 0.5, 1.0]);
+        assert_eq!(gain(STARTING_VOLUME), 1.0);
     }
 
     #[test]

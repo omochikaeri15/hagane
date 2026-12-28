@@ -41,7 +41,9 @@ use crate::roster::Roster;
 use crate::{AppWindow, DeckCell, JailBonus, Page, Sandbox, Shell, bridge};
 
 use self::orbs::Book;
-use self::state::{Device, Saved, Store, Tab, Volume};
+use self::state::{Device, Saved, Store, Tab};
+
+pub(super) use self::state::Volume;
 
 const BULLET: &str = "\u{2022} ";
 const OUTBREAK_TAG: &str = "Outbreak";

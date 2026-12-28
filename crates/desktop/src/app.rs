@@ -670,6 +670,10 @@ impl HaganeApp {
             subs.push(self.seedtrack_state.subscription().map(Message::Seedtrack));
         }
 
+        if self.current_page == Page::Files {
+            subs.push(self.files_state.subscription().map(Message::Files));
+        }
+
         if self.current_page == Page::Prototype {
             subs.push(iced::time::every(self.prototype_state.pace()).map(|_| Message::Prototype(prototype::Message::Tick)));
             subs.push(iced::keyboard::listen().filter_map(rewind_key));

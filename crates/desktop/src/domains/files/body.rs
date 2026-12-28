@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{button, column, container, operation, responsive, scrollable, space, stack, text, text_editor};
-use iced::{widget, Element, Font, Length, Padding, Size, Task, Theme};
+use iced::{widget, Element, Font, Length, Padding, Size, Subscription, Task, Theme};
 use tracing::warn;
 
 use foundry::common::files::preview::{self, Preview, Stamp};
@@ -15,10 +15,11 @@ use crate::app::theme;
 use crate::common::fonts;
 
 use crate::widget::picture;
-use super::{both_ways, EMPTY_TEXT_SIZE, TEXT_SIZE};
+use super::{both_ways, player, EMPTY_TEXT_SIZE, TEXT_SIZE};
 
 const OVERSIZED_LABEL: &str = "File Too Large to Preview";
 const BINARY_LABEL: &str = "No Preview for Binary Files";
+const UNREADABLE_LABEL: &str = "Sound Could Not Be Read";
 
 const UPLOAD_GLYPH_SIZE: f32 = 16.0;
 const UPLOAD_INSET: f32 = 2.0;
@@ -39,6 +40,7 @@ pub enum Message {
     Edit(text_editor::Action),
     Scrolled(scrollable::Viewport),
     Upload,
+    Player(player::Message),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -230,6 +232,7 @@ enum Content {
     Empty,
     Image { source: picture::Source, stamp: Stamp },
     Text(Draft),
+    Sound,
     Notice(&'static str),
 }
 
@@ -238,6 +241,7 @@ pub(super) struct State {
     framed: Option<PathBuf>,
     content: Content,
     picture: picture::State,
+    player: player::State,
     writable: bool,
     stale: bool,
     scroll_id: widget::Id,
@@ -250,6 +254,7 @@ impl Default for State {
             framed: None,
             content: Content::default(),
             picture: picture::State::default(),
+            player: player::State::default(),
             writable: false,
             stale: false,
             scroll_id: widget::Id::unique(),
@@ -281,8 +286,20 @@ impl State {
         operation::scroll_to(self.scroll_id.clone(), scrollable::AbsoluteOffset { x: 0.0, y: 0.0 })
     }
 
+    pub(super) fn hush(&mut self) {
+        self.player.halt();
+    }
+
+    pub(super) fn subscription(&self) -> Subscription<Message> {
+        self.player.subscription().map(Message::Player)
+    }
+
     pub(super) fn update(&mut self, message: Message) -> (Outcome, Task<Message>) {
         match message {
+            Message::Player(msg) => {
+                self.player.update(msg);
+                (Outcome::Idle, Task::none())
+            }
             Message::Picture(msg) => {
                 self.picture.update(msg);
                 (Outcome::Idle, Task::none())
@@ -416,11 +433,19 @@ impl State {
             self.framed = None;
             self.content = Content::Empty;
             self.picture.reset();
+            self.player.close();
 
             return;
         };
 
         let reloaded = self.loaded.as_deref() == selected;
+
+        if reloaded && !self.stale && matches!(self.content, Content::Sound) {
+            self.writable = writable;
+
+            return;
+        }
+
         let settled = matches!(&self.content, Content::Text(draft) if draft.mode == mode);
 
         if reloaded && self.writable == writable && !self.stale && settled {
@@ -437,12 +462,20 @@ impl State {
         self.stale = false;
         self.loaded = Some(relative.to_path_buf());
         self.writable = writable;
+        self.player.close();
 
         let resolved = mount.and_then(|mount| vfs.root(mount)).map(|root| root.join(relative));
 
         let Some(path) = resolved else {
             return;
         };
+
+        if player::plays(relative) {
+            self.framed = None;
+            self.content = if self.player.open(&path) { Content::Sound } else { Content::Notice(UNREADABLE_LABEL) };
+
+            return;
+        }
 
         match preview::load(&path) {
             Preview::Image { bytes, width, height, stamp } => {
@@ -478,6 +511,7 @@ impl State {
                 .align_y(Vertical::Center)
                 .into(),
             Content::Text(draft) => self.view_document(draft),
+            Content::Sound => self.player.view().map(Message::Player),
             Content::Image { source, .. } => stack![
                 self.picture.view(source).map(Message::Picture),
                 self.view_upload(),

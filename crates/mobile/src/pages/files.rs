@@ -1,3 +1,5 @@
+mod player;
+
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsStr;
@@ -25,6 +27,7 @@ const MANIFEST_MISSING_NOTICE: &str = "No pack manifest was found, import game f
 const MANIFEST_MALFORMED_NOTICE: &str = "The pack manifest could not be read";
 const OVERSIZED_LABEL: &str = "File Too Large to Preview";
 const BINARY_LABEL: &str = "No Preview for Binary Files";
+const UNREADABLE_LABEL: &str = "Sound Could Not Be Read";
 const EMPTY_LABEL: &str = "No Files Found on Mount";
 const MISSING_LABEL: &str = "Selected Mount Missing from Memory";
 const NO_MOUNTS_LABEL: &str = "No Mounts Available";
@@ -98,6 +101,7 @@ enum Body {
     Empty,
     Text,
     Image { relative: PathBuf, stamp: Stamp },
+    Sound,
     Notice(&'static str),
 }
 
@@ -114,6 +118,7 @@ pub struct State {
     pack_pending: bool,
     draft: Option<Draft>,
     body: Body,
+    player: player::Player,
     notice_timer: Timer,
 }
 
@@ -144,6 +149,7 @@ impl State {
             pack_pending: false,
             draft: None,
             body: Body::Empty,
+            player: player::Player::default(),
             notice_timer: Timer::default(),
         }
     }
@@ -333,9 +339,17 @@ impl State {
     fn load_body(&mut self, vfs: &Vfs) {
         let Some(relative) = self.selected.clone() else {
             self.draft = None;
+            self.player.close();
             self.body = Body::Empty;
             return;
         };
+
+        if self.player.holds(&relative) {
+            self.body = Body::Sound;
+            return;
+        }
+
+        self.player.close();
 
         if self.draft.as_ref().is_some_and(|draft| draft.relative == relative) {
             self.body = Body::Text;
@@ -348,6 +362,11 @@ impl State {
             self.body = Body::Empty;
             return;
         };
+
+        if player::plays(&relative) {
+            self.body = if self.player.open(relative, &path) { Body::Sound } else { Body::Notice(UNREADABLE_LABEL) };
+            return;
+        }
 
         self.body = match preview::load(&path) {
             Preview::Image { stamp, .. } => Body::Image { relative, stamp },
@@ -524,6 +543,8 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
         );
     });
 
+    player::wire(window, &state);
+
     state
 }
 
@@ -551,6 +572,7 @@ pub fn open(ui: &AppWindow, state: &Shared, context: &Rc<Context>, mount: String
         held.mount = Some(mount.clone());
         held.reset();
         held.draft = None;
+        held.player.close();
         held.search.clear();
         held.expanded.extend(relative.ancestors().skip(1).map(Path::to_path_buf));
         held.selected = Some(relative);
@@ -575,6 +597,15 @@ pub fn leave(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
     if let Some(name) = saved {
         context.changed(ui, &name);
     }
+
+    let mut held = state.borrow_mut();
+
+    held.player.halt();
+    held.player.show(&ui.global::<Files>());
+}
+
+pub fn hold(state: &Shared, held: bool) {
+    state.borrow().player.hold(held);
 }
 
 fn replace_image(ui: &AppWindow, state: &Shared, context: &Rc<Context>, source: &Path) {
@@ -731,6 +762,10 @@ pub fn refresh(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
 
             files.set_body(2);
             files.set_picture(picture.unwrap_or_default());
+        }
+        Body::Sound => {
+            files.set_body(4);
+            held.player.show(&files);
         }
         Body::Notice(text) => {
             files.set_body(3);

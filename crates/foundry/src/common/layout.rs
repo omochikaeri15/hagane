@@ -50,6 +50,22 @@ pub const CELL_GAP: f32 = 4.0;
 pub const CELL_BORDER: f32 = 2.0;
 pub const CELL_TEXT_SIZE: f32 = 13.0;
 
+pub const PLAYER_WIDTH: f32 = 560.0;
+pub const PLAYER_HEIGHT: f32 = 32.0;
+pub const PLAYER_BUTTON_WIDTH: f32 = 36.0;
+pub const PLAYER_VOLUME_WIDTH: f32 = 48.0;
+pub const PLAYER_TIME_WIDTH: f32 = 36.0;
+pub const PLAYER_GAP: f32 = 6.0;
+pub const PLAYER_PADDING: f32 = 8.0;
+pub const PLAYER_GLYPH_SIZE: f32 = 16.0;
+pub const PLAYER_TEXT_SIZE: f32 = 13.0;
+pub const PLAYER_TIME_SIZE: f32 = 12.0;
+pub const PLAYER_TIME_LINE: f32 = 16.0;
+pub const PLAYER_TIME_PAD_X: f32 = 5.0;
+pub const PLAYER_TIME_PAD_Y: f32 = 2.0;
+pub const PLAYER_SCRUB_GAP: f32 = 10.0;
+pub const PLAYER_LOOP_SIZE: f32 = 23.0;
+
 pub const RAISED_SHRINK: f32 = 3.0;
 pub const RAISED_GAP: f32 = 1.25;
 pub const RAISED_ALPHA: f32 = 0.7;

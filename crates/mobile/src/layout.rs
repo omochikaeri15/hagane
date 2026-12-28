@@ -44,6 +44,21 @@ pub(crate) fn dress(window: &AppWindow) {
     theme.set_cell_gap(px(layout::CELL_GAP));
     theme.set_cell_border(px(layout::CELL_BORDER));
     theme.set_cell_text(px(layout::CELL_TEXT_SIZE));
+    theme.set_player_width(px(layout::PLAYER_WIDTH));
+    theme.set_player_height(px(layout::PLAYER_HEIGHT));
+    theme.set_player_button(px(layout::PLAYER_BUTTON_WIDTH));
+    theme.set_player_volume(px(layout::PLAYER_VOLUME_WIDTH));
+    theme.set_player_time_width(px(layout::PLAYER_TIME_WIDTH));
+    theme.set_player_gap(px(layout::PLAYER_GAP));
+    theme.set_player_padding(px(layout::PLAYER_PADDING));
+    theme.set_player_glyph(px(layout::PLAYER_GLYPH_SIZE));
+    theme.set_player_text(px(layout::PLAYER_TEXT_SIZE));
+    theme.set_player_time(px(layout::PLAYER_TIME_SIZE));
+    theme.set_player_time_line(px(layout::PLAYER_TIME_LINE));
+    theme.set_player_time_pad_x(px(layout::PLAYER_TIME_PAD_X));
+    theme.set_player_time_pad_y(px(layout::PLAYER_TIME_PAD_Y));
+    theme.set_player_scrub_gap(px(layout::PLAYER_SCRUB_GAP));
+    theme.set_player_loop(px(layout::PLAYER_LOOP_SIZE));
     theme.set_raised_shrink(px(layout::RAISED_SHRINK));
     theme.set_raised_alpha(layout::RAISED_ALPHA);
 }
