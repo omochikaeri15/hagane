@@ -1,5 +1,6 @@
 Changes:
 - Normalized UI spacing and behavior across all front ends, and tighetened some spacing too.
+- Bot can now infer form from level.
 
 Bug Fixes:
 - Fixed a bug that caused Weaken to be untoggleable when only Sage was selected in versus mode.

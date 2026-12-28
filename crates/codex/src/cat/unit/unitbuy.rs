@@ -268,6 +268,10 @@ impl UnitBuy {
             .unwrap_or(0)
     }
 
+    pub fn form_at(&self, level: u32) -> usize {
+        (0..=3).rev().find(|form| self.form_level(*form) <= level).unwrap_or(0)
+    }
+
     pub fn egg_ids(&self) -> (Option<u16>, Option<u16>) {
         (
             u16::try_from(self.egg_id_normal).ok(),
@@ -504,6 +508,18 @@ mod tests {
         assert_eq!([buy.form_level(0), buy.form_level(1), buy.form_level(2), buy.form_level(3)], [0, 10, 30, 60]);
         assert_eq!(UnitBuy { evolved_form_unlock_level: 10, true_form_obtain_level: 30, ..UnitBuy::default() }.form_level(2), 30);
         assert_eq!(UnitBuy { evolved_form_unlock_level: 10, ..UnitBuy::default() }.form_level(3), 10);
+    }
+
+    // The other way round: the furthest form a level has reached. A basic cat is True at 20+10
+    // and one unit only at 20+80, so the levels are read from the row, never assumed.
+    #[test]
+    fn a_level_reaches_the_furthest_form_it_has_unlocked() {
+        let buy = UnitBuy { evolved_form_unlock_level: 10, true_form_unlock_level: 30, ultra_form_unlock_level: 60, ..UnitBuy::default() };
+        let late = UnitBuy { evolved_form_unlock_level: 10, true_form_obtain_level: 100, ..UnitBuy::default() };
+
+        assert_eq!([1, 9, 10, 29, 30, 59, 60, 130].map(|level| buy.form_at(level)), [0, 0, 1, 1, 2, 2, 3, 3]);
+        assert_eq!([20, 99, 100].map(|level| late.form_at(level)), [1, 1, 3]);
+        assert_eq!(UnitBuy { evolved_form_unlock_level: 2, ..UnitBuy::default() }.form_at(2), 3);
     }
 
     #[test]

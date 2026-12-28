@@ -1,12 +1,13 @@
 use std::cmp::Reverse;
 
+use foundry::domains::cat::level;
 use foundry::domains::cat::scanner::CatEntry;
 use foundry::domains::enemy::scanner::EnemyEntry;
 use foundry::domains::stage::names;
 
 use crate::export::audio;
 use crate::library::{Area, Library, Staged};
-use crate::people::prefs::{self, FORMS, Prefs};
+use crate::people::prefs::{self, FORMS, Prefs, Search};
 
 use super::fuzzy;
 use super::grammar::{self, Kind, Request, Stats, Unit, Want};
@@ -190,14 +191,32 @@ pub(crate) fn searching(text: &str) -> Option<(String, u32, String)> {
     })
 }
 
+fn leveled(cat: &CatEntry, form: usize, request: &Request) -> usize {
+    let Want::Stats(Stats { level: Some(typed), .. }) = &request.want else {
+        return form;
+    };
+    let caps = cat.unitbuy.level_caps();
+    let total = u32::try_from(level::total(&level::capped(typed, caps), caps)).unwrap_or(0);
+
+    lowered(form, cat.unitbuy.form_at(total), &cat.forms)
+}
+
+fn lowered(form: usize, reach: usize, forms: &[bool; 4]) -> usize {
+    prefs::form_at_most(form.min(reach), forms)
+}
+
 pub(crate) fn cat_of<'a>(library: &'a Library, prefs: &Prefs, request: &Request) -> Option<(&'a CatEntry, usize)> {
     let found = match &request.unit {
-        Unit::Id(id, form) => library.cat(*id).map(|cat| (cat, form.unwrap_or_else(|| prefs.form_from(&cat.forms)))),
-        Unit::Name(name) => library.find_cat(name, prefs),
+        Unit::Id(id, form) => library.cat(*id).map(|cat| (cat, form.unwrap_or_else(|| prefs.form_from(&cat.forms)), form.is_some())),
+        Unit::Name(name) => library.find_cat(name, prefs).map(|(cat, form)| (cat, form, prefs.search == Search::Exact)),
         Unit::Code(_) => None,
     };
 
-    found.map(|(cat, form)| (cat, request.form.map_or(form, |asked| prefs::form_at_most(asked, &cat.forms))))
+    found.map(|(cat, form, named)| match (request.form, named) {
+        (Some(asked), _) => (cat, prefs::form_at_most(asked, &cat.forms)),
+        (None, true) => (cat, form),
+        (None, false) => (cat, leveled(cat, form, request)),
+    })
 }
 
 pub(crate) fn enemy_of<'a>(library: &'a Library, request: &Request) -> Option<&'a EnemyEntry> {
@@ -232,5 +251,21 @@ pub(crate) fn landing(library: &Library, prefs: &Prefs, text: &str) -> Landing {
         Found::Nothing => Landing::Nowhere,
         Found::One(kind, request) => landed(library, prefs, kind, &request),
         Found::Several { .. } => Landing::Several,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // A level only ever brings the form down from the one the person prefers. A level 20 cat
+    // has no True form yet, and a level 60 one is not pushed up to Ultra past a True preference.
+    #[test]
+    fn a_level_lowers_the_form_and_never_raises_it() {
+        let all = [true; 4];
+
+        assert_eq!(super::lowered(2, 1, &all), 1);
+        assert_eq!(super::lowered(2, 0, &all), 0);
+        assert_eq!(super::lowered(2, 3, &all), 2);
+        assert_eq!(super::lowered(1, 3, &all), 1);
+        assert_eq!(super::lowered(3, 1, &[true, false, true, true]), 0);
     }
 }

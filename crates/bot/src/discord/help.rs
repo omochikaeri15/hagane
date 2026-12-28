@@ -141,7 +141,7 @@ pub(super) fn help_page(page_name: &str, section: &str, prefix: &str, prose: Pro
             .field("ID", "`25-3`, `25_t` or `25_s`: an ID and a form (1-4, n t u or f c s u)\n`25` or `025`: your default form, or the next one down\nAn ID ending in `-e` is an enemy, so Evolved is `-2` or `-c`", false)
             .field("Name", NAMES, false)
             .field("`--search` (`-s`)", SEARCHING, false)
-            .field("`--form` (`-f`)", "After an ID or a name: 1-4, n e t u, f c s u, or Normal, Evolved, True, Ultra, like `-f ultra`", false),
+            .field("`--form` (`-f`)", "After an ID or a name: 1-4, n e t u, f c s u, or Normal, Evolved, True, Ultra, like `-f ultra`\nWithout it, and without a form on the ID, a level you give picks the furthest form that level has unlocked", false),
         ("cat", "stats") => Voiced::new(prefix, "hg!cat (c) • Stats", "`hg!cat <unit> [s | t | d] ...`")
             .field("Pages", "`stats` (`s`): the statblock, the default\n`talents` (`t`): every talent, its level and what it does; lifts Normal or Evolved to True. Words after it are talents: `t all`, `t 10 10 5`, `t attack buff 5`\n`details` (`d`): description, evolve costs and combos", false)
             .field("`--level` (`-l`)", "`-l 50` or `-l 50+70`. Without it, a typical level for its rarity", false)
