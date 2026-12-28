@@ -3,11 +3,12 @@ use iced::{Color, Element, Length, Theme};
 use iced::font::{Font, Weight};
 use iced::widget::{column, row, text, Row, Space};
 
+use foundry::common::layout;
 use foundry::common::superscript::{self, Segment};
 
-const SUPERSCRIPT_SHRINK: f32 = 3.0;
-const SUPERSCRIPT_ALPHA: f32 = 0.7;
-const SUPERSCRIPT_SPACING: f32 = 1.25;
+const SUPERSCRIPT_SHRINK: f32 = layout::RAISED_SHRINK;
+const SUPERSCRIPT_ALPHA: f32 = layout::RAISED_ALPHA;
+const SUPERSCRIPT_SPACING: f32 = layout::RAISED_GAP;
 
 const BOLD: Font = Font { weight: Weight::Bold, ..Font::DEFAULT };
 

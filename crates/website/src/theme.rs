@@ -2,32 +2,41 @@ use std::fmt::Write;
 
 use dioxus::prelude::*;
 
-pub const RADIUS_SM: f32 = 4.0;
-pub const RADIUS_MD: f32 = 6.0;
-pub const RADIUS_LG: f32 = 8.0;
+use foundry::common::layout;
+use foundry::common::ruler::Ruler;
+
+pub(crate) const RULER: Ruler = Ruler::DESKTOP;
+
+pub(crate) const fn px(value: f32) -> f32 {
+    RULER.px(value)
+}
+
+pub const RADIUS_SM: f32 = px(layout::RADIUS_SM);
+pub const RADIUS_MD: f32 = px(layout::RADIUS_MD);
+pub const RADIUS_LG: f32 = px(layout::RADIUS_LG);
 const CONTROLS_PANEL_SHADE: f32 = 0.15;
 const CONTROLS_PANEL_ALPHA: f32 = 160.0 / 255.0;
 const VIEWER_SHADE: f32 = 0.6;
 const POPUP_CHROME_SHADE: f32 = 0.7;
 const MENU_SHADE: f32 = 0.35;
 pub const WEAK_TEXT_ALPHA: f32 = 0.4;
-pub const TEXT_SIZE: f32 = 16.0;
+pub const TEXT_SIZE: f32 = px(layout::TEXT_SIZE);
 
-pub const SIDEBAR_WIDTH: f32 = 180.0;
-pub const SIDEBAR_PADDING: f32 = 15.0;
-pub const SIDEBAR_BAR_WIDTH: f32 = 6.0;
-pub const SIDEBAR_BAR_MARGIN: f32 = 4.0;
-pub const TAB_TEXT_SIZE: f32 = 16.0;
-pub const TAB_HEIGHT: f32 = 42.0;
-pub const TAB_SPACING: f32 = 6.0;
-pub const NAV_TOGGLE_SIZE: f32 = 37.0;
-pub const NAV_TOGGLE_TOP: f32 = 2.5;
-pub const NAV_TOGGLE_RIGHT: f32 = 10.0;
+pub const SIDEBAR_WIDTH: f32 = px(layout::SIDEBAR_WIDTH);
+pub const SIDEBAR_PADDING: f32 = px(layout::SIDEBAR_PADDING);
+pub const SIDEBAR_BAR_WIDTH: f32 = px(layout::SIDEBAR_BAR_WIDTH);
+pub const SIDEBAR_BAR_MARGIN: f32 = px(layout::SIDEBAR_BAR_MARGIN);
+pub const TAB_TEXT_SIZE: f32 = px(layout::TAB_TEXT_SIZE);
+pub const TAB_HEIGHT: f32 = px(layout::TAB_HEIGHT);
+pub const TAB_SPACING: f32 = px(layout::TAB_SPACING);
+pub const NAV_TOGGLE_SIZE: f32 = px(layout::NAV_TOGGLE_SIZE);
+pub const NAV_TOGGLE_TOP: f32 = px(layout::NAV_TOGGLE_TOP);
+pub const NAV_TOGGLE_RIGHT: f32 = px(layout::NAV_TOGGLE_RIGHT);
 pub const SLIDE_MS: u32 = 260;
-pub const TOAST_OVERHANG: f32 = 4.0;
+pub const TOAST_OVERHANG: f32 = px(layout::TOAST_OVERHANG);
 
 const GLASS: f32 = 0.95;
-const SIDEBAR_RADIUS: f32 = 10.0;
+const SIDEBAR_RADIUS: f32 = px(layout::SIDEBAR_RADIUS);
 const SIDEBAR_SHADE: f32 = 0.35;
 const SIDEBAR_BORDER_SHADE: f32 = 0.6;
 const DISABLED_BUTTON_SHADE: f32 = 0.6;
@@ -59,7 +68,7 @@ const NOTICE_ALPHA: f32 = 220.0 / 255.0;
 const TOGGLE_KNOB_HOVER_ALPHA: f32 = 0.5;
 
 static SYMBOLS: Asset = asset!("/assets/fonts/Miscellaneous-Symbols.ttf");
-static FIRA: Asset = asset!("/assets/fonts/FiraSans-Regular.ttf");
+pub static FIRA: Asset = asset!("/assets/fonts/FiraSans-Regular.ttf");
 static FIRA_BOLD: Asset = asset!("/assets/fonts/FiraSans-Bold.ttf");
 pub static NOTO_JP: Asset = asset!("/assets/fonts/NotoSansJP-Regular.ttf");
 pub static NOTO_KR: Asset = asset!("/assets/fonts/NotoSansKR-Regular.ttf");
@@ -328,7 +337,7 @@ pub fn stylesheet() -> String {
     }
     let _ = writeln!(css, ":root {{");
 
-    let tokens: [(&str, String); 17] = [
+    let tokens: [(&str, String); 29] = [
         ("text-size", format!("{TEXT_SIZE}px")),
         ("radius-sm", format!("{RADIUS_SM}px")),
         ("radius-md", format!("{RADIUS_MD}px")),
@@ -346,6 +355,18 @@ pub fn stylesheet() -> String {
         ("nav-toggle-right", format!("{NAV_TOGGLE_RIGHT}px")),
         ("slide-ms", format!("{SLIDE_MS}ms")),
         ("toast-overhang", format!("{TOAST_OVERHANG}px")),
+        ("icon-width", format!("{}px", px(layout::ICON_WIDTH))),
+        ("icon-height", format!("{}px", px(layout::ICON_HEIGHT))),
+        ("header-gap", format!("{}px", px(layout::HEADER_GAP))),
+        ("name-gap", format!("{}px", px(layout::NAME_GAP))),
+        ("info-text", format!("{}px", px(layout::INFO_TEXT_SIZE))),
+        ("cell-width", format!("{}px", px(layout::CELL_WIDTH))),
+        ("cell-height", format!("{}px", px(layout::CELL_HEIGHT))),
+        ("cell-gap", format!("{}px", px(layout::CELL_GAP))),
+        ("cell-border", format!("{}px", px(layout::CELL_BORDER))),
+        ("cell-text", format!("{}px", px(layout::CELL_TEXT_SIZE))),
+        ("raised-gap", format!("{}px", px(layout::RAISED_GAP))),
+        ("raised-alpha", format!("{}", layout::RAISED_ALPHA)),
     ];
 
     for (name, value) in tokens {
@@ -359,7 +380,36 @@ pub fn stylesheet() -> String {
 
 #[cfg(test)]
 mod tests {
+    use foundry::common::layout;
+
     use super::AppTheme;
+
+    // theme.css reads these by name, and a name the sheet never defines
+    // collapses whatever uses it without any error
+    #[test]
+    fn every_shared_size_the_sheet_reads_is_defined() {
+        let sheet = super::stylesheet();
+        let styles = include_str!("../assets/theme.css");
+
+        for (name, value) in [
+            ("icon-width", layout::ICON_WIDTH),
+            ("icon-height", layout::ICON_HEIGHT),
+            ("header-gap", layout::HEADER_GAP),
+            ("name-gap", layout::NAME_GAP),
+            ("info-text", layout::INFO_TEXT_SIZE),
+            ("cell-width", layout::CELL_WIDTH),
+            ("cell-height", layout::CELL_HEIGHT),
+            ("cell-gap", layout::CELL_GAP),
+            ("cell-border", layout::CELL_BORDER),
+            ("cell-text", layout::CELL_TEXT_SIZE),
+            ("raised-gap", layout::RAISED_GAP),
+        ] {
+            assert!(sheet.contains(&format!("--{name}: {value}px;")), "--{name} is missing from the inlined sheet");
+            assert!(styles.contains(&format!("var(--{name})")), "theme.css no longer reads --{name}");
+        }
+
+        assert!(sheet.contains(&format!("--raised-alpha: {};", layout::RAISED_ALPHA)));
+    }
 
     // the page paints before any of the app's own styles arrive, so it has to agree with the palette
     #[test]

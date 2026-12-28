@@ -1,10 +1,14 @@
 use dioxus::prelude::*;
 
+use foundry::common::layout;
+
+use crate::theme::px;
+
 use super::{Superscript, Tip};
 
-const CELL_TEXT_SIZE: f32 = 13.0;
-const CELL_WIDTH: f32 = 82.0;
-const CELL_GAP: f32 = 4.0;
+const CELL_TEXT_SIZE: f32 = px(layout::CELL_TEXT_SIZE);
+const CELL_WIDTH: f32 = px(layout::CELL_WIDTH);
+const CELL_GAP: f32 = px(layout::CELL_GAP);
 
 pub(crate) fn span(cells: usize) -> f32 {
     cells as f32 * CELL_WIDTH + cells.saturating_sub(1) as f32 * CELL_GAP

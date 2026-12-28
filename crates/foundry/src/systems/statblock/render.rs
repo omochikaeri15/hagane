@@ -11,6 +11,7 @@ use codex::combat::Identity;
 #[cfg(feature = "disk")]
 use crate::common::assets;
 use crate::common::frames;
+use crate::common::layout;
 use crate::common::formats::SpriteSheet;
 use crate::systems::combat::{AbilityItem, CustomIcon, Mark, TRAITS_PER_ROW};
 
@@ -23,14 +24,14 @@ const COLOR_CELL_VALUE: Rgba<u8> = Rgba([58, 58, 58, 255]);
 const COLOR_CELL_BORDER: Rgba<u8> = Rgba([42, 42, 42, 255]);
 const COLOR_CARD: Rgba<u8> = Rgba([7, 7, 7, 255]);
 
-const CELL_WIDTH: f32 = 82.0;
-const CELL_HEIGHT: f32 = 28.0;
-const CELL_GAP: f32 = 4.0;
-const CELL_TEXT_SIZE: f32 = 12.5 * TEXT_SCALE;
-const CELL_BORDER_WIDTH: f32 = 2.0;
+const CELL_WIDTH: f32 = layout::CELL_WIDTH;
+const CELL_HEIGHT: f32 = layout::CELL_HEIGHT;
+const CELL_GAP: f32 = layout::CELL_GAP;
+const CELL_TEXT_SIZE: f32 = 12.5 * GROWN;
+const CELL_BORDER_WIDTH: f32 = layout::CELL_BORDER;
 
 const ABILITY_ICON_SIZE: f32 = 40.0;
-const ABILITY_TEXT_SIZE: f32 = 13.0 * TEXT_SCALE;
+const ABILITY_TEXT_SIZE: f32 = 13.0 * GROWN;
 const ABILITY_TEXT_GAP: f32 = 8.0;
 const ABILITY_LINE_GAP: f32 = -2.0;
 const ABILITY_OVERFLOW_PADDING: f32 = 4.5;
@@ -44,6 +45,7 @@ const CARD_PADDING: f32 = 8.0;
 const SPIRIT_PADDING_X: f32 = 8.0;
 
 pub struct Fonts<'a> {
+    pub latin: &'a [u8],
     pub jp: &'a [u8],
     pub kr: &'a [u8],
     pub tc: &'a [u8],
@@ -53,7 +55,7 @@ pub struct Fonts<'a> {
 #[cfg(feature = "disk")]
 impl Fonts<'static> {
     pub fn embedded() -> Self {
-        Self { jp: assets::FONT_JP, kr: assets::FONT_KR, tc: assets::FONT_TC, th: assets::FONT_TH }
+        Self { latin: assets::FONT_LATIN, jp: assets::FONT_JP, kr: assets::FONT_KR, tc: assets::FONT_TC, th: assets::FONT_TH }
     }
 }
 
@@ -75,9 +77,6 @@ pub fn build_statblock_image(
     data: StatblockData,
     fonts: &Fonts<'_>,
 ) -> Result<RgbaImage, String> {
-    let scale = RENDER_SCALE;
-    let scale_f = scale as f32;
-
     let padding = px(CONTENT_PADDING);
     let section_gap = px(SECTION_GAP);
     let cell_width = px(CELL_WIDTH);
@@ -104,9 +103,9 @@ pub fn build_statblock_image(
     let font = faces.named(priority, &data.name);
     let line_font = |line: &str| -> &FontRef { if covers(font, line) { font } else { jp_font } };
 
-    let measure_style = SuperscriptStyle::new(ABILITY_TEXT_SIZE, 1.0, COLOR_SUPERSCRIPT);
-    let ability_style = SuperscriptStyle::new(ABILITY_TEXT_SIZE, scale_f, COLOR_SUPERSCRIPT);
-    let cell_style = SuperscriptStyle::new(CELL_TEXT_SIZE, scale_f, COLOR_SUPERSCRIPT);
+    let measure_style = SuperscriptStyle::desk(ABILITY_TEXT_SIZE, COLOR_SUPERSCRIPT);
+    let ability_style = SuperscriptStyle::new(ABILITY_TEXT_SIZE, COLOR_SUPERSCRIPT);
+    let cell_style = SuperscriptStyle::new(CELL_TEXT_SIZE, COLOR_SUPERSCRIPT);
 
     let icon_row_width = |held: usize| -> f32 {
         if held == 0 { return 0.0; }
@@ -162,8 +161,8 @@ pub fn build_statblock_image(
     max_needed_width = max_needed_width.max(check_icon_row_width(&data.h2));
     max_needed_width = max_needed_width.max(check_icon_row_width(&data.footer));
 
-    let canvas_width = (max_needed_width.ceil() as i32) * scale;
-    let title = Title { name: &data.name, id: &data.id_str, top: Some((&data.top_label, &data.top_value)) };
+    let canvas_width = px(max_needed_width.ceil());
+    let title = Title { faces: &faces, name: &data.name, id: &data.id_str, top: Some((&data.top_label, &data.top_value)) };
     let mut board = Board::open(max_needed_width, CANVAS_ROWS, &head, font, &title);
 
     let room = board.tag(font, &data.tag);
@@ -211,7 +210,7 @@ pub fn build_statblock_image(
 
     current_y_global += row_pitch * 3 + cell_height + section_gap;
 
-    let ability_line_height = px(ABILITY_TEXT_SIZE + ABILITY_LINE_GAP);
+    let ability_line_height = px(rise(ABILITY_TEXT_SIZE) + ABILITY_LINE_GAP);
     let ability_offset = line_offset(font, ability_style.base, ability_line_height);
 
     let draw_icon_row = |canvas_image: &mut RgbaImage, items: &Vec<AbilityItem>, start_y: i32, start_x: i32, most: usize| -> i32 {

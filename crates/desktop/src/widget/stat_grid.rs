@@ -3,17 +3,19 @@ use iced::theme::palette::{darken, lighten, mix};
 use iced::{border, Color, Element, Length, Theme};
 use iced::widget::{column, container, stack, text, tooltip, Space};
 
+use foundry::common::layout;
+
 use crate::widget::text_with_superscript;
 
-const CELL_WIDTH: f32 = 82.0;
-const CELL_HEIGHT: f32 = 28.0;
+const CELL_WIDTH: f32 = layout::CELL_WIDTH;
+const CELL_HEIGHT: f32 = layout::CELL_HEIGHT;
 
-const CELL_TEXT_SIZE: f32 = 13.0;
+const CELL_TEXT_SIZE: f32 = layout::CELL_TEXT_SIZE;
 const TOOLTIP_TEXT_SIZE: f32 = 14.0;
-const CELL_BORDER_WIDTH: f32 = 2.0;
-const CELL_RADIUS: f32 = 4.0;
+const CELL_BORDER_WIDTH: f32 = layout::CELL_BORDER;
+const CELL_RADIUS: f32 = layout::RADIUS_SM;
 const CELL_CLIP_INSET: f32 = CELL_BORDER_WIDTH;
-const PAIR_GAP: f32 = 4.0;
+const PAIR_GAP: f32 = layout::CELL_GAP;
 const MARK_WIDTH: f32 = 2.0;
 const HEADER_SHADE: f32 = 0.08;
 const VALUE_SHADE: f32 = 0.1;

@@ -98,10 +98,12 @@ pub(crate) fn Manual() -> Element {
                 }
             }
             div { class: "rule manual-rule" }
-            div { key: "{label}", class: "manual-body scroll",
-                div { class: "manual-text",
-                    for block in blocks.read().iter() {
-                        {drawn(block)}
+            for shown in [label] {
+                div { key: "{shown}", class: "manual-body scroll",
+                    div { class: "manual-text",
+                        for block in blocks.read().iter() {
+                            {drawn(block)}
+                        }
                     }
                 }
             }

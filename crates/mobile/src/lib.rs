@@ -8,6 +8,7 @@ mod engine;
 mod host;
 mod images;
 mod ios;
+mod layout;
 mod logging;
 mod memory;
 mod pages;
@@ -43,6 +44,9 @@ pub fn run(home: DataHome) -> Result<(), PlatformError> {
     picker::sweep();
 
     let window = AppWindow::new()?;
+
+    layout::dress(&window);
+
     let state = Rc::new(settings::State::new(saved));
 
     #[cfg(target_os = "android")]

@@ -42,7 +42,7 @@ use crate::systems::images::{self, Pictures};
 use crate::systems::library::Library;
 use crate::systems::menu::{self, Aim, Target};
 use crate::systems::picture::Pic;
-use crate::widget::{Drawer, HALTED, Halted, Hold, NameBox, Settled, Status, drawer, header};
+use crate::widget::{Drawer, HALTED, HEADER, Halted, Hold, NameBox, Settled, Status};
 
 pub(crate) use filter::FilterPopup;
 
@@ -622,7 +622,6 @@ pub(crate) fn Detail(cat: SelectedCat, globals: Shared, #[props(default)] extra:
 
     let paged = menu::page();
     let warmer = use_context::<Platform>();
-    let narrow = drawer::drawers();
     let warm_for = Rc::clone(&cat);
     let warm_with = globals.clone();
 
@@ -667,8 +666,7 @@ pub(crate) fn Detail(cat: SelectedCat, globals: Shared, #[props(default)] extra:
     let icon = icon_url(&pictures, &globals, &cat, form);
     let name = cat.display_name(form);
     let id_text = cat.id_str(form);
-    let packed = (narrow.narrow)();
-    let name_size = header(packed);
+    let name_size = HEADER;
     let shot = shot_request(Rc::clone(&cat), globals.clone(), settings, pictures.clone(), state);
     let text = text_request(Rc::clone(&cat), globals.clone(), settings, state);
     let picker = rsx! {

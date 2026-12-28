@@ -10,13 +10,17 @@ use crate::common::formats::SpriteSheet;
 use crate::common::superscript::{self, Segment};
 use crate::systems::combat::{AbilityItem, CustomIcon, Mark};
 
-use super::board::{px, RADIUS_SM};
+use crate::common::layout;
+use crate::common::ruler::Face;
+
+use super::board::{pt, px, rise, RADIUS_SM};
 
 const COLOR_CLEAR: Rgba<u8> = Rgba([0, 0, 0, 0]);
 pub(super) const MARK_WIDTH: f32 = 2.0;
 
-const SUPERSCRIPT_SHRINK: f32 = 3.0;
-const SUPERSCRIPT_GAP: f32 = 1.25;
+const SUPERSCRIPT_SHRINK: f32 = layout::RAISED_SHRINK / Face::NOTO.rise();
+const SUPERSCRIPT_FLOOR: f32 = 1.0 / Face::NOTO.rise();
+const SUPERSCRIPT_GAP: f32 = layout::RAISED_GAP;
 
 pub(super) struct SuperscriptStyle {
     pub(super) base: PxScale,
@@ -26,11 +30,15 @@ pub(super) struct SuperscriptStyle {
 }
 
 impl SuperscriptStyle {
-    pub(super) fn new(size: f32, scale_f: f32, weak: Rgba<u8>) -> Self {
+    pub(super) fn new(size: f32, weak: Rgba<u8>) -> Self {
+        Self { base: pt(size), small: pt((size - SUPERSCRIPT_SHRINK).max(SUPERSCRIPT_FLOOR)), gap: px(SUPERSCRIPT_GAP), weak }
+    }
+
+    pub(super) fn desk(size: f32, weak: Rgba<u8>) -> Self {
         Self {
-            base: PxScale::from(size * scale_f),
-            small: PxScale::from((size - SUPERSCRIPT_SHRINK).max(1.0) * scale_f),
-            gap: (SUPERSCRIPT_GAP * scale_f).round() as i32,
+            base: PxScale::from(rise(size)),
+            small: PxScale::from(rise((size - SUPERSCRIPT_SHRINK).max(SUPERSCRIPT_FLOOR))),
+            gap: SUPERSCRIPT_GAP.round() as i32,
             weak,
         }
     }

@@ -6,14 +6,15 @@ use iced::widget::text::Text;
 use iced::widget::{button, container, markdown, pick_list, progress_bar, scrollable, text, text_editor, text_input, toggler, Button};
 use iced::{font, Background, Border, Color, Length, Padding, Theme};
 
+use foundry::common::layout;
+
 use crate::widget::popup::GLASS;
+
+pub use foundry::common::layout::{NAV_TOGGLE_RIGHT, NAV_TOGGLE_SIZE, NAV_TOGGLE_TOP, RADIUS_LG, RADIUS_MD, RADIUS_SM};
 
 pub const HEADER_SEPARATOR: &str = foundry::systems::editor::SEPARATOR;
 
-pub const RADIUS_SM: f32 = 4.0;
-pub const RADIUS_MD: f32 = 6.0;
 pub const CARD_BORDER_WIDTH: f32 = 3.0;
-pub const RADIUS_LG: f32 = 8.0;
 
 const DISABLED_BUTTON_SHADE: f32 = 0.6;
 
@@ -301,7 +302,7 @@ pub fn solid_button(background: Color) -> button::Style {
     }
 }
 
-const SIDEBAR_RADIUS: f32 = 10.0;
+const SIDEBAR_RADIUS: f32 = layout::SIDEBAR_RADIUS;
 const OPAQUE: f32 = 1.0;
 
 fn sidebar_style(theme: &Theme, radius: Radius, alpha: f32) -> container::Style {
@@ -367,9 +368,6 @@ pub fn list_panel_container(theme: &Theme) -> container::Style {
 }
 
 
-pub const NAV_TOGGLE_SIZE: f32 = 37.0;
-pub const NAV_TOGGLE_TOP: f32 = 2.5;
-pub const NAV_TOGGLE_RIGHT: f32 = 10.0;
 
 const DARK_PANEL_SHADE: f32 = 0.62;
 

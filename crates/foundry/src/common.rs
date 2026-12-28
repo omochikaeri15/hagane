@@ -11,6 +11,7 @@ pub(crate) mod decimal;
 pub(crate) mod counted;
 #[cfg(feature = "disk")]
 pub mod dirs;
+pub mod fit;
 pub mod formats;
 pub mod frames;
 pub mod game;
@@ -27,6 +28,7 @@ pub mod superscript;
 pub mod terms;
 pub mod junk;
 pub mod keys;
+pub mod layout;
 pub mod logs;
 pub mod notice;
 pub mod payload;
@@ -36,6 +38,7 @@ pub mod preview;
 #[cfg(feature = "addons")]
 pub mod process;
 pub mod region;
+pub mod ruler;
 pub mod saving;
 #[cfg(any(feature = "mods", feature = "import"))]
 pub mod solid;

@@ -20,6 +20,7 @@ use codex::combat::{Entity, Foe, Identity, Terms};
 use tracing::info;
 
 use foundry::common::context::GlobalContext;
+use foundry::common::layout;
 use codex::combat::Faction;
 use foundry::systems::combat::NameBook;
 use foundry::common::formats::SpriteSheet as CoreSpriteSheet;
@@ -53,8 +54,8 @@ const ACTION_RULE_GAP: f32 = 14.0;
 const DETAIL_RULE_GAP: f32 = 15.0;
 const DETAIL_RULE_HEIGHT: f32 = 96.0;
 const DIALS_GAP: f32 = 6.0;
-const ICON_BOX_WIDTH: f32 = 110.0;
-const ICON_BOX_HEIGHT: f32 = 96.0;
+const ICON_BOX_WIDTH: f32 = layout::ICON_WIDTH;
+const ICON_BOX_HEIGHT: f32 = layout::ICON_HEIGHT;
 const APPEARANCES_TEXT_SIZE: f32 = 12.0;
 const EMPTY_CAT_ICON: &str = "uni.png";
 
@@ -772,13 +773,13 @@ impl EnemyState {
             ],
         };
 
+        let identity = row![self.view_enemy_icon(enemy, vfs), self.view_info_box(enemy)].spacing(layout::NAME_GAP).align_y(Vertical::Center);
         let detail_row = row![
-            self.view_enemy_icon(enemy, vfs),
-            self.view_info_box(enemy),
+            identity,
             Space::new().width(Length::Fixed(DETAIL_RULE_GAP)),
             ruled(),
             sideways(flow.align_y(Vertical::Center)),
-        ].spacing(12).align_y(Vertical::Center);
+        ].spacing(layout::HEADER_GAP).align_y(Vertical::Center);
 
         column![
             Space::new().height(Length::Fixed(HEADER_BUTTON_TOP_PADDING)),
@@ -840,22 +841,22 @@ impl EnemyState {
         let disp_name = enemy.display_name();
 
         let id_text = text(format!("ID: {}", enemy.id_str()))
-            .size(11)
+            .size(layout::INFO_TEXT_SIZE)
             .style(|theme: &Theme| text::Style { color: Some(Color { a: 0.4, ..theme.palette().text }) });
 
         let mag_row = row![
-            text("Magnify:").size(11).align_y(Vertical::Center),
+            text("Magnify:").size(layout::INFO_TEXT_SIZE).align_y(Vertical::Center),
             text_input("100", &self.mag_input)
                 .on_input(Message::MagnificationChanged)
-                .size(11)
+                .size(layout::INFO_TEXT_SIZE)
                 .padding(3)
                 .width(Length::Fixed(45.0))
                 .style(theme::rounded_input),
-            text("%").size(11).align_y(Vertical::Center),
+            text("%").size(layout::INFO_TEXT_SIZE).align_y(Vertical::Center),
         ].spacing(6).align_y(Vertical::Center);
 
         column![
-            editor::target(name_box(disp_name, 123.0, 56.0, 145.0), editor::Target::EnemyName),
+            editor::target(name_box(disp_name, layout::NAME_WIDTH, layout::NAME_HEIGHT, layout::NAME_WRAP), editor::Target::EnemyName),
             id_text,
             mag_row,
         ].spacing(0).into()

@@ -12,7 +12,9 @@ use crate::Source;
 #[cfg(feature = "disk")]
 use crate::common::assets;
 use crate::common::gfx::{autocrop, open_image};
+use crate::common::ruler::LEAD;
 
+use super::board::{RULER, back, face, px};
 use super::draw::{CellShape, draw_bordered_rect_mut, draw_centered_text, line_offset, wrap_text};
 use super::{StageContinuation, StageCrown, StageDropTable, StageGround, StageMaterials, StageNote, StagePlate, StageSheet};
 
@@ -33,12 +35,10 @@ const COLOR_CROWN_OFF: Rgba<u8> = Rgba([38, 38, 38, 255]);
 const EMPTY_ALPHA: f32 = 0.35;
 const OFF_ALPHA: f32 = 0.4;
 
-const RENDER_SCALE: f32 = 2.0;
 const CONTENT_WIDTH: f32 = 720.0;
 const CONTENT_PADDING: f32 = 8.0;
 const BLOCK_GAP: f32 = 20.0;
 const HEAD_GAP: f32 = 8.0;
-const LINE_HEIGHT: f32 = 1.3;
 const TEXT_SIZE: f32 = 16.0;
 const RADIUS: f32 = 4.0;
 const RULE: f32 = 1.0;
@@ -141,10 +141,6 @@ struct Page<'a> {
     faces: Faces<'a>,
 }
 
-fn px(value: f32) -> i32 {
-    (value * RENDER_SCALE).round() as i32
-}
-
 fn faded(color: Rgba<u8>, alpha: f32, over: Rgba<u8>) -> Rgba<u8> {
     let mixed = |top: u8, under: u8| (f32::from(top) * alpha + f32::from(under) * (1.0 - alpha)).round() as u8;
 
@@ -218,17 +214,17 @@ impl<'a> Page<'a> {
     }
 
     fn scale(font: &FontRef<'_>, size: f32) -> PxScale {
-        PxScale::from(size * RENDER_SCALE * font.height_unscaled() / font.units_per_em().unwrap_or(font.height_unscaled()))
+        PxScale::from(RULER.pt(size, face(font)))
     }
 
     fn width(&self, weight: Weight, size: f32, text: &str) -> f32 {
         let font = self.face(weight, text);
 
-        text_size(Self::scale(font, size), font, text).0 as f32 / RENDER_SCALE
+        back(text_size(Self::scale(font, size), font, text).0 as f32)
     }
 
     fn line(size: f32) -> f32 {
-        size * LINE_HEIGHT
+        size * LEAD
     }
 
     fn write(&mut self, at: (f32, f32), weight: Weight, size: f32, color: Rgba<u8>, text: &str) {
@@ -326,7 +322,7 @@ impl<'a> Page<'a> {
 
     fn named(&self, name: &str, room: f32) -> Option<String> {
         let font = self.face(Weight::Regular, name);
-        let lines = wrap_text(name, font, Self::scale(font, FALLBACK_TEXT), room * RENDER_SCALE);
+        let lines = wrap_text(name, font, Self::scale(font, FALLBACK_TEXT), RULER.exact(room));
         let fits = lines.len() <= FALLBACK_LINES && lines.iter().all(|line| self.width(Weight::Regular, FALLBACK_TEXT, line) <= room);
 
         fits.then(|| lines.join("\n"))
@@ -339,7 +335,7 @@ impl<'a> Page<'a> {
     fn banners(&mut self, map: &StagePlate, stage: &StagePlate, left: f32, top: f32) -> f32 {
         let drawn = |plate: &StagePlate, height: f32| plate.image.as_ref().and_then(picture).map(|found| fitted(found, None, px(height) as u32));
         let plates = [(map, drawn(map, MAP_BANNER)), (stage, drawn(stage, STAGE_BANNER))];
-        let tall = |plate: &Option<RgbaImage>| plate.as_ref().map_or(Self::line(FALLBACK_NAME), |found| found.height() as f32 / RENDER_SCALE);
+        let tall = |plate: &Option<RgbaImage>| plate.as_ref().map_or(Self::line(FALLBACK_NAME), |found| back(found.height() as f32));
         let height = plates.iter().map(|(_, found)| tall(found)).fold(0.0, f32::max);
         let mut at = left;
 
@@ -348,7 +344,7 @@ impl<'a> Page<'a> {
 
             match found {
                 Some(found) => {
-                    let wide = found.width() as f32 / RENDER_SCALE;
+                    let wide = back(found.width() as f32);
 
                     self.stamp(found, (at, top + height - own, wide, own), Seat::Middle);
                     at += wide + BANNER_GAP;
@@ -499,7 +495,7 @@ impl<'a> Page<'a> {
 
         let font = self.face(Weight::Bold, &lead.plate.name);
 
-        Plate::Lines(wrap_text(&lead.plate.name, font, Self::scale(font, FALLBACK_NAME), room * RENDER_SCALE))
+        Plate::Lines(wrap_text(&lead.plate.name, font, Self::scale(font, FALLBACK_NAME), RULER.exact(room)))
     }
 
     fn continued(&mut self, held: &[StageContinuation], left: f32, top: f32) -> f32 {
@@ -507,7 +503,7 @@ impl<'a> Page<'a> {
         let room = CONTENT_WIDTH - TREASURE_PAD_X * 2.0 - TREASURE_GAP - chance;
         let plates: Vec<Plate> = held.iter().map(|lead| self.plate(lead, room)).collect();
         let wide = |plate: &Plate| match plate {
-            Plate::Picture(found) => found.width() as f32 / RENDER_SCALE,
+            Plate::Picture(found) => back(found.width() as f32),
             Plate::Lines(lines) => lines.iter().map(|line| self.width(Weight::Bold, FALLBACK_NAME, line)).fold(0.0, f32::max),
         };
         let stage = plates.iter().map(wide).fold(self.width(Weight::Regular, TREASURE_HEAD, "Stage"), f32::max).min(room);
@@ -559,7 +555,7 @@ impl<'a> Page<'a> {
                     at += NOTE_LINE_GAP;
                 }
 
-                for wrapped in wrap_text(line, &font, Self::scale(&font, TEXT_SIZE), CONTENT_WIDTH * RENDER_SCALE) {
+                for wrapped in wrap_text(line, &font, Self::scale(&font, TEXT_SIZE), RULER.exact(CONTENT_WIDTH)) {
                     self.write((left, at), Weight::Regular, TEXT_SIZE, COLOR_TEXT, &wrapped);
                     at += Self::line(TEXT_SIZE);
                 }
@@ -625,7 +621,7 @@ fn bound(sheet: &StageSheet) -> f32 {
     let lines: usize = sheet.notes.iter().map(|note| note.lines.iter().map(|line| line.len() / BOUND_WRAP + 2).sum::<usize>() + 3).sum();
     let leads = if sheet.continuations.is_empty() { 0 } else { sheet.continuations.iter().map(|lead| lead.plate.name.chars().count() / BOUND_NAME + 1).sum::<usize>() + 3 };
 
-    BOUND_BASE + rows as f32 * (ICON + ROW_PAD_Y * 2.0) + chunks as f32 * BOUND_CHUNK + lines as f32 * TEXT_SIZE * LINE_HEIGHT + leads as f32 * (FALLBACK_NAME * LINE_HEIGHT + ROW_PAD_Y * 2.0)
+    BOUND_BASE + rows as f32 * (ICON + ROW_PAD_Y * 2.0) + chunks as f32 * BOUND_CHUNK + lines as f32 * TEXT_SIZE * LEAD + leads as f32 * (FALLBACK_NAME * LEAD + ROW_PAD_Y * 2.0)
 }
 
 #[derive(Clone)]

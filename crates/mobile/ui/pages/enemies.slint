@@ -183,8 +183,8 @@ component Header inherits VerticalLayout {
     HorizontalLayout {
         spacing: 0px;
         Rectangle {
-            width: 110px;
-            height: 96px;
+            width: Theme.icon-width;
+            height: Theme.icon-height;
             if Enemies.has-icon: Image {
                 source: Enemies.icon;
                 width: Enemies.icon-width;
@@ -194,7 +194,7 @@ component Header inherits VerticalLayout {
                 image-fit: fill;
             }
         }
-        Rectangle { width: 12px; }
+        Rectangle { width: Theme.name-gap; }
         VerticalLayout {
             alignment: start;
             spacing: 2px;
@@ -202,17 +202,12 @@ component Header inherits VerticalLayout {
             Rectangle {
                 width: 113px;
                 height: 56px;
-                first := Text { x: 0; y: 0; text: Enemies.name; font-size: Enemies.name-size; wrap: word-wrap; width: 120px; visible: false; }
-                second := Text { x: 0; y: 0; text: Enemies.name; font-size: Enemies.name-size * 0.85; wrap: word-wrap; width: 120px; visible: false; }
-                third := Text { x: 0; y: 0; text: Enemies.name; font-size: Enemies.name-size * 0.72; wrap: word-wrap; width: 120px; visible: false; }
                 Text {
                     x: 0;
                     text: Enemies.name;
                     color: Theme.text;
-                    font-size: first.preferred-height <= 56px ? Enemies.name-size : (second.preferred-height <= 56px ? Enemies.name-size * 0.85 : (third.preferred-height <= 56px ? Enemies.name-size * 0.72 : Enemies.name-size * 0.6));
-                    wrap: word-wrap;
-                    overflow: elide;
-                    width: 120px;
+                    font-size: Enemies.name-size;
+                    wrap: no-wrap;
                     height: parent.height;
                     vertical-alignment: center;
                 }

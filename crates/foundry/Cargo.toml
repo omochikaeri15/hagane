@@ -55,6 +55,7 @@ rasn-pkix = { version = "0.28.14", optional = true }
 rasn = { version = "0.28.14", optional = true }
 resand = { version = "0.3.0", optional = true }
 thiserror = "2.0.20"
+unicode-linebreak = "0.1.5"
 tracing = "0.1.44"
 zstd = { version = "0.14", features = ["zstdmt"], optional = true }
 tar = { version = "0.4", optional = true }

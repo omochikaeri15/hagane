@@ -892,6 +892,7 @@ impl Host for WebHost {
 
     fn font(&self, script: Script) -> Pending<Result<Bytes, Fault>> {
         let url = match script {
+            Script::Latin => &crate::theme::FIRA,
             Script::Japanese => &crate::theme::NOTO_JP,
             Script::Korean => &crate::theme::NOTO_KR,
             Script::TraditionalChinese => &crate::theme::NOTO_TC,

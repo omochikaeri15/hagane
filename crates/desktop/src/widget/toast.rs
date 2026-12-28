@@ -2,11 +2,13 @@ use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{column, container, text};
 use iced::{Element, Length, Padding, Theme};
 
+use foundry::common::layout;
+
 use crate::app::theme;
 
 use super::slide::{slide, Slide};
 
-const OVERHANG: f32 = 4.0;
+const OVERHANG: f32 = layout::TOAST_OVERHANG;
 const PADDING_X: f32 = 7.0;
 const PADDING_Y: f32 = 7.0;
 const MESSAGE_SIZE: f32 = 13.0;

@@ -31,7 +31,7 @@ use crate::systems::images::{self, Pictures};
 use crate::systems::library::Library;
 use crate::systems::menu::{self, Aim, Target};
 use crate::systems::picture::Pic;
-use crate::widget::{Drawer, FitWidth, HALTED, Halted, Hold, NameBox, Settled, StatFrames, StatHeader, StatValue, Status, drawer, header, span};
+use crate::widget::{Drawer, FitWidth, HALTED, HEADER, Halted, Hold, NameBox, Settled, StatFrames, StatHeader, StatValue, Status, span};
 
 pub(crate) use filter::FilterPopup;
 
@@ -222,9 +222,7 @@ fn Detail(enemy: SelectedEnemy, globals: Shared) -> Element {
     let shared = globals.clone();
     let stats = use_memo(use_reactive!(|(id, shared, show_invalid)| scanner::scan_single(id, shared.0.vault(), show_invalid).map(|entry| entry.stats)));
     let warmer = use_context::<Platform>();
-    let narrow = drawer::drawers();
-    let packed = (narrow.narrow)();
-    let name_size = header(packed);
+    let name_size = HEADER;
     let warm_for = Rc::clone(&enemy);
     let warm_with = globals.clone();
 

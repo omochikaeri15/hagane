@@ -1,8 +1,11 @@
 use dioxus::prelude::*;
 
+use foundry::common::layout;
 use foundry::common::superscript::{Segment, segments};
 
-const SUPERSCRIPT_SHRINK: f32 = 3.0;
+use crate::theme::px;
+
+const SUPERSCRIPT_SHRINK: f32 = px(layout::RAISED_SHRINK);
 
 #[component]
 pub(crate) fn Superscript(text: String, size: f32, #[props(default)] bold: bool, #[props(default)] white: bool) -> Element {

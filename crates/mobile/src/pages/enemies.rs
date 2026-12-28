@@ -23,13 +23,13 @@ use foundry::systems::treasure::Bonus;
 use crate::catalog::Load;
 use crate::context::Globals;
 use crate::images::{self, Images};
-use crate::pages::cats::{ability_rows, frames_cell, headers, icon_of, icon_row, name_size, rule_tone, text_cell, value_cell};
+use crate::layout;
+use crate::pages::cats::{ability_rows, frames_cell, headers, icon_of, icon_row, rule_tone, text_cell, value_cell};
 use crate::pages::detail::{self, EXPORT_IDLE};
 use crate::pages::Context;
 use crate::roster::{Entry, Roster};
 use crate::{AppWindow, DialogKind, Enemies, FilterIcon, FilterLabeled, HeaderBtn, Page, RangeField, Shell, Tone};
 
-const NAME_WRAP: f32 = 120.0;
 const TAB_LABELS: [&str; 3] = ["Abilities", "Details", "Animation"];
 const EMPTY_ICON: &str = "uni.png";
 const DEFAULT_MAGNIFICATION: &str = "100";
@@ -545,8 +545,10 @@ fn refresh(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
     enemies.set_selected(enemy.id as i32);
     enemies.set_tab(tab.index());
     enemies.set_mag_input(mag_input.as_str().into());
-    enemies.set_name(name.as_str().into());
-    enemies.set_name_size(name_size(&name, NAME_WRAP));
+    let (lines, size) = layout::name(&name);
+
+    enemies.set_name(lines.into());
+    enemies.set_name_size(size);
     enemies.set_id_text(format!("ID: {}", enemy.id_str()).into());
 
     let icon = enemy.icon_path.as_ref().and_then(|path| images.trimmed(&vault, path)).or_else(|| vault.vfs.find(EMPTY_ICON).and_then(|path| images.trimmed(&vault, &path)));

@@ -1,0 +1,46 @@
+pub const TEXT_SIZE: f32 = 16.0;
+
+pub const RADIUS_SM: f32 = 4.0;
+pub const RADIUS_MD: f32 = 6.0;
+pub const RADIUS_LG: f32 = 8.0;
+
+pub const SIDEBAR_WIDTH: f32 = 180.0;
+pub const SIDEBAR_PADDING: f32 = 15.0;
+pub const SIDEBAR_RADIUS: f32 = 10.0;
+pub const SIDEBAR_BAR_WIDTH: f32 = 6.0;
+pub const SIDEBAR_BAR_MARGIN: f32 = 4.0;
+
+pub const TAB_TEXT_SIZE: f32 = 16.0;
+pub const TAB_HEIGHT: f32 = 42.0;
+pub const TAB_SPACING: f32 = 6.0;
+
+pub const NAV_TOGGLE_SIZE: f32 = 37.0;
+pub const NAV_TOGGLE_TOP: f32 = 2.5;
+pub const NAV_TOGGLE_RIGHT: f32 = 10.0;
+
+pub const TOAST_OVERHANG: f32 = 4.0;
+
+pub const ICON_WIDTH: f32 = 110.0;
+pub const ICON_HEIGHT: f32 = 96.0;
+pub const HEADER_GAP: f32 = 12.0;
+pub const NAME_GAP: f32 = 8.0;
+pub const INFO_TEXT_SIZE: f32 = 11.0;
+
+pub const NAME_WIDTH: f32 = 123.0;
+pub const NAME_HEIGHT: f32 = 56.0;
+pub const NAME_WRAP: f32 = 145.0;
+pub const NAME_LARGEST: f32 = 22.0;
+pub const NAME_SMALLEST: f32 = 8.0;
+pub const NAME_STEP: f32 = 0.5;
+pub const NAME_LINES: f32 = 2.0;
+pub const NAME_UNBROKEN_LINES: f32 = 1.0;
+
+pub const CELL_WIDTH: f32 = 82.0;
+pub const CELL_HEIGHT: f32 = 28.0;
+pub const CELL_GAP: f32 = 4.0;
+pub const CELL_BORDER: f32 = 2.0;
+pub const CELL_TEXT_SIZE: f32 = 13.0;
+
+pub const RAISED_SHRINK: f32 = 3.0;
+pub const RAISED_GAP: f32 = 1.25;
+pub const RAISED_ALPHA: f32 = 0.7;

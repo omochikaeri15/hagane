@@ -3106,6 +3106,7 @@ dependencies = [
  "tar",
  "thiserror 2.0.20",
  "tracing",
+ "unicode-linebreak",
  "web-time",
  "webpki-roots 1.0.9",
  "zip 8.6.0",

@@ -294,18 +294,16 @@ component Header inherits VerticalLayout {
     HorizontalLayout {
         spacing: 0px;
         Rectangle {
-            property <length> icon-width: Cats.has-icon ? Cats.icon.width * 96px / max(Cats.icon.height, 1) : 0px;
-            width: max(110px, self.icon-width);
-            height: 96px;
+            width: Theme.icon-width;
+            height: Theme.icon-height;
             if Cats.has-icon: Image {
                 source: Cats.icon;
-                height: 96px;
-                width: parent.icon-width;
-                x: (parent.width - self.width) / 2;
-                image-fit: fill;
+                width: parent.width;
+                height: parent.height;
+                image-fit: contain;
             }
         }
-        Rectangle { width: 12px; }
+        Rectangle { width: Theme.name-gap; }
         VerticalLayout {
             alignment: start;
             spacing: 2px;
@@ -313,17 +311,12 @@ component Header inherits VerticalLayout {
             Rectangle {
                 width: 113px;
                 height: 56px;
-                first := Text { x: 0; y: 0; text: Cats.name; font-size: Cats.name-size; wrap: word-wrap; width: 120px; visible: false; }
-                second := Text { x: 0; y: 0; text: Cats.name; font-size: Cats.name-size * 0.85; wrap: word-wrap; width: 120px; visible: false; }
-                third := Text { x: 0; y: 0; text: Cats.name; font-size: Cats.name-size * 0.72; wrap: word-wrap; width: 120px; visible: false; }
                 Text {
                     x: 0;
                     text: Cats.name;
                     color: Theme.text;
-                    font-size: first.preferred-height <= 56px ? Cats.name-size : (second.preferred-height <= 56px ? Cats.name-size * 0.85 : (third.preferred-height <= 56px ? Cats.name-size * 0.72 : Cats.name-size * 0.6));
-                    wrap: word-wrap;
-                    overflow: elide;
-                    width: 120px;
+                    font-size: Cats.name-size;
+                    wrap: no-wrap;
                     height: parent.height;
                     vertical-alignment: center;
                 }

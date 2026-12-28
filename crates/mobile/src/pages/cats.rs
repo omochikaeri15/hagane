@@ -3,9 +3,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
 use std::time::Instant;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
-use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
 use slint::{Color, ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
 use tracing::error;
 
@@ -14,7 +13,7 @@ use codex::combat::orb::FIRST_FORM;
 use codex::combat::{Entity, Faction, Foe, Identity, Switch, Switches, Worn, REGISTRY, get_talent};
 use codex::files::img022;
 use foundry::common::context::GlobalContext;
-use foundry::common::{glyphs, io};
+use foundry::common::io;
 use foundry::domains::cat::combo::{self, ComboEffects};
 use foundry::domains::cat::filter::evaluation::entity_passes_filter;
 use foundry::domains::cat::filter::{ATTACK_TYPES, CatFilterState, RULES, Rule, TalentFilterMode};
@@ -41,6 +40,7 @@ use foundry::Vault;
 use crate::catalog::Load;
 use crate::context::Globals;
 use crate::images::{self, Images};
+use crate::layout;
 use crate::pages::detail::{self, IMG015, IMG022};
 use crate::pages::enemies::{ability_schema, identity_code, identity_from_code};
 use crate::pages::{Context, sandbox};
@@ -442,98 +442,6 @@ fn gainable(filter: &CatFilterState, available: &Available, identity: Identity) 
     let ultra = filter.ultra_talent_mode != TalentFilterMode::Ignore && available.gainable.ultra.contains(&identity);
 
     normal || ultra
-}
-
-const NAME_FONT: &[u8] = include_bytes!("../../../website/assets/fonts/FiraSans-Regular.ttf");
-const NAME_MAX: f32 = 22.0;
-const NAME_WRAP: f32 = 120.0;
-const NAME_MARGIN: f32 = 0.94;
-const NAME_MIN: f32 = 8.0;
-const NAME_STEP: f32 = 0.5;
-
-fn name_font() -> Option<&'static FontRef<'static>> {
-    static FONT: OnceLock<Option<FontRef<'static>>> = OnceLock::new();
-
-    FONT.get_or_init(|| FontRef::try_from_slice(NAME_FONT).ok()).as_ref()
-}
-
-fn glyph_width(font: &FontRef<'static>, size: f32, glyph: char) -> f32 {
-    let scaled = font.as_scaled(PxScale::from(size));
-    let id = font.glyph_id(glyph);
-
-    match id.0 {
-        0 if glyphs::ideograph(glyph) => size,
-        0 if glyphs::unspaced(glyph) => size * 0.6,
-        0 => size * 0.9,
-        _ => scaled.h_advance(id),
-    }
-}
-
-fn text_width(font: &FontRef<'static>, size: f32, text: &str) -> f32 {
-    text.chars().map(|glyph| glyph_width(font, size, glyph)).sum()
-}
-
-fn wrapped(font: &FontRef<'static>, size: f32, text: &str, width: f32) -> (usize, f32) {
-    let space = glyph_width(font, size, ' ');
-    let mut lines = 1;
-    let mut current = 0.0f32;
-    let mut widest = 0.0f32;
-
-    for word in text.split_whitespace() {
-        let word_width = text_width(font, size, word);
-        let joined = if current > 0.0 { current + space + word_width } else { word_width };
-
-        if joined <= width {
-            current = joined;
-        } else if word_width > width {
-            if current > 0.0 {
-                lines += 1;
-            }
-
-            current = 0.0;
-
-            for glyph in word.chars() {
-                let advance = glyph_width(font, size, glyph);
-
-                if current > 0.0 && current + advance > width {
-                    widest = widest.max(current);
-                    lines += 1;
-                    current = advance;
-                } else {
-                    current += advance;
-                }
-            }
-        } else {
-            widest = widest.max(current);
-            lines += 1;
-            current = word_width;
-        }
-
-        widest = widest.max(current);
-    }
-
-    (lines, widest)
-}
-
-pub fn name_size(name: &str, wrap_width: f32) -> f32 {
-    let Some(font) = name_font() else {
-        return NAME_MAX;
-    };
-    let allowed = if glyphs::breakable(name) { 2 } else { 1 };
-    let room = wrap_width * NAME_MARGIN;
-    let mut size = NAME_MAX;
-
-    while size > NAME_MIN {
-        let (lines, widest) = wrapped(font, size, name, room);
-
-        if lines <= allowed && widest <= room {
-            break;
-        }
-
-        size -= NAME_STEP;
-    }
-
-    size
 }
 
 impl State {
@@ -1495,8 +1403,10 @@ pub fn refresh(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
 
     let name = cat.display_name(form);
 
-    cats.set_name(name.as_str().into());
-    cats.set_name_size(name_size(&name, NAME_WRAP));
+    let (lines, size) = layout::name(&name);
+
+    cats.set_name(lines.into());
+    cats.set_name_size(size);
     cats.set_id_text(format!("ID: {}", cat.id_str(form)).into());
 
     let icon = cat.deploy_icon_paths.get(form).and_then(Option::as_ref).and_then(|path| images.trimmed(&vault, path)).or_else(|| vault.vfs.find(EMPTY_CAT_ICON).and_then(|path| images.trimmed(&vault, &path)));
@@ -2078,26 +1988,4 @@ pub fn set_export_face(ui: &AppWindow, label: &str, tone: Tone) {
 
     cats.set_export_label(label.into());
     cats.set_export_tone(tone);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{NAME_MAX, NAME_WRAP, name_size};
-
-    // Ten kana are two full lines of five at the largest size; one more has to
-    // give up a little size, but nowhere near what a single line would cost.
-    #[test]
-    fn a_japanese_name_takes_two_lines_before_it_shrinks() {
-        let ten = "\u{30cd}\u{30b3}".repeat(5);
-        let eleven = format!("{ten}\u{30cd}");
-
-        assert_eq!(name_size(&ten, NAME_WRAP), NAME_MAX);
-        assert!(name_size(&eleven, NAME_WRAP) < NAME_MAX);
-        assert!(name_size(&eleven, NAME_WRAP) > 16.0);
-    }
-
-    #[test]
-    fn a_lone_english_word_still_shrinks_to_one_line() {
-        assert!(name_size("Ragnarokssssssssssssss", NAME_WRAP) < 16.0);
-    }
 }

@@ -75,6 +75,7 @@ impl Shot {
 }
 
 struct FontSet {
+    latin: Bytes,
     jp: Bytes,
     kr: Bytes,
     tc: Bytes,
@@ -88,7 +89,7 @@ struct StageSet {
 
 impl FontSet {
     fn fonts(&self) -> Fonts<'_> {
-        Fonts { jp: &self.jp, kr: &self.kr, tc: &self.tc, th: &self.th }
+        Fonts { latin: &self.latin, jp: &self.jp, kr: &self.kr, tc: &self.tc, th: &self.th }
     }
 }
 
@@ -105,7 +106,7 @@ async fn fonts(platform: &Platform, typefaces: &Typefaces) -> Result<Rc<FontSet>
     }
 
     let host = platform.host();
-    let set = Rc::new(FontSet { jp: host.font(Script::Japanese).await?, kr: host.font(Script::Korean).await?, tc: host.font(Script::TraditionalChinese).await?, th: host.font(Script::Thai).await? });
+    let set = Rc::new(FontSet { latin: host.font(Script::Latin).await?, jp: host.font(Script::Japanese).await?, kr: host.font(Script::Korean).await?, tc: host.font(Script::TraditionalChinese).await?, th: host.font(Script::Thai).await? });
 
     *typefaces.0.borrow_mut() = Some(Rc::clone(&set));
 

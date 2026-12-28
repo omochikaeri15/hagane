@@ -4,16 +4,9 @@ use iced::advanced::{layout, mouse, renderer, Layout, Widget};
 use iced::alignment::Vertical;
 use iced::{Element, Length, Pixels, Rectangle, Renderer as IcedRenderer, Size, Theme};
 
-use foundry::common::glyphs::breakable;
+use foundry::common::fit::{self, Shape};
 
 use crate::common::glyphs;
-
-const MAX_FONT_SIZE: f32 = 22.0;
-const MIN_FONT_SIZE: f32 = 8.0;
-const MAX_LINES: f32 = 2.0;
-const UNBROKEN_LINES: f32 = 1.0;
-const TRUNCATE_LINES: f32 = 5.0;
-const ELLIPSIS: &str = "...";
 
 type RendererParagraph = <IcedRenderer as text::Renderer>::Paragraph;
 
@@ -23,52 +16,10 @@ struct Fitted {
     paragraph: RendererParagraph,
 }
 
-fn allowance(content: &str) -> f32 {
-    if breakable(content) { MAX_LINES } else { UNBROKEN_LINES }
-}
-
 fn lines(paragraph: &RendererParagraph, size: f32) -> f32 {
     let line_height = text::LineHeight::default().to_absolute(Pixels(size)).0;
 
     (paragraph.min_bounds().height / line_height).round()
-}
-
-fn middle(glyphs: &[char], keep: usize) -> String {
-    if keep >= glyphs.len() {
-        return glyphs.iter().collect();
-    }
-
-    let head = keep.div_ceil(2);
-    let tail = keep - head;
-
-    glyphs[..head]
-        .iter()
-        .copied()
-        .chain(ELLIPSIS.chars())
-        .chain(glyphs[glyphs.len() - tail..].iter().copied())
-        .collect()
-}
-
-fn clipped(
-    content: &str,
-    size: f32,
-    shape: &impl Fn(&str, f32) -> RendererParagraph,
-) -> RendererParagraph {
-    let glyphs: Vec<char> = content.chars().collect();
-    let mut least = 0;
-    let mut most = glyphs.len();
-
-    while least < most {
-        let keep = least.midpoint(most + 1);
-        let candidate = shape(&middle(&glyphs, keep), size);
-
-        match lines(&candidate, size) < TRUNCATE_LINES {
-            true => least = keep,
-            false => most = keep - 1,
-        }
-    }
-
-    shape(&middle(&glyphs, least), size)
 }
 
 pub fn name_box<'a, Message: 'a>(name_text: impl Into<String>, width: f32, height: f32, wrap_width: f32) -> Element<'a, Message> {
@@ -111,7 +62,7 @@ impl<Message> Widget<Message, Theme, IcedRenderer> for NameBox {
 
             let font = renderer.default_font();
             let shaping = glyphs::shaping(&self.content);
-            let shape = |content: &str, size: f32| {
+            let shape = |content: &str, size: f32, wrapping: text::Wrapping| {
                 RendererParagraph::with_text(text::Text {
                     content,
                     bounds: Size::new(self.wrap_width, f32::INFINITY),
@@ -121,29 +72,17 @@ impl<Message> Widget<Message, Theme, IcedRenderer> for NameBox {
                     align_x: text::Alignment::Left,
                     align_y: Vertical::Center,
                     shaping,
-                    wrapping: text::Wrapping::WordOrGlyph,
+                    wrapping,
                 })
             };
 
-            let allowed = allowance(&self.content);
+            let fitted = fit::name(&self.content, self.wrap_width, |content, size| {
+                let candidate = shape(content, size, text::Wrapping::WordOrGlyph);
+                let whole = shape(content, size, text::Wrapping::Word);
 
-            let mut size = MAX_FONT_SIZE;
-            let paragraph = loop {
-                let candidate = shape(self.content.as_str(), size);
-                let measured = candidate.min_bounds();
-                let fits = lines(&candidate, size) <= allowed && measured.width <= self.wrap_width;
-
-                if fits || size <= MIN_FONT_SIZE {
-                    break candidate;
-                }
-
-                size -= 0.5;
-            };
-
-            let paragraph = match lines(&paragraph, size) < TRUNCATE_LINES {
-                true => paragraph,
-                false => clipped(&self.content, size, &shape),
-            };
+                Shape { lines: lines(&candidate, size), width: candidate.min_bounds().width, split: whole.min_bounds().width > self.wrap_width }
+            });
+            let paragraph = shape(&fitted.text, fitted.size, text::Wrapping::WordOrGlyph);
 
             state.paragraph = paragraph;
             state.key = Some((self.content.clone(), self.wrap_width));
@@ -177,8 +116,10 @@ impl<Message> Widget<Message, Theme, IcedRenderer> for NameBox {
 
 #[cfg(test)]
 mod tests {
-    use super::{RendererParagraph, MAX_FONT_SIZE, MIN_FONT_SIZE};
+    use super::RendererParagraph;
     use crate::common::glyphs;
+    use foundry::common::fit::{self, Shape};
+    use foundry::common::layout::{NAME_LARGEST, NAME_LINES, NAME_WRAP};
     use iced::advanced::text::{self, Paragraph as _};
     use iced::alignment::Vertical;
     use iced::widget::text::{Shaping, Wrapping};
@@ -199,6 +140,15 @@ mod tests {
         .min_bounds()
     }
 
+    fn shaped(content: &str, size: f32) -> Shape {
+        let whole = measured(content, size, NAME_WRAP, Wrapping::WordOrGlyph);
+        let line = text::LineHeight::default().to_absolute(Pixels(size)).0;
+
+        let unsplit = measured(content, size, NAME_WRAP, Wrapping::Word);
+
+        Shape { lines: (whole.height / line).round(), width: whole.width, split: unsplit.width > NAME_WRAP }
+    }
+
     // The shrink-to-fit loop re-shapes the name at every candidate size, and it used to
     // ask for Advanced every time. A middle dot in a unit's name is enough to make that
     // the uncached font-database walk, paid this many times over, on every layout.
@@ -212,66 +162,34 @@ mod tests {
     // check called it a fit and it drew straight out of the box.
     #[test]
     fn an_unbreakable_name_is_wrapped_and_shrunk_rather_than_overflowing() {
-        let wrap = 145.0;
         let name = "orbital anihhilator ragnarokssssssssssssssssss";
-
-        let width = |wrapping| measured(name, MAX_FONT_SIZE, wrap, wrapping).width;
+        let width = |wrapping| measured(name, NAME_LARGEST, NAME_WRAP, wrapping).width;
 
         assert!(
-            width(Wrapping::Word) > wrap,
+            width(Wrapping::Word) > NAME_WRAP,
             "the old wrapping left the long token whole, which is what escaped the box",
         );
-        assert!(width(Wrapping::WordOrGlyph) <= wrap, "glyph fallback keeps it inside the wrap width");
-    }
+        assert!(width(Wrapping::WordOrGlyph) <= NAME_WRAP, "glyph fallback keeps it inside the wrap width");
 
-    // Middle rather than end, because a unit's tail carries the form it belongs to,
-    // and ASCII dots rather than one ellipsis glyph, which would cost Advanced shaping.
-    #[test]
-    fn a_name_too_long_to_shrink_keeps_both_ends() {
-        let glyphs: Vec<char> = "Orbital Annihilator Ragnarok".chars().collect();
+        let fitted = fit::name(name, NAME_WRAP, shaped);
 
-        let clipped = super::middle(&glyphs, 12);
-
-        assert_eq!(clipped, "Orbita...gnarok");
-        assert_eq!(glyphs::shaping(&clipped), Shaping::Basic, "the marker must stay cheap to shape");
-    }
-
-    #[test]
-    fn a_name_that_already_fits_is_never_marked() {
-        let glyphs: Vec<char> = "Cat Army".chars().collect();
-
-        assert_eq!(super::middle(&glyphs, glyphs.len()), "Cat Army");
-        assert_eq!(super::middle(&glyphs, 99), "Cat Army");
-    }
-
-    // A name with nothing to break on reads worse split mid-word than shrunk, so it is
-    // held to one line and only falls back to a glyph break once it cannot shrink further.
-    #[test]
-    fn a_name_with_no_break_in_it_shrinks_instead_of_wrapping() {
-        assert_eq!(super::allowance("ragnarokssssssssssssssssss"), super::UNBROKEN_LINES);
-        assert_eq!(super::allowance("Orbital Annihilator"), super::MAX_LINES);
-        assert_eq!(super::allowance(""), super::UNBROKEN_LINES);
+        assert!(shaped(&fitted.text, fitted.size).width <= NAME_WRAP);
     }
 
     // Japanese has no spaces to break on, so a long name takes its second line
     // before it gives up any size.
     #[test]
     fn a_japanese_name_takes_two_lines_before_it_shrinks() {
-        let wrap = 145.0;
         let name = "\u{30cd}\u{30b3}".repeat(5);
+        let fitted = fit::name(&name, NAME_WRAP, shaped);
 
-        assert_eq!(super::allowance(&name), super::MAX_LINES);
-
-        let whole = measured(&name, MAX_FONT_SIZE, wrap, Wrapping::WordOrGlyph);
-        let line = text::LineHeight::default().to_absolute(Pixels(MAX_FONT_SIZE)).0;
-
-        assert_eq!((whole.height / line).round(), 2.0, "ten kana at full size belong on two lines");
-        assert!(whole.width <= wrap);
+        assert_eq!(fitted.size, NAME_LARGEST);
+        assert_eq!(shaped(&name, fitted.size).lines, NAME_LINES, "ten kana at full size belong on two lines");
     }
 
     #[test]
     fn the_fitting_loop_is_worth_caching() {
-        let steps = ((MAX_FONT_SIZE - MIN_FONT_SIZE) / 0.5) as u32;
+        let steps = fit::sizes().count();
 
         assert!(steps > 20, "the fit costs {steps} shapes, so it must not run every layout");
     }

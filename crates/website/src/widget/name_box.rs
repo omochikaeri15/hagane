@@ -3,38 +3,24 @@ use std::rc::Rc;
 
 use dioxus::prelude::*;
 
-use foundry::common::glyphs::breakable;
+use foundry::common::fit::{self, Shape};
+use foundry::common::layout;
+use foundry::common::ruler::LEAD;
 
 use crate::systems::turn;
+use crate::theme::px;
 
-const MAX_FONT_SIZE: f32 = 22.0;
-const MIN_FONT_SIZE: f32 = 8.0;
-const FONT_STEP: f32 = 0.5;
-const LINE_HEIGHT: f32 = 1.3;
-const MAX_LINES: f32 = 2.0;
-const UNBROKEN_LINES: f32 = 1.0;
+const SMALLEST: f32 = px(layout::NAME_SMALLEST);
 const SLACK: f32 = 0.5;
-const HEADER: (f32, f32, f32) = (123.0, 56.0, 145.0);
-const NARROW_HEADER: (f32, f32, f32) = (113.0, 56.0, 131.0);
 
-pub(crate) fn header(narrow: bool) -> (f32, f32, f32) {
-    if narrow { NARROW_HEADER } else { HEADER }
-}
+pub(crate) const HEADER: (f32, f32, f32) = (px(layout::NAME_WIDTH), px(layout::NAME_HEIGHT), px(layout::NAME_WRAP));
 
 fn candidates() -> impl Iterator<Item = f32> {
-    let steps = ((MAX_FONT_SIZE - MIN_FONT_SIZE) / FONT_STEP) as usize;
-
-    (0..=steps).map(|step| MAX_FONT_SIZE - step as f32 * FONT_STEP)
-}
-
-fn allowed_lines(name: &str) -> f32 {
-    if breakable(name) { MAX_LINES } else { UNBROKEN_LINES }
+    fit::sizes().map(px)
 }
 
 fn fits(size: f32, width: f32, height: f32, allowed: f32, wrap_width: f32) -> bool {
-    let lines = (height / (size * LINE_HEIGHT)).round();
-
-    lines <= allowed && width <= wrap_width + SLACK
+    Shape { lines: (height / (size * LEAD)).round(), width, split: false }.fits(allowed, wrap_width + SLACK)
 }
 
 #[component]
@@ -61,12 +47,12 @@ pub(crate) fn NameBox(name: String, width: f32, height: f32, wrap_width: f32) ->
             return;
         }
 
-        let allowed = allowed_lines(&seen.peek());
+        let allowed = fit::allowed(&seen.peek());
         let wrap_width = *fitted_for.peek();
         let held: Vec<(f32, MountedEvent)> = gathered.borrow().clone();
 
         spawn(async move {
-            let mut chosen = MIN_FONT_SIZE;
+            let mut chosen = SMALLEST;
 
             for (candidate, probe) in held {
                 let area = probe.get_client_rect().await.ok().map(|rect| turn.area(rect.origin.x, rect.origin.y, rect.size.width, rect.size.height));
@@ -82,7 +68,7 @@ pub(crate) fn NameBox(name: String, width: f32, height: f32, wrap_width: f32) ->
     });
 
     let settled = size();
-    let shown = settled.unwrap_or(MIN_FONT_SIZE);
+    let shown = settled.unwrap_or(SMALLEST);
     let visibility = if settled.is_some() { "visible" } else { "hidden" };
 
     rsx! {

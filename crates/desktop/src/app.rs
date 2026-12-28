@@ -20,6 +20,7 @@ use foundry::common::context::GlobalContext;
 use foundry::systems::combat::NameBook;
 use foundry::common::game::{localizable, param};
 use foundry::common::io::json;
+use foundry::common::layout::{SIDEBAR_BAR_MARGIN, SIDEBAR_BAR_WIDTH, SIDEBAR_PADDING, SIDEBAR_WIDTH, TAB_HEIGHT, TAB_SPACING, TAB_TEXT_SIZE};
 use foundry::domains::cat::files as cat_files;
 use foundry::domains::cat::scanner as cat_scanner;
 use foundry::domains::enemy::scanner as enemy_scanner;
@@ -192,20 +193,6 @@ fn label(message: &Message) -> String {
 const INDEX_PERSIST_COOLDOWN: Duration = Duration::from_secs(10);
 
 const INDEX_QUIET_WINDOW: Duration = Duration::from_secs(3);
-
-const TAB_TEXT_SIZE: f32 = 16.0;
-
-const TAB_HEIGHT: f32 = 42.0;
-
-const TAB_SPACING: f32 = 6.0;
-
-const SIDEBAR_PADDING: f32 = 15.0;
-
-const SIDEBAR_WIDTH: f32 = 180.0;
-
-const SIDEBAR_BAR_WIDTH: f32 = 6.0;
-
-const SIDEBAR_BAR_MARGIN: f32 = 4.0;
 
 const ALL_PAGES: &[Page] = &[
     Page::Home,

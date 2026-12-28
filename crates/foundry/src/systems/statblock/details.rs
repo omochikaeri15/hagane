@@ -124,7 +124,7 @@ fn evolve(board: &mut Board, kind: &Type<'_, '_>, held: &EvolveData, drawn: &Evo
 
     if let Some(cost) = &held.cost {
         let top = board.top();
-        let icon_wide = drawn.cost.as_ref().map_or(0.0, |icon| icon.width() as f32 / RENDER_SCALE as f32 + COST_GAP);
+        let icon_wide = drawn.cost.as_ref().map_or(0.0, |icon| back(icon.width() as f32) + COST_GAP);
 
         if let Some(icon) = &drawn.cost {
             board.stamp(icon, (CONTENT_PADDING, top, icon_wide - COST_GAP, COST_ICON));
@@ -205,7 +205,7 @@ pub fn build_details_image(priority: &[String], data: &DetailsData, fonts: &Page
     }
 
     let width = (inner + CONTENT_PADDING * 2.0).max(head.width()).max(MIN_WIDTH);
-    let title = Title { name: &data.head.name, id: &data.head.id_str, top: data.head.top.as_ref().map(|(label, value)| (label.as_str(), value.as_str())) };
+    let title = Title { faces: &faces, name: &data.head.name, id: &data.head.id_str, top: data.head.top.as_ref().map(|(label, value)| (label.as_str(), value.as_str())) };
     let mut board = Board::open(width, CANVAS_ROWS, &head, font, &title);
 
     board.section(&kind, Some(DESCRIPTION));

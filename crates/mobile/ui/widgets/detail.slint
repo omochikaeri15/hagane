@@ -16,11 +16,11 @@ component LineText inherits Text {
     in property <length> size;
     in property <bool> bold;
     text: root.seg.text;
-    font-size: root.seg.raised ? max(root.size - 3px, 1px) : root.size;
+    font-size: root.seg.raised ? max(root.size - Theme.raised-shrink, 1px) : root.size;
     font-family: root.seg.symbol ? "Miscellaneous-Symbols" : "";
     font-weight: root.bold ? 700 : 400;
     vertical-alignment: top;
-    opacity: root.seg.raised ? 0.7 : 1.0;
+    opacity: root.seg.raised ? Theme.raised-alpha : 1.0;
 }
 
 component FlowLine inherits VerticalLayout {
@@ -198,20 +198,20 @@ export component StatGrid inherits VerticalLayout {
     in property <[color]> marks-2;
     property <int> columns: max(root.headers-1.length, root.values-1.length, root.headers-2.length, root.values-2.length, 1);
     in property <length> avail: Shell.app-width - 20px;
-    in property <length> cell-width: min(82px, (root.avail - 4px * (root.columns - 1)) / root.columns);
-    property <float> shrink: min(1.0, root.cell-width / 82px);
-    spacing: 4px;
+    in property <length> cell-width: min(Theme.cell-width, (root.avail - Theme.cell-gap * (root.columns - 1)) / root.columns);
+    property <float> shrink: min(1.0, root.cell-width / Theme.cell-width);
+    spacing: Theme.cell-gap;
     Rectangle {
         height: rows.preferred-height;
         rows := VerticalLayout {
-            spacing: 4px;
+            spacing: Theme.cell-gap;
             for group in [root.headers-1, root.values-1, root.headers-2, root.values-2]: HorizontalLayout {
-                spacing: 4px;
+                spacing: Theme.cell-gap;
                 alignment: start;
                 for cell in group: Rectangle {
                     width: root.cell-width;
-                    height: 28px;
-                    border-width: 2px;
+                    height: Theme.cell-height;
+                    border-width: Theme.cell-border;
                     border-color: Theme.stat-border;
                     border-radius: Theme.radius-sm;
                     background: cell.tip == "" ? Theme.stat-header : Theme.stat-value;
@@ -219,7 +219,7 @@ export component StatGrid inherits VerticalLayout {
                     if cell.tip == "": Text {
                         text: cell.header;
                         color: Theme.text;
-                        font-size: 13px * root.shrink;
+                        font-size: Theme.cell-text * root.shrink;
                         horizontal-alignment: center;
                         vertical-alignment: center;
                         width: parent.width;
@@ -227,7 +227,7 @@ export component StatGrid inherits VerticalLayout {
                     }
                     if cell.tip != "": Lines {
                         lines: cell.value;
-                        size: 13px;
+                        size: Theme.cell-text;
                         align: center;
                         x: 0;
                         y: (parent.height - self.height) / 2;
@@ -238,20 +238,20 @@ export component StatGrid inherits VerticalLayout {
             }
         }
         for tone[index] in root.marks-1: Rectangle {
-            x: index * (root.cell-width + 4px);
+            x: index * (root.cell-width + Theme.cell-gap);
             y: 0px;
             width: root.cell-width;
-            height: 28px * 2 + 4px;
-            border-width: 2px;
+            height: Theme.cell-height * 2 + Theme.cell-gap;
+            border-width: Theme.cell-border;
             border-color: tone;
             border-radius: Theme.radius-sm;
         }
         for tone[index] in root.marks-2: Rectangle {
-            x: index * (root.cell-width + 4px);
-            y: (28px + 4px) * 2;
+            x: index * (root.cell-width + Theme.cell-gap);
+            y: (Theme.cell-height + Theme.cell-gap) * 2;
             width: root.cell-width;
-            height: 28px * 2 + 4px;
-            border-width: 2px;
+            height: Theme.cell-height * 2 + Theme.cell-gap;
+            border-width: Theme.cell-border;
             border-color: tone;
             border-radius: Theme.radius-sm;
         }

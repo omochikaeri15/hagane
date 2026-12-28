@@ -65,6 +65,7 @@ pub struct RigParts {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Script {
+    Latin,
     Japanese,
     Korean,
     TraditionalChinese,

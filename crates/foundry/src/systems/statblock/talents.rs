@@ -67,7 +67,7 @@ struct Coins {
 }
 
 fn logical(picture: &RgbaImage) -> f32 {
-    picture.width() as f32 / RENDER_SCALE as f32
+    back(picture.width() as f32)
 }
 
 fn level_field(kind: &Type<'_, '_>, level: u8) -> f32 {
@@ -242,7 +242,7 @@ pub fn build_talents_image(
     };
     let widest = cards.iter().map(|held| card_width(&kind, held, columns)).fold(0.0, f32::max);
     let width = (widest + CONTENT_PADDING * 2.0).max(head.width() + TOTAL_ROOM + total_wide).max(MIN_WIDTH);
-    let title = Title { name: &data.head.name, id: &data.head.id_str, top: data.head.top.as_ref().map(|(label, value)| (label.as_str(), value.as_str())) };
+    let title = Title { faces: &faces, name: &data.head.name, id: &data.head.id_str, top: data.head.top.as_ref().map(|(label, value)| (label.as_str(), value.as_str())) };
     let mut board = Board::open(width, CANVAS_ROWS, &head, font, &title);
 
     let total_top = CONTENT_PADDING + HEADER_HEIGHT - TOTAL_COIN;

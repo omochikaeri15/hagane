@@ -26,6 +26,7 @@ use codex::combat::{Entity, Worn};
 use tracing::info;
 
 use foundry::common::context::GlobalContext;
+use foundry::common::layout;
 use foundry::systems::combat::NameBook;
 use foundry::common::formats::SpriteSheet as CoreSpriteSheet;
 use foundry::domains::cat::animation as cat_animation;
@@ -60,8 +61,8 @@ const EXPORT_BUTTON_RULE_GAP: f32 = 2.0;
 const ACTION_RULE_GAP: f32 = 14.0;
 const TALENT_HISTORY_CAP: usize = 3;
 const EMPTY_CAT_ICON: &str = "uni.png";
-const ICON_BOX_WIDTH: f32 = 110.0;
-const ICON_BOX_HEIGHT: f32 = 96.0;
+const ICON_BOX_WIDTH: f32 = layout::ICON_WIDTH;
+const ICON_BOX_HEIGHT: f32 = layout::ICON_HEIGHT;
 const ORB_POPUP: Size = Size::new(310.0, 250.0);
 const SLOT_ORB_SIZE: f32 = 44.0;
 const ORB_HEADER_SIZE: f32 = 18.0;
@@ -1396,7 +1397,7 @@ impl State {
 
     fn detail_row<'a>(&'a self, cat: &'a CatEntry, settings: &'a Settings, global_ctx: GlobalContext<'a>) -> Element<'a, Message> {
         let vfs = &global_ctx.vault.vfs;
-        let identity = row![self.view_cat_icon(cat, vfs), self.view_info_box(cat)].spacing(12).align_y(Vertical::Center);
+        let identity = row![self.view_cat_icon(cat, vfs), self.view_info_box(cat)].spacing(layout::NAME_GAP).align_y(Vertical::Center);
         let mut groups: Vec<Element<'a, Message>> = Vec::new();
 
         if self.selected_tab == DetailTab::Abilities {
@@ -1474,21 +1475,21 @@ impl State {
         let disp_name = cat.display_name(self.selected_form);
 
         let id_text = text(format!("ID: {}", cat.id_str(self.selected_form)))
-            .size(11)
+            .size(layout::INFO_TEXT_SIZE)
             .style(|theme: &Theme| text::Style { color: Some(Color { a: 0.4, ..theme.palette().text }) });
 
         let level_row = row![
-            text("Level:").size(11).align_y(Vertical::Center),
+            text("Level:").size(layout::INFO_TEXT_SIZE).align_y(Vertical::Center),
             text_input("Level", &self.level_input)
                 .on_input(Message::LevelInputChanged)
-                .size(11)
+                .size(layout::INFO_TEXT_SIZE)
                 .padding(3)
                 .width(Length::Fixed(45.0))
                 .style(theme::rounded_input)
         ].spacing(6).align_y(Vertical::Center);
 
         column![
-            editor::target(name_box(disp_name, 123.0, 56.0, 145.0), editor::Target::CatExplanation),
+            editor::target(name_box(disp_name, layout::NAME_WIDTH, layout::NAME_HEIGHT, layout::NAME_WRAP), editor::Target::CatExplanation),
             id_text,
             editor::target(level_row, editor::Target::CatLevels),
         ].spacing(0).into()

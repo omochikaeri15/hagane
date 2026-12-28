@@ -28,6 +28,7 @@ pub const GOD: &[u8] = include_bytes!("../../assets/img015/god.png");
 pub const UNKNOWN: &[u8] = include_bytes!("../../assets/img015/unknown.png");
 
 pub const ICON: &[u8] = include_bytes!("../../assets/icon.ico");
+pub const FONT_LATIN: &[u8] = include_bytes!("../../../website/assets/fonts/FiraSans-Regular.ttf");
 pub const FONT_JP: &[u8] = include_bytes!("../../fonts/NotoSansJP-Regular.ttf");
 pub const FONT_KR: &[u8] = include_bytes!("../../fonts/NotoSansKR-Regular.ttf");
 pub const FONT_TC: &[u8] = include_bytes!("../../fonts/NotoSansTC-Regular.ttf");
