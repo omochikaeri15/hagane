@@ -7,7 +7,7 @@ use iced::widget::image::Handle;
 use iced::widget::{column, container, image as iced_image, pick_list, row, text, Space};
 use iced::{Element, Length, Task};
 
-use foundry::common::formats::SpriteSheet as CoreSpriteSheet;
+use foundry::common::files::formats::SpriteSheet as CoreSpriteSheet;
 use foundry::systems::combat::{Mark, NameBook};
 use foundry::systems::statblock::mark_ring;
 use foundry::domains::cat::orbs::{self as orb, effect_names, Allowance, Kind, GRADES, LAYERS, PLAIN_FACE};

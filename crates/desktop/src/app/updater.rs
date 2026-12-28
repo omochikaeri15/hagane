@@ -15,7 +15,7 @@ use iced::{Alignment, Color, Element, Length, Size, Task, Theme};
 use self_update::{cargo_crate_version, Download, Extract, TempDir};
 use tracing::{error, info, warn};
 
-use foundry::common::{github, process};
+use foundry::common::{net::github, system::process};
 
 use crate::common::feedback::CONFIRM_SHORT_LABEL;
 use crate::widget::popup;

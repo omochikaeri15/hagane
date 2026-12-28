@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use codex::chapter::treasure::{data_file, label_file, name_file, set_file, TreasureData, TreasureText, Treasures, SLOTS};
 
-use crate::common::region;
+use crate::common::game::region;
 use crate::systems::tech::{self, TechCaps};
 use crate::systems::treasure::{Catalog, Sets};
 use crate::Vfs;

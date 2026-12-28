@@ -4,7 +4,7 @@ use std::rc::Rc;
 use slint::{ComponentHandle, ModelRc, SharedString, StyledText, VecModel};
 use tracing::{error, info};
 
-use foundry::common::changelog;
+use foundry::common::net::changelog;
 
 use crate::pages::Context;
 use crate::{AppWindow, Home, bridge, platform};

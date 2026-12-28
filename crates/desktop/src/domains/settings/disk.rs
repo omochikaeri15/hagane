@@ -6,7 +6,7 @@ use iced::widget::{column, container, text, tooltip};
 use iced::{task, Element, Task};
 use tracing::{debug, error, warn};
 
-use foundry::common::architecture;
+use foundry::common::system::architecture;
 use foundry::domains::import;
 
 use crate::app::{startup, theme};
@@ -88,7 +88,7 @@ fn size_hint<'a>(content: impl Into<Element<'a, Message>>, size: Option<u64>, sc
 fn measure() -> Sizes {
     Sizes {
         game: folder_size(Path::new(architecture::GAME)),
-        cache: foundry::common::dirs::cache_path().map_or(0, |dir| folder_size(&dir)),
+        cache: foundry::common::system::dirs::cache_path().map_or(0, |dir| folder_size(&dir)),
     }
 }
 
@@ -155,7 +155,7 @@ impl State {
                 let path = match target {
                     Target::Game => PathBuf::from(architecture::GAME),
                     Target::Cache => {
-                        let Some(cache_dir) = foundry::common::dirs::cache_path() else {
+                        let Some(cache_dir) = foundry::common::system::dirs::cache_path() else {
                             return Task::none();
                         };
                         cache_dir
@@ -312,7 +312,7 @@ impl State {
 
     pub fn view<'a>(&'a self) -> Element<'a, Message> {
         let game_exists = architecture::game_present();
-        let cache_present = foundry::common::dirs::cache_path()
+        let cache_present = foundry::common::system::dirs::cache_path()
             .is_some_and(|dir| architecture::has_content(&dir));
 
         column![

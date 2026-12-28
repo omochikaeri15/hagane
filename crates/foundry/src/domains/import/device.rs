@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::common::architecture;
+use crate::common::system::architecture;
 use crate::common::job::{JobEvent, ProgressCounter};
 use crate::domains::mining::Build;
 use crate::domains::settings::ImportConfig;

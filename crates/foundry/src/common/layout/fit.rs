@@ -1,7 +1,8 @@
 use unicode_linebreak::linebreaks;
 
-use super::glyphs::breakable;
-use super::layout::{NAME_LARGEST, NAME_LINES, NAME_SMALLEST, NAME_STEP, NAME_UNBROKEN_LINES};
+use crate::common::text::glyphs::breakable;
+
+use super::{NAME_LARGEST, NAME_LINES, NAME_SMALLEST, NAME_STEP, NAME_UNBROKEN_LINES};
 
 const CUT_LINES: f32 = 5.0;
 const ELLIPSIS: &str = "...";

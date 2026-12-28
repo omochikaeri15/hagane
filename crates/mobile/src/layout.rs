@@ -3,8 +3,8 @@ use std::sync::OnceLock;
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
 use slint::ComponentHandle;
 
-use foundry::common::ruler::{Face, Leading, Ruler, Sizing};
-use foundry::common::{assets, fit, layout};
+use foundry::common::layout::ruler::{Face, Leading, Ruler, Sizing};
+use foundry::common::{assets, layout::{self, fit}};
 
 use crate::{AppWindow, Theme};
 

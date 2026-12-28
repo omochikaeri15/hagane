@@ -4,7 +4,7 @@ use iced::font::{Font, Weight};
 use iced::widget::{column, row, text, Row, Space};
 
 use foundry::common::layout;
-use foundry::common::superscript::{self, Segment};
+use foundry::common::text::superscript::{self, Segment};
 
 const SUPERSCRIPT_SHRINK: f32 = layout::RAISED_SHRINK;
 const SUPERSCRIPT_ALPHA: f32 = layout::RAISED_ALPHA;

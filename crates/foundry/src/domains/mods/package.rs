@@ -6,7 +6,7 @@ use std::sync::Arc;
 use structured_zstd::decoding::StreamingDecoder;
 use tracing::warn;
 
-use crate::common::counted::Counted;
+use crate::common::files::counted::Counted;
 
 use super::{METADATA, ModMetadata, kept_placement};
 

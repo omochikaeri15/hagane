@@ -61,8 +61,8 @@ use codex::combat::Separator;
 use codex::common;
 use tracing::warn;
 #[cfg(feature = "disk")]
-use crate::common::preview;
-use crate::common::saving::Stamp;
+use crate::common::files::preview;
+use crate::common::files::saving::Stamp;
 use crate::domains::{mods, settings::EditorMode};
 use crate::Vfs;
 

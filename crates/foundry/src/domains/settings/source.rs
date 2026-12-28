@@ -17,9 +17,9 @@ use reqwest::header::{CONTENT_TYPE, ETAG, IF_NONE_MATCH, LAST_MODIFIED, RANGE};
 use reqwest::StatusCode;
 use tracing::{debug, error, info, warn};
 
-use crate::common::{architecture, http};
+use crate::common::{system::architecture, net::http};
 use crate::common::job::Ticker;
-use crate::common::payload::{self, Chunk, Fault, MANIFEST, Manifest};
+use crate::common::files::payload::{self, Chunk, Fault, MANIFEST, Manifest};
 
 use ledger::{Held, Ledger};
 

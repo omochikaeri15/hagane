@@ -1,7 +1,7 @@
 use codex::combat::{Entity, Faction, Foe, Hits, Identity, Mode, Rules, Switch, Switches, Terms, REGISTRY};
 
 use crate::common::context::GlobalContext;
-use crate::common::decimal::trimmed;
+use crate::common::text::decimal::trimmed;
 use crate::systems::combat::abilities::collect_ability_data_against;
 use crate::systems::combat::registry::{Rhythm, StatContext, STAT_ATK_CYCLE, STAT_COOLDOWN};
 use crate::systems::combat::{AbilityGroups, RenderContext};

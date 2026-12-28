@@ -3,10 +3,10 @@ use std::path::{Path, PathBuf};
 use codex::common;
 use tracing::warn;
 
-use crate::common::saving::Stamp;
+use crate::common::files::saving::Stamp;
 use crate::domains::mods;
 use crate::domains::settings::EditorMode;
-use crate::common::region;
+use crate::common::game::region;
 use crate::Vfs;
 
 use super::panel::{Action, Node, Panel, View};

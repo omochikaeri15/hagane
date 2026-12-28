@@ -8,7 +8,7 @@ use rsa::{Pkcs1v15Sign, RsaPrivateKey};
 use sha2::{Digest, Sha256};
 use tracing::{debug, error, info};
 
-use crate::common::dirs;
+use crate::common::system::dirs;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PemError {

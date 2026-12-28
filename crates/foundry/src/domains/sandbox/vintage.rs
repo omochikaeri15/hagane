@@ -5,7 +5,7 @@ use std::fs;
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
-use crate::common::io::json;
+use crate::common::files::io::json;
 
 const FILE: &str = "vintage.json";
 

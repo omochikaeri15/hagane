@@ -12,10 +12,10 @@ use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use tracing::{debug, error, info, warn};
 
 use codex::chapter::treasure::ARC_SLOTS;
-use foundry::common::architecture;
-use foundry::common::io::APP_LANGUAGES;
-use foundry::common::keys::sanitize;
-use foundry::common::logs::{self, Outcome};
+use foundry::common::system::architecture;
+use foundry::common::files::io::APP_LANGUAGES;
+use foundry::common::text::keys::sanitize;
+use foundry::common::system::logs::{self, Outcome};
 use foundry::domains::cat::files as cat_files;
 use foundry::domains::import;
 use foundry::domains::settings::{

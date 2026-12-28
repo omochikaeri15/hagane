@@ -21,7 +21,7 @@ use rustc_hash::FxHasher;
 use tracing::debug;
 use codex::combat::{Entity, REGISTRY};
 
-use foundry::common::formats::SpriteSheet as CoreSpriteSheet;
+use foundry::common::files::formats::SpriteSheet as CoreSpriteSheet;
 use foundry::systems::combat::NameBook;
 use foundry::domains::cat::combo::{self, CatCombo};
 use foundry::domains::cat::files as cat_files;

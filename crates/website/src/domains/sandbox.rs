@@ -15,7 +15,7 @@ use dioxus::prelude::*;
 
 use codex::chapter::Category;
 use emulator::runtime::{CASTLE_PART, CatGod as EngineGod, Setup, SetupUnit, StageEntry, StageVariant, TechLevel, TutorialFlags, offers_cat_god, usable_items};
-use foundry::common::ids::IdWidths;
+use foundry::common::game::ids::IdWidths;
 use foundry::domains::cat::scanner::{self as cat_scanner, CatEntry};
 use foundry::domains::enemy::scanner as enemy_scanner;
 use foundry::domains::sandbox::jailbreak::Board;

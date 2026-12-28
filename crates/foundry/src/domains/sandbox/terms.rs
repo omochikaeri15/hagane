@@ -1,4 +1,4 @@
-use crate::common::terms::Terms;
+use crate::common::text::terms::Terms;
 
 pub const TERMS: Terms = Terms {
     intro: [

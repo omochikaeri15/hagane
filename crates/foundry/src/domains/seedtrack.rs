@@ -7,7 +7,7 @@ mod search;
 mod tally;
 pub mod versions;
 
-use crate::common::region::Region;
+use crate::common::game::region::Region;
 use crate::Vfs;
 
 pub use account::{Account, Failure};

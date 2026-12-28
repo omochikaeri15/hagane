@@ -14,9 +14,9 @@ use tracing::{debug, error, info, warn};
 #[cfg(windows)]
 use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN};
 
-use foundry::common::architecture;
-use foundry::common::dirs;
-use foundry::common::io::json;
+use foundry::common::system::architecture;
+use foundry::common::system::dirs;
+use foundry::common::files::io::json;
 use foundry::domains::import;
 use foundry::domains::mods;
 use foundry::domains::settings::{lang, nightly, AutoGraphics, ExceptionList, GraphicsBackend, ScannerConfig, Settings, UpdateMode, WindowSettings};

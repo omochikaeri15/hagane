@@ -22,9 +22,9 @@ use web_sys::{
 };
 
 use codex::graphics::rig::SpriteSheet as SheetRig;
-use foundry::common::formats::{self, SpriteSheet};
+use foundry::common::files::formats::{self, SpriteSheet};
 use foundry::common::gfx;
-use foundry::common::payload::{MANIFEST, Manifest};
+use foundry::common::files::payload::{MANIFEST, Manifest};
 use foundry::domains::mods::store::Entry;
 use foundry::domains::cat::scanner::CatEntry;
 use foundry::domains::enemy::scanner::EnemyEntry;

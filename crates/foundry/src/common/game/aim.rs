@@ -1,6 +1,6 @@
 use codex::common::padded_id;
 
-use crate::common::ids::IdWidths;
+use crate::common::game::ids::IdWidths;
 
 pub(crate) const FORMS: [char; 4] = ['f', 'c', 's', 'u'];
 pub(crate) const ENEMY_SUFFIX: char = 'e';

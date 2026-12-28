@@ -6,8 +6,8 @@ use crate::systems::animation::authoring::{Imgcut, Mamodel};
 
 use super::{Set, Slot};
 
-pub use crate::common::aim::{resolve, Aim, Roster};
-pub(super) use crate::common::aim::{ENEMY_SUFFIX, FORMS};
+pub use crate::common::game::aim::{resolve, Aim, Roster};
+pub(super) use crate::common::game::aim::{ENEMY_SUFFIX, FORMS};
 
 const ZOMBIE: &str = "_zombie";
 const ZOMBIE_BURROW: usize = 0;
@@ -103,7 +103,7 @@ pub(super) fn repointed(bytes: &[u8], to: &str) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use crate::common::ids::IdWidths;
+    use crate::common::game::ids::IdWidths;
 
     use super::*;
 

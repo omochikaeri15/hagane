@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use tracing::{debug, error, info, info_span, trace, warn};
 
-use crate::common::{architecture, io, job::JobEvent, solid};
+use crate::common::{system::architecture, files::{io, solid}, job::JobEvent};
 use crate::domains::mods::METADATA;
 use crate::Vfs;
 

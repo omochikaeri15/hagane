@@ -5,8 +5,8 @@ use codex::combat::{Scale, Separator};
 use codex::common::{self, Column, FromColumn};
 use tracing::warn;
 
-use crate::common::architecture;
-use crate::common::saving::Stamp;
+use crate::common::system::architecture;
+use crate::common::files::saving::Stamp;
 use crate::domains::mods;
 use crate::domains::settings::EditorMode;
 use crate::domains::stage::GlobalMapId;

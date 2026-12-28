@@ -20,7 +20,7 @@ use tracing::{error, warn};
 use emulator::runtime::{CASTLE_PART, VERSION};
 use foundry::common::context::GlobalContext;
 use foundry::systems::combat::NameBook;
-use foundry::common::{formats, frames};
+use foundry::common::{files::formats, text::frames};
 use foundry::domains::cat::scanner;
 use foundry::domains::sandbox::base::Parts;
 use foundry::domains::sandbox::jailbreak::{self, Board, Run};

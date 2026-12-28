@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use tracing::{error, info};
 
-use foundry::common::architecture;
+use foundry::common::system::architecture;
 
 use crate::platform;
 
@@ -27,7 +27,7 @@ impl Home {
             return Some(Self { data: home.join("Documents"), private: None });
         }
 
-        let data = env::var_os(HOME_OVERRIDE).map(PathBuf::from).or_else(|| foundry::common::dirs::data().map(|dir| dir.join(MOBILE_DIR)))?;
+        let data = env::var_os(HOME_OVERRIDE).map(PathBuf::from).or_else(|| foundry::common::system::dirs::data().map(|dir| dir.join(MOBILE_DIR)))?;
 
         Some(Self { data, private: None })
     }

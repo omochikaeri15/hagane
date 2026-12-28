@@ -11,7 +11,7 @@ use crate::systems::animation::export::{
     ExportConfig, ExportFormat,
 };
 use crate::systems::animation::export::encoding::prepare_image;
-use crate::common::process;
+use crate::common::system::process;
 
 use super::{get_ffmpeg_path, vp9_crf, x264_crf, x264_preset};
 

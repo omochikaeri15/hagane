@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use tracing::{error, info};
 
-use crate::common::platform;
+use crate::common::system::platform;
 use crate::systems::addons::DownloadConfig;
 use crate::systems::addons::paths::{get_tools_dir, AddonStatus, FFMPEG_BIN};
 

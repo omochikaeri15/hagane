@@ -20,7 +20,7 @@ use foundry::domains::sandbox::loadout::{self as sheet, Sources};
 use foundry::domains::sandbox::rules::Rules;
 use foundry::domains::sandbox::{mount_of, Arrangement, Cell, Edge, Lineup, Member, Placed, Roster, BENCH_SLOTS, LINEUP_SLOTS};
 use foundry::domains::settings::Settings;
-use foundry::common::formats;
+use foundry::common::files::formats;
 use foundry::systems::loadout::{self, Action, Format};
 use foundry::systems::statblock::{self, LineupSheet};
 use foundry::Vfs;

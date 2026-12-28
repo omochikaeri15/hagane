@@ -16,7 +16,7 @@ use tracing::{info, trace, warn};
 
 use foundry::systems::addons::paths::{self, Presence};
 use foundry::common::job::{JobEvent, JobOutcome, ProgressCounter};
-use foundry::common::region::Region;
+use foundry::common::game::region::Region;
 use foundry::domains::import::{
     android, pack, raw, AdbImportType, AdbTarget, DataConfigState, ImportMode, ImportSubTab,
 };

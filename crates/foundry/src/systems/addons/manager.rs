@@ -5,7 +5,7 @@ use std::path::Path;
 use tracing::{debug, info};
 use zip::ZipArchive;
 
-use crate::common::http;
+use crate::common::net::http;
 use crate::systems::addons::DownloadConfig;
 
 use super::paths::get_tools_dir;

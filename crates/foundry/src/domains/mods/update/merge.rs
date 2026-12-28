@@ -7,11 +7,11 @@ use std::sync::Arc;
 
 use tracing::{debug, error, warn};
 
-use crate::common::architecture;
+use crate::common::system::architecture;
 #[cfg(feature = "mods")]
-use crate::common::architecture::Workspace;
+use crate::common::system::architecture::Workspace;
 #[cfg(feature = "mods")]
-use crate::common::solid;
+use crate::common::files::solid;
 #[cfg(feature = "mods")]
 use crate::domains::import::engine::keys;
 #[cfg(feature = "mods")]

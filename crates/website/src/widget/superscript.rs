@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
 
 use foundry::common::layout;
-use foundry::common::superscript::{Segment, segments};
+use foundry::common::text::superscript::{Segment, segments};
 
 use crate::theme::px;
 

@@ -17,7 +17,7 @@ use std::rc::Rc;
 use emulator::runtime::{BattleOptions, CASTLE_PART, Setup, SetupUnit, StageEntry, TechLevel, TutorialFlags, VERSION};
 use foundry::common::context::GlobalContext;
 use foundry::systems::combat::NameBook;
-use foundry::common::ids::IdWidths;
+use foundry::common::game::ids::IdWidths;
 use foundry::domains::cat::scanner::CatEntry;
 use foundry::domains::sandbox::config::{CatGod, Config};
 use foundry::systems::treasure::{Bonus, Catalog};

@@ -10,7 +10,7 @@ use codex::chapter::treasure::TraitBonus;
 use codex::files::{img015, Param};
 use serde::{Deserialize, Serialize};
 
-use crate::common::{decimal::trimmed, frames};
+use crate::common::text::{decimal::trimmed, frames};
 use crate::systems::combat::lens::Lens;
 use crate::systems::combat::{CustomIcon, NameBook};
 use crate::systems::treasure::Bonus;

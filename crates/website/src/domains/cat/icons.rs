@@ -3,7 +3,7 @@ use std::rc::Rc;
 use dioxus::prelude::*;
 
 use foundry::common::assets;
-use foundry::common::formats::SpriteSheet;
+use foundry::common::files::formats::SpriteSheet;
 use foundry::systems::combat::registry::{AbilityIcon, get_display_def};
 use foundry::systems::combat::{AbilityItem, CustomIcon};
 

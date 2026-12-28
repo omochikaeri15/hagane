@@ -7,7 +7,7 @@ use iced::widget::{button, column, container, operation, responsive, scrollable,
 use iced::{widget, Element, Font, Length, Padding, Size, Task, Theme};
 use tracing::warn;
 
-use foundry::common::preview::{self, Preview, Stamp};
+use foundry::common::files::preview::{self, Preview, Stamp};
 use foundry::domains::settings::Utf8Mode;
 use foundry::Vfs;
 

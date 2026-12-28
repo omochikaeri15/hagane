@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use codex::pack::cryptology::{self, ListKey};
 use tracing::{debug, error, info, trace, warn};
 
-use crate::common::{architecture, console, io, job::JobEvent, region::Region};
+use crate::common::{system::{architecture, console}, files::io, job::JobEvent, game::region::Region};
 use crate::domains::import::engine::keys;
 use crate::domains::settings::RegionKey;
 

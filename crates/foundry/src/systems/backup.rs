@@ -14,7 +14,7 @@ use rayon::prelude::*;
 use tracing::{debug, error, info, warn};
 
 use crate::common::job::Ticker;
-use crate::common::{architecture, dirs, solid};
+use crate::common::{system::{architecture, dirs}, files::solid};
 use crate::domains::mods;
 
 pub const EXTENSION: &str = "bcb";

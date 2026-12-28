@@ -3,8 +3,8 @@ use std::collections::HashMap;
 use codex::cat::unit::{LevelCurve, Talent, TalentCost, TalentGroup};
 use codex::combat::{get_talent, range_of, targets_traits, Ability, Attribute, AttrUnit, Entity};
 
-use crate::common::frames;
-use crate::common::glyphs::ARROW;
+use crate::common::text::frames;
+use crate::common::text::glyphs::ARROW;
 use crate::domains::cat::game::stats;
 use crate::systems::combat::comparable;
 use crate::systems::combat::registry::{get_display_def, StatContext, CAT_STATS_REGISTRY};

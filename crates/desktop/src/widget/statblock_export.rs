@@ -7,7 +7,7 @@ use iced::widget::{button, column, pick_list, row};
 use iced::{Background, Border, Color, Element, Length, Padding, Task, Theme};
 use tracing::{error, warn};
 
-use foundry::common::formats::SpriteSheet as CoreSpriteSheet;
+use foundry::common::files::formats::SpriteSheet as CoreSpriteSheet;
 use foundry::domains::settings::Settings;
 use foundry::systems::loadout::{self, Action, Format};
 use foundry::systems::statblock::{self, DetailsData, StatblockData, TalentsData};

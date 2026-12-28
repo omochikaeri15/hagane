@@ -6,7 +6,7 @@ use structured_zstd::decoding::StreamingDecoder;
 use structured_zstd::encoding::{CompressionLevel, StreamingEncoder};
 use tracing::warn;
 
-use crate::common::junk;
+use crate::common::files::junk;
 
 use super::{METADATA, ModMetadata, kept_placement};
 
@@ -597,7 +597,7 @@ mod tests {
     fn the_apps_and_the_site_read_each_other() {
         use std::fs;
 
-        use crate::common::solid;
+        use crate::common::files::solid;
         use crate::domains::mods::import::extract;
 
         let files: [(&str, &[u8]); 4] = [("assets/unit001.csv", b"1,2,3"), ("a/twice.csv", b"a"), ("b/twice.csv", b"b"), ("assets/img015.png", &[9u8; 70_000])];

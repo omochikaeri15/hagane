@@ -36,7 +36,7 @@ use tokio::task;
 use tokio::sync::{Notify, OwnedRwLockReadGuard, RwLock, Semaphore};
 use tracing::{debug, error, info, warn};
 
-use foundry::common::architecture;
+use foundry::common::system::architecture;
 use foundry::domains::settings::Stamp;
 
 use crate::config::Config;

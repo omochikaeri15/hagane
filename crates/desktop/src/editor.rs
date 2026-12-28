@@ -41,7 +41,7 @@ use foundry::domains::cat::animation as cat_animation;
 use codex::combat::{Faction, Identity};
 use foundry::domains::cat::files as cat_files;
 use foundry::domains::enemy::animation as enemy_animation;
-use foundry::common::architecture;
+use foundry::common::system::architecture;
 use foundry::domains::import::engine::rules;
 use foundry::domains::mods;
 use foundry::domains::stage::files as stage_files;

@@ -19,9 +19,9 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
-use crate::common::architecture;
-use crate::common::dirs;
-use crate::common::io::{cache, json};
+use crate::common::system::architecture;
+use crate::common::system::dirs;
+use crate::common::files::io::{cache, json};
 use crate::domains::cat::files as cat_files;
 use crate::domains::cat::scanner::{self as cat_scanner, CatEntry};
 use crate::domains::enemy::files as enemy_files;

@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use codex::library::Library;
 
-use crate::common::region::Region;
+use crate::common::game::region::Region;
 
 const OWNER: &str = "Habaki";
 const KIND: u32 = 1;

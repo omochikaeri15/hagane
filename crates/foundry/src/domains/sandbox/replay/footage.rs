@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use structured_zstd::decoding::StreamingDecoder;
 use structured_zstd::encoding::{CompressionLevel, StreamingEncoder};
 
-use crate::common::counted::Counted;
+use crate::common::files::counted::Counted;
 
 use super::{ASSETS, Cue, FAULT, Forgiven, INPUT, MANIFEST, SAVE, Save, Summary, bundled, escape, format_frame, frames_in, parse, parse_faults, requests};
 

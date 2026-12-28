@@ -11,7 +11,7 @@ use tracing::{debug, warn};
 use codex::combat::Separator;
 use emulator::engine::{AssetSource, SheetImage};
 use emulator::runtime::HostLimits;
-use foundry::common::io::APP_LANGUAGES;
+use foundry::common::files::io::APP_LANGUAGES;
 
 const UNIT_STEM: &str = "unit";
 const TABLE_SUFFIX: &str = ".csv";

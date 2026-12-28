@@ -8,7 +8,7 @@ use std::time::Instant;
 use slint::ComponentHandle;
 use tracing::{error, info, warn};
 
-use foundry::common::architecture;
+use foundry::common::system::architecture;
 use foundry::domains::import;
 use foundry::domains::mods;
 use foundry::domains::settings::ScannerConfig;

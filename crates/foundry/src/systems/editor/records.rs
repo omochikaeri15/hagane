@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use tracing::warn;
 
-use crate::common::saving::Stamp;
+use crate::common::files::saving::Stamp;
 use crate::domains::mods;
 use crate::domains::settings::EditorMode;
 use crate::Vfs;
@@ -19,7 +19,7 @@ use codex::chapter::map::{BonusType, RuleType};
 
 use std::ops::Range;
 
-use crate::common::formats::json::{self, Record, Value};
+use crate::common::files::formats::json::{self, Record, Value};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Book {

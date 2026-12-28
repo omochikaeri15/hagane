@@ -8,7 +8,7 @@ mod disk;
 #[cfg(all(feature = "disk", feature = "mods"))]
 mod shelf;
 
-use crate::common::architecture;
+use crate::common::system::architecture;
 use crate::domains::cat::scanner::{self, CatEntry};
 use crate::domains::settings::ScannerConfig;
 use crate::Vault;

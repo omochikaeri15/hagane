@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use tracing::{debug, error, warn};
 
-use crate::common::console;
+use crate::common::system::console;
 use crate::domains::mods::{METADATA, ModMetadata};
 use crate::systems::apk::{bcx, modify::ModIcons, native};
 use crate::Vfs;

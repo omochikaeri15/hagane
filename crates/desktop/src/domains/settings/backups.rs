@@ -7,7 +7,7 @@ use iced::widget::{button, column, container, progress_bar, row, scrollable, tex
 use iced::{Alignment, Element, Length, Size, Task, Theme};
 use tracing::error;
 
-use foundry::common::architecture;
+use foundry::common::system::architecture;
 use foundry::domains::import;
 use foundry::systems::backup;
 

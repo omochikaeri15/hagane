@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde::Serialize;
 
 #[cfg(feature = "disk")]
-use crate::common::dirs;
+use crate::common::system::dirs;
 use crate::domains::settings::ScannerConfig;
 
 pub(crate) fn index_key(fingerprint: u64, active_mod: Option<&str>) -> u64 {

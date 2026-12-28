@@ -6,7 +6,7 @@ use iced::widget::{column, container, pick_list, row, scrollable, text, text_inp
 use iced::{Alignment, Color, Element, Length, Size, Task, Theme};
 
 use emulator::runtime::VERSION;
-use foundry::common::region::Region;
+use foundry::common::game::region::Region;
 use foundry::domains::seedtrack::{self, versions, Account};
 
 use crate::app::theme;

@@ -13,8 +13,8 @@ use codex::combat::{Faction, Identity, REGISTRY};
 use codex::common;
 use codex::graphics::backdrop;
 
-use crate::common::architecture;
-use crate::common::formats::json::{self, Record, Value};
+use crate::common::system::architecture;
+use crate::common::files::formats::json::{self, Record, Value};
 use crate::domains::cat::combo as cat_combo;
 use crate::domains::cat::files as cat_files;
 use crate::domains::cat::scanner::CatEntry;

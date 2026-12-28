@@ -4,7 +4,7 @@ use std::hash::{BuildHasher, RandomState};
 use codex::cat::unit::{Equipment, NyancomboData, Talent};
 use serde::{Deserialize, Serialize};
 
-use crate::common::architecture;
+use crate::common::system::architecture;
 use crate::domains::cat::{level, orbs};
 use crate::Vfs;
 

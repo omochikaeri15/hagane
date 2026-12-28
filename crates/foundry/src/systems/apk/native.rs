@@ -7,8 +7,8 @@ use codex::library::{Library, Machine};
 use tracing::{debug, error, info, warn};
 use zip::ZipArchive;
 
-use crate::common::console;
-use crate::common::region::Region;
+use crate::common::system::console;
+use crate::common::game::region::Region;
 
 use super::bcx::Bcx;
 use super::patch::{Lines, Manifest, Support};

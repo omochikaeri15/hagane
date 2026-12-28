@@ -10,7 +10,7 @@ use slint::{ComponentHandle, Timer, TimerMode};
 use tracing::{error, info, warn};
 
 use foundry::common::job::{JobEvent, JobOutcome, ProgressCounter};
-use foundry::common::region::Region;
+use foundry::common::game::region::Region;
 use foundry::domains::import::device::{self, Installed};
 use foundry::domains::import::{AdbImportType, AdbTarget, ImportMode, pack, raw};
 

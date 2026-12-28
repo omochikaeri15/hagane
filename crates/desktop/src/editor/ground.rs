@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use foundry::common::preview::{self, Stamp};
+use foundry::common::files::preview::{self, Stamp};
 use foundry::domains::settings::EditorMode;
 use foundry::Vfs;
 use foundry::Source;

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use rayon::prelude::*;
 
-use crate::common::process;
+use crate::common::system::process;
 
 use super::get_adb_path;
 

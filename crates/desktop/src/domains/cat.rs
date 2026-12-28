@@ -28,7 +28,7 @@ use tracing::info;
 use foundry::common::context::GlobalContext;
 use foundry::common::layout;
 use foundry::systems::combat::NameBook;
-use foundry::common::formats::SpriteSheet as CoreSpriteSheet;
+use foundry::common::files::formats::SpriteSheet as CoreSpriteSheet;
 use foundry::domains::cat::animation as cat_animation;
 use foundry::domains::cat::game::stats::{get_final_stats, seeded_level};
 use foundry::domains::cat::level;

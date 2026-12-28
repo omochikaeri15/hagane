@@ -7,7 +7,7 @@ use tracing::{debug, info, warn};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
-use crate::common::architecture::STUDIO;
+use crate::common::system::architecture::STUDIO;
 
 use super::{aim, blank, fitted, sanitize, seats, stem_of, track_file, Aim, Home, Set, Slot, ANIM_EXT, CUTS_EXT, DEFAULT_NAME, MODEL_EXT, SHEET_EXT};
 

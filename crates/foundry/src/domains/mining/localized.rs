@@ -8,7 +8,7 @@ use codex::chapter::map::MapName;
 use codex::enemy::{EnemyName, EnemyPictureBook};
 use rayon::prelude::*;
 
-use crate::common::region;
+use crate::common::game::region;
 use crate::domains::settings::lang;
 use crate::Vfs;
 

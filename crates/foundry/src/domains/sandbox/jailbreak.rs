@@ -11,7 +11,7 @@ use codex::combat::{get_talent, AttrUnit, Identity};
 use serde::{Deserialize, Serialize};
 
 use crate::common::context::GlobalContext;
-use crate::common::ids::id_width;
+use crate::common::game::ids::id_width;
 use crate::domains::cat::scanner::CatEntry;
 use crate::domains::cat::waiter::unitexplanation;
 use crate::domains::sandbox::base;

@@ -7,8 +7,8 @@ use codex::combat::orb::{self as rules, FIRST_FORM};
 use codex::combat::{Entity, Foe, Switch, Worn};
 use image::{imageops, RgbaImage};
 
-use crate::common::formats::{self, SpriteSheet};
-use crate::common::region;
+use crate::common::files::formats::{self, SpriteSheet};
+use crate::common::game::region;
 use crate::systems::combat::lens::Lens;
 use crate::systems::combat::NameBook;
 use crate::Vfs;

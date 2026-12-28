@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use tracing::{debug, info, instrument, trace, warn};
 
 use crate::common::job::Ticker;
-use crate::common::io::cache::{self, Scan};
+use crate::common::files::io::cache::{self, Scan};
 use crate::domains::settings::ScannerConfig;
 use crate::{StageStore, Vfs, Vault};
 

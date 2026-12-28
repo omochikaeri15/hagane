@@ -4,7 +4,7 @@ use iced::alignment::Horizontal;
 use iced::widget::{button, column, container, pick_list, scrollable, text, text_input};
 use iced::{Element, Length, Padding, Size, Task};
 
-use foundry::common::preview::{self, Stamp};
+use foundry::common::files::preview::{self, Stamp};
 use foundry::Vfs;
 
 pub(crate) use foundry::systems::editor::prose::*;

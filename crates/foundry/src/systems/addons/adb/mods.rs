@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use tracing::{error, info};
 
-use crate::common::architecture;
+use crate::common::system::architecture;
 use crate::common::job::JobEvent;
 use crate::domains::import::engine::keys;
 use crate::domains::mods::import::{apply_metadata_rename, create_workspace, extract};

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use crate::common::io;
+use crate::common::files::io;
 use crate::domains::settings::RuleHandling;
 
 use super::rules;

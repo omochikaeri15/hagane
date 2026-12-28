@@ -6,7 +6,7 @@ use tracing::warn;
 use codex::chapter::Category;
 use codex::common;
 
-use crate::common::architecture;
+use crate::common::system::architecture;
 use crate::domains::mods;
 use crate::domains::stage::{authoring, files as stage_files, names, GlobalMapId, MapAddress};
 use crate::Vfs;

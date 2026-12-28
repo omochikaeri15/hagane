@@ -15,9 +15,9 @@ use serde::{Deserialize, Serialize};
 use tracing::debug;
 use tracing::{trace, warn};
 
-use crate::common::ids::id_width;
+use crate::common::game::ids::id_width;
 use crate::common::job::Ticker;
-use crate::common::io::cache::{self, Scan};
+use crate::common::files::io::cache::{self, Scan};
 use crate::domains::cat::files;
 use crate::domains::settings::ScannerConfig;
 use crate::{Vfs, Vault};

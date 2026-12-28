@@ -9,7 +9,7 @@ mod store;
 
 use std::path::PathBuf;
 
-use crate::common::region::Region;
+use crate::common::game::region::Region;
 
 const DOWNLOAD_LOCAL: &str = "DownloadLocal";
 const SERVER_LOCAL: &str = "ServerLocal";

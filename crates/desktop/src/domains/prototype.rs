@@ -12,7 +12,7 @@ use iced::{Element, Font, Length, Padding, Size, Task, Theme};
 use codex::graphics::backdrop;
 use tracing::warn;
 
-use foundry::common::preview::{self, Stamp};
+use foundry::common::files::preview::{self, Stamp};
 use foundry::domains::mods;
 use foundry::domains::prototype::{self as effects, Asset, Document, Entry, Shape, Slot, Spot, FIELDS};
 use foundry::domains::utilities::background::{self as builder, Loaded, Overrides, DEFAULT_SEED};

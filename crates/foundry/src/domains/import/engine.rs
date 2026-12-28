@@ -20,8 +20,8 @@ use codex::pack::cryptology;
 use rayon::prelude::*;
 use tracing::warn;
 
-use crate::common::architecture;
-use crate::common::io;
+use crate::common::system::architecture;
+use crate::common::files::io;
 use crate::common::job::{JobEvent, ProgressCounter};
 use crate::domains::mining;
 use crate::domains::sandbox::vintage;

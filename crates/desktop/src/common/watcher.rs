@@ -13,8 +13,8 @@ use notify::event::ModifyKind;
 use notify::{recommended_watcher, ErrorKind, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use tracing::{debug, trace, warn};
 
-use foundry::common::architecture;
-use foundry::common::junk;
+use foundry::common::system::architecture;
+use foundry::common::files::junk;
 
 const BATCH_BUFFER: usize = 8;
 const COALESCE: Duration = Duration::from_millis(20);

@@ -72,7 +72,7 @@ impl EnemyStore {
             let mut merged: Vec<Vec<String>> = Vec::new();
 
             for (name, bytes) in super::named(vfs, ENEMY_PICTURE_BOOK) {
-                let separator = crate::common::region::text_separator(&name);
+                let separator = crate::common::game::region::text_separator(&name);
 
                 let Ok(parsed) = EnemyPictureBook::parse(bytes, Some(separator)) else {
                     continue;

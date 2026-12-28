@@ -25,7 +25,7 @@ use std::rc::Rc;
 use slint::{ComponentHandle, PlatformError};
 use tracing::{debug, info};
 
-use foundry::common::architecture;
+use foundry::common::system::architecture;
 
 use paths::Home as DataHome;
 

@@ -13,10 +13,10 @@ use std::panic;
 use iced::window;
 use iced::Size;
 
-use foundry::common::architecture;
+use foundry::common::system::architecture;
 use foundry::common::assets;
 #[cfg(target_os = "linux")]
-use foundry::common::dirs::APP_DIR;
+use foundry::common::system::dirs::APP_DIR;
 
 pub fn main() -> iced::Result {
     architecture::anchor();

@@ -78,7 +78,7 @@ impl CatStore {
             let mut merged: Vec<String> = Vec::new();
 
             for (name, bytes) in super::named(vfs, SKILL_DESCRIPTIONS) {
-                let separator = crate::common::region::text_separator(&name);
+                let separator = crate::common::game::region::text_separator(&name);
 
                 let Ok(parsed) = SkillDescriptions::parse(bytes, Some(separator)) else {
                     continue;

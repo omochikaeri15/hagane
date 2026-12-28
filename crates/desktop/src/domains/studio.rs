@@ -14,9 +14,9 @@ use iced::border::Border;
 use iced::{widget, Color, Element, Font, Length, Padding, Point, Size, Task, Theme};
 use tracing::{error, info, warn};
 
-use foundry::common::architecture;
-use foundry::common::ids::IdWidths;
-use foundry::common::preview::{self, Stamp};
+use foundry::common::system::architecture;
+use foundry::common::game::ids::IdWidths;
+use foundry::common::files::preview::{self, Stamp};
 use foundry::domains::settings::{Faults, FrameCount, Scope, Settings, Shown, StudioSettings, Switch, Tier};
 use foundry::domains::studio as sets;
 use foundry::systems::animation;

@@ -4,7 +4,7 @@ mod vfs;
 use std::fmt;
 use std::iter;
 
-use crate::common::io::cache;
+use crate::common::files::io::cache;
 use crate::domains::settings::{ScannerConfig, Settings};
 
 pub use vds::{CatStore, ContentStore, EnemyStore, Evicted, ItemStore, NameStore, SkillStore, StageStore, TreasureStore, Vds};

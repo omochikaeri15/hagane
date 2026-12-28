@@ -16,7 +16,7 @@ use iced::{wgpu, Rectangle};
 use tracing::{error, info, trace, warn};
 
 use foundry::Vfs;
-use foundry::common::architecture::Workspace;
+use foundry::common::system::architecture::Workspace;
 use foundry::common::job::JobOutcome;
 use foundry::domains::sandbox::replay as tape;
 use foundry::domains::settings::{CombatLook, ReplaySource};

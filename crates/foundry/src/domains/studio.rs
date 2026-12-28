@@ -14,7 +14,7 @@ use codex::{combat::{Entity, Faction}, graphics::{rig::Pose, tools::crash::Side}
 
 pub use aim::{resolve, Aim, Roster};
 
-use crate::common::{architecture::{GAME, MODS, STUDIO}, io::filename};
+use crate::common::{system::architecture::{GAME, MODS, STUDIO}, files::io::filename};
 use crate::domains::settings::FrameCount;
 use crate::systems::animation::{self, Loop, Motion, MotionSet, Rigging};
 use crate::{Source, Vfs};

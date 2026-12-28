@@ -42,7 +42,7 @@ use codex::combat::{Faction, Identity};
 use codex::common;
 use codex::files::Localizable;
 
-use crate::common::architecture;
+use crate::common::system::architecture;
 use crate::domains::cat::scanner::CatEntry;
 use crate::domains::mods;
 use crate::domains::enemy::scanner::EnemyEntry;

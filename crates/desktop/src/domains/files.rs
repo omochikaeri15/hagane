@@ -14,7 +14,7 @@ use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use tracing::info;
 
-use foundry::common::architecture;
+use foundry::common::system::architecture;
 use foundry::domains::import::{self, PackFault};
 use foundry::domains::settings::{FilesSettings, Utf8Mode};
 use foundry::Vfs;

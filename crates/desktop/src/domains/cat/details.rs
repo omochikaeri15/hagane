@@ -7,7 +7,7 @@ use iced::widget::{column, container, image as iced_image, row, scrollable, stac
 use iced::{font, Element, Font, Length, Padding};
 
 use foundry::common::context::GlobalContext;
-use foundry::common::io;
+use foundry::common::files::io;
 use foundry::domains::cat::combo::{self, CatCombo};
 use foundry::domains::cat::scanner::CatEntry;
 use foundry::Vfs;

@@ -5,7 +5,7 @@ use ab_glyph::FontRef;
 use codex::files::img019;
 use image::{ImageFormat, Rgba, RgbaImage};
 
-use crate::common::formats::SpriteSheet;
+use crate::common::files::formats::SpriteSheet;
 use crate::systems::combat::CustomIcon;
 use crate::systems::loadout;
 

@@ -1,4 +1,4 @@
-use crate::common::terms::Terms;
+use crate::common::text::terms::Terms;
 
 const INTRO: [&str; 2] = [
     "The purpose of this agreement is to ensure that you, the User, are aware of the potential quirks regarding the use of a Provider.",

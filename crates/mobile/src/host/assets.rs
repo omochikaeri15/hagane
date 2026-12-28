@@ -13,7 +13,7 @@ use tracing::{debug, info, warn};
 use codex::combat::Separator;
 use emulator::engine::{AssetSource, SheetImage};
 use emulator::runtime::HostLimits;
-use foundry::common::io::APP_LANGUAGES;
+use foundry::common::files::io::APP_LANGUAGES;
 use foundry::domains::sandbox::stash::Stash;
 use foundry::{Source, Vfs};
 

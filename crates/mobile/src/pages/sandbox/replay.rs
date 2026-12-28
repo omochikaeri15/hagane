@@ -12,7 +12,7 @@ use tracing::{error, info, warn};
 
 use emulator::runtime::VERSION;
 use codex::common::padded_id;
-use foundry::common::frames;
+use foundry::common::text::frames;
 use foundry::common::job::JobOutcome;
 use foundry::domains::cat::scanner::{self, CatEntry};
 use foundry::domains::sandbox::jailbreak::Board;

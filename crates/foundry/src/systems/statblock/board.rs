@@ -5,10 +5,10 @@ use imageproc::drawing::{draw_filled_rect_mut, draw_text_mut, text_size};
 use imageproc::rect::Rect;
 
 use crate::Source;
-use crate::common::fit::{self, Shape};
+use crate::common::layout::fit::{self, Shape};
 use crate::common::gfx::{autocrop, darken, open_image};
 use crate::common::layout;
-use crate::common::ruler::{Face, LEAD, Ruler, Sizing};
+use crate::common::layout::ruler::{Face, LEAD, Ruler, Sizing};
 use crate::systems::combat::Mark;
 use crate::systems::statblock::OrbFace;
 

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tracing::{debug, warn};
 
-use crate::common::io::hidden_temp;
+use crate::common::files::io::hidden_temp;
 
 const HOME: &str = ".history";
 const FILE: &str = "stack.json";

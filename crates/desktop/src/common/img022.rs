@@ -1,6 +1,6 @@
 use iced::Task;
 
-use foundry::common::formats::SpriteSheet as CoreSpriteSheet;
+use foundry::common::files::formats::SpriteSheet as CoreSpriteSheet;
 use foundry::Vfs;
 
 use super::SpriteSheet;

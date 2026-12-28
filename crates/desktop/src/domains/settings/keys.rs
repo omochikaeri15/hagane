@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use iced::widget::{column, container, row, scrollable, text_input};
 use iced::{Alignment, Element, Length, Size, Task, Theme};
 
-use foundry::common::keys::sanitize;
+use foundry::common::text::keys::sanitize;
 use foundry::domains::settings::UserKeys;
 
 use crate::app::theme;

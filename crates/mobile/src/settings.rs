@@ -3,7 +3,7 @@ use std::cell::{Cell, RefCell};
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
-use foundry::common::io::json;
+use foundry::common::files::io::json;
 use foundry::domains::settings::{Settings, lang, nightly};
 
 const SETTINGS_FILE: &str = "settings.json";

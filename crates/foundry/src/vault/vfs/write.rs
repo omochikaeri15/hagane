@@ -2,7 +2,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::common::saving::{SaveError, Stamp};
+use crate::common::files::saving::{SaveError, Stamp};
 
 use super::{Entry, MountKey, Vfs, VfsError, admit};
 
@@ -17,8 +17,8 @@ mod plain {
     use std::io;
     use std::path::Path;
 
-    use crate::common::preview;
-    use crate::common::saving::{SaveError, Stamp};
+    use crate::common::files::preview;
+    use crate::common::files::saving::{SaveError, Stamp};
 
     use super::super::{Vfs, VfsError};
 
@@ -52,7 +52,7 @@ mod plain {
     use std::io;
     use std::path::Path;
 
-    use crate::common::saving::{SaveError, Stamp};
+    use crate::common::files::saving::{SaveError, Stamp};
 
     use super::super::{Vfs, VfsError};
 

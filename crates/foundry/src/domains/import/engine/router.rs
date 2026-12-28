@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use codex::common::{padded_id, parse_id};
 use regex::Regex;
 
-use crate::common::io as global_patterns;
+use crate::common::files::io as global_patterns;
 use crate::domains::cat::patterns as cat_patterns;
 use crate::domains::enemy::patterns as enemy_patterns;
 use crate::domains::settings::ImportStructure;

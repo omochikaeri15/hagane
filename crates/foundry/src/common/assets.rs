@@ -28,17 +28,17 @@ pub const GOD: &[u8] = include_bytes!("../../assets/img015/god.png");
 pub const UNKNOWN: &[u8] = include_bytes!("../../assets/img015/unknown.png");
 
 pub const ICON: &[u8] = include_bytes!("../../assets/icon.ico");
-pub const FONT_LATIN: &[u8] = include_bytes!("../../../website/assets/fonts/FiraSans-Regular.ttf");
-pub const FONT_JP: &[u8] = include_bytes!("../../fonts/NotoSansJP-Regular.ttf");
-pub const FONT_KR: &[u8] = include_bytes!("../../fonts/NotoSansKR-Regular.ttf");
-pub const FONT_TC: &[u8] = include_bytes!("../../fonts/NotoSansTC-Regular.ttf");
-pub const FONT_TH: &[u8] = include_bytes!("../../fonts/NotoSansThai-Regular.ttf");
-pub const FONT_SYMBOLS: &[u8] = include_bytes!("../../fonts/Miscellaneous-Symbols.ttf");
-pub const FONT_LATIN_BOLD: &[u8] = include_bytes!("../../fonts/Roboto-Bold.ttf");
-pub const FONT_JP_BOLD: &[u8] = include_bytes!("../../fonts/NotoSansJP-Bold.otf");
-pub const FONT_KR_BOLD: &[u8] = include_bytes!("../../fonts/NotoSansKR-Bold.otf");
-pub const FONT_TC_BOLD: &[u8] = include_bytes!("../../fonts/NotoSansTC-Bold.otf");
-pub const FONT_TH_BOLD: &[u8] = include_bytes!("../../fonts/NotoSansThai-Bold.ttf");
+pub const FONT_LATIN: &[u8] = include_bytes!("../../assets/fonts/FiraSans-Regular.ttf");
+pub const FONT_JP: &[u8] = include_bytes!("../../assets/fonts/NotoSansJP-Regular.ttf");
+pub const FONT_KR: &[u8] = include_bytes!("../../assets/fonts/NotoSansKR-Regular.ttf");
+pub const FONT_TC: &[u8] = include_bytes!("../../assets/fonts/NotoSansTC-Regular.ttf");
+pub const FONT_TH: &[u8] = include_bytes!("../../assets/fonts/NotoSansThai-Regular.ttf");
+pub const FONT_SYMBOLS: &[u8] = include_bytes!("../../assets/fonts/Miscellaneous-Symbols.ttf");
+pub const FONT_LATIN_BOLD: &[u8] = include_bytes!("../../assets/fonts/Roboto-Bold.ttf");
+pub const FONT_JP_BOLD: &[u8] = include_bytes!("../../assets/fonts/NotoSansJP-Bold.otf");
+pub const FONT_KR_BOLD: &[u8] = include_bytes!("../../assets/fonts/NotoSansKR-Bold.otf");
+pub const FONT_TC_BOLD: &[u8] = include_bytes!("../../assets/fonts/NotoSansTC-Bold.otf");
+pub const FONT_TH_BOLD: &[u8] = include_bytes!("../../assets/fonts/NotoSansThai-Bold.ttf");
 
 pub const CUSTOM_ICON_DATA: &[(CustomIcon, &[u8])] = &[
     (CustomIcon::Multihit, MULTIHIT),

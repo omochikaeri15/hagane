@@ -8,7 +8,7 @@ use dioxus::prelude::*;
 
 use codex::combat::Switch;
 use codex::common::padded_id;
-use foundry::common::frames;
+use foundry::common::text::frames;
 use foundry::domains::cat::scanner::{self, CatEntry};
 use foundry::domains::sandbox::base::Parts;
 use foundry::domains::sandbox::jailbreak::Board;

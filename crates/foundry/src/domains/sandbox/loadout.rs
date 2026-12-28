@@ -10,7 +10,7 @@ use codex::files::{Localizable, Param};
 
 use crate::Vault;
 use crate::common::context::GlobalContext;
-use crate::common::{formats, region};
+use crate::common::{files::formats, game::region};
 use crate::domains::cat::game::stats::seeded_level;
 use crate::domains::cat::scanner::{self, CatEntry};
 use crate::domains::cat::statblock::{self, Subject};

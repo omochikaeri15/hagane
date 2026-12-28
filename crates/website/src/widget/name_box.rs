@@ -3,9 +3,9 @@ use std::rc::Rc;
 
 use dioxus::prelude::*;
 
-use foundry::common::fit::{self, Shape};
+use foundry::common::layout::fit::{self, Shape};
 use foundry::common::layout;
-use foundry::common::ruler::LEAD;
+use foundry::common::layout::ruler::LEAD;
 
 use crate::systems::turn;
 use crate::theme::px;

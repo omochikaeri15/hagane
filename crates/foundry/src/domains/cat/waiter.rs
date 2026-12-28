@@ -261,7 +261,7 @@ pub(crate) fn explanation_at(vfs: &Vfs, path: &Path) -> Option<UnitExplanation> 
 fn delimiter(path: &Path) -> Separator {
     let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
 
-    crate::common::region::text_separator(&name)
+    crate::common::game::region::text_separator(&name)
 }
 
 #[cfg(test)]

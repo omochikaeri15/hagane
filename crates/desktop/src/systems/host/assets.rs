@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use emulator::engine::{AssetSource, SheetImage};
 use emulator::runtime::HostLimits;
-use foundry::common::io::APP_LANGUAGES;
+use foundry::common::files::io::APP_LANGUAGES;
 use foundry::domains::sandbox::stash::Stash;
 use foundry::{Source, Vfs};
 use codex::combat::Separator;

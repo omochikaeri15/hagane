@@ -7,9 +7,9 @@ use rayon::prelude::*;
 use tracing::{error, warn};
 use zip::ZipArchive;
 
-use crate::common::architecture::{self, Workspace};
+use crate::common::system::architecture::{self, Workspace};
 use crate::common::job::{JobEvent, ProgressCounter};
-use crate::common::solid;
+use crate::common::files::solid;
 use crate::domains::mining;
 use crate::domains::settings::{ImportConfig, ImportStructure};
 

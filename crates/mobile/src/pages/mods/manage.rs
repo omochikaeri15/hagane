@@ -10,8 +10,8 @@ use std::time::Duration;
 use slint::{ComponentHandle, ModelRc, Timer, TimerMode, VecModel};
 use tracing::{error, info};
 
-use foundry::common::architecture;
-use foundry::common::glyphs;
+use foundry::common::system::architecture;
+use foundry::common::text::glyphs;
 use foundry::domains::mods::update::{self, Summary};
 use foundry::systems::backup;
 

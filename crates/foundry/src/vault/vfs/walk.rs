@@ -6,7 +6,7 @@ use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use tracing::{trace, warn};
 
-use crate::common::junk;
+use crate::common::files::junk;
 
 use super::{Conflict, Entry, MountKey, MountedDir, VfsError};
 

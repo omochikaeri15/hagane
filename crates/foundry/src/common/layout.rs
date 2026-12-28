@@ -1,3 +1,6 @@
+pub mod fit;
+pub mod ruler;
+
 pub const TEXT_SIZE: f32 = 16.0;
 
 pub const RADIUS_SM: f32 = 4.0;

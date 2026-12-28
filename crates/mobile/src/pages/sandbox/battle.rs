@@ -5,7 +5,7 @@ use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, Styl
 use tracing::{error, info, warn};
 
 use emulator::runtime::{CASTLE_PART, VERSION, phone_activity};
-use foundry::common::ids::IdWidths;
+use foundry::common::game::ids::IdWidths;
 use foundry::domains::sandbox::loadout as sheet;
 use foundry::domains::sandbox::purpose::{self, Reason};
 use foundry::domains::sandbox::replay::{Insets, Save};

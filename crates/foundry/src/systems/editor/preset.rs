@@ -5,10 +5,10 @@ use std::ops::Range;
 use codex::cat::AbilityData;
 use tracing::warn;
 
-use crate::common::saving::Stamp;
+use crate::common::files::saving::Stamp;
 use crate::domains::mods;
 use crate::domains::settings::EditorMode;
-use crate::common::formats::json::{self, Record, Value};
+use crate::common::files::formats::json::{self, Record, Value};
 use crate::domains::cat::scanner;
 use crate::Vfs;
 

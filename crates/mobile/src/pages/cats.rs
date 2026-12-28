@@ -13,7 +13,7 @@ use codex::combat::orb::FIRST_FORM;
 use codex::combat::{Entity, Faction, Foe, Identity, Switch, Switches, Worn, REGISTRY, get_talent};
 use codex::files::img022;
 use foundry::common::context::GlobalContext;
-use foundry::common::io;
+use foundry::common::files::io;
 use foundry::domains::cat::combo::{self, ComboEffects};
 use foundry::domains::cat::filter::evaluation::entity_passes_filter;
 use foundry::domains::cat::filter::{ATTACK_TYPES, CatFilterState, RULES, Rule, TalentFilterMode};

@@ -8,7 +8,7 @@ use tracing::{debug, info, Level};
 use tracing_subscriber::fmt::writer::{BoxMakeWriter, MakeWriterExt};
 use tracing_subscriber::{fmt, EnvFilter};
 
-use foundry::common::dirs;
+use foundry::common::system::dirs;
 
 static LAUNCHED: OnceLock<bool> = OnceLock::new();
 static RUNNING: OnceLock<bool> = OnceLock::new();

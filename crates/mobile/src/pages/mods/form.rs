@@ -7,7 +7,7 @@ use std::time::Duration;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use tracing::{error, warn};
 
-use foundry::common::preview::Stamp;
+use foundry::common::files::preview::Stamp;
 use foundry::systems::editor::figures::resolved::Face;
 use foundry::systems::editor::{figures, prose};
 use foundry::Vfs;

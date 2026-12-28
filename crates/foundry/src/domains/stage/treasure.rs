@@ -5,7 +5,7 @@ use codex::cat::unit::UnitBuy;
 use codex::chapter::stage::DropOdds;
 use tracing::{debug, trace};
 
-use crate::common::glyphs::ARROW;
+use crate::common::text::glyphs::ARROW;
 use crate::domains::cat::waiter::unitexplanation;
 use crate::{ItemStore, Vfs};
 

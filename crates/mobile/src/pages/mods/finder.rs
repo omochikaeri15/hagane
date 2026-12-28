@@ -7,7 +7,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use slint::{ComponentHandle, Model, ModelNotify, ModelRc, ModelTracker, Timer, TimerMode};
 use tracing::warn;
 
-use foundry::common::{architecture, game};
+use foundry::common::{system::architecture, game};
 use foundry::domains::cat::scanner::CatEntry;
 use foundry::domains::enemy::scanner::EnemyEntry;
 use foundry::domains::mods;

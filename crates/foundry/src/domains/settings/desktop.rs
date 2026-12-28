@@ -8,7 +8,7 @@ use image::ImageFormat;
 use tracing::{debug, info};
 
 use crate::common::assets;
-use crate::common::dirs::APP_DIR;
+use crate::common::system::dirs::APP_DIR;
 
 fn desktop_file_name() -> String {
     format!("{}.desktop", APP_DIR)

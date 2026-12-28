@@ -10,7 +10,7 @@ use emulator::runtime::{RoguelikePicks, RosterPick, SetupUnit};
 use foundry::common::context::GlobalContext;
 use foundry::domains::cat::scanner::{self, CatEntry};
 use foundry::domains::sandbox::config::Config;
-use foundry::common::formats;
+use foundry::common::files::formats;
 use foundry::domains::sandbox::jailbreak::{self as rules, Board, Bonus, Run, Runs, Tally};
 use foundry::domains::sandbox::{Arrangement, Cell, Lineup, Member, Placed, LINEUP_SLOTS};
 use foundry::domains::settings::Settings;

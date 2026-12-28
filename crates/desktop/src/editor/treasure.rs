@@ -3,7 +3,7 @@ use iced::widget::{button, column, container, pick_list, row, scrollable, text, 
 use iced::{Element, Length, Padding, Size, Task};
 
 use codex::chapter::treasure::TreasureEffect;
-use foundry::common::preview;
+use foundry::common::files::preview;
 use foundry::domains::settings::EditorMode;
 use foundry::Vfs;
 

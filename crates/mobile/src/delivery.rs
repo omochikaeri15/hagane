@@ -9,7 +9,7 @@ use tracing::info;
 #[cfg(any(target_os = "android", target_os = "ios"))]
 use tracing::warn;
 
-use foundry::common::dirs;
+use foundry::common::system::dirs;
 
 use crate::pages::Context;
 use crate::settings::Exports;

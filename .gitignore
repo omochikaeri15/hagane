@@ -5,6 +5,7 @@
 
 # Build Outputs
 /compiled/
+crates/website/assets/fonts/
 crates/mobile/release.keystore
 
 # IDE Settings

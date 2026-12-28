@@ -12,7 +12,7 @@ use crate::Source;
 #[cfg(feature = "disk")]
 use crate::common::assets;
 use crate::common::gfx::{autocrop, open_image};
-use crate::common::ruler::LEAD;
+use crate::common::layout::ruler::LEAD;
 
 use super::board::{RULER, back, face, px};
 use super::draw::{CellShape, draw_bordered_rect_mut, draw_centered_text, line_offset, wrap_text};

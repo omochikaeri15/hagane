@@ -21,7 +21,7 @@ use iced::{mouse, Alignment, Background, Border, Color, ContentFit, Element, Len
 
 use codex::gacha::{lines, seed_at, Banner, Line, Spot, Track, UBER};
 use emulator::runtime::VERSION;
-use foundry::common::region::Region;
+use foundry::common::game::region::Region;
 use foundry::domains::cat::scanner::{self as cat_scanner, CatEntry};
 use foundry::domains::settings::UnitOrder;
 use foundry::domains::seedtrack::{self, versions, Account, Catalog, Failure, Listing, Section, Special};

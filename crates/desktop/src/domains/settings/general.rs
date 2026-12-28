@@ -5,7 +5,7 @@ use iced::widget::{column, container, mouse_area, pick_list, row, text};
 use iced::{Alignment, Border, Color, Element, Length, Point, Task, Theme};
 use tracing::{debug, error};
 
-use foundry::common::logs::{self, Outcome};
+use foundry::common::system::logs::{self, Outcome};
 use foundry::domains::settings::{lang, nightly};
 use foundry::domains::settings::{GraphicsBackend, Settings as CoreSettings, UpdateMode};
 use foundry::systems::treasure::Catalog;

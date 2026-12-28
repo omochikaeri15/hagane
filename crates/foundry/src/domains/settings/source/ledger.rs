@@ -5,9 +5,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::common::io::cache::{self, CacheSpec};
+use crate::common::files::io::cache::{self, CacheSpec};
 
-use crate::common::payload::Chunk;
+use crate::common::files::payload::Chunk;
 
 const UNKEYED: u64 = 0;
 const SLACK: Duration = Duration::from_secs(2);

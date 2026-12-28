@@ -23,10 +23,10 @@ use codex::graphics::tools::crash::{Encoding, Fault, Sited};
 use serde::{Deserialize, Serialize};
 use tracing::{debug, error, info, warn};
 
-use crate::common::aim::{self, Aim, Roster};
+use crate::common::game::aim::{self, Aim, Roster};
 #[cfg(feature = "mods")]
-use crate::common::io::recase;
-use crate::common::{architecture, ids::IdWidths};
+use crate::common::files::io::recase;
+use crate::common::{system::architecture, game::ids::IdWidths};
 use crate::domains::cat::files as cat_files;
 use crate::domains::enemy::files as enemy_files;
 use crate::domains::stage::files as stage_files;

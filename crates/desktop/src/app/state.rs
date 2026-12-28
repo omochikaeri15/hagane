@@ -7,8 +7,8 @@ use serde_json::Value;
 
 use codex::chapter::Category;
 
-use foundry::common::io::json;
-use foundry::common::region::Region;
+use foundry::common::files::io::json;
+use foundry::common::game::region::Region;
 use foundry::systems::animation::export::ExportFormat;
 use foundry::systems::loadout::{Action, Format};
 use foundry::systems::animation::Placement;

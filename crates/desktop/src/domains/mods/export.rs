@@ -7,9 +7,9 @@ use iced::widget::{column, container, pick_list, row, rule, scrollable, slider, 
 use iced::{Element, Length, Padding, Size, Task, Theme};
 use tracing::{error, info};
 
-use foundry::common::console;
+use foundry::common::system::console;
 use foundry::common::job::{JobEvent, JobOutcome};
-use foundry::common::region::Region;
+use foundry::common::game::region::Region;
 use foundry::domains::mods::export::{apk, bcm, pack, ExportType};
 use foundry::domains::mods::ModDataState;
 use foundry::domains::settings::Settings;

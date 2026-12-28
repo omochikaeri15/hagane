@@ -5,7 +5,7 @@ use slint::{ComponentHandle, Model, ModelRc, Timer, TimerMode, VecModel};
 use tracing::{error, info};
 
 use emulator::runtime::{CASTLE_PART, VERSION};
-use foundry::common::formats::{self, SpriteSheet};
+use foundry::common::files::formats::{self, SpriteSheet};
 use foundry::domains::sandbox::config::Config;
 use foundry::domains::sandbox::loadout::{self as sheet, Sources};
 use foundry::domains::sandbox::{Roster, mount_of};

@@ -9,7 +9,7 @@ use iced::widget::{column, container, responsive, row, rule, scrollable, space, 
 use iced::{widget, Background, Color, Element, Font, Length, Padding, Size, Task, Theme};
 use iced::widget::text::Shaping;
 
-use foundry::common::architecture;
+use foundry::common::system::architecture;
 use foundry::domains::mods::bcu::Seat;
 use foundry::domains::mods::update::{self, Audit, Entry, Mark, Picks, Shown, Summary, Survey, Tally};
 use foundry::domains::stage::StageRegistry;

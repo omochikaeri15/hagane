@@ -11,7 +11,7 @@ use tracing::{debug, error, info, trace, warn};
 use zip::ZipArchive;
 use zip::result::ZipError;
 
-use crate::common::solid;
+use crate::common::files::solid;
 use crate::domains::import::engine::keys;
 use crate::domains::mods::{self, FILES};
 use crate::domains::settings::UserKeys;

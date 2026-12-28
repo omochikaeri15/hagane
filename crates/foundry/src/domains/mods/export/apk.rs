@@ -9,9 +9,9 @@ use resand::res_value::ResValueType;
 use tracing::{debug, error, info, info_span, trace, warn};
 use zip::ZipArchive;
 
-use crate::common::{architecture, console, io};
+use crate::common::{system::{architecture, console}, files::io};
 use crate::common::job::JobEvent;
-use crate::common::region::Region;
+use crate::common::game::region::Region;
 use crate::domains::import::engine::keys;
 use crate::domains::mods::{CACHE, METADATA, ciphers};
 use crate::domains::settings::{CloudIdentity, ExportBehavior};

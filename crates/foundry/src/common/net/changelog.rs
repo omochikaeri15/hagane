@@ -1,7 +1,8 @@
 use tracing::{debug, warn};
 
+use crate::common::files::io::cache::{self, CacheSpec};
+
 use super::github;
-use super::io::cache::{self, CacheSpec};
 
 const UNKEYED: u64 = 0;
 

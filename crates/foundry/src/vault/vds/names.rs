@@ -5,7 +5,7 @@ use std::path::Path;
 use codex::combat::{AttributeIndex, DictionaryIndex, Glossary, TraitLabels};
 use codex::files::Localizable;
 
-use crate::common::{game, region};
+use crate::common::game::{self, region};
 use crate::systems::combat::NameBook;
 use crate::Vfs;
 

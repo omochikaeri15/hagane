@@ -1,5 +1,7 @@
 Changes:
-- Proper bug reporting on repository.
-- Logs can now be exported through a button.
-- Website now has the "Manual" page.
-- Updated manuals to serve modern information.
+- Normalized UI spacing and behavior across all front ends, and tighetened some spacing too.
+
+Bug Fixes:
+- Fixed a bug that caused Weaken to be untoggleable when only Sage was selected in versus mode.
+- Fixed a web bug that prevented the sidebar from opening when dragged over a sideways scroll area.
+- Fixed a web mobile bug that caused cat details to morph into the deploy icons.

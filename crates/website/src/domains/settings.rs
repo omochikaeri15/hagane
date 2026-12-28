@@ -5,7 +5,7 @@ use dioxus::prelude::*;
 use tracing::{info, warn};
 
 use codex::chapter::treasure::ARC_SLOTS;
-use foundry::common::logs::{self, Outcome};
+use foundry::common::system::logs::{self, Outcome};
 use foundry::domains::cat::files as cat_files;
 use foundry::domains::sandbox::keybind::Bind;
 use foundry::domains::sandbox::{TERMS, purpose};

@@ -3,7 +3,7 @@ use std::cell::RefCell;
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
-use foundry::common::io::json;
+use foundry::common::files::io::json;
 
 const STATE_FILE: &str = "state.json";
 

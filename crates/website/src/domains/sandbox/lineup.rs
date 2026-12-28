@@ -10,7 +10,7 @@ use tracing::error;
 
 use codex::combat::Switch;
 
-use foundry::common::architecture::GAME;
+use foundry::common::system::architecture::GAME;
 use foundry::domains::cat::filter::evaluation;
 use foundry::domains::cat::game::stats::{get_final_stats, seeded_level};
 use foundry::domains::cat::scanner::{self, CatEntry};

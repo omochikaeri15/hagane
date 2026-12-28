@@ -7,7 +7,7 @@ use image::{ImageFormat, RgbaImage};
 use tracing::error;
 
 use foundry::Source;
-use foundry::common::formats::SpriteSheet;
+use foundry::common::files::formats::SpriteSheet;
 use foundry::systems::loadout::{self, Format};
 use foundry::systems::statblock::{self, DetailsData, Fonts, LineupSheet, PageFonts, StageFonts, StageSheet, StatblockData, TalentsData};
 

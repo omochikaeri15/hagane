@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use tracing::warn;
 
-use crate::common::saving::Stamp;
+use crate::common::files::saving::Stamp;
 use crate::domains::mods;
 use crate::systems::animation::authoring::{Imgcut, CUT_FIELDS, CUT_NAME_FIELD};
 use crate::Vfs;

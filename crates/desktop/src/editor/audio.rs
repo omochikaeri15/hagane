@@ -5,7 +5,7 @@ use iced::widget::{button, column, container, row, text};
 use iced::{Element, Length, Size, Task};
 use tracing::{info, warn};
 
-use foundry::common::preview::{self, Stamp};
+use foundry::common::files::preview::{self, Stamp};
 use foundry::domains::mods;
 use foundry::Vfs;
 

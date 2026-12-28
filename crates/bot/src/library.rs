@@ -14,9 +14,9 @@ use sha2::{Digest, Sha256};
 use tracing::{error, info, warn};
 
 use foundry::Vault;
-use foundry::common::architecture;
+use foundry::common::system::architecture;
 use foundry::common::context::GlobalContext;
-use foundry::common::formats::{self, SpriteSheet};
+use foundry::common::files::formats::{self, SpriteSheet};
 use foundry::common::game;
 use foundry::domains::cat::game::stats::seeded_level;
 use foundry::domains::cat::level;

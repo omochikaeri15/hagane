@@ -3,7 +3,7 @@ use std::sync::Arc;
 use dioxus::prelude::*;
 use tracing::warn;
 
-use foundry::common::keys::sanitize;
+use foundry::common::text::keys::sanitize;
 use foundry::domains::mods::{NOTICE, NOTICE_TITLE};
 use foundry::domains::sandbox::purpose;
 use foundry::domains::settings::{RegionKey, UserKeys};

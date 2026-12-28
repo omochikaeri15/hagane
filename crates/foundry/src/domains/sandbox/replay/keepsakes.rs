@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use crate::common::formats::{fitting_cut, imgcut};
+use crate::common::files::formats::{fitting_cut, imgcut};
 use crate::{Source, Vault, Vfs};
 
 const SHEET_IMAGE: &str = ".png";

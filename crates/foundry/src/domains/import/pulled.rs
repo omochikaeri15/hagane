@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
-use crate::common::architecture;
+use crate::common::system::architecture;
 use crate::common::job::{JobEvent, ProgressCounter};
 use crate::domains::mining::Build;
 use crate::domains::settings::ImportConfig;

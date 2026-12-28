@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use tracing::{error, info, trace};
 
 use crate::common::job::JobEvent;
-use crate::common::solid;
+use crate::common::files::solid;
 use crate::domains::import::engine::keys;
 
 use super::{permit, taken, ModMetadata, ASSETS, METADATA};

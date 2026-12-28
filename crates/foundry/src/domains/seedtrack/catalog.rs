@@ -7,7 +7,7 @@ use chrono::{Datelike, Local, NaiveDate, NaiveDateTime, Timelike};
 use codex::gacha::{Banner, GatyaDataSet, GatyaOption};
 use tracing::{debug, warn};
 
-use crate::common::region::Region;
+use crate::common::game::region::Region;
 use crate::Vfs;
 
 use super::{events, file_code};

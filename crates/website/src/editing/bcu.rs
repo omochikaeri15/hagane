@@ -5,8 +5,8 @@ use tracing::warn;
 use wasm_bindgen::JsCast;
 use web_sys::{File, FileReaderSync};
 
-use foundry::common::aim::Roster;
-use foundry::common::ids::IdWidths;
+use foundry::common::game::aim::Roster;
+use foundry::common::game::ids::IdWidths;
 use foundry::domains::cat::scanner::CatEntry;
 use foundry::domains::enemy::scanner::EnemyEntry;
 use foundry::domains::mods::bcu::{self, Desk, Ground, Ledger, Note, Pack, Probe, Seat, LEDGER};

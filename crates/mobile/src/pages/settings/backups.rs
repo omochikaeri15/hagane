@@ -7,7 +7,7 @@ use std::time::Duration;
 use slint::{ComponentHandle, ModelRc, Timer, TimerMode, VecModel};
 use tracing::{error, info};
 
-use foundry::common::architecture;
+use foundry::common::system::architecture;
 use foundry::domains::import;
 use foundry::systems::backup;
 

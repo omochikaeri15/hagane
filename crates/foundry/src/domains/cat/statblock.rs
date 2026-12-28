@@ -5,7 +5,7 @@ use codex::combat::orb::FIRST_FORM;
 use codex::combat::{Entity, Faction, Foe, Identity, Worn, get_talent};
 
 use crate::common::context::GlobalContext;
-use crate::common::{io, region};
+use crate::common::{files::io, game::region};
 use crate::domains::cat::combo;
 use crate::domains::cat::game::talents as talent_logic;
 use crate::systems::combat::registry::{AbilityIcon, format_stat, Magnification, StatContext, STAT_ATK_CYCLE, STAT_ATTACK, STAT_COOLDOWN, STAT_COST, STAT_DPS, STAT_HITPOINTS, STAT_KNOCKBACKS, STAT_RANGE, STAT_RARITY, STAT_SPEED};

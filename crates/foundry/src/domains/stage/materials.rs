@@ -1,6 +1,6 @@
 use codex::chapter::map::DropItemEntry;
 
-use crate::{common::decimal::trimmed, ItemStore, Vfs};
+use crate::{common::text::decimal::trimmed, ItemStore, Vfs};
 
 use super::files;
 use super::treasure::ResolvedDrop;

@@ -3,7 +3,7 @@ use std::fmt::Write;
 use dioxus::prelude::*;
 
 use foundry::common::layout;
-use foundry::common::ruler::Ruler;
+use foundry::common::layout::ruler::Ruler;
 
 pub(crate) const RULER: Ruler = Ruler::DESKTOP;
 
@@ -429,7 +429,7 @@ mod tests {
     fn the_page_template_starts_the_worker_the_code_expects() {
         use crate::platform::{LOGGING_KEY, LOGGING_ON};
         use crate::worker::{EARLY, HOST, INDEX_FILE, LOGGED_NAME, NAME};
-        use foundry::common::payload::MANIFEST;
+        use foundry::common::files::payload::MANIFEST;
 
         let page = include_str!("../index.html");
 

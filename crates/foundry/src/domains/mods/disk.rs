@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use rayon::prelude::*;
 use tracing::debug;
 
-use crate::common::{architecture, junk, io::{self, json}};
+use crate::common::{system::architecture, files::{junk, io::{self, json}}};
 use crate::{Conflict, Vault, Vfs, VfsError};
 
 use super::export::ExportState;

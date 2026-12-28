@@ -6,12 +6,12 @@ use imageproc::drawing::{draw_filled_rect_mut, draw_text_mut, text_size, Canvas}
 use imageproc::rect::Rect;
 
 use crate::common::{assets, gfx};
-use crate::common::formats::SpriteSheet;
-use crate::common::superscript::{self, Segment};
+use crate::common::files::formats::SpriteSheet;
+use crate::common::text::superscript::{self, Segment};
 use crate::systems::combat::{AbilityItem, CustomIcon, Mark};
 
 use crate::common::layout;
-use crate::common::ruler::Face;
+use crate::common::layout::ruler::Face;
 
 use super::board::{pt, px, rise, RADIUS_SM};
 
@@ -430,7 +430,7 @@ mod tests {
     use codex::graphics::rig::SpriteCut;
 
     use super::cropped_from;
-    use crate::common::formats::SpriteSheet;
+    use crate::common::files::formats::SpriteSheet;
 
     const ICON_ID: usize = 391;
 

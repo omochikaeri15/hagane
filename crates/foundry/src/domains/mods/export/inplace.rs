@@ -11,7 +11,7 @@ use tracing::{debug, error, info, warn};
 use zip::ZipArchive;
 use zip::result::ZipError;
 
-use crate::common::console;
+use crate::common::system::console;
 use crate::domains::mods::FILES;
 use crate::systems::apk::patch::Edit;
 use crate::systems::apk::placement;

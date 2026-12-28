@@ -15,7 +15,7 @@ use serde::de::{Error, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use tracing::{debug, info, warn};
 
-use crate::common::io::cache::{self, CacheSpec};
+use crate::common::files::io::cache::{self, CacheSpec};
 use crate::{Source, Vfs};
 
 struct StashCache;

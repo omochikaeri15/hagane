@@ -2,7 +2,7 @@ use dioxus::core::spawn_forever;
 use dioxus::prelude::*;
 use tracing::warn;
 
-use foundry::common::ids::IdWidths;
+use foundry::common::game::ids::IdWidths;
 use foundry::domains::studio::{self as sets, Aim, Slot};
 
 use crate::app::remember_settings;

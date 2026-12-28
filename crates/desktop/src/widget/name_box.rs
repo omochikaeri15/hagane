@@ -4,7 +4,7 @@ use iced::advanced::{layout, mouse, renderer, Layout, Widget};
 use iced::alignment::Vertical;
 use iced::{Element, Length, Pixels, Rectangle, Renderer as IcedRenderer, Size, Theme};
 
-use foundry::common::fit::{self, Shape};
+use foundry::common::layout::fit::{self, Shape};
 
 use crate::common::glyphs;
 
@@ -118,7 +118,7 @@ impl<Message> Widget<Message, Theme, IcedRenderer> for NameBox {
 mod tests {
     use super::RendererParagraph;
     use crate::common::glyphs;
-    use foundry::common::fit::{self, Shape};
+    use foundry::common::layout::fit::{self, Shape};
     use foundry::common::layout::{NAME_LARGEST, NAME_LINES, NAME_WRAP};
     use iced::advanced::text::{self, Paragraph as _};
     use iced::alignment::Vertical;

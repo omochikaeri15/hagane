@@ -1,4 +1,4 @@
-use crate::common::io::cache;
+use crate::common::files::io::cache;
 
 use super::Index;
 

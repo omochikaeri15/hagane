@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use tracing::warn;
 
-use crate::common::region::Region;
+use crate::common::game::region::Region;
 use crate::domains::import::{AdbImportType, AdbTarget};
 use crate::domains::mining::Build;
 

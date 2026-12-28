@@ -7,7 +7,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use tracing::warn;
 
-use crate::common::dirs;
+use crate::common::system::dirs;
 
 pub fn save_state<T: Serialize>(filename: &str, data: &T) -> io::Result<()> {
     let directory = dirs::state().ok_or_else(|| Error::other("State directory unavailable"))?;

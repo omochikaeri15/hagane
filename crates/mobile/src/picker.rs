@@ -26,7 +26,7 @@ use slint::{ModelRc, SharedString, VecModel};
 use tracing::error;
 use tracing::warn;
 
-use foundry::common::dirs;
+use foundry::common::system::dirs;
 use foundry::common::job::{JobEvent, ProgressCounter};
 
 use crate::pages::Context;

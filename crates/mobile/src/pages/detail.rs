@@ -5,8 +5,8 @@ use std::time::Duration;
 use slint::{ComponentHandle, ModelRc, Timer, TimerMode, VecModel};
 use tracing::{error, info};
 
-use foundry::common::formats::SpriteSheet;
-use foundry::common::superscript::{Segment, segments};
+use foundry::common::files::formats::SpriteSheet;
+use foundry::common::text::superscript::{Segment, segments};
 use foundry::systems::statblock::{self, DetailsData, Fonts, PageFonts, StatblockData, TalentsData};
 
 use crate::pages::Context;

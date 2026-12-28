@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::path::Path;
 
-use foundry::common::architecture;
+use foundry::common::system::architecture;
 use foundry::domains::settings::EditorMode;
 use foundry::systems::editor::maker::VANILLA_NOTICE;
 use foundry::systems::editor::plans::{cat_plan, combo_roll_in, enemy_plan, level_plan, mount, plans, Mount};

@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
-use crate::common::io::json;
-use crate::common::region::Region;
+use crate::common::files::io::json;
+use crate::common::game::region::Region;
 
 use super::file_code;
 

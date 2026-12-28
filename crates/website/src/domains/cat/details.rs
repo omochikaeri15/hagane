@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
 
-use foundry::common::io;
+use foundry::common::files::io;
 use foundry::domains::cat::combo::{self, CatCombo, ComboMember};
 
 use crate::platform::edit::{Aimed, Sight};

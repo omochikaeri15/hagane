@@ -9,9 +9,9 @@ use std::time::UNIX_EPOCH;
 use rayon::prelude::*;
 use tracing::warn;
 
-use crate::common::architecture::Workspace;
+use crate::common::system::architecture::Workspace;
 use crate::common::job::JobOutcome;
-use crate::common::{architecture, dirs, solid};
+use crate::common::{system::{architecture, dirs}, files::solid};
 use crate::domains::settings::ScannerConfig;
 use crate::{Memory, Source, Vault};
 

@@ -14,9 +14,9 @@ use image::imageops;
 use slint::{ComponentHandle, Image, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use tracing::{error, info, warn};
 
-use foundry::common::{console, gfx};
+use foundry::common::{system::console, gfx};
 use foundry::common::job::{JobEvent, JobOutcome};
-use foundry::common::region::Region;
+use foundry::common::game::region::Region;
 use foundry::domains::mods::export::{ExportType, apk, bcm, pack};
 use foundry::domains::mods::import::{self as mod_import, ModImportTab, ModPackType};
 use foundry::domains::mods::{self, ModDataState};

@@ -1,3 +1,7 @@
+pub mod aim;
+pub mod ids;
+pub mod region;
+
 use codex::files::Localizable;
 use codex::files::Param;
 use tracing::debug;
@@ -6,8 +10,6 @@ use tracing::info;
 use tracing::warn;
 
 use crate::Vfs;
-
-use super::region;
 
 const LOCALIZABLE: &str = "localizable.tsv";
 

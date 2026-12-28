@@ -16,7 +16,7 @@ use iced::widget::{
 };
 use iced::{Alignment, Element, Length, Size, Task, Theme};
 
-use foundry::common::region::Region;
+use foundry::common::game::region::Region;
 use foundry::domains::cat::files as cat_files;
 use foundry::systems::treasure::Catalog;
 use foundry::domains::sandbox::keybind::Bind;

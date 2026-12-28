@@ -3,7 +3,7 @@ use std::path::Path;
 
 use regex::{Regex, RegexSet};
 
-use crate::common::io;
+use crate::common::files::io;
 use crate::domains::settings::{ExceptionList, ExceptionRule, RuleHandling};
 
 pub fn compile() -> (RegexSet, Vec<ExceptionRule>) {

@@ -18,7 +18,7 @@ use std::time::Duration;
 use slint::{ComponentHandle, Timer, TimerMode};
 use tracing::info;
 
-use foundry::common::architecture;
+use foundry::common::system::architecture;
 use foundry::domains::mods::{NOTICE, NOTICE_TITLE, barred};
 use foundry::domains::sandbox::purpose;
 use foundry::systems::treasure::Bonus;

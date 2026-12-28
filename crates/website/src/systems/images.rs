@@ -11,7 +11,7 @@ use dioxus::prelude::*;
 use image::{ImageFormat, RgbaImage};
 use tracing::{debug, warn};
 
-use foundry::common::formats::{self, SpriteSheet};
+use foundry::common::files::formats::{self, SpriteSheet};
 use foundry::common::gfx;
 use foundry::Vfs;
 

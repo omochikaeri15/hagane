@@ -60,7 +60,7 @@ use std::sync::LazyLock;
 use iced::widget::{operation, scrollable};
 use iced::{Element, Size, Task};
 
-use foundry::common::preview::{self, Stamp};
+use foundry::common::files::preview::{self, Stamp};
 use foundry::systems::combat::NameBook;
 use foundry::domains::cat::scanner::CatEntry;
 use foundry::{Vault, Vfs};
@@ -803,7 +803,7 @@ pub(super) struct Frame<'a> {
 mod tests {
     use std::path::Path;
 
-    use foundry::common::preview::{self, Stamp};
+    use foundry::common::files::preview::{self, Stamp};
     use foundry::domains::settings::EditorMode;
     use foundry::Vfs;
 

@@ -8,8 +8,8 @@ use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
-use crate::common::dirs;
-use crate::common::io::json;
+use crate::common::system::dirs;
+use crate::common::files::io::json;
 
 pub(crate) const LOOSE: &str = "";
 pub(crate) const NONE: &str = "--";

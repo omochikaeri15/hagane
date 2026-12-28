@@ -22,8 +22,8 @@ use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
 #[cfg(feature = "disk")]
-use crate::common::io::json;
-use crate::common::keys::sanitize;
+use crate::common::files::io::json;
+use crate::common::text::keys::sanitize;
 use crate::systems::animation::Loop;
 use crate::systems::treasure;
 

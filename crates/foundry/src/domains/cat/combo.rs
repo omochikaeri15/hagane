@@ -4,7 +4,7 @@ use codex::cat::unit::{ComboSlot, NyancomboData, UnitBuy};
 use tracing::trace;
 
 use crate::common::context::GlobalContext;
-use crate::common::ids::id_width;
+use crate::common::game::ids::id_width;
 use crate::domains::cat::files;
 use crate::domains::cat::scanner::CatEntry;
 use crate::domains::cat::waiter::unitexplanation;

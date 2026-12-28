@@ -10,7 +10,7 @@ use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
-use crate::common::region::Region;
+use crate::common::game::region::Region;
 #[cfg(feature = "sandbox")]
 use crate::domains::sandbox::stash;
 use crate::domains::sandbox::vintage;

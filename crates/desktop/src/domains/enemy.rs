@@ -23,7 +23,7 @@ use foundry::common::context::GlobalContext;
 use foundry::common::layout;
 use codex::combat::Faction;
 use foundry::systems::combat::NameBook;
-use foundry::common::formats::SpriteSheet as CoreSpriteSheet;
+use foundry::common::files::formats::SpriteSheet as CoreSpriteSheet;
 use foundry::systems::combat::lens::{self, Lens, Pace};
 use foundry::systems::combat::registry::{format_stat, Magnification, StatContext, STAT_ATK_CYCLE, STAT_ATTACK, STAT_CASH_DROP, STAT_DPS, STAT_HITPOINTS, STAT_KNOCKBACKS, STAT_RANGE, STAT_SPEED};
 use foundry::systems::combat::RenderContext;

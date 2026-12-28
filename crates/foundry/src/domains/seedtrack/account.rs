@@ -8,10 +8,10 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tracing::{info, warn};
 
-use crate::common::http;
-use crate::common::io::json as saved;
-use crate::common::keys::sanitize;
-use crate::common::region::Region;
+use crate::common::net::http;
+use crate::common::files::io::json as saved;
+use crate::common::text::keys::sanitize;
+use crate::common::game::region::Region;
 
 use super::{client_code, file_code};
 

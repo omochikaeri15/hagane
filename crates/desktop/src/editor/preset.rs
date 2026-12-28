@@ -2,8 +2,8 @@ use iced::alignment::Vertical;
 use iced::widget::{button, column, container, pick_list, responsive, row, scrollable, space, text, text_input, toggler, Column, Id};
 use iced::{Element, Length, Padding, Size, Task};
 
-use foundry::common::formats::json::Value;
-use foundry::common::preview;
+use foundry::common::files::formats::json::Value;
+use foundry::common::files::preview;
 use foundry::domains::settings::EditorMode;
 use foundry::Vfs;
 

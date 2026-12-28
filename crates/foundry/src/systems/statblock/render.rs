@@ -10,9 +10,9 @@ use codex::combat::Identity;
 
 #[cfg(feature = "disk")]
 use crate::common::assets;
-use crate::common::frames;
+use crate::common::text::frames;
 use crate::common::layout;
-use crate::common::formats::SpriteSheet;
+use crate::common::files::formats::SpriteSheet;
 use crate::systems::combat::{AbilityItem, CustomIcon, Mark, TRAITS_PER_ROW};
 
 use super::draw::*;

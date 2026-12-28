@@ -15,7 +15,7 @@ use rayon::prelude::*;
 use rustc_hash::FxHasher;
 use tracing::{debug, error, warn};
 
-use crate::common::architecture;
+use crate::common::system::architecture;
 use crate::Vfs;
 
 use align::Step;

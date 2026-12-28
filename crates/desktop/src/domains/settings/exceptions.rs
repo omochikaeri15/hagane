@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use iced::widget::{button, column, container, mouse_area, opaque, pick_list, row, scrollable, stack, text, text_input, toggler, Space};
 use iced::{Alignment, Color, Element, Length, Size, Task, Theme};
 
-use foundry::common::io::APP_LANGUAGES;
+use foundry::common::files::io::APP_LANGUAGES;
 use foundry::domains::settings::{ExceptionList, ExceptionRule, RuleHandling};
 
 use crate::app::theme;

@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use tracing::{debug, error};
 
-use crate::common::dirs;
+use crate::common::system::dirs;
 
 pub use super::{AddonStatus, Presence};
 

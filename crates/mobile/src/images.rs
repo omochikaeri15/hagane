@@ -9,7 +9,7 @@ use image::RgbaImage;
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer, Weak, Timer};
 use tracing::{debug, warn};
 
-use foundry::common::formats::{self, SpriteSheet};
+use foundry::common::files::formats::{self, SpriteSheet};
 use foundry::common::gfx;
 use foundry::Vault;
 

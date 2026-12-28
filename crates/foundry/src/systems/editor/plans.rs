@@ -5,7 +5,7 @@ use crate::domains::cat::files as cat_files;
 use crate::domains::enemy::files as enemy_files;
 use crate::domains::cat::scanner as cat_scanner;
 use crate::domains::enemy::scanner::{self as enemy_scanner, EnemyEntry};
-use crate::common::architecture;
+use crate::common::system::architecture;
 use crate::domains::mods;
 use crate::domains::cat::orbs;
 use crate::domains::sandbox::base;

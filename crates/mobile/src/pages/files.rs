@@ -9,8 +9,8 @@ use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use tracing::{info, warn};
 
 use foundry::Vfs;
-use foundry::common::architecture;
-use foundry::common::preview::{self, Preview, Stamp};
+use foundry::common::system::architecture;
+use foundry::common::files::preview::{self, Preview, Stamp};
 use foundry::domains::import::{self, PackFault};
 
 use crate::images;

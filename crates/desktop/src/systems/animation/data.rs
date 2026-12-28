@@ -8,7 +8,7 @@ use codex::graphics::rig::{Animation, BoundingBox, Model, Rig, SpriteSheet};
 use codex::graphics::tools::joint::{self, Joint};
 use codex::graphics::tools::part;
 
-use foundry::common::preview::{self, Stamp};
+use foundry::common::files::preview::{self, Stamp};
 use foundry::Source;
 use foundry::systems::animation::{loop_frame, Motion, MotionSet, Loop, Offset, Placement, Rigging, Role, NO_OFFSET};
 

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use codex::library::{Library, Machine};
 use tracing::{debug, error, warn};
 
-use crate::common::{console, solid};
+use crate::common::{system::console, files::solid};
 
 use super::native::ORIGINAL;
 use super::patch::Manifest;

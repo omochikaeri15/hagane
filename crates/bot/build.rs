@@ -39,15 +39,15 @@ const STATBLOCK: [&str; 15] = [
     "../foundry/src/systems/statblock.rs",
     "../foundry/src/systems/statblock",
     "../foundry/src/common/assets.rs",
-    "../foundry/src/common/formats.rs",
-    "../foundry/src/common/formats/imgcut.rs",
-    "../foundry/src/common/frames.rs",
-    "../foundry/src/common/fit.rs",
+    "../foundry/src/common/files/formats.rs",
+    "../foundry/src/common/files/formats/imgcut.rs",
+    "../foundry/src/common/text/frames.rs",
+    "../foundry/src/common/layout/fit.rs",
     "../foundry/src/common/gfx.rs",
-    "../foundry/src/common/glyphs.rs",
+    "../foundry/src/common/text/glyphs.rs",
     "../foundry/src/common/layout.rs",
-    "../foundry/src/common/ruler.rs",
-    "../foundry/src/common/superscript.rs",
+    "../foundry/src/common/layout/ruler.rs",
+    "../foundry/src/common/text/superscript.rs",
     "../codex/src/files/img015.rs",
 ];
 
@@ -85,7 +85,7 @@ const BACKDROP: [&str; 29] = [
 
 const AUDIO: [&str; 2] = ["src/export/audio.rs", "../codex/src/files/sound.rs"];
 
-const STAGE: [&str; 9] = [
+const STAGE: [&str; 10] = [
     "src/export/stage.rs",
     "../foundry/src/domains/stage/sheet.rs",
     "../foundry/src/domains/enemy/twins.rs",
@@ -94,7 +94,8 @@ const STAGE: [&str; 9] = [
     "../foundry/src/common/assets.rs",
     "../foundry/src/common/gfx.rs",
     "../foundry/src/common/layout.rs",
-    "../foundry/src/common/ruler.rs",
+    "../foundry/src/common/layout/fit.rs",
+    "../foundry/src/common/layout/ruler.rs",
 ];
 
 const NOT_DRAWING: [&str; 8] = [
@@ -105,7 +106,7 @@ const NOT_DRAWING: [&str; 8] = [
     "../foundry/src/systems/animation/export/find_loop.rs",
     "../foundry/src/systems/animation/export/jxl.rs",
     "../foundry/src/systems/animation/export/shoot.rs",
-    "../foundry/src/common/formats/json.rs",
+    "../foundry/src/common/files/formats/json.rs",
 ];
 
 const EMULATOR: &str = "../emulator/Cargo.toml";

@@ -2,7 +2,7 @@ use iced::alignment::Vertical;
 use iced::widget::{button, column, container, row, scrollable, text, text_input, Column};
 use iced::{Element, Length, Padding, Size, Task};
 
-use foundry::common::preview;
+use foundry::common::files::preview;
 use foundry::systems::animation::authoring::{CUT_FIELDS, CUT_NAME_FIELD};
 use foundry::Vfs;
 

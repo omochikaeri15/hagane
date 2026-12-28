@@ -5,7 +5,7 @@ use std::time::Duration;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use tracing::error;
 
-use foundry::common::ids::IdWidths;
+use foundry::common::game::ids::IdWidths;
 use foundry::domains::cat::scanner::CatEntry;
 use foundry::domains::enemy::scanner::EnemyEntry;
 use foundry::domains::mods::bcu::{self, Desk, Ground, Landed, Ledger, Note, Pack, Probe, Seat};

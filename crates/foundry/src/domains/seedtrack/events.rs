@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use codex::gacha::{EventEntry, EventGatya};
 use tracing::{info, warn};
 
-use crate::common::region::Region;
-use crate::common::{dirs, io};
+use crate::common::game::region::Region;
+use crate::common::{system::dirs, files::io};
 
 use super::account::{self, Account, Failure};
 use super::{catalog, file_code, versions};

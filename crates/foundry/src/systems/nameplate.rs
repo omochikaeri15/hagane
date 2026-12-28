@@ -8,7 +8,7 @@ use rustc_hash::FxHashMap;
 use tracing::warn;
 
 use crate::common::assets;
-use crate::common::formats::fitting_cut;
+use crate::common::files::formats::fitting_cut;
 
 pub const WIDTH: u32 = 256;
 pub const HEIGHT: u32 = 64;

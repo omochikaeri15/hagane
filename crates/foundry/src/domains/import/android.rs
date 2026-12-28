@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::common::architecture;
+use crate::common::system::architecture;
 use crate::common::job::{JobEvent, ProgressCounter};
 use crate::domains::settings::ImportConfig;
 use crate::systems::addons::adb::bridge;

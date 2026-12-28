@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use crate::common::io::APP_LANGUAGES;
+use crate::common::files::io::APP_LANGUAGES;
 
 pub fn language(name: &str) -> Option<&'static str> {
     let stem = Path::new(name).file_stem()?.to_str()?;

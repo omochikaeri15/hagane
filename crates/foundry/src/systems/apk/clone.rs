@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use tracing::{debug, error, info, info_span};
 use zip::ZipArchive;
 
-use crate::common::architecture;
+use crate::common::system::architecture;
 use crate::common::job::JobEvent;
 
 use super::modify::{self, Identity, ModIcons};

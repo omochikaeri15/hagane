@@ -7,8 +7,8 @@ use std::time::Duration;
 use slint::{ComponentHandle, Timer, TimerMode};
 use tracing::{error, info, warn};
 
-use foundry::common::architecture::Workspace;
-use foundry::common::github::{self, Offering};
+use foundry::common::system::architecture::Workspace;
+use foundry::common::net::github::{self, Offering};
 use foundry::domains::settings::UpdateMode;
 
 use crate::pages::Context;
