@@ -333,13 +333,14 @@ pub(super) async fn on_unfold(ctx: &serenity::Context, press: &serenity::Compone
         return refuse(ctx, press, data).await;
     }
 
+    press.create_response(ctx, serenity::CreateInteractionResponse::Acknowledge).await?;
+
     let Some((_guard, library)) = open(data, &data.book.get(owner).language).await? else {
         return Ok(());
     };
     let Some(found) = library.stage(code) else { return Ok(()) };
-    let opened = serenity::CreateInteractionResponseMessage::new().components(stage_rows(owner, &library, &found, crown));
 
-    press.create_response(ctx, serenity::CreateInteractionResponse::UpdateMessage(opened)).await?;
+    press.edit_response(ctx, serenity::EditInteractionResponse::new().components(stage_rows(owner, &library, &found, crown))).await?;
     Ok(())
 }
 

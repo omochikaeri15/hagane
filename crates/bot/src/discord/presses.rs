@@ -129,9 +129,8 @@ pub(super) async fn on_press(ctx: &serenity::Context, press: &serenity::Componen
         }
 
         if tag == CARD_OPEN {
-            let opened = serenity::CreateInteractionResponseMessage::new().components(card_rows(&card));
-
-            press.create_response(ctx, serenity::CreateInteractionResponse::UpdateMessage(opened)).await?;
+            press.create_response(ctx, serenity::CreateInteractionResponse::Acknowledge).await?;
+            press.edit_response(ctx, serenity::EditInteractionResponse::new().components(card_rows(&card))).await?;
             return Ok(());
         }
 
@@ -176,10 +175,11 @@ pub(super) async fn on_press(ctx: &serenity::Context, press: &serenity::Componen
             Ok(())
         }
         SHEET_OPEN => {
-            let Some((_guard, library)) = open(data, &data.book.get(sheet.owner).language).await? else { return Ok(()) };
-            let opened = serenity::CreateInteractionResponseMessage::new().components(sheet_rows(&library, &sheet));
+            press.create_response(ctx, serenity::CreateInteractionResponse::Acknowledge).await?;
 
-            press.create_response(ctx, serenity::CreateInteractionResponse::UpdateMessage(opened)).await?;
+            let Some((_guard, library)) = open(data, &data.book.get(sheet.owner).language).await? else { return Ok(()) };
+
+            press.edit_response(ctx, serenity::EditInteractionResponse::new().components(sheet_rows(&library, &sheet))).await?;
             Ok(())
         }
         "st" => open_panel(ctx, press, data, Dialed::Sheet(sheet), Board::Talents(0)).await,
