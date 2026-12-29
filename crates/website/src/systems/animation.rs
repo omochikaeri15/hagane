@@ -1186,7 +1186,9 @@ pub(crate) fn Viewer(motions: Memo<Motions>) -> Element {
                 }
             }
             Controls { motions, loaded, slots, surface }
-            export::Exporter { motions, loaded }
+            if live {
+                export::Exporter { motions, loaded }
+            }
         }
     }
 }
