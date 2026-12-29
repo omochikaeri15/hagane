@@ -22,7 +22,7 @@ use super::presses::refuse;
 use super::statblocks::{BUILD, Card, Sheet, recarded, redrawn};
 use super::talents::{ORB_PART, on_orbs, orb_page, talents_rows};
 use super::versus::{ENEMY_HINT, ENEMY_LIMIT, orb_names, settle, versus_rows};
-use super::voice::touched;
+use super::voice::{retiring, touched};
 
 pub(super) const DIAL: &str = "rv|";
 const PANEL_LIFE: Duration = Duration::from_secs(14 * 60);
@@ -219,7 +219,9 @@ pub(super) async fn open_panel(ctx: &serenity::Context, press: &serenity::Compon
     let key = panels(data).keep(owner, press.message.id.get(), press.token.clone(), dialed.clone(), Seat::Private);
     let panel = serenity::CreateInteractionResponseFollowup::new().content(board.said(prefs.prose, Seat::Private, None)).components(board.rows(key, &dialed, &stats, &library, Seat::Private)).ephemeral(true);
 
-    press.create_followup(ctx, panel).await?;
+    let sent = press.create_followup(ctx, panel).await?;
+
+    retiring(ctx, &press.token, sent.id, PANEL_LIFE, board.gone(prefs.prose, false));
     Ok(())
 }
 

@@ -199,6 +199,7 @@ pub(crate) const PANEL_GONE: Line = Line::new("That panel is too old to change t
 pub(crate) const VERSUS_PANEL: Line = Line::new("What the statblock above is up against, and how it's worked out. Only you can see this", "What the statblock above is up against, and how it's worked out. Only you can see this, so don't get any ideas!");
 pub(crate) const VERSUS_FOUND: Line = Line::new("Against **{enemy}**, with its traits picked below", "Against **{enemy}**?! Fine, its traits are picked below!");
 pub(crate) const LIST_GONE: Line = Line::new("That list is too old to turn. Ask again for a fresh one", "That list is ancient history! Ask again if you want a fresh one, dummy!");
+pub(crate) const PICKER_GONE: Line = Line::new("That stage list is too old to change the stage. Press the stage count again", "That stage list went stale! Press the stage count again, dummy!");
 pub(crate) const SEARCH_ABORT: Line = Line::new("Okay! I've dropped that request", "Fine, forget it then! I-It's not like I wanted to look it up for you anyway!");
 pub(crate) const SEARCH_LONG: Line = Line::new("That request is too long to search with. Find the unit first, then ask again with its ID", "That's way too much to search with! Find the unit first, then ask again with its ID, dummy!");
 pub(crate) const COULD_NOT: Line = Line::new("I couldn't make that one: {reason}", "I couldn't make that one, okay?! {reason}");
@@ -318,7 +319,7 @@ pub(crate) const ALIAS_CLEARED: Line = Line::new("Every alias is removed", "They
 pub(crate) const ALIAS_RESET: Line = Line::new("Your aliases are back to the built-in ones", "Your aliases are back to the built-in ones. D-Don't mess them up again!");
 
 #[cfg(test)]
-pub(crate) const LINES: [&Line; 164] = [
+pub(crate) const LINES: [&Line; 165] = [
     &HOME_TRANSMUTE,
     &PAGE_TRANSMUTE,
     &LINEUP_NO_FILE,
@@ -385,6 +386,7 @@ pub(crate) const LINES: [&Line; 164] = [
     &ALIAS_RESET,
     &PICK_LAPSED,
     &LIST_GONE,
+    &PICKER_GONE,
     &VERSUS_ASK,
     &MENU_GONE,
     &PANEL_GONE,

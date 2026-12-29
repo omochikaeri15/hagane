@@ -19,7 +19,7 @@ use super::lists::{ABORT, OPTION_LIMIT, SEARCH_SHOWN, VALUE_LIMIT};
 use super::presses::refuse;
 use super::search::{FIND, Scope, sought};
 use super::units::buttons;
-use super::voice::{Post, Voice, expiring, touched};
+use super::voice::{Post, Voice, expiring, retiring, touched};
 use super::widgets::{JUMP, folded, page_box, pager};
 
 pub(super) const CROWN: &str = "crown|";
@@ -365,7 +365,9 @@ pub(super) async fn on_atlas(ctx: &serenity::Context, press: &serenity::Componen
     let Ok(post) = chart(owner, &library, &area.code(), at / SEARCH_SHOWN, &format!("{HOP}{key:x}"), "", prefs.prose) else { return Ok(()) };
     let asked = serenity::CreateInteractionResponseFollowup::new().content(post.text).components(post.rows).ephemeral(true);
 
-    press.create_followup(ctx, asked).await?;
+    let sent = press.create_followup(ctx, asked).await?;
+
+    retiring(ctx, &press.token, sent.id, JUMP_LIFE, prose::PICKER_GONE.said(prefs.prose).to_owned());
     Ok(())
 }
 
@@ -374,7 +376,7 @@ pub(super) async fn hopped(voice: Voice<'_>, route: &str, code: &str) -> Result<
     let owner = press.user.id.get();
     let held = route.strip_prefix(HOP).and_then(|key| u64::from_str_radix(key, 16).ok()).and_then(|key| jumps(data).find(key, owner));
     let Some((token, crown)) = held else {
-        return voice.say(prose::LIST_GONE.said(voice.prose())).await;
+        return voice.say(prose::PICKER_GONE.said(voice.prose())).await;
     };
     let prefs = data.book.get(owner);
     let Some((_guard, library)) = open(data, &prefs.language).await? else {

@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use poise::CreateReply;
 use poise::serenity_prelude::{self as serenity, Builder};
-use tracing::warn;
+use tracing::{debug, warn};
 
 use crate::people::usage::Asker;
 use crate::prose::{self, Prose};
@@ -173,6 +173,20 @@ async fn lapse(http: Arc<serenity::Http>, waits: Waits, message: u64) {
 
         return;
     }
+}
+
+pub(super) fn retiring(ctx: &serenity::Context, token: &str, panel: serenity::MessageId, life: Duration, text: String) {
+    let (http, token) = (Arc::clone(&ctx.http), token.to_owned());
+
+    tokio::spawn(async move {
+        tokio::time::sleep(life).await;
+
+        let closed = serenity::CreateInteractionResponseFollowup::new().content(text).components(Vec::new());
+
+        if let Err(err) = closed.execute(&http, (Some(panel), &token)).await {
+            debug!(panel = panel.get(), "A private panel was already gone when its time ran out: {}", err);
+        }
+    });
 }
 
 impl<'a> Voice<'a> {
