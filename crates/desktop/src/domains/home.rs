@@ -4,6 +4,7 @@ use iced::widget::{button, column, container, markdown, pick_list, row, scrollab
 use iced::{Alignment, Color, Element, Length, Size, Task, Theme};
 use tracing::{debug, error, info, warn};
 
+use foundry::common::nav;
 use foundry::common::net::changelog;
 
 use crate::app::{theme, Page};
@@ -16,6 +17,8 @@ const SPACE_TOP: f32 = 20.0;
 const SPACE_TITLE_SUBTITLE: f32 = 2.0;
 const SPACE_SUBTITLE_SECTION: f32 = 50.0;
 const SPACE_BETWEEN_SECTIONS: f32 = 20.0;
+const SPACE_TITLE_BUTTONS: f32 = 10.0;
+const GROUP_TEXT_SIZE: f32 = 18.0;
 const BUTTON_WIDTH: f32 = 120.0;
 const BUTTON_SPACING: f32 = 10.0;
 const BUTTON_TEXT_SIZE: f32 = 15.0;
@@ -247,48 +250,34 @@ impl State {
     }
 
     fn view_navigation(&self, nightly: bool) -> Element<'_, Message> {
-        let nav_row = |buttons: &[(&'static str, Page)]| -> Element<Message> {
-            let mut row = row![].spacing(BUTTON_SPACING).align_y(Alignment::Center);
-            for (label, page) in buttons {
-                if page.nightly() && !nightly {
-                    continue;
-                }
+        let mut groups = column![].align_x(Alignment::Center);
 
-                let content: Element<Message> = if page.nightly() {
-                    nightly_label(label, BUTTON_TEXT_SIZE)
+        for (index, shelf) in nav::home(|spot| Page::listed(spot, nightly)).into_iter().enumerate() {
+            let mut buttons = row![].spacing(BUTTON_SPACING).align_y(Alignment::Center);
+
+            for entry in shelf.entries {
+                let content: Element<Message> = if entry.page.nightly() {
+                    nightly_label(entry.title, BUTTON_TEXT_SIZE)
                 } else {
-                    text(*label).size(BUTTON_TEXT_SIZE).align_x(Alignment::Center).into()
+                    text(entry.title).size(BUTTON_TEXT_SIZE).align_x(Alignment::Center).into()
                 };
 
-                row = row.push(
+                buttons = buttons.push(
                     button(content)
                         .width(BUTTON_WIDTH)
                         .style(button::primary)
-                        .on_press(Message::Navigate(*page))
+                        .on_press(Message::Navigate(entry.page))
                 );
             }
-            row.into()
-        };
 
-        column![
-            text("Game").size(18.0),
-            Space::new().height(10.0),
-            nav_row(&[("Sandbox", Page::Sandbox), ("Cats", Page::Cats), ("Enemies", Page::Enemies), ("Stages", Page::Stages), ("Seedtrack", Page::Seedtrack)]),
-            Space::new().height(SPACE_BETWEEN_SECTIONS),
+            groups = groups
+                .push((index > 0).then(|| Space::new().height(SPACE_BETWEEN_SECTIONS)))
+                .push(text(shelf.title).size(GROUP_TEXT_SIZE))
+                .push(Space::new().height(SPACE_TITLE_BUTTONS))
+                .push(buttons);
+        }
 
-            text("Data").size(18.0),
-            Space::new().height(10.0),
-            nav_row(&[("Mods", Page::Mods), ("Files", Page::Files), ("Import", Page::Import), ("Mining", Page::Mining)]),
-            Space::new().height(SPACE_BETWEEN_SECTIONS),
-
-            text("Other").size(18.0),
-            Space::new().height(10.0),
-            nav_row(&[("Studio", Page::Studio), ("Utilities", Page::Utilities), ("Manual", Page::Help), ("Settings", Page::Settings)]),
-        ]
-            .push(nightly.then(|| Space::new().height(SPACE_BETWEEN_SECTIONS)))
-            .push(nightly.then(|| nav_row(&[("Prototype", Page::Prototype)])))
-            .align_x(Alignment::Center)
-            .into()
+        groups.into()
     }
 
     fn view_changelog_modal(&self, window: Size, theme: Theme) -> Element<'_, Message> {

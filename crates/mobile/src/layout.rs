@@ -30,6 +30,8 @@ pub(crate) fn dress(window: &AppWindow) {
     theme.set_tab_height(px(layout::TAB_HEIGHT));
     theme.set_tab_spacing(px(layout::TAB_SPACING));
     theme.set_tab_text(px(layout::TAB_TEXT_SIZE));
+    theme.set_tab_rule_height(px(layout::TAB_RULE_HEIGHT));
+    theme.set_tab_rule_gap(px(layout::TAB_RULE_GAP));
     theme.set_toast_overhang(px(layout::TOAST_OVERHANG));
     theme.set_icon_width(px(layout::ICON_WIDTH));
     theme.set_icon_height(px(layout::ICON_HEIGHT));

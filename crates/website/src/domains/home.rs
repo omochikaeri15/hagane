@@ -1,5 +1,7 @@
 use dioxus::prelude::*;
 
+use foundry::common::nav;
+
 use crate::app::Route;
 use crate::platform::Platform;
 
@@ -81,24 +83,13 @@ pub(crate) fn Home() -> Element {
             div { class: "home-main",
                 div { class: "home-title", "Hagane" }
                 div { class: "home-subtitle weak", "Cat Game Suite" }
-                div { class: "home-group", "Game" }
-                div { class: "home-row",
-                    Link { to: Route::Sandbox {}, class: "btn btn-primary home-nav", "Sandbox" }
-                    Link { to: Route::Cats { segments: Vec::new() }, class: "btn btn-primary home-nav", "Cats" }
-                    Link { to: Route::Enemies { segments: Vec::new() }, class: "btn btn-primary home-nav", "Enemies" }
-                    Link { to: Route::Stages { segments: Vec::new() }, class: "btn btn-primary home-nav", "Stages" }
-                }
-                div { class: "home-group", "Data" }
-                div { class: "home-row",
-                    Link { to: Route::Mods {}, class: "btn btn-primary home-nav", "Mods" }
-                }
-                div { class: "home-group", "Other" }
-                div { class: "home-row",
-                    if moused {
-                        Link { to: Route::Studio {}, class: "btn btn-primary home-nav", "Studio" }
+                for shelf in nav::home(|spot| Route::listed(spot, moused)) {
+                    div { class: "home-group", "{shelf.title}" }
+                    div { class: "home-row",
+                        for entry in shelf.entries {
+                            Link { to: entry.page, class: "btn btn-primary home-nav", "{entry.title}" }
+                        }
                     }
-                    Link { to: Route::Manual {}, class: "btn btn-primary home-nav", "Manual" }
-                    Link { to: Route::Settings {}, class: "btn btn-primary home-nav", "Settings" }
                 }
             }
             div {

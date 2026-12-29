@@ -5,6 +5,7 @@ pub mod game;
 pub mod gfx;
 pub mod job;
 pub mod layout;
+pub mod nav;
 pub mod net;
 pub mod notice;
 pub mod system;

@@ -16,6 +16,8 @@ pub const SIDEBAR_BAR_MARGIN: f32 = 4.0;
 pub const TAB_TEXT_SIZE: f32 = 16.0;
 pub const TAB_HEIGHT: f32 = 42.0;
 pub const TAB_SPACING: f32 = 6.0;
+pub const TAB_RULE_HEIGHT: f32 = 1.0;
+pub const TAB_RULE_GAP: f32 = 4.0;
 
 pub const NAV_TOGGLE_SIZE: f32 = 37.0;
 pub const NAV_TOGGLE_TOP: f32 = 2.5;

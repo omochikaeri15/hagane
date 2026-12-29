@@ -84,7 +84,7 @@ component Corner inherits Rectangle {
 export component HomePage inherits Rectangle {
     property <length> avail: root.width - 32px;
     property <float> title-fit: min(1.0, root.avail / max(probe.preferred-width, 1px));
-    property <length> cell: min(120px, (root.avail - 30px) / 4);
+    property <length> cell: min(120px, (root.avail - (Shell.widest-group - 1) * 10px) / Shell.widest-group);
     probe := Text { text: "Hagane"; font-size: 32px; wrap: no-wrap; visible: false; x: 0; y: 0; }
     line-probe := Text { text: "Not affiliated with PONOS Corp."; font-size: 13px; wrap: no-wrap; visible: false; x: 0; y: 0; }
     half-probe := Text { text: "Not affiliated with\nPONOS Corp."; font-size: 13px; wrap: no-wrap; visible: false; x: 0; y: 0; }
@@ -143,32 +143,15 @@ export component HomePage inherits Rectangle {
             if !(Shell.game-empty && Shell.engine-ready): VerticalLayout {
                 alignment: start;
                 spacing: 10px;
-                Label { text: "Game"; font-size: 18px; horizontal-alignment: center; }
-                HorizontalLayout {
-                    alignment: center;
+                for group[index] in Shell.groups: VerticalLayout {
+                    padding-top: index > 0 ? 20px : 0px;
                     spacing: 10px;
-                    NavButton { cell: root.cell; label: "Sandbox"; page: Page.sandbox; }
-                    NavButton { cell: root.cell; label: "Cats"; page: Page.cats; }
-                    NavButton { cell: root.cell; label: "Enemies"; page: Page.enemies; }
-                    NavButton { cell: root.cell; label: "Stages"; page: Page.stages; }
-                }
-                Rectangle { height: 10px; }
-                Label { text: "Data"; font-size: 18px; horizontal-alignment: center; }
-                HorizontalLayout {
-                    alignment: center;
-                    spacing: 10px;
-                    NavButton { cell: root.cell; label: "Mods"; page: Page.mods; }
-                    NavButton { cell: root.cell; label: "Files"; page: Page.files; }
-                    NavButton { cell: root.cell; label: "Import"; page: Page.import; }
-                }
-                Rectangle { height: 10px; }
-                Label { text: "Other"; font-size: 18px; horizontal-alignment: center; }
-                HorizontalLayout {
-                    alignment: center;
-                    spacing: 10px;
-                    NavButton { cell: root.cell; label: "Utilities"; page: Page.utilities; }
-                    NavButton { cell: root.cell; label: "Manual"; page: Page.help; }
-                    NavButton { cell: root.cell; label: "Settings"; page: Page.settings; }
+                    Label { text: group.title; font-size: 18px; horizontal-alignment: center; }
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 10px;
+                        for tab in group.tabs: NavButton { cell: root.cell; label: tab.title; page: tab.page; }
+                    }
                 }
             }
             Rectangle { vertical-stretch: 1; min-height: 24px; }

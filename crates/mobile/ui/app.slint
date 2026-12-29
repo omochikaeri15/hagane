@@ -9,7 +9,7 @@ import "../../foundry/assets/fonts/NotoSansThai-Regular.ttf";
 import { Theme } from "theme.slint";
 import { Btn, Tone, Toast, Dialog, Label } from "widgets/basics.slint";
 import { Drawer, EdgeGrab } from "widgets/drawer.slint";
-import { Shell, Page, DialogKind, Tap } from "shell.slint";
+import { Shell, Page, DialogKind, Tap, Tab, TabGroup } from "shell.slint";
 import { HomePage, Home } from "pages/home.slint";
 import { CatsPage, Cats } from "pages/cats.slint";
 import { EnemiesPage, Enemies } from "pages/enemies.slint";
@@ -29,7 +29,7 @@ import { Export, ExportDialog } from "widgets/export.slint";
 import { Updater, UpdateDialog } from "widgets/update.slint";
 import { Line, Seg, AbilityIcon, AbilityLine, StatCell, HeaderBtn, RosterRow, OrbSlot } from "widgets/detail.slint";
 
-export { Theme, Shell, Page, DialogKind, Updater, Sandbox, DeckCell, ComboRow, SavedRow, OrbSlot, ConfigEntry, ItemRow, VitalRow, Field, ReplayRow, Home, Cats, Enemies, Mods, ModRow, Finder, FinderRow, Form, FormRow, Nameplate, Picker, Files, FileRow, Import, Source, Utilities, Backdrop, Help, Settings, LangRow, ArcRow, TreasureItem, TreasureSet, ChapterFold, KeyRow, RuleRow, LangToggle, Stages, PickRow, Crown, DropRow, LeadRow, MaterialCell, LineupSlot, Pair, GroundRow, FlagRow, FilterCard, Viewer, Export, Tone, FilterIcon, FilterLabeled, RangeField, Rules, RuleChip, MotionTile, Line, Seg, AbilityIcon, AbilityLine, StatCell, HeaderBtn, RosterRow }
+export { Theme, Shell, Page, DialogKind, Tab, TabGroup, Updater, Sandbox, DeckCell, ComboRow, SavedRow, OrbSlot, ConfigEntry, ItemRow, VitalRow, Field, ReplayRow, Home, Cats, Enemies, Mods, ModRow, Finder, FinderRow, Form, FormRow, Nameplate, Picker, Files, FileRow, Import, Source, Utilities, Backdrop, Help, Settings, LangRow, ArcRow, TreasureItem, TreasureSet, ChapterFold, KeyRow, RuleRow, LangToggle, Stages, PickRow, Crown, DropRow, LeadRow, MaterialCell, LineupSlot, Pair, GroundRow, FlagRow, FilterCard, Viewer, Export, Tone, FilterIcon, FilterLabeled, RangeField, Rules, RuleChip, MotionTile, Line, Seg, AbilityIcon, AbilityLine, StatCell, HeaderBtn, RosterRow }
 
 export component AppWindow inherits Window {
     title: "Hagane";
@@ -103,10 +103,16 @@ export component AppWindow inherits Window {
                         padding-right: Theme.sidebar-padding;
                         spacing: Theme.tab-spacing;
                         for tab in Shell.tabs: Rectangle {
-                            height: Theme.tab-height;
+                            height: tab.rule ? Theme.tab-rule-height + Theme.tab-rule-gap * 2 : Theme.tab-height;
                             border-radius: Theme.radius-sm;
-                            background: tab.page == Shell.page ? (press.pressed ? Theme.primary-strong : Theme.primary) : (press.pressed ? Theme.bg-strongest : Theme.bg-strong);
-                            Text {
+                            background: tab.rule ? transparent : (tab.page == Shell.page ? (press.pressed ? Theme.primary-strong : Theme.primary) : (press.pressed ? Theme.bg-strongest : Theme.bg-strong));
+                            if tab.rule: Rectangle {
+                                y: Theme.tab-rule-gap;
+                                width: parent.width;
+                                height: Theme.tab-rule-height;
+                                background: Theme.bg-strong;
+                            }
+                            if !tab.rule: Text {
                                 text: tab.title;
                                 color: tab.page == Shell.page ? Theme.white : Theme.text;
                                 font-size: Theme.tab-text;
@@ -116,7 +122,7 @@ export component AppWindow inherits Window {
                                 height: parent.height;
                             }
                             press := Tap {
-                                enabled: !Shell.swiping;
+                                enabled: !Shell.swiping && !tab.rule;
                                 tapped => {
                                     Shell.navigate(tab.page);
                                     Shell.nav-open = false;

@@ -5,6 +5,7 @@ use dioxus::prelude::*;
 use dioxus::router::Navigator;
 
 use codex::chapter::Category;
+use foundry::common::nav;
 use foundry::domains::settings::Settings as GameSettings;
 use foundry::domains::stage::GlobalStageId;
 
@@ -35,18 +36,6 @@ const CLOSED_ARROW: &str = "\u{25c0}";
 const LAYOUT_PROBE: f64 = 1.5;
 const OUTDATED_TITLE: &str = "New files available";
 const OUTDATED_DETAIL: &str = "Please refresh the page";
-
-const TABS: [Route; 9] = [
-    Route::Home {},
-    Route::Sandbox {},
-    Route::Cats { segments: Vec::new() },
-    Route::Enemies { segments: Vec::new() },
-    Route::Stages { segments: Vec::new() },
-    Route::Mods {},
-    Route::Studio {},
-    Route::Manual {},
-    Route::Settings {},
-];
 
 impl Route {
     pub fn cat(id: u32) -> Self {
@@ -104,18 +93,41 @@ impl Route {
         saved.split(SEPARATOR).filter(|segment| !segment.is_empty()).map(str::to_owned).collect()
     }
 
-    pub fn tab_name(&self) -> &'static str {
+    fn spot(&self) -> nav::Page {
         match self {
-            Self::Home {} => "Home",
-            Self::Cats { .. } => "Cats",
-            Self::Enemies { .. } => "Enemies",
-            Self::Stages { .. } => "Stages",
-            Self::Mods {} => "Mods",
-            Self::Studio {} => "Studio",
-            Self::Sandbox {} => "Sandbox",
-            Self::Manual {} => "Manual",
-            Self::Settings {} => "Settings",
+            Self::Home {} => nav::Page::Home,
+            Self::Cats { .. } => nav::Page::Cats,
+            Self::Enemies { .. } => nav::Page::Enemies,
+            Self::Stages { .. } => nav::Page::Stages,
+            Self::Mods {} => nav::Page::Mods,
+            Self::Studio {} => nav::Page::Studio,
+            Self::Sandbox {} => nav::Page::Sandbox,
+            Self::Manual {} => nav::Page::Manual,
+            Self::Settings {} => nav::Page::Settings,
         }
+    }
+
+    fn of(spot: nav::Page) -> Option<Self> {
+        match spot {
+            nav::Page::Home => Some(Self::Home {}),
+            nav::Page::Sandbox => Some(Self::Sandbox {}),
+            nav::Page::Cats => Some(Self::Cats { segments: Vec::new() }),
+            nav::Page::Enemies => Some(Self::Enemies { segments: Vec::new() }),
+            nav::Page::Stages => Some(Self::Stages { segments: Vec::new() }),
+            nav::Page::Mods => Some(Self::Mods {}),
+            nav::Page::Studio => Some(Self::Studio {}),
+            nav::Page::Manual => Some(Self::Manual {}),
+            nav::Page::Settings => Some(Self::Settings {}),
+            nav::Page::Seedtrack | nav::Page::Utilities | nav::Page::Prototype | nav::Page::Import | nav::Page::Files | nav::Page::Mining => None,
+        }
+    }
+
+    pub(crate) fn listed(spot: nav::Page, moused: bool) -> Option<Self> {
+        Self::of(spot).filter(|route| moused || *route != Self::Studio {})
+    }
+
+    pub fn tab_name(&self) -> &'static str {
+        self.spot().title()
     }
 }
 
@@ -351,16 +363,21 @@ fn Nav(route: &'static str) -> Element {
                 nav { class: "sidebar",
                     div { class: "sidebar-scroll",
                         div { class: "tabs",
-                            for tab in TABS.into_iter().filter(|tab| moused || *tab != Route::Studio {}) {
-                                Link {
-                                    to: tab.clone(),
-                                    class: if route == tab.tab_name() { "tab active" } else { "tab" },
-                                    onclick: move |_| {
-                                        if *drawers.compact.peek() {
-                                            open.set(false);
+                            for slot in nav::sidebar(|spot| Route::listed(spot, moused)) {
+                                match slot {
+                                    nav::Slot::Rule => rsx! { div { class: "tab-rule" } },
+                                    nav::Slot::Tab(entry) => rsx! {
+                                        Link {
+                                            to: entry.page,
+                                            class: if route == entry.title { "tab active" } else { "tab" },
+                                            onclick: move |_| {
+                                                if *drawers.compact.peek() {
+                                                    open.set(false);
+                                                }
+                                            },
+                                            "{entry.title}"
                                         }
                                     },
-                                    "{tab.tab_name()}"
                                 }
                             }
                         }
@@ -372,3 +389,26 @@ fn Nav(route: &'static str) -> Element {
 }
 
 pub use route::Route;
+
+#[cfg(test)]
+mod tests {
+    use foundry::common::nav;
+
+    use super::Route;
+
+    // The sidebar asks for a page's route and the active tab asks a route for its page.
+    // If the two disagree, a tab opens one page and lights up as another.
+    #[test]
+    fn a_listed_page_and_its_route_name_each_other() {
+        let listed: Vec<Route> = nav::sidebar(|spot| Route::listed(spot, true)).into_iter().filter_map(|slot| match slot {
+            nav::Slot::Tab(entry) => Some(entry.page),
+            nav::Slot::Rule => None,
+        }).collect();
+
+        assert_eq!(listed.len(), 9);
+
+        for route in listed {
+            assert_eq!(Route::of(route.spot()), Some(route));
+        }
+    }
+}

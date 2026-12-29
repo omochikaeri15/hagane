@@ -72,6 +72,7 @@ input, select, textarea { font: inherit; color: inherit; }
 .tab:hover { background: var(--bg-strongest); }
 .tab.active { background: var(--primary); color: #fff; }
 .tab.active:hover { background: var(--primary-strong); }
+.tab-rule { flex-shrink: 0; height: var(--tab-rule-height); margin: var(--tab-rule-gap) 0; background: var(--bg-strong); }
 
 .bordered-box { background: var(--bg-weakest); border: 1px solid var(--bg-weak); border-radius: 5px; }
 .list-panel { background: var(--bg-weakest); border: 1px solid var(--bg-weak); border-radius: 0 var(--radius-md) var(--radius-md) 0; }

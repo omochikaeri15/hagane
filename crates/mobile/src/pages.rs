@@ -15,9 +15,10 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
-use slint::{ComponentHandle, Timer, TimerMode};
+use slint::{ComponentHandle, ModelRc, Timer, TimerMode, VecModel};
 use tracing::info;
 
+use foundry::common::nav;
 use foundry::common::system::architecture;
 use foundry::domains::mods::{NOTICE, NOTICE_TITLE, barred};
 use foundry::domains::sandbox::purpose;
@@ -30,7 +31,7 @@ use crate::images::Images;
 use crate::memory::Memory;
 use crate::settings::State;
 use crate::{bulletin, picker, update, viewer};
-use crate::{AppWindow, DialogKind, Page, Shell, bridge};
+use crate::{AppWindow, DialogKind, Page, Shell, Tab, TabGroup, bridge};
 
 const TOAST_MS: u64 = 3000;
 
@@ -335,9 +336,51 @@ impl Context {
     }
 }
 
+fn placed(spot: nav::Page) -> Option<Page> {
+    match spot {
+        nav::Page::Home => Some(Page::Home),
+        nav::Page::Sandbox => Some(Page::Sandbox),
+        nav::Page::Cats => Some(Page::Cats),
+        nav::Page::Enemies => Some(Page::Enemies),
+        nav::Page::Stages => Some(Page::Stages),
+        nav::Page::Mods => Some(Page::Mods),
+        nav::Page::Utilities => Some(Page::Utilities),
+        nav::Page::Import => Some(Page::Import),
+        nav::Page::Files => Some(Page::Files),
+        nav::Page::Manual => Some(Page::Help),
+        nav::Page::Settings => Some(Page::Settings),
+        nav::Page::Seedtrack | nav::Page::Studio | nav::Page::Prototype | nav::Page::Mining => None,
+    }
+}
+
+fn tab(entry: nav::Entry<Page>) -> Tab {
+    Tab { title: entry.title.into(), page: entry.page, rule: false }
+}
+
+fn list(shell: &Shell) {
+    let tabs: Vec<Tab> = nav::sidebar(placed)
+        .into_iter()
+        .map(|slot| match slot {
+            nav::Slot::Tab(entry) => tab(entry),
+            nav::Slot::Rule => Tab { title: "".into(), page: Page::Home, rule: true },
+        })
+        .collect();
+    let shelves = nav::home(placed);
+    let widest = shelves.iter().map(|shelf| shelf.entries.len()).max().unwrap_or(1);
+    let groups: Vec<TabGroup> = shelves
+        .into_iter()
+        .map(|shelf| TabGroup { title: shelf.title.into(), tabs: ModelRc::new(VecModel::from(shelf.entries.into_iter().map(tab).collect::<Vec<_>>())) })
+        .collect();
+
+    shell.set_tabs(ModelRc::new(VecModel::from(tabs)));
+    shell.set_groups(ModelRc::new(VecModel::from(groups)));
+    shell.set_widest_group(widest.max(1) as i32);
+}
+
 pub fn wire(window: &AppWindow, context: &Rc<Context>) {
     let shell = window.global::<Shell>();
 
+    list(&shell);
     shell.set_notice_title(NOTICE_TITLE.into());
     shell.set_notice_text(NOTICE.into());
     shell.set_notice_okay(purpose::OKAY.into());

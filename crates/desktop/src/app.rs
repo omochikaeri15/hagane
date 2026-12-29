@@ -9,7 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use iced::futures::channel::mpsc;
-use iced::widget::{button, column, container, markdown, opaque, operation, row, scrollable, stack, Space};
+use iced::widget::{button, column, container, markdown, opaque, operation, row, rule, scrollable, stack, Space};
 use iced::{task, window, Element, Length, Size, Subscription, Task, Theme};
 use codex::{chapter::Category, files::{Localizable, Param}};
 use rustc_hash::FxHasher;
@@ -20,7 +20,8 @@ use foundry::common::context::GlobalContext;
 use foundry::systems::combat::NameBook;
 use foundry::common::game::{localizable, param};
 use foundry::common::files::io::json;
-use foundry::common::layout::{SIDEBAR_BAR_MARGIN, SIDEBAR_BAR_WIDTH, SIDEBAR_PADDING, SIDEBAR_WIDTH, TAB_HEIGHT, TAB_SPACING, TAB_TEXT_SIZE};
+use foundry::common::layout::{SIDEBAR_BAR_MARGIN, SIDEBAR_BAR_WIDTH, SIDEBAR_PADDING, SIDEBAR_WIDTH, TAB_HEIGHT, TAB_RULE_GAP, TAB_RULE_HEIGHT, TAB_SPACING, TAB_TEXT_SIZE};
+use foundry::common::nav;
 use foundry::domains::cat::files as cat_files;
 use foundry::domains::cat::scanner as cat_scanner;
 use foundry::domains::enemy::scanner as enemy_scanner;
@@ -80,24 +81,30 @@ pub enum Page {
 }
 
 impl Page {
-    pub fn tab_name(self) -> &'static str {
-        match self {
-            Self::Home => "Home",
-            Self::Sandbox => "Sandbox",
-            Self::Cats => "Cats",
-            Self::Enemies => "Enemies",
-            Self::Stages => "Stages",
-            Self::Seedtrack => "Seedtrack",
-            Self::Mods => "Mods",
-            Self::Files => "Files",
-            Self::Import => "Import",
-            Self::Mining => "Mining",
-            Self::Studio => "Studio",
-            Self::Utilities => "Utilities",
-            Self::Prototype => "Prototype",
-            Self::Help => "Manual",
-            Self::Settings => "Settings",
+    const fn of(spot: nav::Page) -> Self {
+        match spot {
+            nav::Page::Home => Self::Home,
+            nav::Page::Sandbox => Self::Sandbox,
+            nav::Page::Cats => Self::Cats,
+            nav::Page::Enemies => Self::Enemies,
+            nav::Page::Stages => Self::Stages,
+            nav::Page::Seedtrack => Self::Seedtrack,
+            nav::Page::Mods => Self::Mods,
+            nav::Page::Studio => Self::Studio,
+            nav::Page::Utilities => Self::Utilities,
+            nav::Page::Prototype => Self::Prototype,
+            nav::Page::Import => Self::Import,
+            nav::Page::Files => Self::Files,
+            nav::Page::Mining => Self::Mining,
+            nav::Page::Manual => Self::Help,
+            nav::Page::Settings => Self::Settings,
         }
+    }
+
+    pub(crate) fn listed(spot: nav::Page, nightly: bool) -> Option<Self> {
+        let page = Self::of(spot);
+
+        (nightly || !page.nightly()).then_some(page)
     }
 
     pub(crate) fn nightly(self) -> bool {
@@ -193,24 +200,6 @@ fn label(message: &Message) -> String {
 const INDEX_PERSIST_COOLDOWN: Duration = Duration::from_secs(10);
 
 const INDEX_QUIET_WINDOW: Duration = Duration::from_secs(3);
-
-const ALL_PAGES: &[Page] = &[
-    Page::Home,
-    Page::Sandbox,
-    Page::Cats,
-    Page::Enemies,
-    Page::Stages,
-    Page::Seedtrack,
-    Page::Mods,
-    Page::Files,
-    Page::Import,
-    Page::Mining,
-    Page::Studio,
-    Page::Utilities,
-    Page::Prototype,
-    Page::Help,
-    Page::Settings,
-];
 
 #[derive(Clone, Copy, Debug)]
 pub enum CheckFailure {
@@ -3283,22 +3272,24 @@ impl HaganeApp {
             });
 
         let mut tabs: iced::widget::Column<'_, Message> = column![].spacing(TAB_SPACING);
-        for page in ALL_PAGES {
-            if page.nightly() && !self.settings.general.enable_nightly {
+        for slot in nav::sidebar(|spot| Page::listed(spot, self.settings.general.enable_nightly)) {
+            let nav::Slot::Tab(entry) = slot else {
+                tabs = tabs.push(container(rule::horizontal(TAB_RULE_HEIGHT)).padding([TAB_RULE_GAP, 0.0]));
                 continue;
-            }
+            };
 
-            let is_active = self.current_page == *page;
+            let page = entry.page;
+            let is_active = self.current_page == page;
             let label: Element<'_, Message> = if page.nightly() {
-                nightly_label(page.tab_name(), TAB_TEXT_SIZE)
+                nightly_label(entry.title, TAB_TEXT_SIZE)
             } else {
-                theme::button_label(page.tab_name()).size(TAB_TEXT_SIZE).into()
+                theme::button_label(entry.title).size(TAB_TEXT_SIZE).into()
             };
             let btn = button(container(label).center_y(Length::Fill))
                 .width(Length::Fill)
                 .height(Length::Fixed(TAB_HEIGHT))
                 .padding([0, 10])
-                .on_press(Message::Navigate(*page))
+                .on_press(Message::Navigate(page))
                 .style(move |theme: &Theme, status| theme::toggle_button(theme, status, is_active));
 
             tabs = tabs.push(btn);

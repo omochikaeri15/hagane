@@ -337,7 +337,7 @@ pub fn stylesheet() -> String {
     }
     let _ = writeln!(css, ":root {{");
 
-    let tokens: [(&str, String); 34] = [
+    let tokens: [(&str, String); 36] = [
         ("text-size", format!("{TEXT_SIZE}px")),
         ("radius-sm", format!("{RADIUS_SM}px")),
         ("radius-md", format!("{RADIUS_MD}px")),
@@ -350,6 +350,8 @@ pub fn stylesheet() -> String {
         ("tab-text", format!("{TAB_TEXT_SIZE}px")),
         ("tab-height", format!("{TAB_HEIGHT}px")),
         ("tab-spacing", format!("{TAB_SPACING}px")),
+        ("tab-rule-height", format!("{}px", px(layout::TAB_RULE_HEIGHT))),
+        ("tab-rule-gap", format!("{}px", px(layout::TAB_RULE_GAP))),
         ("nav-toggle", format!("{NAV_TOGGLE_SIZE}px")),
         ("nav-toggle-top", format!("{NAV_TOGGLE_TOP}px")),
         ("nav-toggle-right", format!("{NAV_TOGGLE_RIGHT}px")),
@@ -397,6 +399,8 @@ mod tests {
         let styles = include_str!("../assets/theme.css");
 
         for (name, value) in [
+            ("tab-rule-height", layout::TAB_RULE_HEIGHT),
+            ("tab-rule-gap", layout::TAB_RULE_GAP),
             ("icon-width", layout::ICON_WIDTH),
             ("icon-height", layout::ICON_HEIGHT),
             ("header-gap", layout::HEADER_GAP),
