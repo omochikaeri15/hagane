@@ -83,6 +83,13 @@ pub fn home<T>(place: impl Fn(Page) -> Option<T>) -> Vec<Shelf<T>> {
         .collect()
 }
 
+pub fn pages<T>(place: impl Fn(Page) -> Option<T>) -> Vec<Entry<T>> {
+    let mut listed = entries(&[LEAD], &place);
+
+    listed.extend(home(place).into_iter().flat_map(|shelf| shelf.entries));
+    listed
+}
+
 pub fn sidebar<T>(place: impl Fn(Page) -> Option<T>) -> Vec<Slot<T>> {
     let mut slots: Vec<Slot<T>> = entries(&[LEAD], &place).into_iter().map(Slot::Tab).collect();
 
@@ -99,7 +106,7 @@ pub fn sidebar<T>(place: impl Fn(Page) -> Option<T>) -> Vec<Slot<T>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{GROUPS, LEAD, Page, Slot, home, sidebar};
+    use super::{GROUPS, LEAD, Page, Slot, home, pages, sidebar};
 
     const EVERY: [Page; 15] = [
         Page::Home,
@@ -141,6 +148,17 @@ mod tests {
         assert!(slots.windows(2).all(|pair| !matches!(pair, [Slot::Rule, Slot::Rule])));
         assert_eq!(slots.iter().filter(|slot| matches!(slot, Slot::Rule)).count(), 3);
         assert_eq!(home(kept).iter().map(|shelf| shelf.title).collect::<Vec<_>>(), ["Game", "Forge", "App"]);
+    }
+
+    // Settings tabs follow the sidebar, so the flat list has to be the sidebar minus its rules.
+    #[test]
+    fn the_flat_list_is_the_sidebar_without_its_rules() {
+        let tabs: Vec<Page> = sidebar(Some).into_iter().filter_map(|slot| match slot {
+            Slot::Tab(entry) => Some(entry.page),
+            Slot::Rule => None,
+        }).collect();
+
+        assert_eq!(pages(Some).into_iter().map(|entry| entry.page).collect::<Vec<_>>(), tabs);
     }
 
     #[test]

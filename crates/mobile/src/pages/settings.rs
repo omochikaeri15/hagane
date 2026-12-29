@@ -12,6 +12,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use tracing::{debug, error, info, warn};
 
 use codex::chapter::treasure::ARC_SLOTS;
+use foundry::common::nav;
 use foundry::common::system::architecture;
 use foundry::common::files::io::APP_LANGUAGES;
 use foundry::common::text::keys::sanitize;
@@ -25,7 +26,7 @@ use foundry::systems::treasure::{self, ARCS, Catalog};
 
 use crate::pages::Context;
 use crate::settings::{Exports, Orientation};
-use crate::{AppWindow, ArcRow, ChapterFold, DialogKind, KeyRow, LangRow, LangToggle, RuleRow, Settings, Shell, Tone, TreasureItem, TreasureSet, bridge, delivery, logging, picker, platform};
+use crate::{AppWindow, ArcRow, ChapterFold, DialogKind, KeyRow, LangRow, LangToggle, RuleRow, Settings, SettingsTab, Shell, Tone, TreasureItem, TreasureSet, bridge, delivery, logging, picker, platform};
 
 use super::sandbox;
 
@@ -35,6 +36,9 @@ const LOGGING_DETAIL: &str = "The Logging change applies the next time the app s
 const OPEN_FILES_LABEL: &str = "Open \"files\" Folder";
 const CONFIRM_MS: u64 = 3000;
 const ENTRY_DIGITS: usize = 4;
+const GENERAL_TAB: i32 = 0;
+const ANIMATION_TAB: i32 = 9;
+const ABOUT_TAB: i32 = 10;
 const LICENSES: &str = concat!(
     "========================================================================\nHAGANE\n========================================================================\n",
     include_str!("../../../../LICENSE"),
@@ -257,6 +261,29 @@ pub fn treasure_models(treasures: &treasure::Config, catalog: &Catalog, folds: &
     (arcs, chapters, grades)
 }
 
+fn slot(spot: nav::Page) -> Option<i32> {
+    match spot {
+        nav::Page::Sandbox => Some(1),
+        nav::Page::Cats => Some(2),
+        nav::Page::Enemies => Some(3),
+        nav::Page::Stages => Some(4),
+        nav::Page::Mods => Some(5),
+        nav::Page::Files => Some(6),
+        nav::Page::Import => Some(7),
+        nav::Page::Utilities => Some(8),
+        nav::Page::Home | nav::Page::Seedtrack | nav::Page::Studio | nav::Page::Prototype | nav::Page::Mining | nav::Page::Manual | nav::Page::Settings => None,
+    }
+}
+
+fn tabs() -> Vec<SettingsTab> {
+    [("General", GENERAL_TAB)]
+        .into_iter()
+        .chain(nav::pages(slot).into_iter().map(|entry| (entry.title, entry.page)))
+        .chain([("Animation", ANIMATION_TAB), ("About", ABOUT_TAB)])
+        .map(|(title, slot)| SettingsTab { title: title.into(), slot })
+        .collect()
+}
+
 pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
     let state: Shared = Rc::new(RefCell::new(State::new(context)));
     let settings = window.global::<Settings>();
@@ -264,6 +291,7 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
     settings.set_fullscreen(context.state.fullscreen());
 
     settings.set_licenses(LICENSES.into());
+    settings.set_tabs(ModelRc::new(VecModel::from(tabs())));
     settings.set_can_open_files(platform::OPEN_FOLDER);
     settings.set_forms(ModelRc::new(VecModel::from((0..cat_files::FORM_COUNT).map(|form| SharedString::from(cat_files::form_name(form))).collect::<Vec<_>>())));
 

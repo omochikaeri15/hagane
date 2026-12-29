@@ -17,6 +17,7 @@ use iced::widget::{
 use iced::{Alignment, Element, Length, Size, Task, Theme};
 
 use foundry::common::game::region::Region;
+use foundry::common::nav;
 use foundry::domains::cat::files as cat_files;
 use foundry::systems::treasure::Catalog;
 use foundry::domains::sandbox::keybind::Bind;
@@ -61,6 +62,25 @@ pub enum Tab {
     Animation,
     AddOns,
     About,
+}
+
+impl Tab {
+    const fn of(spot: nav::Page) -> Option<Self> {
+        match spot {
+            nav::Page::Sandbox => Some(Self::Sandbox),
+            nav::Page::Cats => Some(Self::Cats),
+            nav::Page::Enemies => Some(Self::Enemies),
+            nav::Page::Stages => Some(Self::Stages),
+            nav::Page::Seedtrack => Some(Self::Seedtrack),
+            nav::Page::Mods => Some(Self::Mods),
+            nav::Page::Studio => Some(Self::Studio),
+            nav::Page::Utilities => Some(Self::Utilities),
+            nav::Page::Import => Some(Self::Import),
+            nav::Page::Files => Some(Self::Files),
+            nav::Page::Mining => Some(Self::Mining),
+            nav::Page::Home | nav::Page::Prototype | nav::Page::Manual | nav::Page::Settings => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -604,23 +624,10 @@ impl State {
     fn view_sidebar<'a>(&'a self) -> Element<'a, Message> {
         const SIDEBAR_WIDTH: f32 = 110.0;
 
-        let tabs = [
-            (Tab::General, "General"),
-            (Tab::Sandbox, "Sandbox"),
-            (Tab::Cats, "Cats"),
-            (Tab::Enemies, "Enemies"),
-            (Tab::Stages, "Stages"),
-            (Tab::Seedtrack, "Seedtrack"),
-            (Tab::Mods, "Mods"),
-            (Tab::Files, "Files"),
-            (Tab::Import, "Import"),
-            (Tab::Mining, "Mining"),
-            (Tab::Studio, "Studio"),
-            (Tab::Utilities, "Tools"),
-            (Tab::Animation, "Animation"),
-            (Tab::AddOns, "Add-Ons"),
-            (Tab::About, "About"),
-        ];
+        let tabs = [(Tab::General, "General")]
+            .into_iter()
+            .chain(nav::pages(Tab::of).into_iter().map(|entry| (entry.page, entry.title)))
+            .chain([(Tab::Animation, "Animation"), (Tab::AddOns, "Add-Ons"), (Tab::About, "About")]);
 
         let mut tab_list = column![].spacing(4);
 

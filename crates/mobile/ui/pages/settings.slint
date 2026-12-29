@@ -15,11 +15,12 @@ export struct ChapterFold { title: string, slot: int, open: bool, sets: [Treasur
 export struct KeyRow { region: string, key: string, iv: string, key-valid: bool, iv-valid: bool }
 export struct RuleRow { pattern: string, extension: string, handling: int, languages: string }
 export struct LangToggle { code: string, enabled: bool }
+export struct SettingsTab { title: string, slot: int }
 
 export global Settings {
     in-out property <int> tab;
     in-out property <bool> tabs-open;
-    in property <[string]> tabs: ["General", "Sandbox", "Cats", "Enemies", "Stages", "Mods", "Files", "Import", "Tools", "Animation", "About"];
+    in property <[SettingsTab]> tabs;
 
     in property <bool> logging;
     in property <string> logs-label: "Download Logs";
@@ -539,12 +540,12 @@ component Tabs inherits Panel {
     VerticalLayout {
         padding: 8px;
         spacing: 4px;
-        for tab[index] in Settings.tabs: Rectangle {
+        for tab in Settings.tabs: Rectangle {
             height: 36px;
             border-radius: Theme.radius-sm;
-            background: Settings.tab == index ? Theme.primary : (press.pressed ? Theme.bg-strongest : Theme.bg-strong);
-            Text { text: tab; color: Settings.tab == index ? Theme.white : Theme.text; font-size: 14px; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
-            press := Tap { enabled: !Shell.swiping; tapped => { Settings.tab-set(index); Settings.tabs-open = false; } }
+            background: Settings.tab == tab.slot ? Theme.primary : (press.pressed ? Theme.bg-strongest : Theme.bg-strong);
+            Text { text: tab.title; color: Settings.tab == tab.slot ? Theme.white : Theme.text; font-size: 14px; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
+            press := Tap { enabled: !Shell.swiping; tapped => { Settings.tab-set(tab.slot); Settings.tabs-open = false; } }
         }
     }
 }

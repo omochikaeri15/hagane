@@ -5,6 +5,7 @@ use dioxus::prelude::*;
 use tracing::{info, warn};
 
 use codex::chapter::treasure::ARC_SLOTS;
+use foundry::common::nav;
 use foundry::common::system::logs::{self, Outcome};
 use foundry::domains::cat::files as cat_files;
 use foundry::domains::sandbox::keybind::Bind;
@@ -91,16 +92,36 @@ enum Tab {
     About,
 }
 
-const TABS: [(Tab, &str); 8] = [
-    (Tab::General, "General"),
-    (Tab::Cats, "Cats"),
-    (Tab::Enemies, "Enemies"),
-    (Tab::Stages, "Stages"),
-    (Tab::Sandbox, "Sandbox"),
-    (Tab::Mods, "Mods"),
-    (Tab::Animation, "Animation"),
-    (Tab::About, "About"),
-];
+impl Tab {
+    const fn of(spot: nav::Page) -> Option<Self> {
+        match spot {
+            nav::Page::Sandbox => Some(Self::Sandbox),
+            nav::Page::Cats => Some(Self::Cats),
+            nav::Page::Enemies => Some(Self::Enemies),
+            nav::Page::Stages => Some(Self::Stages),
+            nav::Page::Mods => Some(Self::Mods),
+            nav::Page::Home
+            | nav::Page::Seedtrack
+            | nav::Page::Studio
+            | nav::Page::Utilities
+            | nav::Page::Prototype
+            | nav::Page::Import
+            | nav::Page::Files
+            | nav::Page::Mining
+            | nav::Page::Manual
+            | nav::Page::Settings => None,
+        }
+    }
+
+    fn listed() -> Vec<(Self, &'static str)> {
+        [(Self::General, "General")]
+            .into_iter()
+            .chain(nav::pages(Self::of).into_iter().map(|entry| (entry.page, entry.title)))
+            .chain([(Self::Animation, "Animation"), (Self::About, "About")])
+            .collect()
+    }
+}
+
 const HIT_FADE_HINT: &str = "How many frames a hit box stays lit after its hit lands";
 const SYSTEM_HEIGHT_HINT: &str = "How tall the boxes under the unit may grow, 3 at the least";
 const SYSTEM_OFFSET_HINT: &str = "Moves the boxes up from the ground by this much, or down when negative";
@@ -241,7 +262,7 @@ pub(crate) fn Settings() -> Element {
             }
             Drawer { open: tabs_open,
                 div { class: "settings-tabs",
-                    for (which, label) in TABS {
+                    for (which, label) in Tab::listed() {
                         button {
                             class: if current == which { "list-row filled selected settings-tab" } else { "list-row filled settings-tab" },
                             onclick: move |_| {
