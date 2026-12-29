@@ -9,7 +9,7 @@ Open the cat list and tap a unit to add it to the lineup. You can also tap an em
 
 Drag a unit to another cell to move it, or drag it outside the lineup to remove it.
 
-To change a unit, double tap on their icon. This opens a popup where you can change its form, level, talents, and talent orbs. Changes to a Unit are remembered, and the next time you add that unit to another lineup, its status will be restored.
+To change a unit, tap on their icon. This opens a popup where you can change its form, level, talents, and talent orbs. Changes to a Unit are remembered, and the next time you add that unit to another lineup, its status will be restored.
 
 ### Combos
 You can add a cat combo to the lineup by double tapping it. Any cat combos that a stage restricts will be highlighted red, and active cat combos will be highlighted green.

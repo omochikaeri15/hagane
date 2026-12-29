@@ -62,7 +62,6 @@ const ORB_STEP: f32 = 0.55;
 const COIN_SIZE: f32 = 18.0;
 const SLOT_ORB_SIZE: f32 = 44.0;
 const FIRST_TALENT_FORM: usize = 2;
-const DOUBLE_CLICK_MS: f64 = 400.0;
 const NP_ICON: &str = "gatyaitemD_07_f.png";
 const FORM_LETTERS: [char; 4] = ['f', 'c', 's', 'u'];
 const CROWN_GLYPH: &str = "\u{1F732}";
@@ -368,7 +367,6 @@ pub(crate) fn Replays(globals: Shared, cats: Option<Cats>) -> Element {
     let mut open: Signal<Option<usize>> = use_signal(|| None);
     let summons = popup::summons();
     let mut shown: Signal<Option<Rc<CatEntry>>> = use_signal(|| None);
-    let mut clicked: Signal<Option<(usize, f64)>> = use_signal(|| None);
     let latest = battle.viewed();
     let picked = (battle.picked)();
     let folder = (battle.folder)();
@@ -714,7 +712,6 @@ pub(crate) fn Replays(globals: Shared, cats: Option<Cats>) -> Element {
                                             let icon = icon_of(held);
                                             let fallback = format!("{:0width$}-{}", held.id, held.form + 1, width = id_width);
                                             let coin = coin.clone().filter(|_| held.talented);
-                                            let presser = platform.clone();
                                             let seeded = held.clone();
                                             let roster = roster.clone();
                                             let recorded = Rc::clone(&recorded);
@@ -726,37 +723,30 @@ pub(crate) fn Replays(globals: Shared, cats: Option<Cats>) -> Element {
                                                     class: "deck-cell filled clickable",
                                                     style: "{size_style}",
                                                     onclick: move |_| {
-                                                        let now = presser.host().now();
-                                                        let doubled = clicked.take().is_some_and(|(held, at)| held == slot && now - at <= DOUBLE_CLICK_MS);
+                                                        if let Some((roster, cat)) = roster.as_ref().and_then(|roster| Some((roster, roster.iter().find(|cat| cat.id == seeded.id)?))) {
+                                                            let (grants, treasure) = recorded.as_ref().as_ref().and_then(|(map_id, crown, picks, levels)| {
+                                                                let board = Board::load(tables.0.context(), roster, *map_id, *crown)?;
+                                                                let run = board.run_from(&picks.roster, &picks.bonuses, picks.cannon, &picks.registered);
 
-                                                        if doubled {
-                                                            if let Some((roster, cat)) = roster.as_ref().and_then(|roster| Some((roster, roster.iter().find(|cat| cat.id == seeded.id)?))) {
-                                                                let (grants, treasure) = recorded.as_ref().as_ref().and_then(|(map_id, crown, picks, levels)| {
-                                                                    let board = Board::load(tables.0.context(), roster, *map_id, *crown)?;
-                                                                    let run = board.run_from(&picks.roster, &picks.bonuses, picks.cannon, &picks.registered);
+                                                                Some((board.grants(&run, seeded.id), board.treasure(&tables.0.catalog, levels)))
+                                                            }).unzip();
+                                                            let treasure = treasure.or_else(|| recorded.as_ref().as_ref().map(|(.., levels)| Bonus::from_levels(&tables.0.catalog, levels)));
+                                                            let mut cat = cat.clone();
 
-                                                                    Some((board.grants(&run, seeded.id), board.treasure(&tables.0.catalog, levels)))
-                                                                }).unzip();
-                                                                let treasure = treasure.or_else(|| recorded.as_ref().as_ref().map(|(.., levels)| Bonus::from_levels(&tables.0.catalog, levels)));
-                                                                let mut cat = cat.clone();
-
-                                                                if let Some(grants) = grants.as_ref() {
-                                                                    cat.talent_data = (!grants.talent.groups.is_empty()).then(|| grants.talent.clone());
-                                                                }
-
-                                                                let levels = grants.as_ref().map_or_else(|| talent_levels(&cat, &seeded.talents), |grants| grants.levels.clone());
-
-                                                                cat_state.seed(&cat, seeded.form, &seeded.inspected, &levels, &seeded.slots);
-                                                                cat_state.granted.set(grants.map(Rc::new));
-                                                                cat_state.treasure.set(treasure);
-                                                                shown.set(Some(Rc::new(cat)));
+                                                            if let Some(grants) = grants.as_ref() {
+                                                                cat.talent_data = (!grants.talent.groups.is_empty()).then(|| grants.talent.clone());
                                                             }
 
-                                                            open.set(Some(slot));
-                                                            summons.call();
-                                                        } else {
-                                                            clicked.set(Some((slot, now)));
+                                                            let levels = grants.as_ref().map_or_else(|| talent_levels(&cat, &seeded.talents), |grants| grants.levels.clone());
+
+                                                            cat_state.seed(&cat, seeded.form, &seeded.inspected, &levels, &seeded.slots);
+                                                            cat_state.granted.set(grants.map(Rc::new));
+                                                            cat_state.treasure.set(treasure);
+                                                            shown.set(Some(Rc::new(cat)));
                                                         }
+
+                                                        open.set(Some(slot));
+                                                        summons.call();
                                                     },
                                                     match icon {
                                                         Some(url) => rsx! { Pic { url, class: "deck-face" } },

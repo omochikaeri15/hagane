@@ -7,7 +7,6 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::image::Handle;
@@ -77,7 +76,6 @@ const EDGE_ALPHA: f32 = 0.25;
 const ORB_SIZE: f32 = 26.0;
 const ORB_STEP: f32 = 0.55;
 const COIN_SIZE: f32 = 18.0;
-const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 const NP_ICON: &str = "gatyaitemD_07_f.png";
 const FORM_LETTERS: [char; 4] = ['f', 'c', 's', 'u'];
 const SHARE_WIDTH: f32 = 100.0;
@@ -194,7 +192,6 @@ pub struct State {
     inspector: cat::State,
     unit_popup: popup::State,
     open: Option<usize>,
-    clicked: Option<(usize, Instant)>,
     search: String,
     rename: String,
     manage: manage::State,
@@ -696,15 +693,6 @@ impl State {
                 Task::none()
             }
             Message::Press(slot) => {
-                let now = Instant::now();
-                let doubled = self.clicked.take().is_some_and(|(held, at)| held == slot && now.duration_since(at) <= DOUBLE_CLICK);
-
-                if !doubled {
-                    self.clicked = Some((slot, now));
-
-                    return Task::none();
-                }
-
                 self.open_unit(slot, ctx);
 
                 Task::none()

@@ -19,7 +19,7 @@ use crate::widget::{Drawer, Popup, Slider, Tip, drawer, popup};
 
 use super::combos;
 
-use super::lineup::{landing, Cargo, Drag, Landing, Metrics, SandboxRoster, BADGE_SIZE, CARD_BORDER, COLUMNS, CONFIRM_MS, DOUBLE_CLICK_MS, LEVEL_SIZE, RIPE_MS, SLACK, TOUCH, UNIT_WIDTH};
+use super::lineup::{landing, Cargo, Drag, Landing, Metrics, SandboxRoster, BADGE_SIZE, CARD_BORDER, COLUMNS, CONFIRM_MS, LEVEL_SIZE, RIPE_MS, SLACK, TOUCH, UNIT_WIDTH};
 use super::state::{self, SandboxState};
 use super::{Cats, Dialog, Ruled};
 
@@ -96,7 +96,6 @@ pub(crate) fn Editor(board: Held, cats: Cats, globals: Shared, ruled: Ruled, sta
     let mut plan_held: Signal<Option<Arrangement>> = use_signal(|| None);
     let mut viewing: Signal<Option<u32>> = use_signal(|| None);
     let summons = popup::summons();
-    let mut clicked: Signal<Option<(Cell, f64)>> = use_signal(|| None);
     let mut deck_origin: Signal<Option<(f64, f64)>> = use_signal(|| None);
     let mut deck_mount: Signal<Option<MountedEvent>> = use_signal(|| None);
     let mut area = use_signal(|| (0f32, 0f32));
@@ -278,15 +277,8 @@ pub(crate) fn Editor(board: Held, cats: Cats, globals: Shared, ruled: Ruled, sta
                 Drag::Pressed { cargo: Cargo::Fresh(id), .. } if *drawers.compact.peek() => edit(&platform, sandbox, &board.0, |board, run| board.add_over(run, id)),
                 Drag::Pressed { cargo: Cargo::Fresh(id), .. } => edit(&platform, sandbox, &board.0, |board, run| board.add(run, id)),
                 Drag::Pressed { cargo: Cargo::Held(cell), .. } => {
-                    let now = platform.host().now();
-                    let doubled = clicked.peek().is_some_and(|(held, at)| held == cell && now - at <= DOUBLE_CLICK_MS);
-
-                    clicked.set((!doubled).then_some((cell, now)));
-
-                    if doubled {
-                        viewing.set(lineup.get(cell).map(|member| member.id));
-                        summons.call();
-                    }
+                    viewing.set(lineup.get(cell).map(|member| member.id));
+                    summons.call();
                 }
                 Drag::Moving { cargo, lifted, landing: Landing::Cell(..), .. } => {
                     let Some(plan) = plan else {
@@ -373,7 +365,6 @@ pub(crate) fn Editor(board: Held, cats: Cats, globals: Shared, ruled: Ruled, sta
 
                         drag.set(Drag::Idle);
                         plan_held.set(None);
-                        clicked.set(None);
                         edit(&sleeper, sandbox, &board.0, |board, run| board.toggle_registered(run, unit));
                     });
                 },

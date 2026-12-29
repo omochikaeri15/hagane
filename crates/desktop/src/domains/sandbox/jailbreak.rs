@@ -31,7 +31,7 @@ use crate::widget::{fallback_icon, hover_hint, list_row, popup, smooth_scroll};
 use super::combos;
 use crate::common::glyphs::Clipper;
 
-use super::lineup::{cell_badge, cell_frame, cell_outline, deck_card, name_clipper, Landing, Metrics, BADGE_SIZE, CARD_GAP, DOUBLE_CLICK, GHOST_ALPHA, LEFT_WIDTH, LEVEL_SIZE, NAME_SIZE, PANEL_PADDING, RIGHT_WIDTH, RIPE, SAVED_GAP, SAVED_PADDING, SLACK, TOP_PAD};
+use super::lineup::{cell_badge, cell_frame, cell_outline, deck_card, name_clipper, Landing, Metrics, BADGE_SIZE, CARD_GAP, GHOST_ALPHA, LEFT_WIDTH, LEVEL_SIZE, NAME_SIZE, PANEL_PADDING, RIGHT_WIDTH, RIPE, SAVED_GAP, SAVED_PADDING, SLACK, TOP_PAD};
 
 const GLOBAL_POPUP: popup::Spec = popup::Spec::new(popup::Kind::SandboxJailbreakGlobal, Size::new(700.0, 480.0));
 const CAT_POPUP: popup::Spec = popup::Spec::new(popup::Kind::SandboxJailbreakCat, Size::new(700.0, 480.0));
@@ -187,7 +187,6 @@ pub struct State {
     plan: Option<Arrangement>,
     area: Size,
     metrics: Metrics,
-    clicked: Option<(Cell, Instant)>,
     holding: Confirm<Cell>,
     icons: HashMap<(u32, usize), Handle>,
     decoded: header_icon::Cache,
@@ -235,7 +234,6 @@ impl Default for State {
             plan: None,
             area: Size::ZERO,
             metrics: Metrics::with_actions(1.0),
-            clicked: None,
             holding: Confirm::default(),
             icons: HashMap::new(),
             decoded: header_icon::Cache::default(),
@@ -733,7 +731,6 @@ impl State {
                 {
                     self.drag = Drag::Idle;
                     self.plan = None;
-                    self.clicked = None;
                     self.edit(&mut app_state.sandbox.config, |board, run| board.toggle_registered(run, unit));
                 }
 
@@ -748,15 +745,8 @@ impl State {
                 match settled {
                     Drag::Pressed { cargo: Cargo::Fresh(id), .. } => self.edit(&mut app_state.sandbox.config, |board, run| board.add(run, id)),
                     Drag::Pressed { cargo: Cargo::Held(cell), .. } => {
-                        let now = Instant::now();
-                        let doubled = self.clicked.is_some_and(|(held, at)| held == cell && now.duration_since(at) <= DOUBLE_CLICK);
-
-                        self.clicked = (!doubled).then_some((cell, now));
-
-                        if doubled {
-                            self.view_unit(cell, ctx);
-                            popup::raise(UNIT_POPUP.kind());
-                        }
+                        self.view_unit(cell, ctx);
+                        popup::raise(UNIT_POPUP.kind());
                     }
                     Drag::Moving { cargo, landing: Landing::Cell(..), lifted, .. } if let Some(plan) = plan => {
                         let fresh = match cargo {

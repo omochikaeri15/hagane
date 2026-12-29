@@ -35,7 +35,6 @@ use super::state::{self, SandboxState};
 use super::{Cats, Dialog, Ruled, combos};
 
 pub(super) const RIPE_MS: f64 = 160.0;
-pub(super) const DOUBLE_CLICK_MS: f64 = 400.0;
 pub(super) const SLACK: f64 = 6.0;
 const FIRST_TALENT_FORM: usize = 2;
 pub(super) const COLUMNS: usize = 5;
@@ -332,7 +331,6 @@ pub(crate) fn Editor(cats: Cats, globals: Shared, rules: Ruled, altar: Option<u3
     let mut deck_origin: Signal<Option<(f64, f64)>> = use_signal(|| None);
     let mut deck_mount: Signal<Option<MountedEvent>> = use_signal(|| None);
     let mut area = use_signal(|| (0f32, 0f32));
-    let mut clicked: Signal<Option<(Cell, f64)>> = use_signal(|| None);
     let mut roster_open = use_signal(|| false);
     let mut saved_open = use_signal(|| false);
     let drawers = drawer::drawers();
@@ -438,7 +436,7 @@ pub(crate) fn Editor(cats: Cats, globals: Shared, rules: Ruled, altar: Option<u3
                         plan_held.set(None);
 
                         Drag::Idle
-                    } else if (scrolling && across > SLACK) || (!scrolling && (strayed || now - since >= RIPE_MS)) {
+                    } else if (scrolling && across > SLACK) || (!scrolling && (strayed || (matches!(cargo, Cargo::Fresh(_)) && now - since >= RIPE_MS))) {
                         let landing = landing(at, origin, metrics);
                         let lifted = match cargo {
                             Cargo::Held(cell) => Some(cell),
@@ -472,7 +470,6 @@ pub(crate) fn Editor(cats: Cats, globals: Shared, rules: Ruled, altar: Option<u3
         })
     };
     let released = {
-        let platform = platform.clone();
         let recruiter = recruiter.clone();
         let tools = editing_tools.clone();
         let cats = Rc::clone(&cats.0);
@@ -484,7 +481,6 @@ pub(crate) fn Editor(cats: Cats, globals: Shared, rules: Ruled, altar: Option<u3
 
             let settled = std::mem::take(&mut *drag.write());
             let plan = plan_held.take();
-            let now = platform.host().now();
 
             match settled {
                 Drag::Pressed { cargo: Cargo::Fresh(id), .. } => {
@@ -497,21 +493,15 @@ pub(crate) fn Editor(cats: Cats, globals: Shared, rules: Ruled, altar: Option<u3
                     });
                 }
                 Drag::Pressed { cargo: Cargo::Held(cell), .. } => {
-                    let doubled = clicked.peek().is_some_and(|(held, at)| held == cell && now - at <= DOUBLE_CLICK_MS);
+                    let member = sandbox.peek().roster.current().and_then(|lineup| lineup.get(cell).cloned());
 
-                    clicked.set((!doubled).then_some((cell, now)));
-
-                    if doubled {
-                        let member = sandbox.peek().roster.current().and_then(|lineup| lineup.get(cell).cloned());
-
-                        if let Some(member) = member
-                            && let Some(cat) = cats.iter().find(|cat| cat.id == member.id)
-                        {
-                            cat_state.seed(cat, member.form, &member.level, &member.talents, &member.orbs);
-                            editing.set(Some(member.id));
-                            orb_slot.set(None);
-                            summons.call();
-                        }
+                    if let Some(member) = member
+                        && let Some(cat) = cats.iter().find(|cat| cat.id == member.id)
+                    {
+                        cat_state.seed(cat, member.form, &member.level, &member.talents, &member.orbs);
+                        editing.set(Some(member.id));
+                        orb_slot.set(None);
+                        summons.call();
                     }
                 }
                 Drag::Moving { cargo, landing: Landing::Cell(..), .. } => {

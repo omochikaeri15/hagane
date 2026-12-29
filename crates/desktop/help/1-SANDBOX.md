@@ -7,7 +7,7 @@ You can create and manage many lineups using the list on the right, with create,
 ### Unit
 You can add Units by using the cat list on the left, through either click or drag. The Bench is a store detached from the battle where you can put units you often swap between. Cats will show their level, cost, talent orbs, and whether they have any talents, as well as if the stage's current restriction affects them.
 
-To change a unit, double-click on their icon. Any changes made under this page will apply to the Unit in your lineup. Under "Abilities" there is also a custom Orbs section that lets you set talent orbs for your Units.
+To change a unit, click on their icon. Any changes made under this page will apply to the Unit in your lineup. Under "Abilities" there is also a custom Orbs section that lets you set talent orbs for your Units.
 
 Changes to a Unit are remembered, and the next time you select that unit under another lineup, its status will be restored. For mods, this behavior persists for the last 3 enabled mods only.
 
@@ -56,7 +56,7 @@ Save gameplay to lightweight `bcv` format, or export to other video formats.
 - **Name:** An input field that changes and displays the name of the replay.
 - **Meta:** Lists non-game details about the session.
 - **Game:** Lists details that pertain to the game specifically.
-- **Lineup:** The lineup that the replay uses, double-click units for read-only information. It can also be exported from here.
+- **Lineup:** The lineup that the replay uses, click units for read-only information. It can also be exported from here.
 - **Manage:** Allows you to save the replay to disk and export it to specific formats.
 
 ### Behavior

@@ -57,7 +57,6 @@ const MANAGE_PADDING: f32 = 16.0;
 const SHARED_FORMATS: [Format; 3] = [Format::Image, Format::Yaml, Format::WikiText];
 const MANAGE_WIDTH: f32 = (MANAGE_SPAN - MANAGE_GAP * (SHARED_FORMATS.len() as f32 - 1.0)) / SHARED_FORMATS.len() as f32;
 pub(super) const RIPE: Duration = Duration::from_millis(160);
-pub(super) const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 pub(super) const SLACK: f32 = 6.0;
 const FIRST_TALENT_FORM: usize = 2;
 
@@ -395,7 +394,6 @@ pub struct State {
     priced: HashMap<Cell, Priced>,
     dropped_at: Option<Instant>,
     id_width: usize,
-    clicked: Option<(Cell, Instant)>,
     icons: HashMap<(u32, usize), Handle>,
     decoded: header_icon::Cache,
     coin: Option<Handle>,
@@ -453,7 +451,6 @@ impl State {
             priced: HashMap::new(),
             dropped_at: None,
             id_width: 0,
-            clicked: None,
             icons: HashMap::new(),
             decoded: header_icon::Cache::default(),
             coin: None,
@@ -835,8 +832,9 @@ impl State {
                     Drag::Pressed { cargo, since, from } => {
                         let origin = from.unwrap_or(at);
                         let strayed = (at.x - origin.x).abs() > SLACK || (at.y - origin.y).abs() > SLACK;
+                        let ripe = matches!(cargo, Cargo::Fresh(_)) && since.elapsed() >= RIPE;
 
-                        if strayed || since.elapsed() >= RIPE {
+                        if strayed || ripe {
                             let landing = self.landing(at);
                             let lifted = match cargo {
                                 Cargo::Held(cell) => Some(cell),
@@ -881,12 +879,7 @@ impl State {
                         }
                     }
                     Drag::Pressed { cargo: Cargo::Held(cell), .. } => {
-                        let now = Instant::now();
-                        let doubled = self.clicked.is_some_and(|(held, at)| held == cell && now.duration_since(at) <= DOUBLE_CLICK);
-
-                        self.clicked = (!doubled).then_some((cell, now));
-
-                        if doubled && let Some(lineup) = app_state.sandbox.roster.current() {
+                        if let Some(lineup) = app_state.sandbox.roster.current() {
                             self.open(cell, lineup, &ctx.vault.vfs);
                         }
                     }
