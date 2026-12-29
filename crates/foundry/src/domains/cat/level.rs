@@ -1,4 +1,5 @@
 const JOIN: char = '+';
+const PREFIX: &str = "Lv";
 
 pub fn typable(text: &str) -> bool {
     text.chars().all(|glyph| glyph.is_ascii_digit() || glyph == JOIN)
@@ -39,6 +40,13 @@ pub fn within(level: i32, caps: Option<(u32, u32)>) -> i32 {
     level.clamp(1, ceiling)
 }
 
+pub fn limit(caps: (u32, u32)) -> String {
+    match caps {
+        (top, 0) => format!("{PREFIX}{top}"),
+        (top, extra) => format!("{PREFIX}{top}{JOIN}{extra}"),
+    }
+}
+
 pub fn capped(text: &str, caps: Option<(u32, u32)>) -> String {
     let Some((top, extra)) = caps else {
         return text.to_owned();
@@ -66,7 +74,7 @@ pub fn capped(text: &str, caps: Option<(u32, u32)>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{capped, split, total, within};
+    use super::{capped, limit, split, total, within};
 
     const UBER: Option<(u32, u32)> = Some((60, 70));
     const FIXED: Option<(u32, u32)> = Some((1, 0));
@@ -111,6 +119,12 @@ mod tests {
         assert_eq!(within(200, UBER), 130);
         assert_eq!(within(-3, UBER), 1);
         assert_eq!(within(200, None), 200);
+    }
+
+    #[test]
+    fn a_ceiling_is_written_the_way_a_level_is_said() {
+        assert_eq!(limit((60, 70)), "Lv60+70");
+        assert_eq!(limit((1, 0)), "Lv1");
     }
 
     #[test]

@@ -20,6 +20,8 @@ const ARRIVAL_LIMIT_MS: u32 = 10_000;
 const IMAGE_MIME: &str = "image/png";
 const TEXT_MIME: &str = "text/plain";
 const GENERATE_LABEL: &str = "Generate";
+const COPY_LABEL: &str = "Copy Image";
+const DEAD_CLASS: &str = "btn export-btn dead";
 const ARRIVAL_ROUNDS: usize = 3;
 
 pub(crate) struct Statblock {
@@ -267,7 +269,9 @@ pub(crate) fn ExportButtons(request: Callback<(), Option<Shot>>) -> Element {
     rsx! {
         div { class: "export-buttons",
             if can_copy {
-                button { class: class(copy_phase()), disabled: busy, onclick: move |_| run.call(Action::Copy), {label(copy_phase(), "Copy Image", "Copying...", "Copied!")} }
+                button { class: class(copy_phase()), disabled: busy, onclick: move |_| run.call(Action::Copy), {label(copy_phase(), COPY_LABEL, "Copying...", "Copied!")} }
+            } else {
+                button { class: DEAD_CLASS, disabled: true, {COPY_LABEL} }
             }
             button { class: class(save_phase()), disabled: busy, onclick: move |_| run.call(Action::Save), {label(save_phase(), "Export Image", "Exporting...", "Exported!")} }
         }
@@ -641,7 +645,9 @@ pub(crate) fn StageExportButtons(request: Callback<(), Option<Rc<StageSheet>>>) 
 
     rsx! {
         if can_copy {
-            button { class: class(copy_phase()), disabled: busy, onclick: move |_| run.call(Action::Copy), {label(copy_phase(), "Copy Image", "Copying...", "Copied!")} }
+            button { class: class(copy_phase()), disabled: busy, onclick: move |_| run.call(Action::Copy), {label(copy_phase(), COPY_LABEL, "Copying...", "Copied!")} }
+        } else {
+            button { class: DEAD_CLASS, disabled: true, {COPY_LABEL} }
         }
         button { class: class(save_phase()), disabled: busy, onclick: move |_| run.call(Action::Save), {label(save_phase(), "Export Image", "Exporting...", "Exported!")} }
     }

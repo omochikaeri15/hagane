@@ -356,8 +356,6 @@ img { user-select: none; -webkit-user-select: none; }
 .btn-toggle.ruled { box-shadow: inset 0 0 0 2px var(--rule, transparent); }
 .rule-label { width: 118px; padding: 2px 4px; text-align: left; color: var(--text); border-radius: var(--radius-sm); box-shadow: inset 0 0 0 2px var(--rule, transparent); cursor: pointer; }
 .rule-label:hover { background: var(--bg-strong); }
-.rule-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; }
-.rule-chip { padding: 2px 8px; border-radius: var(--radius-sm); box-shadow: inset 0 0 0 2px var(--rule, transparent); }
 .filter-labeled { display: flex; flex-direction: column; gap: 4px; }
 .filter-ability { display: flex; flex-direction: column; gap: 6px; }
 .filter-ability.expanded { padding: 8px; }
@@ -579,6 +577,7 @@ img { user-select: none; -webkit-user-select: none; }
 .export-btn.busy { background: var(--warning); }
 .export-btn.ok { background: var(--success); }
 .export-btn.bad { background: var(--danger); }
+.export-btn.dead { background: var(--bg-strong); color: var(--text); }
 .debug-toggles { display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
 .debug-toggles .toggle { min-height: 18px; gap: 6px; }
 .debug-toggles .toggle-track { width: 36px; height: 18px; }
@@ -734,8 +733,9 @@ img { user-select: none; -webkit-user-select: none; }
 .orb-pile img { pointer-events: none; }
 .orb-tile { position: absolute; top: 0; box-sizing: border-box; width: var(--orb-tile); height: var(--orb-tile); display: flex; align-items: center; justify-content: center; border: var(--orb-rim) solid var(--bg-strong); border-radius: 50%; background: color-mix(in srgb, var(--bg) 70%, #000); color: var(--text); }
 .orb-tile.alert { border-color: var(--danger); }
-.orb-pile.pick:hover .orb-tile:not(.alert) { border-color: var(--bg-strongest); }
-.orb-pile.pick:active .orb-tile:not(.alert) { border-color: var(--bg-weak); }
+.orb-tile.lit { border-color: var(--mark-upper); }
+.orb-pile.pick:hover .orb-tile:not(.alert):not(.lit) { border-color: var(--bg-strongest); }
+.orb-pile.pick:active .orb-tile:not(.alert):not(.lit) { border-color: var(--bg-weak); }
 .orb-plus { font-size: var(--orb-plus); }
 .orb-tag { position: absolute; inset: 0; margin: auto; width: var(--orb-tag-width); height: var(--orb-tag-height); display: flex; align-items: center; justify-content: center; font-size: var(--orb-tag); line-height: 1; border-radius: var(--radius-sm); color: var(--weak-text); white-space: nowrap; }
 .orb-tag.alert { background: var(--danger); color: #fff; }

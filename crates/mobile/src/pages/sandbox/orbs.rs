@@ -9,8 +9,6 @@ use foundry::Vault;
 use foundry::common::gfx;
 use foundry::domains::cat::orbs::{self as orb, Allowance, GRADES, Kind};
 use foundry::domains::cat::scanner::CatEntry;
-use foundry::systems::combat::Mark;
-use foundry::systems::statblock::mark_ring;
 
 use crate::context::Globals;
 use crate::images::Images;
@@ -119,12 +117,13 @@ impl Book {
             .iter()
             .zip(orb::tiles(slots.len()))
             .map(|(slot, tile)| {
-                let icon = slot.orb.and_then(|orb| self.drawn(images, vault, orb, (slot.dim || slot.shut, slot.ringed && !slot.shut)));
+                let icon = slot.orb.and_then(|orb| self.drawn(images, vault, orb, slot.dim || slot.shut));
 
                 OrbSlot {
                     has_icon: icon.is_some(),
                     icon: icon.unwrap_or_default(),
                     shut: slot.shut,
+                    ringed: slot.ringed && !slot.shut,
                     toggle: slot.toggle && !slot.shut,
                     tag: if slot.shut { orb::gate_tag().into() } else { SharedString::default() },
                     left: layout::px(tile.left),
@@ -135,19 +134,19 @@ impl Book {
     }
 
     pub fn face(&self, images: &Images, vault: &Vault, orb: u32) -> Option<Image> {
-        self.drawn(images, vault, orb, (false, false))
+        self.drawn(images, vault, orb, false)
     }
 
-    fn drawn(&self, images: &Images, vault: &Vault, orb: u32, shade: (bool, bool)) -> Option<Image> {
+    fn drawn(&self, images: &Images, vault: &Vault, orb: u32, dim: bool) -> Option<Image> {
         let held = self.orbs.get(orb as usize)?;
         let index = |value: Option<i32>| value.and_then(|value| usize::try_from(value).ok());
 
-        compose(images, vault, index(Some(held.attribute.unwrap_or(UNIVERSAL)))?, index(held.content), index(held.grade_id), shade)
+        compose(images, vault, index(Some(held.attribute.unwrap_or(UNIVERSAL)))?, index(held.content), index(held.grade_id), dim)
     }
 }
 
-fn compose(images: &Images, vault: &Vault, attribute: usize, content: Option<usize>, grade: Option<usize>, (dim, lit): (bool, bool)) -> Option<Image> {
-    let key = format!("orb:{attribute}:{}:{}:{dim}:{lit}", content.map_or(-1, |value| value as i64), grade.map_or(-1, |value| value as i64));
+fn compose(images: &Images, vault: &Vault, attribute: usize, content: Option<usize>, grade: Option<usize>, dim: bool) -> Option<Image> {
+    let key = format!("orb:{attribute}:{}:{}:{dim}", content.map_or(-1, |value| value as i64), grade.map_or(-1, |value| value as i64));
     let layers = [(ATTRIBUTE_SHEET, Some(attribute)), (EFFECT_SHEET, content), (GRADE_SHEET, grade)];
     let sheets: Vec<_> = layers.iter().map(|(sheet, index)| (images.sheets(vault, sheet), *index)).collect();
 
@@ -164,10 +163,6 @@ fn compose(images: &Images, vault: &Vault, attribute: usize, content: Option<usi
 
         if dim {
             gfx::darken(&mut face);
-        }
-
-        if lit && let Some(ring) = mark_ring(Mark::Hit, face.width(), face.height()) {
-            imageops::overlay(&mut face, &ring, 0, 0);
         }
 
         Some(face)

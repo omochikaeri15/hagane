@@ -5,6 +5,7 @@ use slint::ComponentHandle;
 
 use foundry::common::layout::ruler::{Face, Leading, Ruler, Sizing};
 use foundry::common::{assets, layout::{self, fit}};
+use foundry::systems::combat::Mark;
 
 use crate::{AppWindow, Theme};
 
@@ -69,6 +70,10 @@ pub(crate) fn dress(window: &AppWindow) {
     theme.set_orb_gap(px(layout::ORB_GAP));
     theme.set_orb_title(px(layout::ORB_TITLE_SIZE));
     theme.set_orb_plus(px(layout::ORB_PLUS_SIZE));
+
+    if let Some((tone, _)) = Mark::Hit.tones() {
+        theme.set_orb_lit(slint::Color::from_argb_u8(tone[3], tone[0], tone[1], tone[2]));
+    }
     theme.set_orb_tag(px(layout::ORB_TAG_SIZE));
     theme.set_orb_tag_width(px(layout::ORB_TAG_WIDTH));
     theme.set_orb_tag_height(px(layout::ORB_TAG_HEIGHT));

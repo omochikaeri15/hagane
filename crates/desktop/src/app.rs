@@ -491,6 +491,7 @@ pub struct HaganeApp {
     pub current_page: Page,
     pub sidebar_open: bool,
     pub window_size: Size,
+    density: f32,
     window_measured: bool,
     backends_listed: bool,
     active_popups: Vec<ActivePopup>,
@@ -563,6 +564,7 @@ impl Default for HaganeApp {
             current_page: Page::Home,
             sidebar_open: false,
             window_size: Size::new(800.0, 600.0),
+            density: 1.0,
             window_measured: false,
             backends_listed: false,
             active_popups: Vec::new(),
@@ -1067,7 +1069,15 @@ impl HaganeApp {
             "File changes applied"
         );
 
+        self.share_peaks();
+
         Task::batch([files_task, stage_rescan, finder_task, sandbox_task])
+    }
+
+    fn share_peaks(&mut self) {
+        if let Some(peaks) = self.stage_state.fresh_peaks() {
+            self.enemy_state.adopt_peaks(peaks);
+        }
     }
 
     fn refresh_stages(&mut self, before: &StageStore, tables: &[&str], relist: bool) -> Task<Message> {
@@ -1545,6 +1555,7 @@ impl HaganeApp {
                 window::latest().and_then(window::scale_factor).map(Message::WindowScaled)
             }
             Message::WindowScaled(scale) => {
+                self.density = scale;
                 self.sandbox_state.set_density(scale);
 
                 Task::none()
@@ -1913,6 +1924,9 @@ impl HaganeApp {
                 let stages_loaded = matches!(msg, stage::Message::Loaded(..));
                 let global_ctx = GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names };
                 let task = self.stage_state.update(msg, global_ctx).map(Message::Stage);
+
+                self.share_peaks();
+
                 if stages_loaded {
                     self.persist_content();
                 }
@@ -2537,7 +2551,7 @@ impl HaganeApp {
             .map(|view| view.map_or_else(|| Space::new().into(), |view| view.map(Message::Sandbox)))
             .collect();
 
-        host::overlay(
+        let hosted = host::overlay(
             watched,
             iced::widget::Stack::with_children(above).width(iced::Length::Fill).height(iced::Length::Fill).into(),
             host::Feed {
@@ -2551,7 +2565,9 @@ impl HaganeApp {
                 scale: self.app_state.sandbox.render_scale(),
                 padded: self.app_state.sandbox.padded(),
             },
-        )
+        );
+
+        crate::widget::snap(hosted, self.density)
     }
 
     fn sync_sandbox_rules(&mut self) -> Task<Message> {

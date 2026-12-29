@@ -4,7 +4,7 @@ import { SwipeGuard, Tap, DialogKind } from "../shell.slint";
 import { Btn, Tone, Input, Combo, Label, Status, Dialog, Panel, Rule, VRule, Card, OutlinedCard, TapTip } from "../widgets/basics.slint";
 import { Drawer, EdgeGrab } from "../widgets/drawer.slint";
 import { Line, StatCell, HeaderBtn, Lines, StatGrid, HeaderToggle, Zebra } from "../widgets/detail.slint";
-import { FilterIcon, FilterLabeled, RangeField, FilterIconsWrap, FilterLabeledList, RangeRows, RuleLegend } from "../widgets/filter.slint";
+import { FilterIcon, FilterLabeled, RangeField, FilterIconsWrap, FilterLabeledList, RangeRows } from "../widgets/filter.slint";
 import { Shell } from "../shell.slint";
 
 export struct PickRow { label: string, selected: bool }
@@ -686,7 +686,6 @@ component AttributesDialog inherits Dialog {
             spacing: 16px;
             VerticalLayout {
                 spacing: 8px;
-                RuleLegend { }
                 Label { text: "Stats"; font-size: 18px; }
                 HorizontalLayout {
                     spacing: 8px; alignment: start;

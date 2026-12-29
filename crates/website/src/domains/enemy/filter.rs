@@ -13,7 +13,7 @@ use foundry::systems::combat::registry::{DisplayGroup, get_display_def};
 use crate::domains::cat::icons::{self, ICON_SIZE};
 use crate::systems::context::Shared;
 use crate::systems::images;
-use crate::widget::{Popup, RuleLegend, RuleRow, Tip, rule_style};
+use crate::widget::{Popup, RuleRow, Tip, rule_style};
 
 use super::list::Entries;
 use super::state;
@@ -198,7 +198,6 @@ pub(crate) fn Content(available: Found, globals: Shared, filter: Edited, magnifi
     rsx! {
         div { class: "filter-content",
             div { class: "filter-section",
-                RuleLegend {}
                 div { class: "filter-heading", "Stats" }
                 label { class: "level-filter", "Target Magnification:"
                     input { class: "input", r#type: "text", inputmode: "numeric", placeholder: "{magnification_hint}", value: "{filter.mag_input}",

@@ -12,7 +12,7 @@ use foundry::systems::combat::{NameBook, TalentIdentities, present_identities, t
 use crate::systems::context::Shared;
 use crate::systems::images;
 use crate::systems::library::Library;
-use crate::widget::{Popup, RuleLegend, RuleRow, Tip, rule_style};
+use crate::widget::{Popup, RuleRow, Tip, rule_style};
 
 use super::icons::{self, ICON_SIZE};
 use super::list::Entries;
@@ -262,7 +262,6 @@ fn Content(available: Found, globals: Shared) -> Element {
     rsx! {
         div { class: "filter-content",
             div { class: "filter-section",
-                RuleLegend {}
                 div { class: "filter-heading", "Attributes" }
                 div { class: "toggle-row",
                     for (index, label) in RARITY_LABELS.iter().enumerate() {

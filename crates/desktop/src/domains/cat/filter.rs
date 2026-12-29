@@ -17,7 +17,7 @@ use crate::app::theme;
 use crate::common::ability_icon;
 use crate::common::{CustomAssets, SpriteSheet};
 use crate::widget::popup;
-use crate::widget::{fallback_icon, icons_per_row, ringed, rule_legend, rule_range_row, smooth_scroll, ICON_SIZE};
+use crate::widget::{fallback_icon, icons_per_row, ringed, rule_range_row, smooth_scroll, ICON_SIZE};
 
 const STAT_KEYS: [&str; 9] = [
     "Attack", "Dps", "Range", "Atk Cycle (f)", "Hitpoints", "Knockbacks", "Speed", "Cooldown (f)", "Cost",
@@ -308,7 +308,6 @@ impl State {
         }
 
         let content = column![
-            rule_legend(),
             text("Attributes").size(18),
             rarity_row,
             forms_row,

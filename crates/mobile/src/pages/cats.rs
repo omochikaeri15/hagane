@@ -16,7 +16,7 @@ use foundry::common::context::GlobalContext;
 use foundry::common::files::io;
 use foundry::domains::cat::combo::{self, ComboEffects};
 use foundry::domains::cat::filter::evaluation::entity_passes_filter;
-use foundry::domains::cat::filter::{ATTACK_TYPES, CatFilterState, RULES, Rule, TalentFilterMode};
+use foundry::domains::cat::filter::{ATTACK_TYPES, CatFilterState, Rule, TalentFilterMode};
 use foundry::domains::cat::game::stats::{get_final_stats, seeded_level};
 use foundry::domains::sandbox::jailbreak::Grants;
 use foundry::domains::cat::level;
@@ -45,7 +45,7 @@ use crate::pages::detail::{self, IMG015, IMG022};
 use crate::pages::enemies::{ability_schema, identity_code, identity_from_code};
 use crate::pages::{Context, sandbox};
 use crate::roster::{Entry, Roster};
-use crate::{AbilityIcon, AbilityLine, AppWindow, Cats, ComboCard, ComboEffect, ComboSlot, DialogKind, FilterIcon, FilterLabeled, HeaderBtn, Material, Page, RangeField, RuleChip, Rules, Sandbox, Shell, StatCell, TalentRow, Tone};
+use crate::{AbilityIcon, AbilityLine, AppWindow, Cats, ComboCard, ComboEffect, ComboSlot, DialogKind, FilterIcon, FilterLabeled, HeaderBtn, Material, Page, RangeField, Sandbox, Shell, StatCell, TalentRow, Tone};
 
 const FORM_LABELS: [&str; 4] = ["Normal", "Evolved", "True", "Ultra"];
 const EXPORT_FORMATS: [Format; 3] = [Format::Image, Format::Yaml, Format::WikiText];
@@ -294,16 +294,16 @@ pub fn flip_orb(ui: &AppWindow, state: &Shared, context: &Rc<Context>, slot: usi
         let held = state.borrow();
         let cat = held.selected.and_then(|id| held.cat(id));
 
-        cat.filter(|_| held.versus).and_then(|cat| held.worn(&cat, &vault).into_iter().find(|worn| worn.slot == slot)?.switch())
+        cat.filter(|_| held.versus).and_then(|cat| held.worn(&cat, &vault).into_iter().find(|worn| worn.slot == slot && worn.switch().is_some()))
     };
-    let Some(switch) = flip else {
+    let Some(worn) = flip else {
         return false;
     };
 
     {
         let mut held = state.borrow_mut();
 
-        held.switches = held.switches.flipped(switch, held.lens.mode);
+        held.switches = worn.flipped(held.switches, held.lens.mode);
     }
 
     refresh(ui, state, context);
@@ -1050,10 +1050,6 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
 fn wire_filter(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
     let cats = window.global::<Cats>();
     let on = |state: &Shared, context: &Rc<Context>, window: &AppWindow| (Rc::clone(state), Rc::clone(context), window.as_weak());
-    let chips: Vec<RuleChip> = RULES.iter().map(|rule| RuleChip { label: rule.label().into(), tone: rule_tone(*rule) }).collect();
-
-    window.global::<Rules>().set_chips(ModelRc::new(VecModel::from(chips)));
-
     fn edited(ui: &AppWindow, held: &Shared, ctx: &Rc<Context>, change: impl FnOnce(&mut CatFilterState)) {
         let active = with_filter(held, ctx, |filter| {
             change(filter);
@@ -1905,9 +1901,10 @@ fn export(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
     let finished = move |_: &AppWindow| landing.borrow_mut().exporting = false;
     let face: detail::Face = Rc::new(set_export_face);
     let global = GlobalContext { treasure: &treasure, ..globals.context(&vault) };
-    let format = EXPORT_FORMATS.get(usize::from(context.memory.get().cat_export_format)).copied().unwrap_or_default();
+    let picked = EXPORT_FORMATS.get(usize::from(context.memory.get().cat_export_format)).copied().unwrap_or_default();
+    let format = if tab == Tab::Abilities { picked } else { Format::Image };
 
-    if tab == Tab::Details && format == Format::Image {
+    if tab == Tab::Details {
         state.borrow_mut().exporting = true;
         return detail::export_details(ui, context, cat_statblock::details(&cat, form, global), face, finished);
     }
@@ -1983,6 +1980,8 @@ fn show_dials(cats: &Cats<'_>, stats: &Entity, seen: Lens) {
 
 pub fn set_export_face(ui: &AppWindow, label: &str, tone: Tone) {
     let cats = ui.global::<Cats>();
+    cats.set_image_label(label.into());
+
     let label = if label == detail::EXPORT_IDLE { GENERATE } else { label };
 
     cats.set_export_label(label.into());

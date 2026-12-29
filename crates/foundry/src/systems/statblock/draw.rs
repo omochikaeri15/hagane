@@ -17,6 +17,7 @@ use super::board::{pt, px, rise, RADIUS_SM};
 
 const COLOR_CLEAR: Rgba<u8> = Rgba([0, 0, 0, 0]);
 pub(super) const MARK_WIDTH: f32 = 2.0;
+const SOCKET_FINE: u32 = 4;
 
 const SUPERSCRIPT_SHRINK: f32 = layout::RAISED_SHRINK / Face::NOTO.rise();
 const SUPERSCRIPT_FLOOR: f32 = 1.0 / Face::NOTO.rise();
@@ -147,6 +148,17 @@ pub(super) fn ring(width: u32, height: u32, radius: i32, border: i32, (upper, lo
     }
 
     layer
+}
+
+pub(super) fn socket(side: u32, rim: u32, edge: Rgba<u8>, fill: Rgba<u8>) -> RgbaImage {
+    let wide = side.max(1) * SOCKET_FINE;
+    let middle = (wide / 2) as i32;
+    let mut layer = RgbaImage::new(wide, wide);
+
+    imageproc::drawing::draw_filled_circle_mut(&mut layer, (middle, middle), middle - 1, edge);
+    imageproc::drawing::draw_filled_circle_mut(&mut layer, (middle, middle), middle - 1 - (rim * SOCKET_FINE) as i32, fill);
+
+    image::imageops::resize(&layer, side.max(1), side.max(1), image::imageops::FilterType::Triangle)
 }
 
 pub fn mark_ring(mark: Mark, width: u32, height: u32) -> Option<RgbaImage> {

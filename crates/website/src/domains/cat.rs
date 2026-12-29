@@ -741,11 +741,11 @@ pub(crate) fn Detail(cat: SelectedCat, globals: Shared, #[props(default)] extra:
                                     div { class: "vrule tall snug" }
                                     {picker}
                                 },
-                                DetailTab::Details => rsx! { {picker} },
+                                DetailTab::Details => rsx! { export::ExportButtons { request: shot } },
                                 DetailTab::Talents => rsx! {
                                     talents::Header { cat: SelectedCat(Rc::clone(&cat)), globals: globals.clone() }
                                     div { class: "vrule tall snug" }
-                                    {picker}
+                                    export::ExportButtons { request: shot }
                                 },
                             }
                         }

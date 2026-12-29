@@ -914,12 +914,11 @@ pub(crate) fn Replays(globals: Shared, cats: Option<Cats>) -> Element {
         if let Some((held, cat)) = opened {
             {
                 let marks = cat_state.orb_marks(&cat, held.form, &globals);
-                let flip = EventHandler::new(move |switch: Switch| {
+                let flip = EventHandler::new(move |(switch, on): (Switch, bool)| {
                     let mut switches = cat_state.switches;
-                    let mode = cat_state.lens.peek().mode;
-                    let flipped = switches.peek().flipped(switch, mode);
+                    let turned = (*switches.peek()).set(switch, on);
 
-                    switches.set(flipped);
+                    switches.set(turned);
                 });
                 let header = (held.form >= FIRST_TALENT_FORM && !held.slots.is_empty()).then(|| orbs::header(&shelf, &held.slots, &marks, None, Some(flip)));
                 let title = cat.display_name(held.form);

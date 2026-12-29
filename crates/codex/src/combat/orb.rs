@@ -112,6 +112,10 @@ impl Worn {
 
         self.switch().is_some_and(|switch| switches.held(switch).unwrap_or(fallback))
     }
+
+    pub fn flipped(&self, switches: Switches, mode: Mode) -> Switches {
+        self.switch().map_or(switches, |switch| switches.set(switch, !self.toggled(switches, mode)))
+    }
 }
 
 pub fn bits(foe: Foe) -> u32 {
@@ -220,6 +224,19 @@ mod tests {
 
     fn orb(content: i32, mask: u32, grade: i32, values: &[i32]) -> Worn {
         Worn { slot: 0, id: 0, content, mask, grade, values: values.to_vec() }
+    }
+
+    // Berserker waits for Max, so in Avg it starts off while its switch would start on. A flip
+    // has to begin from what the orb is doing, or the first one changes nothing.
+    #[test]
+    fn the_first_flip_of_an_orb_changes_it() {
+        let held = orb(BERSERKER, 0, 4, &[]);
+        let none = Switches::default();
+
+        assert!(!held.toggled(none, Mode::Average));
+        assert!(held.toggled(held.flipped(none, Mode::Average), Mode::Average));
+        assert!(!held.toggled(held.flipped(held.flipped(none, Mode::Average), Mode::Average), Mode::Average));
+        assert!(!held.toggled(held.flipped(none, Mode::Maximum), Mode::Maximum));
     }
 
     // A slot marked 1 waits for level 60; any other mark, or none, is open from the start.

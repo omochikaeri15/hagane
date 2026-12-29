@@ -199,9 +199,10 @@ fn seat(board: &mut Board, pen: &Pen<'_, '_>, held: &LineupSeat, icons: &[RgbaIm
     }
 
     let spread = ORB + ORB_STEP * held.orbs.len().saturating_sub(1) as f32;
+    let rim = (orb_tile(ORB) - ORB) / 2.0;
 
     for (index, face) in held.orbs.iter().enumerate() {
-        board.stamp(&sized(face.image.clone(), ORB, ORB), (left + CARD - ORB_INSET - spread + ORB_STEP * index as f32, top + CARD_TALL - ORB_RISE, ORB, ORB));
+        board.socketed(face, (left + CARD - ORB_INSET - spread + ORB_STEP * index as f32 - rim, top + CARD_TALL - ORB_RISE - rim), ORB);
     }
 
     badge(board, pen, (left + BADGE_INSET, top + CARD_TALL - BADGE_RISE), BADGE_SIZE, COLOR_TEXT, &format!("Lv{}", held.level));

@@ -25,6 +25,7 @@ use foundry::domains::enemy::scanner::{self as enemy_scanner, EnemyEntry};
 use foundry::domains::settings::{Settings, SidebarBehavior};
 use foundry::domains::stage::filter::enemy::EnemyFilter;
 use foundry::domains::stage::filter::StageFilterState;
+use foundry::domains::stage::peaks::Peaks;
 use foundry::domains::stage::scanner::{self, StageBundle};
 use foundry::domains::stage::sheet::{self, Savings, Subject};
 use foundry::domains::stage::{fixedlineup as core_fixedlineup, GlobalMapId, GlobalStageId, StageDataState};
@@ -86,6 +87,12 @@ impl std::fmt::Debug for Message {
     }
 }
 
+#[derive(Default)]
+struct Reloaded {
+    reshaped: bool,
+    moved: bool,
+}
+
 pub struct State {
     pub data: StageDataState,
     pub is_sidebar_open: bool,
@@ -106,6 +113,8 @@ pub struct State {
     fixedlineup: fixedlineup::State,
     battleground: battleground::State,
     export: statblock_export::State,
+    peaks: Peaks,
+    peaks_fresh: bool,
 }
 
 impl Default for State {
@@ -130,6 +139,8 @@ impl Default for State {
             fixedlineup: fixedlineup::State::default(),
             battleground: battleground::State::default(),
             export: statblock_export::State::new("Stage"),
+            peaks: Peaks::default(),
+            peaks_fresh: false,
         }
     }
 }
@@ -176,9 +187,17 @@ impl State {
 
     pub(crate) fn reload_maps(&mut self, maps: &[GlobalMapId], vault: &Vault, show_invalid: bool) {
         let mut reshaped = false;
+        let mut moved = false;
 
         for map_id in maps {
-            reshaped |= self.reload_map(map_id, vault, show_invalid);
+            let reloaded = self.reload_map(map_id, vault, show_invalid);
+
+            reshaped |= reloaded.reshaped;
+            moved |= reloaded.moved;
+        }
+
+        if moved {
+            self.survey_peaks();
         }
 
         if reshaped {
@@ -188,12 +207,22 @@ impl State {
         }
     }
 
-    fn reload_map(&mut self, map_id: &GlobalMapId, vault: &Vault, show_invalid: bool) -> bool {
-        let Some(rebuilt) = scanner::scan_single(vault, &map_id.category, map_id.map, show_invalid) else { return false; };
+    fn survey_peaks(&mut self) {
+        self.peaks = Peaks::survey(&self.data.registry);
+        self.peaks_fresh = true;
+    }
+
+    pub(crate) fn fresh_peaks(&mut self) -> Option<&Peaks> {
+        std::mem::take(&mut self.peaks_fresh).then_some(&self.peaks)
+    }
+
+    fn reload_map(&mut self, map_id: &GlobalMapId, vault: &Vault, show_invalid: bool) -> Reloaded {
+        let Some(rebuilt) = scanner::scan_single(vault, &map_id.category, map_id.map, show_invalid) else { return Reloaded::default(); };
 
         let registry = &mut self.data.registry;
         let held = |id: &GlobalStageId| id.category == map_id.category && id.map == map_id.map;
         let before: HashSet<GlobalStageId> = registry.stages.keys().filter(|id| held(id)).cloned().collect();
+        let moved = Peaks::over(registry.stages.iter().filter(|(id, _)| held(id)).map(|(_, stage)| stage)) != Peaks::over(rebuilt.stages.values());
 
         registry.stages.retain(|id, _| !held(id));
         registry.grounds.retain(|id, _| !held(id));
@@ -207,7 +236,7 @@ impl State {
         registry.grounds.extend(rebuilt.grounds);
         registry.addresses.extend(rebuilt.addresses);
 
-        reshaped
+        Reloaded { reshaped, moved }
     }
 
     pub fn set_indexing(&mut self, hydrating: bool) {
@@ -336,6 +365,7 @@ impl State {
                 self.fixedlineup.clear_icons();
                 self.list.invalidate();
                 self.data.registry = bundle.registry;
+                self.survey_peaks();
 
                 let dictionaries = bundle.dictionaries;
                 self.data.enemy_name_registry = dictionaries.enemy_name_registry;

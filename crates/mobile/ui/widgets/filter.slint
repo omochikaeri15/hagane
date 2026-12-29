@@ -6,29 +6,6 @@ import { AbilityIcon, IconBox } from "detail.slint";
 export struct RangeField { label: string, min: string, max: string, owner: int, decimal: bool, tone: color }
 export struct FilterIcon { icon: AbilityIcon, active: bool, name: string, id: int, tone: color }
 export struct FilterLabeled { icon: AbilityIcon, active: bool, name: string, id: int, expanded: bool, ranges: [RangeField], tone: color }
-export struct RuleChip { label: string, tone: color }
-
-export global Rules {
-    in property <[RuleChip]> chips;
-}
-
-export component RuleLegend inherits HorizontalLayout {
-    spacing: 6px;
-    alignment: start;
-    Label { text: "Tap to cycle"; font-size: 12px; weak: true; vertical-alignment: center; }
-    for chip in Rules.chips: Rectangle {
-        height: 22px;
-        border-radius: Theme.radius-sm;
-        border-width: 2px;
-        border-color: chip.tone;
-        HorizontalLayout {
-            padding-left: 8px;
-            padding-right: 8px;
-            Label { text: chip.label; font-size: 12px; wrap: no-wrap; vertical-alignment: center; }
-        }
-    }
-}
-
 component Ring inherits Rectangle {
     in property <color> tone;
     border-radius: Theme.radius-sm;

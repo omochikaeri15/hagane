@@ -8,6 +8,7 @@ pub mod lottery;
 pub mod materials;
 pub mod names;
 pub mod navigate;
+pub mod peaks;
 pub mod files;
 #[cfg(feature = "import")]
 pub(crate) mod patterns;

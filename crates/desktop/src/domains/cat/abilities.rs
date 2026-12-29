@@ -5,7 +5,7 @@ use iced::Element;
 use codex::cat::unit::LevelCurve;
 
 use foundry::common::context::GlobalContext;
-use codex::combat::{Entity, Faction, Foe, Identity, Switch, Switches};
+use codex::combat::{Entity, Faction, Foe, Identity, Switch, Switches, Worn};
 use foundry::domains::cat::versus;
 use foundry::systems::combat::lens::{self, Lens, Pace};
 use foundry::domains::settings::Settings;
@@ -25,6 +25,7 @@ pub enum Message {
     Pick(Identity),
     PickSpirit(Identity),
     Flip(Switch),
+    FlipOrb(Worn),
     Dials(dials::Message),
 }
 
@@ -64,6 +65,7 @@ impl State {
             }
             Message::ToggleVersus => self.versus = !self.versus,
             Message::Flip(switch) => self.switches = self.switches.flipped(switch, self.dials.mode()),
+            Message::FlipOrb(worn) => self.switches = worn.flipped(self.switches, self.dials.mode()),
             Message::Pick(picked) => match lens::switch_of(picked) {
                 Some(switch) => self.switches = self.switches.flipped(switch, self.dials.mode()),
                 None => self.foe = if self.foe.has(picked) { self.foe.without(picked) } else { self.foe.with(picked) },

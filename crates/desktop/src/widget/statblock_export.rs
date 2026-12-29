@@ -154,7 +154,7 @@ pub(crate) struct State {
     clipboard: Option<Clipboard>,
     copy_feedback: Slot<bool>,
     save_feedback: Slot<bool>,
-    picking: bool,
+    generating: bool,
     action: Action,
     format: Format,
     generated: Slot<(Action, bool)>,
@@ -168,15 +168,11 @@ impl State {
             clipboard: None,
             copy_feedback: Slot::default(),
             save_feedback: Slot::default(),
-            picking: false,
+            generating: false,
             action: Action::default(),
             format: Format::default(),
             generated: Slot::default(),
         }
-    }
-
-    pub(crate) fn picking(kind: &'static str) -> Self {
-        Self { picking: true, ..Self::new(kind) }
     }
 
     pub(crate) fn choice(&self) -> (Action, Format) {
@@ -208,9 +204,15 @@ impl State {
 
     fn handle(&mut self, message: Message, clicked: impl FnOnce(&mut Self, Action) -> Task<Message>) -> Task<Message> {
         match message {
-            Message::Clicked(action) => clicked(self, action),
+            Message::Clicked(action) => {
+                self.generating = false;
+
+                clicked(self, action)
+            }
             Message::Generate => {
                 let action = self.action;
+
+                self.generating = true;
 
                 clicked(self, action)
             }
@@ -312,7 +314,7 @@ impl State {
     }
 
     fn settle(&mut self, action: Action, passed: bool) -> Task<Message> {
-        if self.picking {
+        if self.generating {
             return self.generated.set((action, passed), Message::GeneratedExpired);
         }
 

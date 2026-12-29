@@ -5,7 +5,7 @@ import { Drawer, EdgeGrab } from "../widgets/drawer.slint";
 import { Line, Seg, AbilityIcon, AbilityLine, StatCell, HeaderBtn, RosterRow, Lines, IconBox, IconRow, AbilityRows, StatGrid, HeaderToggle, HeaderScroll, HeaderSplit, OrbSlot, OrbPile } from "../widgets/detail.slint";
 import { AnimViewer, Viewer, DebugToggles } from "../widgets/viewer.slint";
 import { Shell, Tap, DialogKind } from "../shell.slint";
-import { FilterIcon, FilterLabeled, RangeField, FilterIconsWrap, FilterLabeledList, RangeRows, RuleLegend } from "../widgets/filter.slint";
+import { FilterIcon, FilterLabeled, RangeField, FilterIconsWrap, FilterLabeledList, RangeRows } from "../widgets/filter.slint";
 
 export struct TalentRow { index: int, ultra: bool, icon: AbilityIcon, name-image: image, has-name-image: bool, name: string, expanded: bool, description: [Line], np-cost: string, max-level: int, level: int, input: string, shown: [Line], has-shown: bool }
 export struct Material { icon: image, has-icon: bool, id-label: string, quantity: string, tip: string }
@@ -68,6 +68,7 @@ export global Cats {
     in property <[AbilityIcon]> spirit-footer;
     in property <bool> stats-missing;
     in property <string> export-label: "Generate";
+    in property <string> image-label: "Export Image";
     in-out property <int> export-format;
     in property <[string]> export-formats: ["Image", "YAML", "WikiText"];
     in property <Tone> export-tone: Tone.primary;
@@ -180,7 +181,6 @@ export component FilterDialog inherits Dialog {
                     spacing: 16px;
                     VerticalLayout {
                         spacing: 8px;
-                        RuleLegend { }
                         Label { text: "Attributes"; font-size: 18px; }
                         ToggleGrid { labels: ["Normal", "Special", "Rare", "Super Rare", "Uber Rare", "Legend Rare"]; tones: Cats.filter-rarities; toggled(index) => { Cats.filter-rarity(index); } }
                         ToggleGrid { labels: ["Normal Form", "Evolved Form", "True Form", "Ultra Form"]; tones: Cats.filter-forms; toggled(index) => { Cats.filter-form(index); } }
@@ -406,7 +406,13 @@ component Header inherits VerticalLayout {
                 Btn { width: 100px; height: 24px; text-size: 12px; label: Cats.ultra-label; enabled: Cats.ultra-available && !Cats.locked; pad-y: 0px; clicked => { Cats.toggle-talents(true); } }
             }
             if Cats.tab == 0 || (Cats.tab == 1 && Cats.has-talents): HeaderSplit { }
-            if Cats.tab == 0 || Cats.tab == 2 || (Cats.tab == 1 && Cats.has-talents): VerticalLayout {
+            if Cats.tab == 2 || (Cats.tab == 1 && Cats.has-talents): VerticalLayout {
+                alignment: center;
+                spacing: 4px;
+                Btn { width: 100px; height: 28px; text-size: 12px; enabled: false; label: "Copy Image"; pad-y: 0px; }
+                Btn { width: 100px; height: 28px; text-size: 12px; tone: Cats.export-tone; label: Cats.image-label; pad-y: 0px; clicked => { Cats.export-image(); } }
+            }
+            if Cats.tab == 0: VerticalLayout {
                 alignment: center;
                 spacing: 4px;
                 Combo { width: 100px; height: 28px; text-size: 12px; enabled: false; options: ["File"]; current: 0; }

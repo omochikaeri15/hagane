@@ -1192,12 +1192,11 @@ fn UnitPopup(cat: SelectedCat, member: Member, cell: Cell, globals: Shared, shel
         orb_open.set(true);
         orb_summons.call();
     });
-    let flip = EventHandler::new(move |switch: Switch| {
+    let flip = EventHandler::new(move |(switch, on): (Switch, bool)| {
         let mut switches = cat_state.switches;
-        let mode = cat_state.lens.peek().mode;
-        let flipped = switches.peek().flipped(switch, mode);
+        let turned = (*switches.peek()).set(switch, on);
 
-        switches.set(flipped);
+        switches.set(turned);
     });
     let fitted = form >= FIRST_TALENT_FORM && slots > 0;
     let header = fitted.then(|| orbs::header(&shelf, &orbs_now, &marks, Some(press), Some(flip)));

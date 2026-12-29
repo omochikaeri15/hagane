@@ -49,7 +49,7 @@ fn subject<'a>(ctx: &'a Ctx<'a>) -> Subject<'a> {
 }
 
 pub(super) fn output(ctx: Ctx<'_>, catalog: &[Equipment], format: Format) -> Option<Output> {
-    if format == Format::Image {
+    if format == Format::Image || ctx.tab != DetailTab::Abilities {
         return request(ctx).map(Output::Image);
     }
 

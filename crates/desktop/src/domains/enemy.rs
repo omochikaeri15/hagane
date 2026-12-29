@@ -30,6 +30,7 @@ use foundry::systems::combat::RenderContext;
 use foundry::domains::enemy::animation as enemy_animation;
 use foundry::domains::enemy::scanner::{self, EnemyEntry};
 use foundry::domains::enemy::EnemyDataState;
+use foundry::domains::stage::peaks::Peaks;
 use foundry::domains::settings::Settings;
 use foundry::systems::treasure::Bonus;
 use foundry::{Vfs, Vault};
@@ -44,13 +45,14 @@ use crate::common::SpriteSheet;
 use crate::systems::combat::enemy_filter::Art;
 use crate::common::header_icon::{self, HeaderIcon};
 use crate::editor;
-use crate::widget::{cell_body, cell_input, grid_frames, grid_header, grid_value, header_cell, name_box, popup, roster_list, sideways, statblock_export, status, unit_id};
+use crate::widget::{cell_body, cell_input, fitted_badge, grid_frames, grid_header, grid_value, header_cell, name_box, popup, roster_list, sideways, statblock_export, status, unit_id, Tag, IDENTITY_LEAD, TAB_GAP, TAB_WIDTH};
 
-const HEADER_BUTTON_WIDTH: f32 = 65.0;
+const HEADER_BUTTON_WIDTH: f32 = TAB_WIDTH;
 const HEADER_BUTTON_HEIGHT: f32 = 26.0;
 const HEADER_BUTTON_TOP_PADDING: f32 = 5.0;
 const ACTION_RULE_GAP: f32 = layout::RULE_GAP;
-const DETAIL_RULE_GAP: f32 = 15.0;
+const MOST_LABEL: &str = "Max";
+const UNSEEN: &str = "None";
 const DETAIL_RULE_HEIGHT: f32 = 96.0;
 const DIALS_GAP: f32 = 6.0;
 const ICON_BOX_WIDTH: f32 = layout::ICON_WIDTH;
@@ -132,6 +134,10 @@ pub struct EnemyState {
 
     pub mag_input: String,
     pub magnification: Magnification,
+    peaks: Peaks,
+    surveyed: bool,
+    peak: Option<Tag>,
+    peaked: Option<u32>,
 
     img015_sheets: Vec<SpriteSheet>,
     sheet_generation: u64,
@@ -166,6 +172,10 @@ impl Default for EnemyState {
             search_query: String::new(),
             mag_input: Magnification::default().marked(),
             magnification: Magnification::default(),
+            peaks: Peaks::default(),
+            surveyed: false,
+            peak: None,
+            peaked: None,
 
             img015_sheets: Vec::new(),
             sheet_generation: 0,
@@ -276,6 +286,10 @@ impl EnemyState {
         scanner::fit_ids(&mut self.data.enemies, vault);
         self.header_icon_cache.borrow_mut().clear();
         self.list.refresh(&self.data.enemies, &self.search_query, &self.filter.filter_state);
+
+        if !data.is_empty() {
+            self.write_peak();
+        }
     }
 
     pub(crate) fn set_treasure(&mut self, treasure: Bonus) {
@@ -289,6 +303,24 @@ impl EnemyState {
         let Some(entry) = scanner::scan_single(id, vault, show_invalid) else { return; };
 
         self.data.enemies[index] = entry;
+        self.write_peak();
+    }
+
+    pub(crate) fn adopt_peaks(&mut self, peaks: &Peaks) {
+        self.peaks.clone_from(peaks);
+        self.surveyed = true;
+        self.write_peak();
+    }
+
+    fn write_peak(&mut self) {
+        let shown = self.selected_enemy.and_then(|id| self.data.enemies.iter().find(|entry| entry.id == id));
+
+        self.peaked = self.selected_enemy;
+        self.peak = shown.filter(|_| self.surveyed).map(|entry| {
+            let most = self.peaks.of(entry.id).map_or_else(|| UNSEEN.to_owned(), |peak| peak.folded(&entry.stats).marked());
+
+            Tag::fitted(MOST_LABEL, most)
+        });
     }
 
     pub fn set_indexing(&mut self, hydrating: bool) {
@@ -389,6 +421,10 @@ impl EnemyState {
     pub fn update(&mut self, message: Message, settings: &mut Settings, app_state: &mut AppState, global_ctx: GlobalContext<'_>) -> Task<Message> {
         let task = self.update_inner(message, settings, app_state, global_ctx);
 
+        if self.peaked != self.selected_enemy {
+            self.write_peak();
+        }
+
         self.list.refresh(&self.data.enemies, &self.search_query, &self.filter.filter_state);
 
         Task::batch([task, self.list.take_scroll()])
@@ -427,6 +463,7 @@ impl EnemyState {
                 self.list.invalidate();
                 self.header_icon_cache.borrow_mut().clear();
                 self.data.enemies = enemies;
+                self.write_peak();
                 let filter_task = self.filter.refresh_available(available).map(Message::Filter);
                 let preload_task = match self.selected_enemy.and_then(|id| self.data.enemies.iter().find(|e| e.id == id)) {
                     Some(enemy) => {
@@ -722,7 +759,7 @@ impl EnemyState {
     }
 
     fn view_header<'a>(&'a self, enemy: &'a EnemyEntry, vfs: &Vfs, settings: &'a Settings) -> Element<'a, Message> {
-        let mut tab_row = row![].spacing(4);
+        let mut tab_row = row![].spacing(TAB_GAP);
         let tabs = [
             (DetailTab::Abilities, "Abilities"),
             (DetailTab::Details, "Details"),
@@ -774,7 +811,7 @@ impl EnemyState {
 
         let identity = row![self.view_enemy_icon(enemy, vfs), self.view_info_box(enemy)].spacing(layout::NAME_GAP).align_y(Vertical::Center);
         let split_flow = row![ruled(), sideways(flow.align_y(Vertical::Center))].spacing(ACTION_RULE_GAP).align_y(Vertical::Center);
-        let detail_row = row![identity, Space::new().width(Length::Fixed(DETAIL_RULE_GAP)), split_flow].spacing(layout::HEADER_GAP).align_y(Vertical::Center);
+        let detail_row = row![identity, Space::new().width(Length::Fixed(IDENTITY_LEAD)), split_flow].spacing(layout::HEADER_GAP).align_y(Vertical::Center);
 
         column![
             Space::new().height(Length::Fixed(HEADER_BUTTON_TOP_PADDING)),
@@ -844,7 +881,7 @@ impl EnemyState {
     fn magnify_cell(&self) -> Element<'_, Message> {
         let field = cell_input("100%", &self.mag_input, Message::MagnificationChanged).width(Length::Fixed(layout::ORB_ROOM));
 
-        header_cell("Magnify", cell_body(field))
+        header_cell("Magnify", cell_body(field, self.peak.as_ref().map(|peak| fitted_badge(MOST_LABEL, peak))))
     }
 
     fn view_abilities<'a>(&'a self, enemy: &'a EnemyEntry, settings: &'a Settings, global_ctx: GlobalContext<'a>) -> Element<'a, Message> {

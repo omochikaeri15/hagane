@@ -131,10 +131,10 @@ fn pile(pictures: &Pictures, orbs: &[Equipment], faces: &[Face]) -> Element {
         for (slot, face, tile) in stacked {
             div {
                 key: "{slot}",
-                class: if face.shut && face.orb.is_some() { "orb-tile alert" } else { "orb-tile" },
-                style: "left: {theme::px(tile.left)}px;",
+                class: if face.shut && face.orb.is_some() { "orb-tile alert" } else if face.ringed && !face.shut { "orb-tile lit" } else { "orb-tile" },
+                style: format!("left: {}px; {}", theme::px(tile.left), if face.ringed && !face.shut { cat::abilities::tone_style(Mark::Hit) } else { String::new() }),
                 if let Some(orb) = face.orb {
-                    {shaded(pictures, orbs, orb, theme::px(layout::ORB_SIZE), face.dim || face.shut, face.ringed && !face.shut)}
+                    {shaded(pictures, orbs, orb, theme::px(layout::ORB_SIZE), face.dim || face.shut)}
                 } else if !face.shut {
                     span { class: "orb-plus", "+" }
                 }
@@ -147,7 +147,7 @@ fn pile(pictures: &Pictures, orbs: &[Equipment], faces: &[Face]) -> Element {
 }
 
 #[component]
-fn Button(shelf: Shelf, slots: Vec<Option<u32>>, marks: Vec<(bool, Shine)>, press: Option<EventHandler<()>>, flip: Option<EventHandler<Switch>>) -> Element {
+fn Button(shelf: Shelf, slots: Vec<Option<u32>>, marks: Vec<(bool, Shine)>, press: Option<EventHandler<()>>, flip: Option<EventHandler<(Switch, bool)>>) -> Element {
     let platform = use_context::<Platform>();
     let pictures = images::pictures();
     let mut serial = use_signal(|| 0u32);
@@ -161,7 +161,7 @@ fn Button(shelf: Shelf, slots: Vec<Option<u32>>, marks: Vec<(bool, Shine)>, pres
             Face { orb: *orb, shut, dim: orb.is_some() && !shine.lit, ringed: shine.ringed }
         })
         .collect();
-    let zones: Vec<(usize, f32, bool, Option<Switch>)> = orb::tiles(faces.len()).iter().zip(&faces).enumerate().map(|(slot, (tile, face))| (slot, theme::px(tile.reach), face.shut, marks.get(slot).and_then(|(_, shine)| shine.toggle))).collect();
+    let zones: Vec<_> = orb::tiles(faces.len()).iter().zip(&faces).enumerate().map(|(slot, (tile, face))| (slot, theme::px(tile.reach), face.shut, marks.get(slot).and_then(|(_, shine)| shine.toggle.map(|switch| (switch, !shine.lit))))).collect();
 
     rsx! {
         div {
@@ -199,7 +199,7 @@ fn Button(shelf: Shelf, slots: Vec<Option<u32>>, marks: Vec<(bool, Shine)>, pres
                                     serial.set(pressed);
                                     held.set(false);
 
-                                    let Some((switch, flip)) = toggle else {
+                                    let Some((turn, flip)) = toggle else {
                                         return;
                                     };
                                     let sleeper = sleeper.clone();
@@ -209,7 +209,7 @@ fn Button(shelf: Shelf, slots: Vec<Option<u32>>, marks: Vec<(bool, Shine)>, pres
 
                                         if *serial.peek() == pressed {
                                             held.set(true);
-                                            flip.call(switch);
+                                            flip.call(turn);
                                         }
                                     });
                                 },
@@ -222,7 +222,7 @@ fn Button(shelf: Shelf, slots: Vec<Option<u32>>, marks: Vec<(bool, Shine)>, pres
     }
 }
 
-pub(crate) fn header(shelf: &Shelf, slots: &[Option<u32>], marks: &[(bool, Shine)], press: Option<EventHandler<()>>, flip: Option<EventHandler<Switch>>) -> Element {
+pub(crate) fn header(shelf: &Shelf, slots: &[Option<u32>], marks: &[(bool, Shine)], press: Option<EventHandler<()>>, flip: Option<EventHandler<(Switch, bool)>>) -> Element {
     rsx! {
         div { class: "orb-header",
             span { class: "bold orb-header-title", "Orbs" }
@@ -254,22 +254,20 @@ pub(crate) fn Pickers(shelf: Shelf, slots: Vec<Option<u32>>, shut: Vec<bool>, al
 }
 
 pub(crate) fn picture(pictures: &Pictures, orbs: &[Equipment], orb: u32, size: f32) -> Element {
-    shaded(pictures, orbs, orb, size, false, false)
+    shaded(pictures, orbs, orb, size, false)
 }
 
-fn shaded(pictures: &Pictures, orbs: &[Equipment], orb: u32, size: f32, dim: bool, lit: bool) -> Element {
+fn shaded(pictures: &Pictures, orbs: &[Equipment], orb: u32, size: f32, dim: bool) -> Element {
     let Some(held) = orbs.get(orb as usize) else {
         return rsx! { div { class: "orb-stack", style: "width: {size}px; height: {size}px;" } };
     };
     let class = if dim { "orb-stack dim" } else { "orb-stack" };
-    let ring = if lit { "marked" } else { "" };
-    let tone = if lit { cat::abilities::tone_style(Mark::Hit) } else { String::new() };
     let face = pictures.cut_sized(ATTRIBUTE_SHEET, usize::try_from(held.attribute.unwrap_or(UNIVERSAL)).unwrap_or(UNIVERSAL as usize));
     let layers = [(EFFECT_SHEET, held.content), (GRADE_SHEET, held.grade_id)];
     let scale = face.as_ref().map_or(1.0, |face| if face.width > 0 { size / face.width as f32 } else { 1.0 });
 
     rsx! {
-        div { class: "{ring}", style: "{tone}",
+        div {
             div { class: "{class}", style: "width: {size}px; height: {size}px;",
                 if let Some(face) = face.as_ref() {
                     Pic { url: Rc::clone(&face.url), class: "orb-face" }

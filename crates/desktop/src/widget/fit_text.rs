@@ -63,12 +63,16 @@ fn overflows(lines: &[(String, f32)], shrink: f32, available: f32, floor: f32) -
 }
 
 fn measure(content: &str, size: f32) -> f32 {
+    span(content, size, Font::DEFAULT)
+}
+
+pub(super) fn span(content: &str, size: f32, font: Font) -> f32 {
     Paragraph::with_text(Text {
         content,
         bounds: Size::INFINITE,
         size: Pixels(size),
         line_height: LineHeight::default(),
-        font: Font::DEFAULT,
+        font,
         align_x: iced::advanced::text::Alignment::Default,
         align_y: Vertical::Top,
         shaping: Shaping::default(),

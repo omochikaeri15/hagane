@@ -1,7 +1,6 @@
 Changes:
-- Level and Magnify are now a seperate stats header cell, and no longer travel to Details and Animation.
-- Cat and Enemy names are now bold.
-- Every front-end now uses IBMPlexSans as its font, instead of a mix of FiraSans and System Default.
+- "Cat" and "Enemy" page/exports UI overhaul
+- Default font is now IBMPlexSans and used on every front-end.
 
 Bug Fixes:
 - Fixed a bug that caused the playhead of short audio files to flicker.

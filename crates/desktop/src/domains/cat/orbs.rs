@@ -11,7 +11,6 @@ use iced::{Background, Border, Color, Element, Length, Padding, Task, Theme};
 use foundry::common::files::formats::SpriteSheet as CoreSpriteSheet;
 use foundry::common::layout;
 use foundry::systems::combat::{Mark, NameBook};
-use foundry::systems::statblock::mark_ring;
 use foundry::domains::cat::orbs::{self as orb, effect_names, Allowance, Kind, GRADES, LAYERS, PLAIN_FACE};
 use foundry::Vault;
 use image::{imageops, RgbaImage};
@@ -122,7 +121,7 @@ pub struct State {
     kinds: Vec<Kind>,
     choices: Vec<Choice>,
     sheets: [Vec<SpriteSheet>; 3],
-    drawn: RefCell<HashMap<(u32, u32, bool, bool), Handle>>,
+    drawn: RefCell<HashMap<(u32, u32, bool), Handle>>,
 }
 
 impl State {
@@ -223,8 +222,8 @@ impl State {
         self.sheets[layer as usize].iter().find_map(|sheet| sheet.core.crop(index))
     }
 
-    fn drawn(&self, orb: u32, edge: u32, dim: bool, lit: bool) -> Option<Handle> {
-        if let Some(held) = self.drawn.borrow().get(&(orb, edge, dim, lit)) {
+    fn drawn(&self, orb: u32, edge: u32, dim: bool) -> Option<Handle> {
+        if let Some(held) = self.drawn.borrow().get(&(orb, edge, dim)) {
             return Some(held.clone());
         }
 
@@ -245,13 +244,9 @@ impl State {
             darken(&mut scaled);
         }
 
-        if lit && let Some(ring) = mark_ring(Mark::Hit, edge, edge) {
-            imageops::overlay(&mut scaled, &ring, 0, 0);
-        }
-
         let handle = Handle::from_rgba(edge, edge, scaled.into_raw());
 
-        self.drawn.borrow_mut().insert((orb, edge, dim, lit), handle.clone());
+        self.drawn.borrow_mut().insert((orb, edge, dim), handle.clone());
 
         Some(handle)
     }
@@ -261,13 +256,13 @@ impl State {
     }
 
     pub fn picture<'a, M: 'a>(&self, orb: u32, size: f32) -> Element<'a, M> {
-        self.shaded(orb, size, false, false)
+        self.shaded(orb, size, false)
     }
 
-    pub fn shaded<'a, M: 'a>(&self, orb: u32, size: f32, dim: bool, lit: bool) -> Element<'a, M> {
+    pub fn shaded<'a, M: 'a>(&self, orb: u32, size: f32, dim: bool) -> Element<'a, M> {
         let edge = ((size * OVERSAMPLE).round() as u32).max(1);
 
-        self.drawn(orb, edge, dim, lit).map_or_else(
+        self.drawn(orb, edge, dim).map_or_else(
             || Space::new().width(Length::Fixed(size)).height(Length::Fixed(size)).into(),
             |handle| iced_image(handle).width(Length::Fixed(size)).height(Length::Fixed(size)).into(),
         )
@@ -276,10 +271,11 @@ impl State {
     fn tile<'a, M: 'a>(&self, face: Face, status: button::Status) -> Element<'a, M> {
         let inner = layout::ORB_TILE - layout::ORB_RIM * 2.0;
         let alert = face.shut && face.orb.is_some();
+        let lit = face.ringed && !face.shut;
         let mut parts: Vec<Element<'a, M>> = vec![Space::new().width(Length::Fixed(inner)).height(Length::Fixed(inner)).into()];
 
         match face.orb {
-            Some(orb) => parts.push(container(self.shaded(orb, layout::ORB_SIZE, face.dim || face.shut, face.ringed && !face.shut)).center(Length::Fixed(inner)).into()),
+            Some(orb) => parts.push(container(self.shaded(orb, layout::ORB_SIZE, face.dim || face.shut)).center(Length::Fixed(inner)).into()),
             None if !face.shut => parts.extend([bar(PLUS_REACH, PLUS_STROKE, inner), bar(PLUS_STROKE, PLUS_REACH, inner)]),
             None => {}
         }
@@ -309,7 +305,7 @@ impl State {
                 container::Style {
                     background: Some(Background::Color(Color { r: base.color.r * keep, g: base.color.g * keep, b: base.color.b * keep, a: 1.0 })),
                     text_color: Some(base.text),
-                    border: Border { color: if alert { theme.palette().danger } else { ring }, width: layout::ORB_RIM, radius: Radius::from(layout::ORB_TILE / 2.0) },
+                    border: Border { color: if alert { theme.palette().danger } else if lit { hit().unwrap_or(ring) } else { ring }, width: layout::ORB_RIM, radius: Radius::from(layout::ORB_TILE / 2.0) },
                     ..container::Style::default()
                 }
             })
@@ -393,6 +389,10 @@ impl State {
 
         body.into()
     }
+}
+
+fn hit() -> Option<Color> {
+    Mark::Hit.tones().map(|(upper, _)| Color::from_rgba8(upper[0], upper[1], upper[2], f32::from(upper[3]) / 255.0))
 }
 
 fn bar<'a, M: 'a>(width: f32, height: f32, room: f32) -> Element<'a, M> {

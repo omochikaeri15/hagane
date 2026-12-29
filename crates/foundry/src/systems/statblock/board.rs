@@ -59,6 +59,10 @@ const GROWTH: u32 = 2;
 const ORB_SIZE: f32 = 34.0;
 const ORB_GAP: f32 = 4.0;
 
+pub(super) const fn orb_tile(orb: f32) -> f32 {
+    orb * layout::ORB_TILE / layout::ORB_SIZE
+}
+
 const FRAME_THICKNESS: f32 = 7.0;
 const FRAME_PADDING: f32 = 4.0;
 const FRAME_RADIUS: f32 = RADIUS_MD;
@@ -552,38 +556,44 @@ impl Board {
         let Some(count) = i32::try_from(faces.len()).ok().filter(|count| *count > 0) else {
             return;
         };
-        let natural = px(ORB_SIZE) * count + px(ORB_GAP) * (count - 1);
+        let whole = px(orb_tile(ORB_SIZE));
+        let natural = whole * count + px(ORB_GAP) * (count - 1);
         let room = if room > 0 { room.min(natural) } else { natural };
-        let size = px(ORB_SIZE).min(room);
-        let step = if count > 1 { (room - size) / (count - 1) } else { 0 };
-        let padding = px(CONTENT_PADDING);
-        let top = self.foot - size;
-        let left = self.image.width() as i32 - padding - room;
+        let tile = whole.min(room);
+        let step = if count > 1 { (room - tile) / (count - 1) } else { 0 };
+        let top = self.foot - tile;
+        let left = self.image.width() as i32 - px(CONTENT_PADDING) - room;
 
         for (at, face) in faces.iter().enumerate() {
-            let mut picture = safe_resize(face.image.clone(), size.max(1) as u32, size.max(1) as u32);
-
-            if face.dimmed {
-                darken(&mut picture);
-            }
-
-            imageops::overlay(&mut self.image, &picture, i64::from(left + step * at as i32), i64::from(top));
+            self.seat(face, (left + step * at as i32, top), tile, px(ORB_SIZE) * tile / whole.max(1));
         }
+    }
 
-        let Some(colors) = mark_colors(Mark::Hit) else {
-            return;
+    pub(super) fn socketed(&mut self, face: &OrbFace, at: (f32, f32), orb: f32) {
+        self.seat(face, (px(at.0), px(at.1)), px(orb_tile(orb)), px(orb));
+    }
+
+    fn seat(&mut self, face: &OrbFace, at: (i32, i32), tile: i32, orb: i32) {
+        let rim = (tile as f32 * layout::ORB_RIM / layout::ORB_TILE).round().max(1.0) as u32;
+        let edge = mark_colors(Mark::Hit).filter(|_| face.lit).map_or(COLOR_INPUT_BORDER, |(upper, _)| upper);
+        let hollow = mixed(COLOR_BACKGROUND, 1.0 - layout::ORB_SHADE, Rgba([0, 0, 0, 255]));
+        let art = autocrop(face.image.clone());
+        let longest = art.width().max(art.height()).max(1) as f32;
+        let fitted = |side: u32| {
+            let scaled = ((side as f32 * orb as f32 / longest).round() as i32).max(1);
+
+            (scaled - (tile - scaled).rem_euclid(2)).max(1)
         };
-        let lit: Vec<i32> = faces.iter().enumerate().filter(|(_, face)| face.lit).map(|(at, _)| step * at as i32).collect();
-        let edge = size.max(1) as u32;
+        let (wide, tall) = (fitted(art.width()), fitted(art.height()));
+        let mut picture = safe_resize(art, wide as u32, tall as u32);
 
-        if count > 1 && lit.len() == faces.len() {
-            imageops::overlay(&mut self.image, &ring(room.max(1) as u32, edge, px(RADIUS_SM), px(MARK_WIDTH), colors), i64::from(left), i64::from(top));
-            return;
+        if face.dimmed {
+            darken(&mut picture);
         }
 
-        for shift in lit {
-            imageops::overlay(&mut self.image, &ring(edge, edge, px(RADIUS_SM), px(MARK_WIDTH), colors), i64::from(left + shift), i64::from(top));
-        }
+        self.reach(at.1 + tile);
+        imageops::overlay(&mut self.image, &socket(tile.max(1) as u32, rim, edge, hollow), i64::from(at.0), i64::from(at.1));
+        imageops::overlay(&mut self.image, &picture, i64::from(at.0 + (tile - wide) / 2), i64::from(at.1 + (tile - tall) / 2));
     }
 
     pub(super) fn bare(width: f32, rows: f32) -> Self {

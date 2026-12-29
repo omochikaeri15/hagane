@@ -54,14 +54,13 @@ use crate::common::SpriteSheet;
 use crate::common::feedback::Slot;
 use crate::common::header_icon::{self, HeaderIcon};
 use crate::editor;
-use crate::widget::{cell_body, cell_input, grid_frames, grid_header, grid_pair, grid_value, header_cell, hover_hint, name_box, popup, roster_list, sideways, statblock_export, status, unit_id};
+use crate::widget::{cell_body, cell_input, grid_frames, grid_header, grid_pair, grid_value, header_cell, hover_hint, name_box, popup, roster_list, sideways, split_badge, statblock_export, status, unit_id, IDENTITY_LEAD, TAB_GAP, TAB_WIDTH};
 
-const HEADER_BUTTON_WIDTH: f32 = 65.0;
+const HEADER_BUTTON_WIDTH: f32 = TAB_WIDTH;
 const HEADER_BUTTON_HEIGHT: f32 = 26.0;
 const HEADER_BUTTON_TOP_PADDING: f32 = 5.0;
-const FORM_GAP: f32 = 4.0;
-const FORM_COUNT: f32 = 4.0;
-const IDENTITY_LEAD: f32 = HEADER_BUTTON_WIDTH * FORM_COUNT + FORM_GAP * (FORM_COUNT - 1.0) - (ICON_BOX_WIDTH + layout::NAME_GAP + layout::NAME_WIDTH) - layout::HEADER_GAP;
+const FORM_GAP: f32 = TAB_GAP;
+const MOST_LABEL: &str = "Max";
 const ACTION_RULE_GAP: f32 = layout::RULE_GAP;
 const TALENT_HISTORY_CAP: usize = 3;
 const EMPTY_CAT_ICON: &str = "uni.png";
@@ -309,7 +308,7 @@ impl Default for State {
             abilities: abilities::State::default(),
             details: details::State::default(),
             talents: talents::State::default(),
-            export: statblock_export::State::picking("Cat"),
+            export: statblock_export::State::new("Cat"),
             ultra: ultra::State::default(),
             animation: animation::State::with_popup(popup::Kind::CatAnimationExport),
         }
@@ -1090,7 +1089,10 @@ impl State {
                 self.orb_hold.expire();
                 self.orb_pressed = false;
 
-                held.map_or_else(Task::none, |switch| Task::done(Message::Abilities(abilities::Message::Flip(switch))))
+                let cat = self.selected_cat.and_then(|id| self.data.cats.iter().find(|cat| cat.id == id));
+                let worn = held.zip(cat).and_then(|(switch, cat)| self.worn_orbs(cat, global_ctx.vault).into_iter().find(|worn| worn.switch() == Some(switch)));
+
+                worn.map_or_else(Task::none, |worn| Task::done(Message::Abilities(abilities::Message::FlipOrb(worn))))
             }
             Message::OrbHover(inside) => {
                 self.orb_hovered = inside;
@@ -1415,7 +1417,7 @@ impl State {
 
         let form_row = editor::target(form_row, editor::Target::CatForms);
 
-        let mut tab_row = row![].spacing(4);
+        let mut tab_row = row![].spacing(TAB_GAP);
         let tabs = TABS;
 
         for (tab_enum, label) in tabs {
@@ -1466,7 +1468,7 @@ impl State {
                 None => self.abilities.versus_card().map(Message::Abilities),
             };
 
-            groups.push(self.level_cell());
+            groups.push(self.level_cell(cat));
 
             if let Some(orbs) = self.orb_header(cat, global_ctx) {
                 groups.push(Self::divided(orbs));
@@ -1476,11 +1478,11 @@ impl State {
             groups.push(Self::divided(self.export.view_picked().map(Message::Export)));
         } else if self.selected_tab == DetailTab::Talents
             && let Some(talent_data) = cat.talent_data.as_ref() {
-            groups.push(self.level_cell());
+            groups.push(self.level_cell(cat));
             groups.push(Self::divided(self.talents.header_view(talent_data, self.talent_levels.get(&cat.id), &cat.talent_costs, &self.img022_sheets).map(Message::Talents)));
-            groups.push(Self::divided(self.export.view_picked().map(Message::Export)));
+            groups.push(Self::divided(self.export.view().map(Message::Export)));
         } else if self.selected_tab == DetailTab::Details {
-            groups.push(self.export.view_picked().map(Message::Export));
+            groups.push(self.export.view().map(Message::Export));
         } else if self.selected_tab == DetailTab::Animation {
             groups.push(animation::debug_toggles(settings, Message::ToggleOrigin, Message::ToggleParts, Message::ToggleWorld, Some(Message::ToggleCombat)));
         }
@@ -1540,10 +1542,11 @@ impl State {
         ].spacing(0).into()
     }
 
-    fn level_cell(&self) -> Element<'_, Message> {
+    fn level_cell<'a>(&'a self, cat: &CatEntry) -> Element<'a, Message> {
         let field = cell_input("Level", &self.level_input, Message::LevelInputChanged).width(Length::Fixed(layout::ORB_ROOM));
+        let most = cat.unitbuy.level_caps().filter(|_| self.granted.is_none()).map(|caps| split_badge(MOST_LABEL, level::limit(caps)));
 
-        editor::target(header_cell("Level", cell_body(field)), editor::Target::CatLevels)
+        editor::target(header_cell("Level", cell_body(field, most)), editor::Target::CatLevels)
     }
 
     fn view_abilities<'a>(&'a self, cat: &'a CatEntry, settings: &'a Settings, global_ctx: GlobalContext<'a>) -> Element<'a, Message> {

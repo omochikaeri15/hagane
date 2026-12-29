@@ -258,7 +258,7 @@ export component StatGrid inherits VerticalLayout {
     }
 }
 
-export struct OrbSlot { icon: image, has-icon: bool, shut: bool, toggle: bool, tag: string, left: length, reach: length }
+export struct OrbSlot { icon: image, has-icon: bool, shut: bool, ringed: bool, toggle: bool, tag: string, left: length, reach: length }
 
 component OrbTile inherits Rectangle {
     in property <OrbSlot> orb;
@@ -270,7 +270,7 @@ component OrbTile inherits Rectangle {
     height: Theme.orb-tile;
     border-radius: self.width / 2;
     border-width: Theme.orb-rim;
-    border-color: root.alert ? Theme.danger : root.pressed ? Theme.bg-strongest : Theme.bg-strong;
+    border-color: root.alert ? Theme.danger : root.orb.ringed ? Theme.orb-lit : root.pressed ? Theme.bg-strongest : Theme.bg-strong;
     background: Theme.orb-socket;
     if root.orb.has-icon: Image { source: root.orb.icon; width: Theme.orb-size; height: Theme.orb-size; image-fit: contain; }
     if !root.orb.has-icon && !root.orb.shut: Text { text: "+"; font-size: Theme.orb-plus; color: Theme.text; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
