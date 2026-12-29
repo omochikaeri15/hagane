@@ -258,11 +258,40 @@ export component StatGrid inherits VerticalLayout {
     }
 }
 
-export struct OrbSlot { icon: image, has-icon: bool, shut: bool, toggle: bool, lit: bool }
+export struct OrbSlot { icon: image, has-icon: bool, shut: bool, toggle: bool, tag: string, left: length, reach: length }
 
-export component OrbPicture inherits Rectangle {
+component OrbTile inherits Rectangle {
     in property <OrbSlot> orb;
-    if root.orb.has-icon: Image { source: root.orb.icon; width: parent.width; height: parent.height; image-fit: contain; }
+    in property <bool> pressed;
+    property <bool> alert: root.orb.shut && root.orb.has-icon;
+    x: root.orb.left;
+    y: 0;
+    width: Theme.orb-tile;
+    height: Theme.orb-tile;
+    border-radius: self.width / 2;
+    border-width: Theme.orb-rim;
+    border-color: root.alert ? Theme.danger : root.pressed ? Theme.bg-strongest : Theme.bg-strong;
+    background: Theme.orb-socket;
+    if root.orb.has-icon: Image { source: root.orb.icon; width: Theme.orb-size; height: Theme.orb-size; image-fit: contain; }
+    if !root.orb.has-icon && !root.orb.shut: Text { text: "+"; font-size: Theme.orb-plus; color: Theme.text; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
+    if root.orb.shut: Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: Theme.orb-tag-width;
+        height: Theme.orb-tag-height;
+        border-radius: Theme.radius-sm;
+        background: root.alert ? Theme.danger : transparent;
+        Text { text: root.orb.tag; font-size: Theme.orb-tag; color: root.alert ? Theme.white : Theme.weak-text; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
+    }
+}
+
+export component OrbPile inherits Rectangle {
+    in property <[OrbSlot]> orbs;
+    in property <bool> pressed;
+    width: root.orbs.length == 0 ? 0px : Theme.orb-tile + Theme.orb-step * (root.orbs.length - 1);
+    height: Theme.orb-tile;
+    for orb in root.orbs: OrbTile { orb: orb; pressed: root.pressed; }
+    @children
 }
 
 export component HeaderSplit inherits Rectangle {

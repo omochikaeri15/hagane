@@ -2,7 +2,7 @@ import { ListView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { Btn, Tone, Input, Combo, Toggle, Label, Status, Dialog, Panel, Rule, VRule, Card, OutlinedCard, Tip, Slider, PopTip } from "../widgets/basics.slint";
 import { Drawer, EdgeGrab } from "../widgets/drawer.slint";
-import { Line, Seg, AbilityIcon, AbilityLine, StatCell, HeaderBtn, RosterRow, Lines, IconBox, IconRow, AbilityRows, StatGrid, HeaderToggle, HeaderScroll, HeaderSplit, OrbSlot, OrbPicture } from "../widgets/detail.slint";
+import { Line, Seg, AbilityIcon, AbilityLine, StatCell, HeaderBtn, RosterRow, Lines, IconBox, IconRow, AbilityRows, StatGrid, HeaderToggle, HeaderScroll, HeaderSplit, OrbSlot, OrbPile } from "../widgets/detail.slint";
 import { AnimViewer, Viewer, DebugToggles } from "../widgets/viewer.slint";
 import { Shell, Tap, DialogKind } from "../shell.slint";
 import { FilterIcon, FilterLabeled, RangeField, FilterIconsWrap, FilterLabeledList, RangeRows, RuleLegend } from "../widgets/filter.slint";
@@ -83,8 +83,7 @@ export global Cats {
     in property <[TalentRow]> talents;
     in property <bool> has-orbs;
     in property <[OrbSlot]> orb-slots;
-    in property <string> toggle-label;
-    in property <string> no-toggle;
+    in property <duration> orb-hold;
 
     in property <[Line]> description;
     in property <bool> has-evolve;
@@ -130,8 +129,8 @@ export global Cats {
     callback export-image();
     callback export-format-set(int);
     callback toggle-talents(bool);
-    callback orb-tapped(int);
-    callback orb-toggled(int);
+    callback orb-tapped();
+    callback orb-held(int);
     callback group-toggled(int);
     callback talent-level(int, int);
     callback talent-input(int, string);
@@ -348,24 +347,44 @@ component Header inherits VerticalLayout {
             if Cats.tab == 0 && Cats.has-orbs: HeaderSplit { }
             if Cats.tab == 0 && Cats.has-orbs: VerticalLayout {
                 alignment: center;
-                spacing: 3px;
-                Label { text: "Orbs"; bold: true; font-size: 13px; horizontal-alignment: center; }
+                spacing: Theme.orb-gap;
+                min-width: Theme.orb-room;
+                Label { text: "Orbs"; bold: true; font-size: Theme.orb-title; horizontal-alignment: center; }
                 HorizontalLayout {
-                    spacing: 6px;
                     alignment: center;
-                    for orb[index] in Cats.orb-slots: VerticalLayout {
-                        spacing: 3px;
-                        Rectangle {
-                            width: 44px;
-                            height: 44px;
-                            border-radius: Theme.radius-sm;
-                            background: press.pressed ? Theme.bg-strongest : Theme.bg-strong;
-                            OrbPicture { orb: orb; width: 40px; height: 40px; x: 2px; y: 2px; }
-                            if !orb.has-icon && !orb.shut: Label { text: "+"; font-size: 18px; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
-                            if orb.shut: Label { text: "Lv60"; font-size: 11px; color: Theme.weak-text; horizontal-alignment: center; vertical-alignment: center; width: parent.width; height: parent.height; }
-                            press := Tap { enabled: (!Cats.locked) && !orb.shut && !Shell.swiping; tapped => { Cats.orb-tapped(index); } }
+                    orbs := OrbPile {
+                        property <int> pressing: -1;
+                        orbs: Cats.orb-slots;
+                        pressed: self.pressing >= 0;
+                        HorizontalLayout {
+                            for orb[index] in Cats.orb-slots: zone := Tap {
+                                property <bool> spent;
+                                property <bool> still: abs(self.mouse-x - self.pressed-x) <= 8px && abs(self.mouse-y - self.pressed-y) <= 8px;
+                                width: orb.reach;
+                                enabled: !Shell.swiping;
+                                changed pressed => {
+                                    if self.pressed {
+                                        self.spent = false;
+                                        orbs.pressing = index;
+                                    } else if orbs.pressing == index {
+                                        orbs.pressing = -1;
+                                    }
+                                }
+                                tapped => {
+                                    if !self.spent && !Cats.locked {
+                                        Cats.orb-tapped();
+                                    }
+                                }
+                                Timer {
+                                    interval: Cats.orb-hold;
+                                    running: zone.pressed && zone.still && !zone.spent && orb.toggle;
+                                    triggered => {
+                                        zone.spent = true;
+                                        Cats.orb-held(index);
+                                    }
+                                }
+                            }
                         }
-                        Btn { width: 44px; height: 20px; text-size: 10px; tone: Tone.toggle; active: orb.toggle && orb.lit; enabled: orb.toggle; label: orb.toggle ? Cats.toggle-label : Cats.no-toggle; pad-x: 0px; pad-y: 0px; clicked => { Cats.orb-toggled(index); } }
                     }
                 }
             }

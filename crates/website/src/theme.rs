@@ -337,7 +337,7 @@ pub fn stylesheet() -> String {
     }
     let _ = writeln!(css, ":root {{");
 
-    let tokens: [(&str, String); 36] = [
+    let tokens: [(&str, String); 45] = [
         ("text-size", format!("{TEXT_SIZE}px")),
         ("radius-sm", format!("{RADIUS_SM}px")),
         ("radius-md", format!("{RADIUS_MD}px")),
@@ -352,6 +352,15 @@ pub fn stylesheet() -> String {
         ("tab-spacing", format!("{TAB_SPACING}px")),
         ("tab-rule-height", format!("{}px", px(layout::TAB_RULE_HEIGHT))),
         ("tab-rule-gap", format!("{}px", px(layout::TAB_RULE_GAP))),
+        ("orb-room", format!("{}px", px(layout::ORB_ROOM))),
+        ("orb-tile", format!("{}px", px(layout::ORB_TILE))),
+        ("orb-rim", format!("{}px", px(layout::ORB_RIM))),
+        ("orb-gap", format!("{}px", px(layout::ORB_GAP))),
+        ("orb-title", format!("{}px", px(layout::ORB_TITLE_SIZE))),
+        ("orb-plus", format!("{}px", px(layout::ORB_PLUS_SIZE))),
+        ("orb-tag", format!("{}px", px(layout::ORB_TAG_SIZE))),
+        ("orb-tag-width", format!("{}px", px(layout::ORB_TAG_WIDTH))),
+        ("orb-tag-height", format!("{}px", px(layout::ORB_TAG_HEIGHT))),
         ("nav-toggle", format!("{NAV_TOGGLE_SIZE}px")),
         ("nav-toggle-top", format!("{NAV_TOGGLE_TOP}px")),
         ("nav-toggle-right", format!("{NAV_TOGGLE_RIGHT}px")),
@@ -401,6 +410,15 @@ mod tests {
         for (name, value) in [
             ("tab-rule-height", layout::TAB_RULE_HEIGHT),
             ("tab-rule-gap", layout::TAB_RULE_GAP),
+            ("orb-room", layout::ORB_ROOM),
+            ("orb-tile", layout::ORB_TILE),
+            ("orb-rim", layout::ORB_RIM),
+            ("orb-gap", layout::ORB_GAP),
+            ("orb-title", layout::ORB_TITLE_SIZE),
+            ("orb-plus", layout::ORB_PLUS_SIZE),
+            ("orb-tag", layout::ORB_TAG_SIZE),
+            ("orb-tag-width", layout::ORB_TAG_WIDTH),
+            ("orb-tag-height", layout::ORB_TAG_HEIGHT),
             ("icon-width", layout::ICON_WIDTH),
             ("icon-height", layout::ICON_HEIGHT),
             ("header-gap", layout::HEADER_GAP),

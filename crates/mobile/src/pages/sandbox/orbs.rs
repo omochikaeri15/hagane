@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use image::imageops;
-use slint::Image;
+use slint::{Image, SharedString};
 
 use codex::cat::unit::Equipment;
 use codex::combat::Identity;
@@ -14,7 +14,7 @@ use foundry::systems::statblock::mark_ring;
 
 use crate::context::Globals;
 use crate::images::Images;
-use crate::OrbSlot;
+use crate::{OrbSlot, layout};
 
 const EXPLANATION: &str = "equipment_explonation.tsv";
 const PLACEHOLDER: &str = "%@";
@@ -37,6 +37,15 @@ const TRAITS: [Identity; 12] = [
     Identity::TraitEva,
     Identity::TraitAku,
 ];
+
+#[derive(Clone, Copy, Default)]
+pub struct Slot {
+    pub orb: Option<u32>,
+    pub shut: bool,
+    pub dim: bool,
+    pub ringed: bool,
+    pub toggle: bool,
+}
 
 pub struct Book {
     pub orbs: Arc<Vec<Equipment>>,
@@ -105,14 +114,24 @@ impl Book {
         GRADES.get(grade).copied().unwrap_or("?")
     }
 
-    pub fn picture(&self, images: &Images, vault: &Vault, orb: Option<u32>) -> OrbSlot {
-        self.shaded(images, vault, orb, false, false)
-    }
+    pub fn pile(&self, images: &Images, vault: &Vault, slots: &[Slot]) -> Vec<OrbSlot> {
+        slots
+            .iter()
+            .zip(orb::tiles(slots.len()))
+            .map(|(slot, tile)| {
+                let icon = slot.orb.and_then(|orb| self.drawn(images, vault, orb, (slot.dim || slot.shut, slot.ringed && !slot.shut)));
 
-    pub fn shaded(&self, images: &Images, vault: &Vault, orb: Option<u32>, dim: bool, lit: bool) -> OrbSlot {
-        let icon = orb.and_then(|orb| self.drawn(images, vault, orb, (dim, lit)));
-
-        OrbSlot { has_icon: icon.is_some(), icon: icon.unwrap_or_default(), shut: false, toggle: false, lit: false }
+                OrbSlot {
+                    has_icon: icon.is_some(),
+                    icon: icon.unwrap_or_default(),
+                    shut: slot.shut,
+                    toggle: slot.toggle && !slot.shut,
+                    tag: if slot.shut { orb::gate_tag().into() } else { SharedString::default() },
+                    left: layout::px(tile.left),
+                    reach: layout::px(tile.reach),
+                }
+            })
+            .collect()
     }
 
     pub fn face(&self, images: &Images, vault: &Vault, orb: u32) -> Option<Image> {

@@ -8,7 +8,7 @@ use super::versus::Foe;
 pub const FIRST_FORM: usize = 2;
 
 const LOCKED: i32 = 1;
-const UNLOCK_LEVEL: i32 = 60;
+pub const UNLOCK_LEVEL: i32 = 60;
 const RECHARGE_FLOOR: i32 = 60;
 
 pub const ATTACK_UP: i32 = 0;

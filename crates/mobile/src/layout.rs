@@ -61,6 +61,17 @@ pub(crate) fn dress(window: &AppWindow) {
     theme.set_player_time_pad_y(px(layout::PLAYER_TIME_PAD_Y));
     theme.set_player_scrub_gap(px(layout::PLAYER_SCRUB_GAP));
     theme.set_player_loop(px(layout::PLAYER_LOOP_SIZE));
+    theme.set_orb_room(px(layout::ORB_ROOM));
+    theme.set_orb_tile(px(layout::ORB_TILE));
+    theme.set_orb_step(px(layout::ORB_STEP));
+    theme.set_orb_rim(px(layout::ORB_RIM));
+    theme.set_orb_size(px(layout::ORB_SIZE));
+    theme.set_orb_gap(px(layout::ORB_GAP));
+    theme.set_orb_title(px(layout::ORB_TITLE_SIZE));
+    theme.set_orb_plus(px(layout::ORB_PLUS_SIZE));
+    theme.set_orb_tag(px(layout::ORB_TAG_SIZE));
+    theme.set_orb_tag_width(px(layout::ORB_TAG_WIDTH));
+    theme.set_orb_tag_height(px(layout::ORB_TAG_HEIGHT));
     theme.set_raised_shrink(px(layout::RAISED_SHRINK));
     theme.set_raised_alpha(layout::RAISED_ALPHA);
 }

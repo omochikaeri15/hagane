@@ -23,7 +23,7 @@ use foundry::domains::settings::Settings;
 use foundry::common::files::formats;
 use foundry::systems::loadout::{self, Action, Format};
 use foundry::systems::statblock::{self, LineupSheet};
-use foundry::Vfs;
+use foundry::{Vault, Vfs};
 use foundry::Source;
 use foundry::common::gfx::open_image;
 use codex::combat::Entity;
@@ -1276,9 +1276,9 @@ impl State {
         ))
     }
 
-    pub fn orb_popup_view<'a>(&'a self, window: Size, names: &'a NameBook) -> Option<Element<'a, Message>> {
+    pub fn orb_popup_view<'a>(&'a self, window: Size, names: &'a NameBook, vault: &Vault) -> Option<Element<'a, Message>> {
         self.editing?;
-        self.inspector.orb_popup_view(window, names).map(|view| view.map(Message::Cat))
+        self.inspector.orb_popup_view(window, names, vault).map(|view| view.map(Message::Cat))
     }
 
     pub fn filter_popup_view<'a>(&'a self, window: Size, names: &'a NameBook) -> Option<Element<'a, Message>> {

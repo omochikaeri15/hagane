@@ -6,15 +6,18 @@ use dioxus::prelude::*;
 use codex::cat::unit::Equipment;
 use codex::combat::{Identity, Switch};
 use foundry::Vfs;
+use foundry::common::layout;
 use foundry::domains::cat::orbs::{self as orb, Allowance, GRADES, Kind};
 use foundry::domains::cat::orbs::Shine;
 use foundry::domains::cat::scanner::CatEntry;
 use foundry::systems::combat::Mark;
 
 use crate::domains::cat;
+use crate::platform::Platform;
 use crate::systems::context::Shared;
 use crate::systems::images::{self, Pictures};
 use crate::systems::picture::Pic;
+use crate::theme;
 
 const EXPLANATION: &str = "equipment_explonation.tsv";
 const PLACEHOLDER: &str = "%@";
@@ -23,9 +26,8 @@ const BEST_GRADE: usize = 4;
 const ATTRIBUTE_SHEET: &str = "equipment_attribute";
 const EFFECT_SHEET: &str = "equipment_effect";
 const GRADE_SHEET: &str = "equipment_grade";
-pub(crate) const PREVIEW_SIZE: f32 = 56.0;
 const NONE: &str = "None";
-const SHUT_HINT: &str = "Opens at Lv60";
+const HOLD_MS: u32 = orb::HOLD_MS as u32;
 
 const TRAITS: [Identity; 12] = [
     Identity::TraitRed,
@@ -114,42 +116,137 @@ impl Book {
     }
 }
 
-pub(crate) fn header(pictures: &Pictures, orbs: &[Equipment], slots: &[Option<u32>], marks: &[(bool, Shine)], size: f32, press: Option<EventHandler<usize>>, flip: Option<EventHandler<Switch>>) -> Element {
+#[derive(Clone, Copy, PartialEq)]
+struct Face {
+    orb: Option<u32>,
+    shut: bool,
+    dim: bool,
+    ringed: bool,
+}
+
+fn pile(pictures: &Pictures, orbs: &[Equipment], faces: &[Face]) -> Element {
+    let stacked: Vec<(usize, Face, orb::Tile)> = faces.iter().copied().zip(orb::tiles(faces.len())).enumerate().map(|(slot, (face, tile))| (slot, face, tile)).collect();
+
     rsx! {
-        div { class: "orb-header",
-            span { class: "bold orb-header-title", "Orbs" }
-            div { class: "orb-slots",
-                for (slot, orb) in slots.iter().enumerate() {
+        for (slot, face, tile) in stacked {
+            div {
+                key: "{slot}",
+                class: if face.shut && face.orb.is_some() { "orb-tile alert" } else { "orb-tile" },
+                style: "left: {theme::px(tile.left)}px;",
+                if let Some(orb) = face.orb {
+                    {shaded(pictures, orbs, orb, theme::px(layout::ORB_SIZE), face.dim || face.shut, face.ringed && !face.shut)}
+                } else if !face.shut {
+                    span { class: "orb-plus", "+" }
+                }
+                if face.shut {
+                    span { class: if face.orb.is_some() { "orb-tag alert" } else { "orb-tag" }, {orb::gate_tag()} }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn Button(shelf: Shelf, slots: Vec<Option<u32>>, marks: Vec<(bool, Shine)>, press: Option<EventHandler<()>>, flip: Option<EventHandler<Switch>>) -> Element {
+    let platform = use_context::<Platform>();
+    let pictures = images::pictures();
+    let mut serial = use_signal(|| 0u32);
+    let mut held = use_signal(|| false);
+    let faces: Vec<Face> = slots
+        .iter()
+        .enumerate()
+        .map(|(slot, orb)| {
+            let (shut, shine) = marks.get(slot).copied().unwrap_or_default();
+
+            Face { orb: *orb, shut, dim: orb.is_some() && !shine.lit, ringed: shine.ringed }
+        })
+        .collect();
+    let zones: Vec<(usize, f32, bool, Option<Switch>)> = orb::tiles(faces.len()).iter().zip(&faces).enumerate().map(|(slot, (tile, face))| (slot, theme::px(tile.reach), face.shut, marks.get(slot).and_then(|(_, shine)| shine.toggle))).collect();
+
+    rsx! {
+        div {
+            class: if press.is_some() { "orb-pile pick" } else { "orb-pile" },
+            style: "width: {theme::px(orb::spread(faces.len()))}px;",
+            oncontextmenu: move |event| event.prevent_default(),
+            onpointerleave: move |_| serial += 1,
+            onpointercancel: move |_| serial += 1,
+            onpointerup: move |_| serial += 1,
+            onclick: move |_| {
+                if held.replace(false) {
+                    return;
+                }
+
+                if let Some(press) = press {
+                    press.call(());
+                }
+            },
+            {pile(&pictures, &shelf.0.orbs, &faces)}
+            div { class: "orb-zones",
+                for (slot, reach, closed, toggle) in zones {
                     {
-                        let (shut, shine) = marks.get(slot).copied().unwrap_or_default();
-                        let face = match orb {
-                            Some(orb) => shaded(pictures, orbs, *orb, size, !shine.lit, shine.ringed),
-                            None if shut => rsx! { span { class: "weak orb-shut", "Lv60" } },
-                            None => rsx! { span { class: "orb-plus", "+" } },
-                        };
-                        let pick = match press.filter(|_| !shut) {
-                            Some(press) => rsx! { button { class: "btn btn-neutral orb-slot", onclick: move |_| press.call(slot), {face} } },
-                            None => rsx! { div { class: "orb-slot static", title: if shut { SHUT_HINT } else { "" }, {face} } },
-                        };
-                        let toggle = shine.toggle.zip(flip);
-                        let class = if toggle.is_some() && shine.lit { "btn btn-toggle active orb-toggle" } else { "btn btn-toggle orb-toggle" };
+                        let toggle = toggle.zip(flip);
+                        let sleeper = platform.clone();
 
                         rsx! {
-                            div { key: "{slot}", class: "orb-column",
-                                {pick}
-                                button {
-                                    class,
-                                    disabled: toggle.is_none(),
-                                    onclick: move |_| {
-                                        if let Some((switch, flip)) = toggle {
+                            div {
+                                key: "{slot}",
+                                class: "orb-zone",
+                                style: "width: {reach}px;",
+                                title: if closed { orb::gate_hint() } else { String::new() },
+                                onpointerdown: move |_| {
+                                    let pressed = *serial.peek() + 1;
+
+                                    serial.set(pressed);
+                                    held.set(false);
+
+                                    let Some((switch, flip)) = toggle else {
+                                        return;
+                                    };
+                                    let sleeper = sleeper.clone();
+
+                                    spawn(async move {
+                                        sleeper.host().sleep(HOLD_MS).await;
+
+                                        if *serial.peek() == pressed {
+                                            held.set(true);
                                             flip.call(switch);
                                         }
-                                    },
-                                    if toggle.is_some() { {orb::TOGGLE_LABEL} } else { {orb::NO_TOGGLE} }
-                                }
+                                    });
+                                },
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn header(shelf: &Shelf, slots: &[Option<u32>], marks: &[(bool, Shine)], press: Option<EventHandler<()>>, flip: Option<EventHandler<Switch>>) -> Element {
+    rsx! {
+        div { class: "orb-header",
+            span { class: "bold orb-header-title", "Orbs" }
+            Button { shelf: shelf.clone(), slots: slots.to_vec(), marks: marks.to_vec(), press, flip }
+        }
+    }
+}
+
+#[component]
+pub(crate) fn Pickers(shelf: Shelf, slots: Vec<Option<u32>>, shut: Vec<bool>, allowance: Allowance, onpick: EventHandler<(usize, Option<u32>)>) -> Element {
+    let pictures = images::pictures();
+    let faces: Vec<Face> = slots.iter().enumerate().map(|(slot, orb)| Face { orb: *orb, shut: shut.get(slot).copied().unwrap_or(false), dim: false, ringed: false }).collect();
+
+    rsx! {
+        div { class: "orb-pickers",
+            div { class: "orb-pile", style: "width: {theme::px(orb::spread(faces.len()))}px;",
+                {pile(&pictures, &shelf.0.orbs, &faces)}
+            }
+            for (slot, orb) in slots.iter().copied().enumerate() {
+                div { key: "{slot}", class: "orb-set",
+                    if slot > 0 {
+                        div { class: "orb-rule" }
+                    }
+                    Picker { shelf: shelf.clone(), held: orb, shut: shut.get(slot).copied().unwrap_or(false), allowance: allowance.clone(), onpick: move |orb: Option<u32>| onpick.call((slot, orb)) }
                 }
             }
         }
@@ -192,8 +289,7 @@ fn shaded(pictures: &Pictures, orbs: &[Equipment], orb: u32, size: f32, dim: boo
 }
 
 #[component]
-pub(crate) fn Picker(shelf: Shelf, held: Option<u32>, allowance: Allowance, onpick: EventHandler<Option<u32>>) -> Element {
-    let pictures = images::pictures();
+fn Picker(shelf: Shelf, held: Option<u32>, shut: bool, allowance: Allowance, onpick: EventHandler<Option<u32>>) -> Element {
     let book = &shelf.0;
     let kind = held.and_then(|orb| orb::kind(&book.orbs, orb));
     let offered = book.offered(&allowance);
@@ -253,13 +349,9 @@ pub(crate) fn Picker(shelf: Shelf, held: Option<u32>, allowance: Allowance, onpi
 
     rsx! {
         div { class: "orb-picker",
-            match held {
-                Some(orb) => picture(&pictures, &book.orbs, orb, PREVIEW_SIZE),
-                None => rsx! { div { class: "orb-stack", style: "width: {PREVIEW_SIZE}px; height: {PREVIEW_SIZE}px;" } },
-            }
             label { class: "orb-row",
                 span { class: "orb-label", "Type" }
-                select { class: "combo orb-pick", value: "{effect_value}",
+                select { class: "combo orb-pick", value: "{effect_value}", disabled: shut,
                     onchange: {
                         let labels = Rc::clone(&shelf.0);
 
@@ -282,7 +374,7 @@ pub(crate) fn Picker(shelf: Shelf, held: Option<u32>, allowance: Allowance, onpi
                 if aims.is_empty() {
                     div { class: "combo orb-pick stale", "{NONE}" }
                 } else {
-                    select { class: "combo orb-pick", value: "{aim_value}",
+                    select { class: "combo orb-pick", value: "{aim_value}", disabled: shut,
                         onchange: {
                             let book = Rc::clone(&shelf.0);
                             let aims = aims.clone();
@@ -302,7 +394,7 @@ pub(crate) fn Picker(shelf: Shelf, held: Option<u32>, allowance: Allowance, onpi
             }
             label { class: "orb-row",
                 span { class: "orb-label", "Grade" }
-                select { class: "combo orb-pick", value: "{grade_value}",
+                select { class: "combo orb-pick", value: "{grade_value}", disabled: shut,
                     onchange: {
                         let grades = grades.clone();
 

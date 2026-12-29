@@ -676,8 +676,7 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
     state.borrow_mut().versus = versus;
     cats.set_versus(versus);
     cats.set_block_label(lens::block_label(versus).into());
-    cats.set_toggle_label(orb::TOGGLE_LABEL.into());
-    cats.set_no_toggle(orb::NO_TOGGLE.into());
+    cats.set_orb_hold(i64::try_from(orb::HOLD_MS).unwrap_or(i64::MAX));
 
     cats.set_roster(ModelRc::from(Rc::clone(&state.borrow().roster) as Rc<dyn Model<Data = crate::RosterRow>>));
     cats.set_forms(ModelRc::new(VecModel::from(FORM_LABELS.iter().map(|label| HeaderBtn { label: (*label).into(), available: true }).collect::<Vec<_>>())));

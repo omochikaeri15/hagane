@@ -501,8 +501,8 @@ impl State {
         self.lineup.unit_popup_view(window, settings, app_state, ctx).map(|view| view.map(Message::Lineup))
     }
 
-    pub(crate) fn orb_popup_view<'a>(&'a self, window: Size, names: &'a NameBook) -> Option<Element<'a, Message>> {
-        self.lineup.orb_popup_view(window, names).map(|view| view.map(Message::Lineup))
+    pub(crate) fn orb_popup_view<'a>(&'a self, window: Size, names: &'a NameBook, vault: &Vault) -> Option<Element<'a, Message>> {
+        self.lineup.orb_popup_view(window, names, vault).map(|view| view.map(Message::Lineup))
     }
 
     pub(crate) fn filter_popup_view<'a>(&'a self, window: Size, names: &'a NameBook) -> Option<Element<'a, Message>> {

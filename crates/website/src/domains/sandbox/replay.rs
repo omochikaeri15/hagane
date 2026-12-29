@@ -60,7 +60,6 @@ const BADGE_SIZE: f32 = 12.0;
 const ORB_SIZE: f32 = 26.0;
 const ORB_STEP: f32 = 0.55;
 const COIN_SIZE: f32 = 18.0;
-const SLOT_ORB_SIZE: f32 = 44.0;
 const FIRST_TALENT_FORM: usize = 2;
 const NP_ICON: &str = "gatyaitemD_07_f.png";
 const FORM_LETTERS: [char; 4] = ['f', 'c', 's', 'u'];
@@ -922,7 +921,7 @@ pub(crate) fn Replays(globals: Shared, cats: Option<Cats>) -> Element {
 
                     switches.set(flipped);
                 });
-                let header = (held.form >= FIRST_TALENT_FORM && !held.slots.is_empty()).then(|| orbs::header(&pictures, &shelf.0.orbs, &held.slots, &marks, SLOT_ORB_SIZE, None, Some(flip)));
+                let header = (held.form >= FIRST_TALENT_FORM && !held.slots.is_empty()).then(|| orbs::header(&shelf, &held.slots, &marks, None, Some(flip)));
                 let title = cat.display_name(held.form);
 
                 rsx! {

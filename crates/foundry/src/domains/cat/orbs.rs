@@ -8,6 +8,7 @@ use codex::combat::{Entity, Foe, Switch, Worn};
 use image::{imageops, RgbaImage};
 
 use crate::common::files::formats::{self, SpriteSheet};
+use crate::common::layout;
 use crate::common::game::region;
 use crate::systems::combat::lens::Lens;
 use crate::systems::combat::NameBook;
@@ -206,8 +207,30 @@ pub fn dress(stats: &mut Entity, base: &Entity, form: usize, lens: Lens, worn: &
     }
 }
 
-pub const TOGGLE_LABEL: &str = "Toggle";
-pub const NO_TOGGLE: &str = "-";
+pub const GATE_LEVEL: i32 = rules::UNLOCK_LEVEL;
+pub const HOLD_MS: u64 = 700;
+
+pub fn gate_tag() -> String {
+    format!("Lv{GATE_LEVEL}")
+}
+
+pub fn gate_hint() -> String {
+    format!("Opens at Lv{GATE_LEVEL}")
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tile {
+    pub left: f32,
+    pub reach: f32,
+}
+
+pub fn spread(count: usize) -> f32 {
+    if count == 0 { 0.0 } else { layout::ORB_TILE + layout::ORB_STEP * (count - 1) as f32 }
+}
+
+pub fn tiles(count: usize) -> Vec<Tile> {
+    (0..count).map(|slot| Tile { left: layout::ORB_STEP * slot as f32, reach: if slot + 1 == count { layout::ORB_TILE } else { layout::ORB_STEP } }).collect()
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Shine {
@@ -287,6 +310,18 @@ mod tests {
         let early = Allowance::over([Entity::default()], masks);
 
         assert!(!early.permits(Kind { content: STRONG_UP, attribute: Some(0) }), "only True and Ultra forms count");
+    }
+
+    #[test]
+    fn two_orbs_overlap_inside_the_header_cell() {
+        // The second sits over the first, as on the lineup image, so the first is only pressed where it shows.
+        let pair = tiles(2);
+
+        assert_eq!((pair[0].left, pair[1].left), (0.0, layout::ORB_STEP));
+        assert_eq!((pair[0].reach, pair[1].reach), (layout::ORB_STEP, layout::ORB_TILE));
+        assert_eq!(pair.iter().map(|tile| tile.reach).sum::<f32>(), spread(2));
+        assert_eq!(spread(1), layout::ORB_TILE);
+        assert!(layout::ORB_STEP < layout::ORB_TILE && spread(2) <= layout::ORB_ROOM);
     }
 
     #[test]

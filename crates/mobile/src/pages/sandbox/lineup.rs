@@ -18,9 +18,9 @@ use foundry::systems::treasure::Bonus;
 use crate::images::Images;
 use crate::pages::{Context, cats};
 use crate::roster::Entry;
-use crate::{AppWindow, Cats, ComboRow, ComboSample, DeckCell, DialogKind, OrbSlot, Sandbox, SavedRow, Shell};
+use crate::{AppWindow, Cats, ComboRow, ComboSample, DeckCell, DialogKind, OrbSet, Sandbox, SavedRow, Shell};
 
-use super::orbs::{BEST_GRADE, Book};
+use super::orbs::{BEST_GRADE, Book, Slot};
 use super::state::Tab;
 use super::{Shared, Staging, jailbreak, refresh};
 
@@ -228,7 +228,6 @@ fn open_unit(ui: &AppWindow, state: &Shared, context: &Rc<Context>, cell: Cell, 
 
     cats::set_edited(&pages.cats, Some(Rc::new(move |ui: &AppWindow| sync_back(ui, &landing, &ctx, cell, id))));
     state.borrow_mut().editing = Some((cell, member.id));
-    state.borrow_mut().orb_slot = None;
     ui.global::<Sandbox>().set_unit_tab(Tab::Lineup.index());
     ui.global::<Sandbox>().set_unit_open(true);
     ui.global::<Shell>().invoke_summon(DialogKind::Unit);
@@ -269,7 +268,6 @@ fn sync_back(ui: &AppWindow, state: &Shared, context: &Rc<Context>, cell: Cell, 
 
 fn close_unit(state: &Shared, context: &Rc<Context>) {
     state.borrow_mut().editing = None;
-    state.borrow_mut().orb_slot = None;
 
     if let Some(pages) = context.pages() {
         cats::set_edited(&pages.cats, None);
@@ -284,11 +282,11 @@ fn editing_member(state: &Shared) -> Option<(Cell, Member)> {
     saved.roster.current().and_then(|lineup| lineup.get(cell).cloned()).filter(|member| member.id == id).map(|member| (cell, member))
 }
 
-fn set_orb(state: &Shared, context: &Rc<Context>, orb: Option<u32>) {
+fn set_orb(state: &Shared, context: &Rc<Context>, slot: i32, orb: Option<u32>) {
     let Some((cell, _)) = editing_member(state) else {
         return;
     };
-    let Some(slot) = state.borrow().orb_slot else {
+    let Ok(slot) = usize::try_from(slot) else {
         return;
     };
 
@@ -624,7 +622,7 @@ pub fn wire(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
     });
 
     let (held, ctx, weak) = on(state, context, window);
-    window.global::<Cats>().on_orb_toggled(move |slot| {
+    window.global::<Cats>().on_orb_held(move |slot| {
         let slot = slot.max(0) as usize;
 
         if let Some(ui) = weak.upgrade()
@@ -636,11 +634,7 @@ pub fn wire(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
     });
 
     let (held, ctx, weak) = on(state, context, window);
-    window.global::<Cats>().on_orb_tapped(move |slot| {
-        let slot = slot.max(0) as usize;
-
-        held.borrow_mut().orb_slot = Some(slot);
-
+    window.global::<Cats>().on_orb_tapped(move || {
         if let Some(ui) = weak.upgrade() {
             ui.global::<Sandbox>().set_orb_open(true);
             ui.global::<Shell>().invoke_summon(DialogKind::Orb);
@@ -649,7 +643,7 @@ pub fn wire(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
     });
 
     let (held, ctx, weak) = on(state, context, window);
-    sandbox.on_orb_type_set(move |index| {
+    sandbox.on_orb_type_set(move |slot, index| {
         let Some(ui) = weak.upgrade() else {
             return;
         };
@@ -667,18 +661,18 @@ pub fn wire(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
         let Some(content) = usize::try_from(index).ok().and_then(|index| offered.get(index)).copied() else {
             return;
         };
-        let current = held.borrow().orb_slot.and_then(|slot| member.orbs.get(slot).copied().flatten());
+        let current = usize::try_from(slot).ok().and_then(|slot| member.orbs.get(slot).copied().flatten());
         let grade = current.and_then(|orb| orb::grade(&book.orbs, orb)).unwrap_or(BEST_GRADE);
         let aimed = current.and_then(|orb| orb::kind(&book.orbs, orb)).and_then(|kind| kind.attribute);
         let aims = book.aims(content, &allowance);
         let attribute = aims.iter().find(|attribute| Some(**attribute) == aimed).or_else(|| aims.first()).copied();
 
-        set_orb(&held, &ctx, orb::pick(&book.orbs, Kind { content, attribute }, grade));
+        set_orb(&held, &ctx, slot, orb::pick(&book.orbs, Kind { content, attribute }, grade));
         refresh(&ui, &held, &ctx);
     });
 
     let (held, ctx, weak) = on(state, context, window);
-    sandbox.on_orb_trait_set(move |index| {
+    sandbox.on_orb_trait_set(move |slot, index| {
         let Some(ui) = weak.upgrade() else {
             return;
         };
@@ -691,7 +685,7 @@ pub fn wire(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
         let Some(cat) = held.borrow().cat(member.id) else {
             return;
         };
-        let current = held.borrow().orb_slot.and_then(|slot| member.orbs.get(slot).copied().flatten());
+        let current = usize::try_from(slot).ok().and_then(|slot| member.orbs.get(slot).copied().flatten());
         let Some(kind) = current.and_then(|orb| orb::kind(&book.orbs, orb)) else {
             return;
         };
@@ -701,12 +695,12 @@ pub fn wire(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
         };
         let grade = current.and_then(|orb| orb::grade(&book.orbs, orb)).unwrap_or(BEST_GRADE);
 
-        set_orb(&held, &ctx, orb::pick(&book.orbs, Kind { attribute: Some(attribute), ..kind }, grade));
+        set_orb(&held, &ctx, slot, orb::pick(&book.orbs, Kind { attribute: Some(attribute), ..kind }, grade));
         refresh(&ui, &held, &ctx);
     });
 
     let (held, ctx, weak) = on(state, context, window);
-    sandbox.on_orb_grade_set(move |index| {
+    sandbox.on_orb_grade_set(move |slot, index| {
         let Some(ui) = weak.upgrade() else {
             return;
         };
@@ -716,7 +710,7 @@ pub fn wire(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
         let Some((_, member)) = editing_member(&held) else {
             return;
         };
-        let current = held.borrow().orb_slot.and_then(|slot| member.orbs.get(slot).copied().flatten());
+        let current = usize::try_from(slot).ok().and_then(|slot| member.orbs.get(slot).copied().flatten());
         let Some(kind) = current.and_then(|orb| orb::kind(&book.orbs, orb)) else {
             return;
         };
@@ -725,13 +719,13 @@ pub fn wire(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
             return;
         };
 
-        set_orb(&held, &ctx, orb::pick(&book.orbs, kind, grade));
+        set_orb(&held, &ctx, slot, orb::pick(&book.orbs, kind, grade));
         refresh(&ui, &held, &ctx);
     });
 
     let (held, ctx, weak) = on(state, context, window);
-    sandbox.on_orb_cleared(move || {
-        set_orb(&held, &ctx, None);
+    sandbox.on_orb_cleared(move |slot| {
+        set_orb(&held, &ctx, slot, None);
 
         if let Some(ui) = weak.upgrade() {
             refresh(&ui, &held, &ctx);
@@ -956,12 +950,12 @@ pub fn sync(ui: &AppWindow, state: &Shared, context: &Rc<Context>, staging: Opti
     };
     let book = super::book(state, context);
     let images = &context.images;
-    let (lineup, editing, orb_slot, deleting, saved_search, names, selected_lineup) = {
+    let (lineup, editing, deleting, saved_search, names, selected_lineup) = {
         let held = state.borrow();
         let saved = held.saved();
         let names: Vec<(usize, String, usize)> = saved.roster.lineups.iter().enumerate().map(|(index, lineup)| (index, lineup.name.clone(), lineup.slots.len())).collect();
 
-        (saved.roster.current().cloned().unwrap_or_default(), held.editing, held.orb_slot, held.deleting, held.saved_search.clone(), names, saved.roster.selected)
+        (saved.roster.current().cloned().unwrap_or_default(), held.editing, held.deleting, held.saved_search.clone(), names, saved.roster.selected)
     };
     let priced = price(&lineup, &cats, staging);
     let painter = Painter { images, context, cats: &cats, book: book.as_ref(), altar: staging.and_then(|staging| staging.altar) };
@@ -1010,7 +1004,7 @@ pub fn sync(ui: &AppWindow, state: &Shared, context: &Rc<Context>, staging: Opti
 
                 Some(get_final_stats(base, cat.curve.as_ref(), i32::try_from(level + plus).unwrap_or(i32::MAX), cat.talent_data.as_ref(), Some(&member.talents), &super::treasure(state, context)))
             });
-            let faces: Vec<OrbSlot> = member
+            let slots: Vec<Slot> = member
                 .orbs
                 .iter()
                 .enumerate()
@@ -1018,36 +1012,47 @@ pub fn sync(ui: &AppWindow, state: &Shared, context: &Rc<Context>, staging: Opti
                     let worn = held.map(|orb| orb::worn(&book.orbs, &book.masks, [(slot, orb)]));
                     let shine = worn.as_ref().and_then(|worn| worn.first()).zip(bare.as_ref()).map(|(worn, stats)| orb::shine(stats, lens, foe, worn)).unwrap_or_default();
 
-                    OrbSlot { shut: !open.get(slot).copied().unwrap_or(false), toggle: shine.toggle.is_some(), lit: shine.lit, ..book.shaded(images, &vault, *held, !shine.lit, shine.ringed) }
+                    Slot { orb: *held, shut: !open.get(slot).copied().unwrap_or(false), dim: !shine.lit, ringed: shine.ringed, toggle: shine.toggle.is_some() }
+                })
+                .collect();
+            let plain: Vec<Slot> = slots.iter().map(|slot| Slot { dim: false, ringed: false, toggle: false, ..*slot }).collect();
+            let allowance = cat.map(|cat| book.allowance(cat)).unwrap_or_default();
+            let offered = book.offered(&allowance);
+            let labels = |names: Vec<String>| ModelRc::new(VecModel::from(names.into_iter().map(slint::SharedString::from).collect::<Vec<_>>()));
+            let place = |spot: Option<usize>| spot.and_then(|index| i32::try_from(index).ok()).unwrap_or(-1);
+            let sets: Vec<OrbSet> = member
+                .orbs
+                .iter()
+                .zip(&slots)
+                .map(|(held, slot)| {
+                    let kind = held.and_then(|orb| orb::kind(&book.orbs, orb));
+                    let aims = kind.map_or_else(Vec::new, |kind| book.aims(kind.content, &allowance));
+                    let grades = kind.map_or_else(Vec::new, |kind| book.grades(kind));
+                    let grade = held.and_then(|orb| orb::grade(&book.orbs, orb));
+
+                    OrbSet {
+                        shut: slot.shut,
+                        types: labels(offered.iter().map(|content| book.effect_label(*content)).collect()),
+                        r#type: place(kind.and_then(|kind| offered.iter().position(|held| *held == kind.content))),
+                        traits: labels(aims.iter().map(|attribute| book.trait_label(*attribute)).collect()),
+                        r#trait: place(kind.and_then(|kind| kind.attribute).and_then(|attribute| aims.iter().position(|held| *held == attribute))),
+                        trait_enabled: !aims.is_empty(),
+                        grades: labels(grades.iter().map(|grade| Book::grade_label(*grade).to_owned()).collect()),
+                        grade: place(grade.and_then(|grade| grades.iter().position(|held| *held == grade))),
+                        held: held.is_some(),
+                    }
                 })
                 .collect();
 
             ui.global::<Cats>().set_has_orbs(member.form >= FIRST_TALENT_FORM && !member.orbs.is_empty());
-            ui.global::<Cats>().set_orb_slots(ModelRc::new(VecModel::from(faces)));
+            ui.global::<Cats>().set_orb_slots(ModelRc::new(VecModel::from(book.pile(images, &vault, &slots))));
 
             if let Some(pages) = context.pages() {
                 cats::set_orbs(ui, &pages.cats, context, &member.orbs);
             }
 
-            let held_orb = orb_slot.and_then(|slot| member.orbs.get(slot).copied().flatten());
-            let allowance = cat.map(|cat| book.allowance(cat)).unwrap_or_default();
-            let kind = held_orb.and_then(|orb| orb::kind(&book.orbs, orb));
-            let offered = book.offered(&allowance);
-            let chosen = kind.map(|kind| kind.content).and_then(|content| offered.iter().position(|held| *held == content));
-            let aims = kind.map_or_else(Vec::new, |kind| book.aims(kind.content, &allowance));
-            let aim = kind.and_then(|kind| kind.attribute).and_then(|attribute| aims.iter().position(|held| *held == attribute));
-            let grades = kind.map_or_else(Vec::new, |kind| book.grades(kind));
-            let grade = held_orb.and_then(|orb| orb::grade(&book.orbs, orb)).and_then(|grade| grades.iter().position(|held| *held == grade));
-
-            sandbox.set_orb_preview(book.picture(images, &vault, held_orb));
-            sandbox.set_orb_types(ModelRc::new(VecModel::from(offered.iter().map(|content| book.effect_label(*content).into()).collect::<Vec<slint::SharedString>>())));
-            sandbox.set_orb_type(chosen.map_or(-1, |index| index as i32));
-            sandbox.set_orb_traits(ModelRc::new(VecModel::from(aims.iter().map(|attribute| book.trait_label(*attribute).into()).collect::<Vec<slint::SharedString>>())));
-            sandbox.set_orb_trait(aim.map_or(-1, |index| index as i32));
-            sandbox.set_orb_trait_enabled(!aims.is_empty());
-            sandbox.set_orb_grades(ModelRc::new(VecModel::from(grades.iter().map(|grade| Book::grade_label(*grade).into()).collect::<Vec<slint::SharedString>>())));
-            sandbox.set_orb_grade(grade.map_or(-1, |index| index as i32));
-            sandbox.set_orb_held(held_orb.is_some());
+            sandbox.set_orb_faces(ModelRc::new(VecModel::from(book.pile(images, &vault, &plain))));
+            sandbox.set_orb_sets(ModelRc::new(VecModel::from(sets)));
         }
         _ => {
             ui.global::<Cats>().set_has_orbs(false);

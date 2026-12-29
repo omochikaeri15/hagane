@@ -4,10 +4,12 @@ use std::sync::Arc;
 
 use iced::alignment::Vertical;
 use iced::widget::image::Handle;
-use iced::widget::{column, container, image as iced_image, pick_list, row, text, Space};
-use iced::{Element, Length, Task};
+use iced::border::Radius;
+use iced::widget::{button, column, container, image as iced_image, pick_list, row, rule, text, Space, Stack};
+use iced::{Background, Border, Color, Element, Length, Padding, Task, Theme};
 
 use foundry::common::files::formats::SpriteSheet as CoreSpriteSheet;
+use foundry::common::layout;
 use foundry::systems::combat::{Mark, NameBook};
 use foundry::systems::statblock::mark_ring;
 use foundry::domains::cat::orbs::{self as orb, effect_names, Allowance, Kind, GRADES, LAYERS, PLAIN_FACE};
@@ -23,11 +25,19 @@ const ROW_SPACING: f32 = 8.0;
 const LABEL_WIDTH: f32 = 44.0;
 const PICK_WIDTH: f32 = 230.0;
 const PICK_TEXT: f32 = 12.0;
-const PREVIEW_SIZE: f32 = 56.0;
 const POPUP_PADDING: f32 = 10.0;
 const OVERSAMPLE: f32 = 2.0;
 const BEST_GRADE: usize = 4;
 const IDLE_PADDING: f32 = 5.0;
+const NONE: &str = "None";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Face {
+    pub orb: Option<u32>,
+    pub shut: bool,
+    pub dim: bool,
+    pub ringed: bool,
+}
 
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,27 +91,27 @@ impl std::fmt::Display for Grade {
 #[derive(Clone)]
 pub enum Message {
     Sheet(Layer, usize, Option<CoreSpriteSheet>),
-    Effect(Choice),
-    Aim(Aim),
-    Grade(Grade),
-    Clear,
+    Effect(usize, Choice),
+    Aim(usize, Aim),
+    Grade(usize, Grade),
+    Clear(usize),
 }
 
 impl std::fmt::Debug for Message {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Sheet(layer, index, _) => write!(f, "Sheet({layer:?}, {index})"),
-            Self::Effect(choice) => write!(f, "Effect({choice})"),
-            Self::Aim(aim) => write!(f, "Aim({aim})"),
-            Self::Grade(grade) => write!(f, "Grade({grade})"),
-            Self::Clear => write!(f, "Clear"),
+            Self::Effect(slot, choice) => write!(f, "Effect({slot}, {choice})"),
+            Self::Aim(slot, aim) => write!(f, "Aim({slot}, {aim})"),
+            Self::Grade(slot, grade) => write!(f, "Grade({slot}, {grade})"),
+            Self::Clear(slot) => write!(f, "Clear({slot})"),
         }
     }
 }
 
 pub enum Outcome {
     Keep,
-    Equip(Option<u32>),
+    Equip(usize, Option<u32>),
 }
 
 #[derive(Default)]
@@ -145,7 +155,9 @@ impl State {
         }))
     }
 
-    pub fn update(&mut self, message: Message, held: Option<u32>, allowance: &Allowance, names: &NameBook) -> Outcome {
+    pub fn update(&mut self, message: Message, worn: &[Option<u32>], allowance: &Allowance, names: &NameBook) -> Outcome {
+        let at = |slot: usize| worn.get(slot).copied().flatten();
+
         match message {
             Message::Sheet(layer, index, sheet) => {
                 let slot = layer as usize;
@@ -157,30 +169,32 @@ impl State {
 
                 Outcome::Keep
             }
-            Message::Effect(choice) => {
+            Message::Effect(slot, choice) => {
+                let held = at(slot);
                 let grade = held.and_then(|orb| orb::grade(&self.orbs, orb)).unwrap_or(BEST_GRADE);
                 let aimed = held.and_then(|orb| orb::kind(&self.orbs, orb)).and_then(|kind| kind.attribute);
                 let offered = self.aims(choice.content, allowance, names);
                 let attribute = offered.iter().find(|aim| Some(aim.attribute) == aimed).or_else(|| offered.first()).map(|aim| aim.attribute);
 
-                Outcome::Equip(orb::pick(&self.orbs, Kind { content: choice.content, attribute }, grade))
+                Outcome::Equip(slot, orb::pick(&self.orbs, Kind { content: choice.content, attribute }, grade))
             }
-            Message::Aim(aim) => {
+            Message::Aim(slot, aim) => {
+                let held = at(slot);
                 let Some(kind) = held.and_then(|orb| orb::kind(&self.orbs, orb)) else {
                     return Outcome::Keep;
                 };
                 let grade = held.and_then(|orb| orb::grade(&self.orbs, orb)).unwrap_or(BEST_GRADE);
 
-                Outcome::Equip(orb::pick(&self.orbs, Kind { attribute: Some(aim.attribute), ..kind }, grade))
+                Outcome::Equip(slot, orb::pick(&self.orbs, Kind { attribute: Some(aim.attribute), ..kind }, grade))
             }
-            Message::Grade(grade) => {
-                let Some(kind) = held.and_then(|orb| orb::kind(&self.orbs, orb)) else {
+            Message::Grade(slot, grade) => {
+                let Some(kind) = at(slot).and_then(|orb| orb::kind(&self.orbs, orb)) else {
                     return Outcome::Keep;
                 };
 
-                Outcome::Equip(orb::pick(&self.orbs, kind, grade.0))
+                Outcome::Equip(slot, orb::pick(&self.orbs, kind, grade.0))
             }
-            Message::Clear => Outcome::Equip(None),
+            Message::Clear(slot) => Outcome::Equip(slot, None),
         }
     }
 
@@ -257,7 +271,61 @@ impl State {
         )
     }
 
-    pub fn view<'a>(&'a self, held: Option<u32>, allowance: &Allowance, names: &NameBook) -> Element<'a, Message> {
+    fn tile<'a, M: 'a>(&self, face: Face, status: button::Status) -> Element<'a, M> {
+        let inner = layout::ORB_TILE - layout::ORB_RIM * 2.0;
+        let alert = face.shut && face.orb.is_some();
+        let mut parts: Vec<Element<'a, M>> = vec![Space::new().width(Length::Fixed(inner)).height(Length::Fixed(inner)).into()];
+
+        match face.orb {
+            Some(orb) => parts.push(container(self.shaded(orb, layout::ORB_SIZE, face.dim || face.shut, face.ringed && !face.shut)).center(Length::Fixed(inner)).into()),
+            None if !face.shut => parts.push(container(text("+").size(layout::ORB_PLUS_SIZE)).center(Length::Fixed(inner)).into()),
+            None => {}
+        }
+
+        if face.shut {
+            let tag = container(text(orb::gate_tag()).size(layout::ORB_TAG_SIZE)).center_x(Length::Fixed(layout::ORB_TAG_WIDTH)).center_y(Length::Fixed(layout::ORB_TAG_HEIGHT)).style(move |theme: &Theme| container::Style {
+                background: alert.then(|| Background::Color(theme.palette().danger)),
+                text_color: Some(if alert { Color::WHITE } else { theme::weak_text_color(theme) }),
+                border: Border { radius: Radius::from(layout::RADIUS_SM), ..Border::default() },
+                ..container::Style::default()
+            });
+            parts.push(container(tag).center(Length::Fixed(inner)).into());
+        }
+
+        container(Stack::with_children(parts))
+            .padding(layout::ORB_RIM)
+            .style(move |theme: &Theme| {
+                let palette = theme.extended_palette();
+                let base = palette.background.base;
+                let keep = 1.0 - layout::ORB_SHADE;
+                let ring = match status {
+                    button::Status::Hovered => palette.background.strongest.color,
+                    button::Status::Pressed => palette.background.weak.color,
+                    _ => palette.background.strong.color,
+                };
+
+                container::Style {
+                    background: Some(Background::Color(Color { r: base.color.r * keep, g: base.color.g * keep, b: base.color.b * keep, a: 1.0 })),
+                    text_color: Some(base.text),
+                    border: Border { color: if alert { theme.palette().danger } else { ring }, width: layout::ORB_RIM, radius: Radius::from(layout::ORB_TILE / 2.0) },
+                    ..container::Style::default()
+                }
+            })
+            .into()
+    }
+
+    pub fn pile<'a, M: 'a>(&self, faces: &[Face], status: button::Status) -> Element<'a, M> {
+        let mut parts: Vec<Element<'a, M>> = vec![Space::new().width(Length::Fixed(orb::spread(faces.len()))).height(Length::Fixed(layout::ORB_TILE)).into()];
+
+        for (face, tile) in faces.iter().zip(orb::tiles(faces.len())) {
+            parts.push(container(self.tile(*face, status)).padding(Padding { left: tile.left, ..Padding::ZERO }).into());
+        }
+
+        Stack::with_children(parts).into()
+    }
+
+    fn set<'a>(&'a self, slot: usize, face: Face, allowance: &Allowance, names: &NameBook) -> Element<'a, Message> {
+        let held = face.orb;
         let kind = held.and_then(|orb| orb::kind(&self.orbs, orb));
         let offered: Vec<Choice> = self
             .choices
@@ -268,21 +336,6 @@ impl State {
         let chosen = kind.and_then(|kind| offered.iter().find(|choice| choice.content == kind.content)).cloned();
         let aims = kind.map_or_else(Vec::new, |kind| self.aims(kind.content, allowance, names));
         let aim = kind.and_then(|kind| kind.attribute).map(|attribute| Self::aim(attribute, names));
-        let trait_pick: Element<'_, Message> = if aims.is_empty() {
-            container(text("None").size(PICK_TEXT).style(|theme: &iced::Theme| text::Style { color: Some(theme::weak_text_color(theme)) }))
-                .padding(IDLE_PADDING)
-                .width(Length::Fixed(PICK_WIDTH))
-                .style(theme::combo_box_idle)
-                .into()
-        } else {
-            pick_list(aims, aim, Message::Aim)
-                .placeholder("None")
-                .width(Length::Fixed(PICK_WIDTH))
-                .text_size(PICK_TEXT)
-                .style(theme::combo_box)
-                .menu_style(theme::combo_box_menu)
-                .into()
-        };
         let grades: Vec<Grade> = kind.map_or_else(Vec::new, |kind| {
             let mut offered: Vec<Grade> = orb::grades(&self.orbs, kind).into_iter().map(|(grade, _)| Grade(grade)).collect();
 
@@ -290,50 +343,53 @@ impl State {
             offered
         });
         let grade = held.and_then(|orb| orb::grade(&self.orbs, orb)).map(Grade);
-
-        let preview: Element<'_, Message> = held.map_or_else(
-            || Space::new().width(Length::Fixed(PREVIEW_SIZE)).height(Length::Fixed(PREVIEW_SIZE)).into(),
-            |orb| self.picture(orb, PREVIEW_SIZE),
-        );
+        let idle = |shown: Option<String>| -> Element<'a, Message> {
+            container(text(shown.unwrap_or_else(|| NONE.to_owned())).size(PICK_TEXT).style(|theme: &Theme| text::Style { color: Some(theme::weak_text_color(theme)) }))
+                .padding(IDLE_PADDING)
+                .width(Length::Fixed(PICK_WIDTH))
+                .style(theme::combo_box_idle)
+                .into()
+        };
+        let effect_pick: Element<'a, Message> = if face.shut {
+            idle(chosen.map(|choice| choice.label))
+        } else {
+            pick_list(offered, chosen, move |choice| Message::Effect(slot, choice)).placeholder(NONE).width(Length::Fixed(PICK_WIDTH)).text_size(PICK_TEXT).style(theme::combo_box).menu_style(theme::combo_box_menu).into()
+        };
+        let trait_pick: Element<'a, Message> = if face.shut || aims.is_empty() {
+            idle(aim.map(|aim| aim.label))
+        } else {
+            pick_list(aims, aim, move |aim| Message::Aim(slot, aim)).placeholder(NONE).width(Length::Fixed(PICK_WIDTH)).text_size(PICK_TEXT).style(theme::combo_box).menu_style(theme::combo_box_menu).into()
+        };
+        let grade_pick: Element<'a, Message> = if face.shut {
+            idle(grade.map(|grade| grade.to_string()))
+        } else {
+            pick_list(grades, grade, move |grade| Message::Grade(slot, grade)).placeholder(NONE).width(Length::Fixed(PICK_WIDTH)).text_size(PICK_TEXT).style(theme::combo_box).menu_style(theme::combo_box_menu).into()
+        };
+        let line = |label: &'static str, pick: Element<'a, Message>| row![text(label).size(PICK_TEXT).width(Length::Fixed(LABEL_WIDTH)), pick].spacing(ROW_SPACING).align_y(Vertical::Center);
 
         column![
-            preview,
-            row![
-                text("Type").size(PICK_TEXT).width(Length::Fixed(LABEL_WIDTH)),
-                pick_list(offered, chosen, Message::Effect)
-                    .placeholder("None")
-                    .width(Length::Fixed(PICK_WIDTH))
-                    .text_size(PICK_TEXT)
-                    .style(theme::combo_box)
-                    .menu_style(theme::combo_box_menu),
-            ]
-                .spacing(ROW_SPACING)
-                .align_y(Vertical::Center),
-            row![
-                text("Trait").size(PICK_TEXT).width(Length::Fixed(LABEL_WIDTH)),
-                trait_pick,
-            ]
-                .spacing(ROW_SPACING)
-                .align_y(Vertical::Center),
-            row![
-                text("Grade").size(PICK_TEXT).width(Length::Fixed(LABEL_WIDTH)),
-                pick_list(grades, grade, Message::Grade)
-                    .placeholder("None")
-                    .width(Length::Fixed(PICK_WIDTH))
-                    .text_size(PICK_TEXT)
-                    .style(theme::combo_box)
-                    .menu_style(theme::combo_box_menu),
-            ]
-                .spacing(ROW_SPACING)
-                .align_y(Vertical::Center),
-            theme::sized_button("None", theme::POPUP_ACTION_BUTTON_WIDTH, theme::danger_button)
-                .on_press_maybe(held.map(|_| Message::Clear)),
+            line("Type", effect_pick),
+            line("Trait", trait_pick),
+            line("Grade", grade_pick),
+            theme::sized_button(NONE, theme::POPUP_ACTION_BUTTON_WIDTH, theme::danger_button).on_press_maybe(held.map(|_| Message::Clear(slot))),
         ]
             .spacing(ROW_SPACING)
             .align_x(iced::Alignment::Center)
-            .width(Length::Fill)
-            .padding(POPUP_PADDING)
             .into()
+    }
+
+    pub fn view<'a>(&'a self, faces: &[Face], allowance: &Allowance, names: &NameBook) -> Element<'a, Message> {
+        let mut body = column![self.pile(faces, button::Status::Active)].spacing(ROW_SPACING).align_x(iced::Alignment::Center).width(Length::Fill).padding(POPUP_PADDING);
+
+        for (slot, face) in faces.iter().enumerate() {
+            if slot > 0 {
+                body = body.push(rule::horizontal(1));
+            }
+
+            body = body.push(self.set(slot, *face, allowance, names));
+        }
+
+        body.into()
     }
 }
 

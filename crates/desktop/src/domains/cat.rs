@@ -13,16 +13,17 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
+use std::time::Duration;
 
 use iced::alignment::{Horizontal, Vertical};
 use iced::futures::channel::mpsc;
 use iced::widget::{
-    button, column, container, image as iced_image, row, rule,
+    button, column, container, image as iced_image, mouse_area, row, rule, stack,
     text, text_input, Id, Row, Space,
 };
-use iced::{Border, Color, Element, Length, Size, Subscription, Task, Theme};
+use iced::{mouse, Border, Color, Element, Length, Size, Subscription, Task, Theme};
 use codex::combat::orb::FIRST_FORM;
-use codex::combat::{Entity, Worn};
+use codex::combat::{Entity, Switch, Worn};
 use tracing::info;
 
 use foundry::common::context::GlobalContext;
@@ -50,6 +51,7 @@ use crate::app::state::{AnimState, AppState, CatListState};
 use crate::app::theme;
 use crate::common::CustomAssets;
 use crate::common::SpriteSheet;
+use crate::common::feedback::Slot;
 use crate::common::header_icon::{self, HeaderIcon};
 use crate::editor;
 use crate::widget::{grid_frames, grid_header, grid_pair, grid_value, hover_hint, name_box, popup, roster_list, sideways, statblock_export, status};
@@ -62,14 +64,11 @@ const TALENT_HISTORY_CAP: usize = 3;
 const EMPTY_CAT_ICON: &str = "uni.png";
 const ICON_BOX_WIDTH: f32 = layout::ICON_WIDTH;
 const ICON_BOX_HEIGHT: f32 = layout::ICON_HEIGHT;
-const ORB_POPUP: Size = Size::new(310.0, 250.0);
-const SLOT_ORB_SIZE: f32 = 44.0;
-const ORB_HEADER_SIZE: f32 = 18.0;
-const ORB_TOGGLE_HEIGHT: f32 = 18.0;
-const ORB_TOGGLE_TEXT: f32 = 11.0;
-const ORB_TOGGLE_GAP: f32 = 4.0;
+const ORB_POPUP: Size = Size::new(310.0, 256.0);
+const ORB_POPUP_PAIR: Size = Size::new(310.0, 416.0);
+const ORB_TITLE_LIFT: f32 = 4.0;
+const ORB_HOLD: Duration = Duration::from_millis(orb::HOLD_MS);
 const LOCKED_SLOT: &str = "Opens at Lv60";
-const SLOT_WIDTH: f32 = 48.0;
 
 pub(crate) struct CatChanges<'a> {
     pub(crate) images: &'a HashSet<u32>,
@@ -114,7 +113,10 @@ pub enum Message {
     ToggleParts(bool),
     ToggleWorld(bool),
     ToggleCombat(bool),
-    HeaderAction(usize),
+    OrbPress(Option<Switch>),
+    OrbRelease,
+    OrbHeld,
+    OrbHover(bool),
     Orbs(orbs::Message),
     OrbPopup(popup::Message),
     List(list::Message),
@@ -158,6 +160,10 @@ impl Message {
                 | Self::ToggleWorld(_)
                 | Self::ToggleCombat(_)
                 | Self::Abilities(_)
+                | Self::OrbPress(_)
+                | Self::OrbRelease
+                | Self::OrbHeld
+                | Self::OrbHover(_)
                 | Self::Animation(_)
                 | Self::Talents(talents::Message::ToggleGroup(..))
                 | Self::Export(_)
@@ -189,7 +195,10 @@ impl std::fmt::Debug for Message {
             Self::ToggleParts(b) => write!(f, "ToggleParts({})", b),
             Self::ToggleWorld(b) => write!(f, "ToggleWorld({})", b),
             Self::ToggleCombat(b) => write!(f, "ToggleCombat({})", b),
-            Self::HeaderAction(index) => write!(f, "HeaderAction({})", index),
+            Self::OrbPress(toggle) => write!(f, "OrbPress({toggle:?})"),
+            Self::OrbRelease => write!(f, "OrbRelease"),
+            Self::OrbHeld => write!(f, "OrbHeld"),
+            Self::OrbHover(inside) => write!(f, "OrbHover({inside})"),
             Self::Orbs(msg) => write!(f, "Orbs({msg:?})"),
             Self::OrbPopup(_) => write!(f, "OrbPopup"),
             Self::List(msg) => write!(f, "List({:?})", msg),
@@ -217,7 +226,10 @@ pub struct State {
     pub worn: HashMap<u32, Vec<Option<u32>>>,
 
     orbs: orbs::State,
-    orb_slot: Option<usize>,
+    orb_open: bool,
+    orb_hold: Slot<Switch>,
+    orb_pressed: bool,
+    orb_hovered: bool,
     orb_popup: popup::State,
     orb_spec: popup::Spec,
     orb_locked: bool,
@@ -266,7 +278,10 @@ impl Default for State {
             worn: HashMap::new(),
 
             orbs: orbs::State::default(),
-            orb_slot: None,
+            orb_open: false,
+            orb_hold: Slot::default(),
+            orb_pressed: false,
+            orb_hovered: false,
             orb_popup: popup::State::default(),
             orb_spec: popup::Spec::new(popup::Kind::CatOrb, ORB_POPUP),
             orb_locked: false,
@@ -412,7 +427,7 @@ impl State {
         self.talent_levels.insert(id, talents.clone());
         self.worn.clear();
         self.worn.insert(id, orbs.to_vec());
-        self.orb_slot = None;
+        self.orb_open = false;
         let caps = self.data.cats.iter().find(|cat| cat.id == id).and_then(|cat| cat.unitbuy.level_caps()).filter(|_| self.granted.is_none());
 
         self.level_input = level::capped(level, caps);
@@ -478,14 +493,14 @@ impl State {
     }
 
     pub(crate) fn orb_popup_open(&self) -> bool {
-        self.orb_slot.is_some() && self.selected_cat.is_some()
+        self.orb_open && self.selected_cat.is_some()
     }
 
-    pub fn orb_popup_view<'a>(&'a self, window: Size, names: &'a NameBook) -> Option<Element<'a, Message>> {
-        let slot = self.orb_slot?;
-        let held = self.worn.get(&self.selected_cat?).and_then(|held| held.get(slot).copied().flatten());
+    pub fn orb_popup_view<'a>(&'a self, window: Size, names: &'a NameBook, vault: &Vault) -> Option<Element<'a, Message>> {
+        let id = self.selected_cat.filter(|_| self.orb_open)?;
+        let faces = self.data.cats.iter().find(|cat| cat.id == id).map(|cat| self.orb_faces(cat, vault))?;
 
-        Some(self.orb_popup.view("Orb", self.orb_spec, window, Message::OrbPopup, move || self.orbs.view(held, &self.allowance, names).map(Message::Orbs), None))
+        Some(self.orb_popup.view("Orbs", self.orb_spec, window, Message::OrbPopup, move || self.orbs.view(&faces, &self.allowance, names).map(Message::Orbs), None))
     }
 
     pub(crate) fn orb_picture<'a, M: 'a>(&self, orb: u32, size: f32) -> Element<'a, M> {
@@ -496,10 +511,16 @@ impl State {
         self.orbs.catalog()
     }
 
-    fn orb_header<'a>(&'a self, cat: &'a CatEntry, global_ctx: GlobalContext<'_>) -> Option<Element<'a, Message>> {
-        let doors = self.orb_doors(cat, global_ctx.vault);
+    fn orb_faces(&self, cat: &CatEntry, vault: &Vault) -> Vec<orbs::Face> {
+        let held = self.worn.get(&cat.id);
 
-        if doors.is_empty() {
+        self.orb_doors(cat, vault).into_iter().enumerate().map(|(slot, open)| orbs::Face { orb: held.and_then(|held| held.get(slot).copied().flatten()), shut: !open, dim: false, ringed: false }).collect()
+    }
+
+    fn orb_header<'a>(&'a self, cat: &'a CatEntry, global_ctx: GlobalContext<'_>) -> Option<Element<'a, Message>> {
+        let faces = self.orb_faces(cat, global_ctx.vault);
+
+        if faces.is_empty() {
             return None;
         }
 
@@ -507,35 +528,39 @@ impl State {
         let lens = bare.as_ref().map_or_else(Lens::default, |stats| self.abilities.lens(stats));
         let foe = self.abilities.versus();
         let worn = self.worn_orbs(cat, global_ctx.vault);
-        let held = self.worn.get(&cat.id);
-        let mut slots = row![].spacing(6);
+        let mut shown = Vec::with_capacity(faces.len());
+        let mut switches = Vec::with_capacity(faces.len());
 
-        for (slot, open) in doors.into_iter().enumerate() {
-            let orb = held.and_then(|held| held.get(slot).copied().flatten());
-
-            if !open {
-                let label = container(text("Lv60").size(12).style(|theme: &Theme| text::Style { color: Some(theme::weak_text_color(theme)) }))
-                    .center_x(Length::Fixed(SLOT_ORB_SIZE))
-                    .center_y(Length::Fixed(SLOT_ORB_SIZE));
-                let shut = button(label).padding(2).style(theme::neutral_button);
-
-                slots = slots.push(column![hover_hint(shut, LOCKED_SLOT), orb_toggle(None, false)].spacing(ORB_TOGGLE_GAP));
-                continue;
-            }
-
+        for (slot, face) in faces.into_iter().enumerate() {
             let on = worn.iter().find(|held| held.slot == slot);
             let shine = on.zip(bare.as_ref()).map(|(held, stats)| orb::shine(stats, lens, foe, held)).unwrap_or_default();
-            let face: Element<'a, Message> = match orb {
-                Some(orb) => self.orbs.shaded(orb, SLOT_ORB_SIZE, !shine.lit, shine.ringed),
-                None => container(text("+").size(20)).center_x(Length::Fixed(SLOT_ORB_SIZE)).center_y(Length::Fixed(SLOT_ORB_SIZE)).into(),
-            };
-            let press = (!self.orb_locked).then_some(Message::HeaderAction(slot));
-            let pick = button(face).padding(2).style(theme::neutral_button).on_press_maybe(press);
 
-            slots = slots.push(column![pick, orb_toggle(shine.toggle, shine.lit)].spacing(ORB_TOGGLE_GAP));
+            shown.push(orbs::Face { dim: face.orb.is_some() && !shine.lit, ringed: shine.ringed, ..face });
+            switches.push(shine.toggle);
         }
 
-        Some(column![theme::bold_text("Orbs").size(ORB_HEADER_SIZE), slots].spacing(6).align_x(Horizontal::Center).into())
+        let mut zones = Row::new();
+
+        for ((tile, toggle), face) in orb::tiles(shown.len()).into_iter().zip(switches).zip(&shown) {
+            let zone: Element<'a, Message> = mouse_area(Space::new().width(Length::Fixed(tile.reach)).height(Length::Fixed(layout::ORB_TILE))).on_press(Message::OrbPress(toggle)).into();
+
+            zones = zones.push(if face.shut { hover_hint(zone, LOCKED_SLOT) } else { zone });
+        }
+
+        let status = match (self.orb_pressed, self.orb_hovered) {
+            (true, _) => button::Status::Pressed,
+            (false, true) => button::Status::Hovered,
+            (false, false) => button::Status::Active,
+        };
+        let pick = mouse_area(stack![self.orbs.pile(&shown, status), zones])
+            .interaction(mouse::Interaction::Pointer)
+            .on_release(Message::OrbRelease)
+            .on_enter(Message::OrbHover(true))
+            .on_exit(Message::OrbHover(false));
+        let block = column![theme::bold_text("Orbs").size(layout::ORB_TITLE_SIZE), pick].spacing(layout::ORB_GAP).align_x(Horizontal::Center);
+        let cell = column![block, Space::new().height(Length::Fixed(ORB_TITLE_LIFT))].align_x(Horizontal::Center);
+
+        Some(container(cell).width(Length::Fixed(layout::ORB_ROOM)).align_x(Horizontal::Center).into())
     }
 
     pub(crate) fn seeded(&self, id: u32, banner_form: usize, settings: &Settings) -> Option<(usize, String)> {
@@ -1049,22 +1074,59 @@ impl State {
                 settings.animation.show_combat = val;
                 Task::none()
             }
-            Message::HeaderAction(slot) => {
-                let open = self.selected_cat.and_then(|id| self.data.cats.iter().find(|cat| cat.id == id)).is_some_and(|cat| self.orb_doors(cat, global_ctx.vault).get(slot).copied().unwrap_or(false));
+            Message::OrbPress(toggle) => {
+                self.orb_pressed = true;
 
-                if open && !self.orb_locked {
-                    self.allowance = self.selected_cat.and_then(|id| self.data.cats.iter().find(|cat| cat.id == id)).map_or_else(Allowance::default, |cat| Allowance::of(cat, global_ctx.vault.vds.cats.orb_masks(&global_ctx.vault.vfs)));
-                    self.orb_slot = Some(slot);
+                match toggle {
+                    Some(switch) => self.orb_hold.set_after(switch, Message::OrbHeld, ORB_HOLD),
+                    None => {
+                        self.orb_hold.clear();
+                        Task::none()
+                    }
+                }
+            }
+            Message::OrbHeld => {
+                let held = self.orb_hold.get().copied();
+
+                self.orb_hold.expire();
+                self.orb_pressed = false;
+
+                held.map_or_else(Task::none, |switch| Task::done(Message::Abilities(abilities::Message::Flip(switch))))
+            }
+            Message::OrbHover(inside) => {
+                self.orb_hovered = inside;
+
+                if !inside {
+                    self.orb_pressed = false;
+                    self.orb_hold.clear();
+                }
+
+                Task::none()
+            }
+            Message::OrbRelease => {
+                self.orb_hold.clear();
+
+                let cat = self.selected_cat.and_then(|id| self.data.cats.iter().find(|cat| cat.id == id));
+
+                if std::mem::take(&mut self.orb_pressed)
+                    && !self.orb_locked
+                    && let Some(cat) = cat
+                {
+                    let size = if self.orb_doors(cat, global_ctx.vault).len() > 1 { ORB_POPUP_PAIR } else { ORB_POPUP };
+
+                    self.allowance = Allowance::of(cat, global_ctx.vault.vds.cats.orb_masks(&global_ctx.vault.vfs));
+                    self.orb_spec = popup::Spec::new(self.orb_spec.kind(), size);
+                    self.orb_open = true;
                     popup::raise(self.orb_spec.kind());
                 }
 
                 Task::none()
             }
             Message::Orbs(msg) => {
-                let held = self.orb_slot.zip(self.selected_cat).and_then(|(slot, id)| self.worn.get(&id)?.get(slot).copied().flatten());
+                let worn = self.selected_cat.and_then(|id| self.worn.get(&id)).map_or(&[][..], Vec::as_slice);
 
-                if let orbs::Outcome::Equip(picked) = self.orbs.update(msg, held, &self.allowance, global_ctx.names)
-                    && let Some((slot, id)) = self.orb_slot.zip(self.selected_cat)
+                if let orbs::Outcome::Equip(slot, picked) = self.orbs.update(msg, worn, &self.allowance, global_ctx.names)
+                    && let Some(id) = self.selected_cat
                 {
                     let count = global_ctx.vault.vds.cats.orb_slots(&global_ctx.vault.vfs).get(&id).copied().unwrap_or(0);
                     let held = self.worn.entry(id).or_default();
@@ -1080,7 +1142,7 @@ impl State {
             }
             Message::OrbPopup(msg) => {
                 if self.orb_popup.update(msg, self.orb_spec) {
-                    self.orb_slot = None;
+                    self.orb_open = false;
                 }
 
                 Task::none()
@@ -1624,14 +1686,3 @@ impl State {
     }
 }
 
-fn orb_toggle<'a>(toggle: Option<codex::combat::Switch>, lit: bool) -> Element<'a, Message> {
-    let label = if toggle.is_some() { orb::TOGGLE_LABEL } else { orb::NO_TOGGLE };
-
-    button(theme::centered_text(label).size(ORB_TOGGLE_TEXT))
-        .width(Length::Fixed(SLOT_WIDTH))
-        .height(Length::Fixed(ORB_TOGGLE_HEIGHT))
-        .padding(0)
-        .style(move |t: &Theme, status| theme::toggle_button(t, status, lit && toggle.is_some()))
-        .on_press_maybe(toggle.map(|switch| Message::Abilities(abilities::Message::Flip(switch))))
-        .into()
-}

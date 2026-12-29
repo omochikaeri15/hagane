@@ -68,6 +68,19 @@ pub const PLAYER_TIME_PAD_Y: f32 = 2.0;
 pub const PLAYER_SCRUB_GAP: f32 = 10.0;
 pub const PLAYER_LOOP_SIZE: f32 = 23.0;
 
+pub const ORB_ROOM: f32 = 100.0;
+pub const ORB_TILE: f32 = 58.0;
+pub const ORB_STEP: f32 = 36.0;
+pub const ORB_RIM: f32 = 2.0;
+pub const ORB_SHADE: f32 = 0.3;
+pub const ORB_SIZE: f32 = 50.0;
+pub const ORB_GAP: f32 = 4.0;
+pub const ORB_TITLE_SIZE: f32 = 20.0;
+pub const ORB_PLUS_SIZE: f32 = 24.0;
+pub const ORB_TAG_SIZE: f32 = 12.0;
+pub const ORB_TAG_WIDTH: f32 = 34.0;
+pub const ORB_TAG_HEIGHT: f32 = 16.0;
+
 pub const RAISED_SHRINK: f32 = 3.0;
 pub const RAISED_GAP: f32 = 1.25;
 pub const RAISED_ALPHA: f32 = 0.7;

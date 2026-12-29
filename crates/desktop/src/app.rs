@@ -2868,7 +2868,7 @@ impl HaganeApp {
                             return None;
                         }
 
-                        self.cat_state.orb_popup_view(self.window_size, &self.names).map(|view| view.map(Message::Cat))
+                        self.cat_state.orb_popup_view(self.window_size, &self.names, &self.vault).map(|view| view.map(Message::Cat))
                     }
                     ActivePopup::SandboxLineupManage => {
                         if !matches!(self.current_page, Page::Sandbox) || self.app_state.sandbox.tab != crate::app::state::SandboxTab::Lineup {
@@ -3188,7 +3188,7 @@ impl HaganeApp {
                             return None;
                         }
 
-                        self.sandbox_state.orb_popup_view(self.window_size, &self.names).map(|view| view.map(Message::Sandbox))
+                        self.sandbox_state.orb_popup_view(self.window_size, &self.names, &self.vault).map(|view| view.map(Message::Sandbox))
                     }
                     ActivePopup::SandboxReplayUnit => {
                         if !matches!(self.current_page, Page::Sandbox)

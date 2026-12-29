@@ -4,7 +4,7 @@ The `Sandbox` page runs a battle with the game's own battle logic on your device
 ## Lineup
 Swipe from **left to right** (or tap an empty cell) to open the unit roster, then tap a unit to add it to the lineup. Drag a unit to another cell to move it, or drag it off the lineup to remove it. The Bench is a store detached from the battle where you can put units you often swap between.
 
-Tap a unit to open it and change its form, level, and talents. Its talent orbs are under the `Abilities` tab.
+Tap a unit to open it and change its form, level, and talents. Its talent orbs are under the `Abilities` tab. In Versus Mode, tap and hold an orb to turn it on or off.
 
 The combos below the lineup can be searched by name, type, and strength. Double tap a combo to add it to the lineup. Any combos that a stage restricts will be highlighted red, and active combos will be highlighted green.
 

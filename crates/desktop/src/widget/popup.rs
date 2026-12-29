@@ -1118,8 +1118,8 @@ impl State {
         let size = Size::new(stored.width.max(spec.minimum.width), stored.height.max(spec.minimum.height));
 
         let centered = Point::new(
-            ((window.width - size.width) / 2.0).max(0.0) + self.nudge,
-            ((window.height - size.height) / 2.0).max(0.0) + self.nudge,
+            ((window.width - size.width) / 2.0).max(0.0).round() + self.nudge,
+            ((window.height - size.height) / 2.0).max(0.0).round() + self.nudge,
         );
 
         (clamp(self.position.unwrap_or(centered), size, window), size)

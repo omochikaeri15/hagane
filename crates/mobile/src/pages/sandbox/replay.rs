@@ -22,8 +22,9 @@ use foundry::systems::treasure::{self, Bonus};
 
 use crate::host::{Command, Reel};
 use crate::pages::{Context, cats, detail};
-use crate::{AppWindow, Cats, DeckCell, DialogKind, Field, OrbSlot, ReplayRow, Sandbox, Shell, Tone, bridge, delivery, paths};
+use crate::{AppWindow, Cats, DeckCell, DialogKind, Field, ReplayRow, Sandbox, Shell, Tone, bridge, delivery, paths};
 
+use super::orbs::Slot;
 use super::state::{Device, Tab, Volume};
 use super::{Shared, State, battle, play, refresh};
 
@@ -1036,9 +1037,9 @@ pub fn sync(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
 
         if let Some(book) = &book {
             let vault = context.engine.vault();
-            let slots: Vec<OrbSlot> = unit.orbs.iter().filter_map(|(_, orb)| u32::try_from(*orb).ok()).map(|orb| book.picture(&context.images, &vault, Some(orb))).collect();
+            let slots: Vec<Slot> = unit.orbs.iter().filter_map(|(_, orb)| u32::try_from(*orb).ok()).map(|orb| Slot { orb: Some(orb), ..Slot::default() }).collect();
 
-            ui.global::<Cats>().set_orb_slots(ModelRc::new(VecModel::from(slots)));
+            ui.global::<Cats>().set_orb_slots(ModelRc::new(VecModel::from(book.pile(&context.images, &vault, &slots))));
         }
     } else if held.editing.is_some() {
         sandbox.set_unit_locked(false);

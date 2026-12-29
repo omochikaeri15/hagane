@@ -52,7 +52,6 @@ const ORB_SIZE: f32 = 26.0;
 const COIN_SIZE: f32 = 18.0;
 const ORB_STEP: f32 = 0.55;
 const NP_ICON: &str = "gatyaitemD_07_f.png";
-const SLOT_ORB_SIZE: f32 = 44.0;
 pub(super) const UNIT_WIDTH: f32 = 760.0;
 const ORB_WIDTH: f32 = 310.0;
 pub(super) const CONFIRM_MS: u32 = 2000;
@@ -324,7 +323,7 @@ pub(crate) fn Editor(cats: Cats, globals: Shared, rules: Ruled, altar: Option<u3
     let mut plan_held: Signal<Option<Arrangement>> = use_signal(|| None);
     let mut editing: Signal<Option<u32>> = use_signal(|| None);
     let summons = popup::summons();
-    let mut orb_slot: Signal<Option<usize>> = use_signal(|| None);
+    let mut orb_open = use_signal(|| false);
     let mut search = use_signal(String::new);
     let mut deleting = use_signal(|| false);
     let mut delete_round = use_signal(|| 0u32);
@@ -500,7 +499,7 @@ pub(crate) fn Editor(cats: Cats, globals: Shared, rules: Ruled, altar: Option<u3
                     {
                         cat_state.seed(cat, member.form, &member.level, &member.talents, &member.orbs);
                         editing.set(Some(member.id));
-                        orb_slot.set(None);
+                        orb_open.set(false);
                         summons.call();
                     }
                 }
@@ -528,7 +527,7 @@ pub(crate) fn Editor(cats: Cats, globals: Shared, rules: Ruled, altar: Option<u3
 
                     if editing.peek().is_some_and(|id| sandbox.peek().roster.current().is_none_or(|lineup| lineup.find(id).is_none())) {
                         editing.set(None);
-                        orb_slot.set(None);
+                        orb_open.set(false);
                     }
                 }
                 _ => {}
@@ -777,7 +776,7 @@ pub(crate) fn Editor(cats: Cats, globals: Shared, rules: Ruled, altar: Option<u3
                     });
                     deleting.set(false);
                     editing.set(None);
-                    orb_slot.set(None);
+                    orb_open.set(false);
                 }
                 None => error!("The text is not a lineup this site can read, so nothing was imported"),
             }
@@ -867,7 +866,7 @@ pub(crate) fn Editor(cats: Cats, globals: Shared, rules: Ruled, altar: Option<u3
                     button { class: "btn btn-success saved-btn", onclick: move |_| {
                         create_tools.roster(Roster::create);
                         editing.set(None);
-                        orb_slot.set(None);
+                        orb_open.set(false);
                     }, "New" }
                     button { class: "btn btn-danger saved-btn", onclick: move |_| {
                         if !deleting() {
@@ -892,7 +891,7 @@ pub(crate) fn Editor(cats: Cats, globals: Shared, rules: Ruled, altar: Option<u3
                         deleting.set(false);
                         delete_tools.roster(Roster::delete);
                         editing.set(None);
-                        orb_slot.set(None);
+                        orb_open.set(false);
                     }, "{delete_label}" }
                 }
                 input { class: "input saved-search", r#type: "search", placeholder: "Search Lineup...", value: "{search}", oninput: move |event| search.set(event.value()) }
@@ -911,7 +910,7 @@ pub(crate) fn Editor(cats: Cats, globals: Shared, rules: Ruled, altar: Option<u3
                                     });
                                     deleting.set(false);
                                     editing.set(None);
-                                    orb_slot.set(None);
+                                    orb_open.set(false);
                                     saved_open.set(false);
                                 },
                                     span { class: "saved-name", "{name}" }
@@ -927,7 +926,7 @@ pub(crate) fn Editor(cats: Cats, globals: Shared, rules: Ruled, altar: Option<u3
                         duplicate_tools.roster(Roster::duplicate);
                         deleting.set(false);
                         editing.set(None);
-                        orb_slot.set(None);
+                        orb_open.set(false);
                     }, "Duplicate" }
                 }
                 input { class: "input saved-rename", r#type: "text", placeholder: "Lineup Name", value: "{named}", oninput: move |event| rename_tools.roster(|roster| roster.current_mut().name = event.value()) }
@@ -1017,9 +1016,9 @@ pub(crate) fn Editor(cats: Cats, globals: Shared, rules: Ruled, altar: Option<u3
         }
         FilterPopup { cats: cat::list::Entries(roster_cats), globals: globals.clone() }
         if let (Some((cell, member)), Some(cat)) = (edited.clone(), edited_cat) {
-            UnitPopup { cat: SelectedCat(cat), member, cell, globals: globals.clone(), shelf: shelf.clone(), tools: editing_tools.clone(), orb_slot, summons, onclose: move |()| {
+            UnitPopup { cat: SelectedCat(cat), member, cell, globals: globals.clone(), shelf: shelf.clone(), tools: editing_tools.clone(), orb_open, summons, onclose: move |()| {
                 editing.set(None);
-                orb_slot.set(None);
+                orb_open.set(false);
             } }
         }
     }
@@ -1145,10 +1144,9 @@ fn RosterRow(id: u32, path: Option<PathBuf>, onpress: Callback<(u32, (f64, f64),
 }
 
 #[component]
-fn UnitPopup(cat: SelectedCat, member: Member, cell: Cell, globals: Shared, shelf: Shelf, tools: Editing, orb_slot: Signal<Option<usize>>, summons: Summons, onclose: EventHandler<()>) -> Element {
+fn UnitPopup(cat: SelectedCat, member: Member, cell: Cell, globals: Shared, shelf: Shelf, tools: Editing, orb_open: Signal<bool>, summons: Summons, onclose: EventHandler<()>) -> Element {
     let orb_summons = popup::summons();
     let cat_state = cat::state();
-    let pictures = images::pictures();
     let title = cat.0.display_name(member.form);
     let form = (cat_state.form)();
     let watched = cat.clone();
@@ -1190,8 +1188,8 @@ fn UnitPopup(cat: SelectedCat, member: Member, cell: Cell, globals: Shared, shel
 
     let allowance = shelf.0.allowance(&cat.0);
     let marks = cat_state.orb_marks(&cat.0, form, &globals);
-    let press = EventHandler::new(move |slot: usize| {
-        orb_slot.set(Some(slot));
+    let press = EventHandler::new(move |()| {
+        orb_open.set(true);
         orb_summons.call();
     });
     let flip = EventHandler::new(move |switch: Switch| {
@@ -1201,18 +1199,18 @@ fn UnitPopup(cat: SelectedCat, member: Member, cell: Cell, globals: Shared, shel
 
         switches.set(flipped);
     });
-    let header = (form >= FIRST_TALENT_FORM && slots > 0).then(|| orbs::header(&pictures, &shelf.0.orbs, &orbs_now, &marks, SLOT_ORB_SIZE, Some(press), Some(flip)));
-    let picking = orb_slot();
-    let held = picking.and_then(|slot| member.orbs.get(slot).copied().flatten());
+    let fitted = form >= FIRST_TALENT_FORM && slots > 0;
+    let header = fitted.then(|| orbs::header(&shelf, &orbs_now, &marks, Some(press), Some(flip)));
+    let shut: Vec<bool> = marks.iter().map(|(shut, _)| *shut).collect();
     let pick_tools = tools.clone();
 
     rsx! {
         Dialog { title, width: UNIT_WIDTH, class: "unit-popup", summons, onclose: move |()| onclose.call(()),
             cat::Detail { cat: cat.clone(), globals: globals.clone(), extra: header }
         }
-        if let Some(slot) = picking {
-            Dialog { title: "Orb", width: ORB_WIDTH, summons: orb_summons, onclose: move |()| orb_slot.set(None),
-                orbs::Picker { shelf: shelf.clone(), held, allowance, onpick: move |orb: Option<u32>| {
+        if fitted && orb_open() {
+            Dialog { title: "Orbs", width: ORB_WIDTH, summons: orb_summons, onclose: move |()| orb_open.set(false),
+                orbs::Pickers { shelf: shelf.clone(), slots: orbs_now.clone(), shut, allowance, onpick: move |(slot, orb): (usize, Option<u32>)| {
                     pick_tools.roster(|roster| {
                         if let Some(member) = roster.current_mut().get_mut(cell)
                             && let Some(target) = member.orbs.get_mut(slot)

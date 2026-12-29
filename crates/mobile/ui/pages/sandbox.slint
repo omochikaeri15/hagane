@@ -2,13 +2,14 @@ import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { SwipeGuard, Tap, DialogKind } from "../shell.slint";
 import { Arrow, Btn, Tone, Input, Combo, Toggle, Label, Dialog, Rule, Progress, OutlinedCard, Card, Panel, Status, Slider, Tip } from "../widgets/basics.slint";
-import { HeaderToggle, RosterRow, OrbSlot, OrbPicture, Line, Lines } from "../widgets/detail.slint";
+import { HeaderToggle, RosterRow, OrbSlot, OrbPile, Line, Lines } from "../widgets/detail.slint";
 import { Drawer, EdgeGrab } from "../widgets/drawer.slint";
 import { Shell } from "../shell.slint";
 import { StagesPage } from "stages.slint";
 import { Cats, FilterDialog, CatDetail } from "cats.slint";
 import { TreasureEditor, ArcRow, ChapterFold } from "settings.slint";
 
+export struct OrbSet { shut: bool, types: [string], type: int, traits: [string], trait: int, trait-enabled: bool, grades: [string], grade: int, held: bool }
 export struct DeckCell { filled: bool, aimed: bool, flagged: bool, registered: bool, icon: image, has-icon: bool, fallback: string, level: string, cost: string, has-cost: bool, barred: bool, talented: bool, np: image, has-np: bool, orbs: [image] }
 export struct ComboSample { name: string, effect: string, note: string }
 export struct ComboRow { line: int, name: string, effect: string, note: string, active: bool, banned: bool, icons: [image], has: [bool] }
@@ -66,15 +67,8 @@ export global Sandbox {
     in property <string> unit-title;
     in property <bool> unit-locked;
     in-out property <bool> orb-open;
-    in property <OrbSlot> orb-preview;
-    in property <[string]> orb-types;
-    in property <int> orb-type;
-    in property <[string]> orb-traits;
-    in property <int> orb-trait;
-    in property <bool> orb-trait-enabled;
-    in property <[string]> orb-grades;
-    in property <int> orb-grade;
-    in property <bool> orb-held;
+    in property <[OrbSlot]> orb-faces;
+    in property <[OrbSet]> orb-sets;
 
     in-out property <int> panel;
     in property <bool> jail-ready;
@@ -239,10 +233,10 @@ export global Sandbox {
     callback share-generate();
     callback saved-search-changed(string);
     callback unit-closed();
-    callback orb-type-set(int);
-    callback orb-trait-set(int);
-    callback orb-grade-set(int);
-    callback orb-cleared();
+    callback orb-type-set(int, int);
+    callback orb-trait-set(int, int);
+    callback orb-grade-set(int, int);
+    callback orb-cleared(int);
     callback panel-set(int);
     callback music-set(int);
     callback effects-set(int);
@@ -1252,17 +1246,24 @@ component OrbDialog inherits Dialog {
     open <=> Sandbox.orb-open;
     kind: DialogKind.orb;
     shown: Sandbox.tab == Sandbox.unit-tab;
-    title: "Orb";
+    title: "Orbs";
     panel-width: 320px;
     VerticalLayout {
         padding: 16px;
         spacing: 12px;
         alignment: center;
-        HorizontalLayout { alignment: center; OrbPicture { orb: Sandbox.orb-preview; width: 56px; height: 56px; } }
-        Row { label: "Type"; Combo { width: 150px; height: 30px; text-size: 13px; options: Sandbox.orb-types; current: Sandbox.orb-type; placeholder: "None"; selected(index) => { Sandbox.orb-type-set(index); } } }
-        Row { label: "Trait"; Combo { width: 150px; height: 30px; text-size: 13px; options: Sandbox.orb-traits; current: Sandbox.orb-trait; placeholder: "None"; enabled: Sandbox.orb-trait-enabled; selected(index) => { Sandbox.orb-trait-set(index); } } }
-        Row { label: "Grade"; Combo { width: 150px; height: 30px; text-size: 13px; options: Sandbox.orb-grades; current: Sandbox.orb-grade; placeholder: "None"; selected(index) => { Sandbox.orb-grade-set(index); } } }
-        HorizontalLayout { alignment: center; Btn { tone: Tone.danger; label: "None"; width: 110px; height: 30px; text-size: 13px; enabled: Sandbox.orb-held; clicked => { Sandbox.orb-cleared(); } } }
+        HorizontalLayout {
+            alignment: center;
+            OrbPile { orbs: Sandbox.orb-faces; }
+        }
+        for set[slot] in Sandbox.orb-sets: VerticalLayout {
+            spacing: 12px;
+            if slot > 0: Rule { }
+            Row { label: "Type"; Combo { width: 150px; height: 30px; text-size: 13px; options: set.types; current: set.type; placeholder: "None"; enabled: !set.shut; selected(index) => { Sandbox.orb-type-set(slot, index); } } }
+            Row { label: "Trait"; Combo { width: 150px; height: 30px; text-size: 13px; options: set.traits; current: set.trait; placeholder: "None"; enabled: set.trait-enabled && !set.shut; selected(index) => { Sandbox.orb-trait-set(slot, index); } } }
+            Row { label: "Grade"; Combo { width: 150px; height: 30px; text-size: 13px; options: set.grades; current: set.grade; placeholder: "None"; enabled: !set.shut; selected(index) => { Sandbox.orb-grade-set(slot, index); } } }
+            HorizontalLayout { alignment: center; Btn { tone: Tone.danger; label: "None"; width: 110px; height: 30px; text-size: 13px; enabled: set.held; clicked => { Sandbox.orb-cleared(slot); } } }
+        }
     }
 }
 
