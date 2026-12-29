@@ -131,18 +131,21 @@ fn shown(listed: Listed, id: u64, name: &str) -> String {
 
 fn label(listed: Listed, id: u64, name: &str) -> String {
     match (listed, name.is_empty()) {
-        (Listed::Server, true) => format!("Not joined yet `{id}`"),
-        (Listed::User, true) => format!("`{id}`"),
+        (_, true) => format!("`{id}`"),
         (Listed::Server, false) => name.to_owned(),
         (Listed::User, false) => format!("@{name}"),
     }
 }
 
 fn option(listed: Listed, id: u64, name: &str) -> String {
+    if name.is_empty() { id.to_string() } else { label(listed, id, name) }
+}
+
+fn detail(listed: Listed, id: u64, name: &str) -> String {
     match (listed, name.is_empty()) {
         (Listed::Server, true) => "Not joined yet".to_owned(),
         (Listed::User, true) => "Unknown user".to_owned(),
-        _ => label(listed, id, name),
+        (_, false) => format!("ID {id}"),
     }
 }
 
@@ -289,7 +292,7 @@ fn removal(owner: u64, listed: Listed, shown: usize, note: Option<String>, prose
     let pages = held.len().div_ceil(SEARCH_SHOWN).max(1);
     let shown = shown.min(pages - 1);
     let act = code(listed);
-    let options: Vec<serenity::CreateSelectMenuOption> = held.iter().skip(shown * SEARCH_SHOWN).take(SEARCH_SHOWN).map(|(id, name)| serenity::CreateSelectMenuOption::new(clipped(&option(listed, *id, name)), id.to_string()).description(format!("ID {id}"))).collect();
+    let options: Vec<serenity::CreateSelectMenuOption> = held.iter().skip(shown * SEARCH_SHOWN).take(SEARCH_SHOWN).map(|(id, name)| serenity::CreateSelectMenuOption::new(clipped(&option(listed, *id, name)), id.to_string()).description(detail(listed, *id, name))).collect();
     let menu = (!options.is_empty()).then(|| serenity::CreateActionRow::SelectMenu(serenity::CreateSelectMenu::new(format!("{ROSTER}{owner}|{act}|{PICK}{shown}"), serenity::CreateSelectMenuKind::String { options }).placeholder("Pick one to remove")));
     let turns = (pages > 1).then(|| pager(shown, pages, |slot| format!("{ROSTER}{owner}|{act}|{slot}")));
     let line = if held.is_empty() { &prose::ROSTER_EMPTY } else { &prose::ROSTER_PICK };
@@ -424,7 +427,8 @@ mod tests {
 
         assert!(custom.len() <= VALUE_LIMIT && format!("{ROSTER}{}|{LIST}|{JUMP}99", u64::MAX).len() <= VALUE_LIMIT);
         assert_eq!(clipped(&option(Listed::Server, 1, &"n".repeat(300))).chars().count(), 100);
-        assert_eq!((option(Listed::Server, 1, ""), option(Listed::User, 1, "someone")), ("Not joined yet".to_owned(), "@someone".to_owned()), "a menu shows no markdown");
+        assert_eq!((option(Listed::Server, 1, ""), option(Listed::User, 1, "someone")), ("1".to_owned(), "@someone".to_owned()), "a menu shows no markdown");
+        assert_eq!((detail(Listed::Server, 1, ""), detail(Listed::User, 1, ""), detail(Listed::Server, 1, "Hagane")), ("Not joined yet".to_owned(), "Unknown user".to_owned(), "ID 1".to_owned()));
         assert_eq!(listed_of("s"), Some(Listed::Server));
         assert_eq!(listed_of(LIST), None);
     }
