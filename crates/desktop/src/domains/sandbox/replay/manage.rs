@@ -18,7 +18,7 @@ use foundry::systems::addons::ffmpeg::{self, video::{Quality, VideoFormat}};
 use foundry::Vfs;
 
 use crate::app::theme;
-use crate::common::feedback::{Slot, FAILURE_LABEL};
+use crate::common::feedback::{Slot, FAILURE_LABEL, NO_FFMPEG_NOTICE};
 use crate::systems::host::{export_video, Reel, VideoEvent, VideoJob};
 use crate::widget::hover_hint;
 
@@ -37,7 +37,6 @@ const QUALITY_HINT: &str = "80";
 const COMPRESSION_HINT: &str = "30";
 const READY_LABEL: &str = "Ready";
 const DONE_LABEL: &str = "Done";
-const NO_FFMPEG_HINT: &str = "Requires the FFMPEG Add-On\nInstall under Settings > Add-Ons > FFMPEG";
 const COLLISION_HINT: &str = "Draws every unit's collision boxes over this replay and its exported video.\nFollows the Combat options under Settings > Animation";
 const UNSAVED_HINT: &str = "Can't delete a replay that isn't saved!";
 
@@ -493,7 +492,7 @@ impl State {
             _ => theme::sized_button("Export to Video", video_width, theme::primary_button)
                 .on_press_maybe((ready && self.ffmpeg && idle).then_some(Message::Export)),
         };
-        let video: Element<'_, Message> = if self.ffmpeg { video.into() } else { hover_hint(video, NO_FFMPEG_HINT) };
+        let video: Element<'_, Message> = if self.ffmpeg { video.into() } else { hover_hint(video, NO_FFMPEG_NOTICE) };
         let format = pick_list(VideoFormat::ALL, Some(self.format), Message::Format)
             .width(Length::Fixed(FORMAT_WIDTH))
             .style(theme::combo_box)

@@ -2305,11 +2305,13 @@ impl HaganeApp {
                     self.stage_state.rescan(&self.settings, &self.vault, active).map(Message::Stage)
                 });
 
+                let exported = self.editor.take_exported().map(|held| self.files_state.report_export(&held.name, held.fault).map(Message::Files));
+
                 let Some(page) = self.editor.take_opened() else {
-                    return Task::batch([task].into_iter().chain(rescan).chain(dropped));
+                    return Task::batch([task].into_iter().chain(rescan).chain(dropped).chain(exported));
                 };
 
-                Task::batch([task, self.navigate(page)].into_iter().chain(rescan).chain(dropped))
+                Task::batch([task, self.navigate(page)].into_iter().chain(rescan).chain(dropped).chain(exported))
             }
             Message::Settings(gui_settings::Message::OpenAccount) => {
                 let region = self.seedtrack_state.region().unwrap_or_else(|| region_of(&self.settings.general.language_priority));

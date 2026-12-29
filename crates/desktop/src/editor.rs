@@ -52,6 +52,7 @@ use foundry::systems::editor::tables::*;
 use foundry::systems::editor::plans::*;
 use foundry::systems::editor::maker::{self, Making, Offer, Offers as MakeTarget};
 use foundry::systems::editor::{self as core};
+use foundry::systems::addons::ffmpeg::{self, audio as sound};
 use foundry::Vfs;
 use codex::graphics::tools::crash::Side;
 
@@ -320,6 +321,13 @@ impl BannerTarget {
 }
 
 const NORMAL_FORM: usize = 0;
+const EXPORTS: &str = "exports";
+
+#[derive(Clone, Debug)]
+pub struct Exported {
+    pub name: String,
+    pub fault: Option<String>,
+}
 
 struct FileTarget {
     source: PathBuf,
@@ -331,6 +339,7 @@ struct FileTarget {
     unlocked: bool,
     active_mod: Option<String>,
     mod_copy: Option<PathBuf>,
+    ffmpeg: bool,
 }
 
 pub(super) type Trail = Vec<usize>;
@@ -344,6 +353,7 @@ pub enum Message {
     ConfirmExpired,
     FailureExpired,
     Replaced(bool),
+    Exported(Exported),
     Figures(Seat, figures::Subject, figures::Message),
     Ground(Seat, ground::Message),
     Prose(Seat, prose::Subject, prose::Message),
@@ -459,6 +469,7 @@ enum Action {
     Sync { file: String, target_mod: String, game: PathBuf },
     Open { source: PathBuf },
     Find { source: PathBuf },
+    Export { source: PathBuf, name: String },
 }
 
 impl Action {
@@ -475,6 +486,7 @@ impl Action {
                 | Self::DropPart { .. }
                 | Self::Open { .. }
                 | Self::Find { .. }
+                | Self::Export { .. }
         )
     }
 }
@@ -1041,6 +1053,7 @@ pub(crate) struct State {
     opened: Option<Page>,
     rescan: bool,
     dropped: Option<foundry::domains::sandbox::Cell>,
+    exported: Option<Exported>,
     pending: Option<Trail>,
     confirm: Slot<Trail>,
     failed: Slot<Trail>,
@@ -1058,6 +1071,7 @@ impl Default for State {
             opened: None,
             rescan: false,
             dropped: None,
+            exported: None,
             pending: None,
             confirm: Slot::default(),
             failed: Slot::default(),
@@ -1160,6 +1174,10 @@ impl State {
             }
             Message::FailureExpired => {
                 self.failed.expire();
+                Task::none()
+            }
+            Message::Exported(held) => {
+                self.exported = Some(held);
                 Task::none()
             }
             Message::Replaced(placed) => {
@@ -1382,6 +1400,10 @@ impl State {
 
     pub(crate) fn take_rescan(&mut self) -> bool {
         std::mem::take(&mut self.rescan)
+    }
+
+    pub(crate) fn take_exported(&mut self) -> Option<Exported> {
+        self.exported.take()
     }
 
     pub(crate) fn popup_view<'a>(
@@ -1944,6 +1966,18 @@ impl State {
                     Outcome::Failed
                 }
             },
+            Action::Export { source, name } => {
+                let (source, name) = (source.clone(), name.clone());
+
+                Outcome::Began(Task::perform(
+                    smol::unblock(move || {
+                        let fault = sound::mp3(&source, &Path::new(EXPORTS).join(&name)).err();
+
+                        Exported { name, fault }
+                    }),
+                    Message::Exported,
+                ))
+            }
             Action::Find { source } => {
                 let Some(folder) = source.parent() else {
                     warn!(path = %source.display(), "The file has no containing folder to open");
@@ -3531,6 +3565,7 @@ fn file_target(app: &HaganeApp, focus: &Focus, target: Option<Target>) -> Option
         unlocked: focus.unlocked,
         active_mod,
         mod_copy,
+        ffmpeg: ffmpeg::is_installed(),
     })
 }
 

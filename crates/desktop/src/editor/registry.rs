@@ -11,7 +11,7 @@ use foundry::Vfs;
 pub(crate) use foundry::systems::editor::registry::*;
 
 use crate::app::Page;
-use crate::common::feedback::LOCKED_NOTICE;
+use crate::common::feedback::{LOCKED_NOTICE, NO_FFMPEG_NOTICE};
 
 use foundry::systems::animation::authoring;
 
@@ -30,6 +30,8 @@ const NO_MOTION_NOTICE: &str = "Select an animation to add channels";
 const NO_MOD_NOTICE: &str =
     "Creating a stage writes new files, so it needs an active Mod to write them into";
 const BANNERS_TITLE: &str = "Banners";
+const SOUND_EXTENSIONS: [&str; 2] = ["ogg", "caf"];
+const MP3_EXTENSION: &str = "mp3";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Verb {
@@ -952,6 +954,7 @@ fn files(items: &mut Vec<Item>, file: &FileTarget) {
 
     items.push(open(&scope, &file.name, &browsing, Labeling::Verbose));
     items.push(find(&scope, &file.name, &browsing, Labeling::Verbose));
+    items.extend(export(file));
 
     if file.mount != architecture::GAME {
         items.extend(sync(&scope, &file.name, &mount, Labeling::Verbose));
@@ -971,6 +974,27 @@ fn files(items: &mut Vec<Item>, file: &FileTarget) {
     }
 
     items.push(discard(file));
+}
+
+fn mp3_name(name: &str) -> Option<String> {
+    let path = Path::new(name);
+    let extension = path.extension()?.to_str()?;
+
+    if !SOUND_EXTENSIONS.iter().any(|known| extension.eq_ignore_ascii_case(known)) {
+        return None;
+    }
+
+    Some(format!("{}.{MP3_EXTENSION}", path.file_stem()?.to_str()?))
+}
+
+fn export(file: &FileTarget) -> Option<Item> {
+    let name = mp3_name(&file.name)?;
+    let label = format!("Export \"{}\" as \"{name}\"", file.name);
+
+    Some(match file.ffmpeg {
+        true => Item::new(label, Action::Export { source: file.source.clone(), name }),
+        false => Item::disabled(label, NO_FFMPEG_NOTICE),
+    })
 }
 
 fn discard(file: &FileTarget) -> Item {
@@ -1021,6 +1045,45 @@ mod tests {
 
         assert_eq!(labels[..2], ["Create new combo", "Cat Army"]);
         assert!(labels[2..].contains(&"Open in program") && labels[2..].contains(&"Delete from disk"));
+    }
+
+    fn sound(name: &str, ffmpeg: bool) -> FileTarget {
+        FileTarget {
+            source: Path::new("game").join(name),
+            game: None,
+            name: name.to_owned(),
+            placed: name.to_owned(),
+            mount: architecture::GAME.to_owned(),
+            folder: false,
+            unlocked: false,
+            active_mod: None,
+            mod_copy: None,
+            ffmpeg,
+        }
+    }
+
+    // Only the two sound formats the game ships get the entry, and without the add-on
+    // it stays in the menu, grayed, so the hover can say what is missing.
+    #[test]
+    fn a_sound_file_offers_an_mp3_export_that_needs_ffmpeg() {
+        let offered = |name: &str, ffmpeg: bool| {
+            let mut items = Vec::new();
+
+            files(&mut items, &sound(name, ffmpeg));
+            items.into_iter().find(|item| item.label.starts_with("Export"))
+        };
+
+        let ready = offered("033.ogg", true).expect("an ogg is offered");
+
+        assert_eq!(ready.label, "Export \"033.ogg\" as \"033.mp3\"");
+        assert!(matches!(ready.action, Some(Action::Export { ref name, .. }) if name == "033.mp3"));
+        assert!(offered("022.CAF", true).is_some_and(|item| item.label == "Export \"022.CAF\" as \"022.mp3\""));
+
+        let missing = offered("033.ogg", false).expect("still listed without the add-on");
+
+        assert!(missing.action.is_none());
+        assert_eq!(missing.hint.as_deref(), Some(NO_FFMPEG_NOTICE));
+        assert!(offered("unit001.csv", true).is_none() && offered("ogg", true).is_none());
     }
 
     #[test]

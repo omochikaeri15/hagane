@@ -2,6 +2,7 @@ mod body;
 mod player;
 mod tree;
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fmt;
@@ -175,7 +176,9 @@ pub struct State {
     refused: bool,
     utf8_mode: Utf8Mode,
     packs: Packs,
-    notice_text: &'static str,
+    notice_text: Cow<'static, str>,
+    notice_detail: Option<String>,
+    notice_tone: Tone,
     tree: tree::State,
     body: body::State,
     notice: Slot<()>,
@@ -198,7 +201,9 @@ impl Default for State {
             refused: false,
             utf8_mode: Utf8Mode::default(),
             packs: Packs::default(),
-            notice_text: LOCKED_NOTICE,
+            notice_text: Cow::Borrowed(LOCKED_NOTICE),
+            notice_detail: None,
+            notice_tone: Tone::Alert,
             tree: tree::State::default(),
             body: body::State::default(),
             notice: Slot::default(),
@@ -512,7 +517,20 @@ impl State {
     }
 
     fn raise_notice(&mut self, text: &'static str) -> Task<Message> {
-        self.notice_text = text;
+        self.notice_text = Cow::Borrowed(text);
+        self.notice_detail = None;
+        self.notice_tone = Tone::Alert;
+
+        self.notice.set_after((), Message::NoticeExpired, NOTICE_EXPIRY)
+    }
+
+    pub fn report_export(&mut self, name: &str, fault: Option<String>) -> Task<Message> {
+        self.notice_tone = if fault.is_some() { Tone::Alert } else { Tone::Success };
+        self.notice_text = Cow::Owned(match fault {
+            Some(_) => format!("Failed to export {name}"),
+            None => format!("Successfully exported {name}"),
+        });
+        self.notice_detail = fault;
 
         self.notice.set_after((), Message::NoticeExpired, NOTICE_EXPIRY)
     }
@@ -687,7 +705,7 @@ impl State {
     }
 
     fn view_notice(&self) -> Element<'_, Message> {
-        toast(self.notice_text, None, self.notice.get().is_some(), Tone::Alert)
+        toast(&self.notice_text, self.notice_detail.as_deref(), self.notice.get().is_some(), self.notice_tone)
     }
 
     fn view_toggle(&self) -> Element<'_, Message> {

@@ -759,6 +759,15 @@ pub fn notice_banner(theme: &Theme) -> container::Style {
     }
 }
 
+pub fn success_banner(theme: &Theme) -> container::Style {
+    let notice = notice_banner(theme);
+
+    container::Style {
+        border: Border { color: theme.palette().success, ..notice.border },
+        ..notice
+    }
+}
+
 pub fn rounded_editor(theme: &Theme, status: text_editor::Status) -> text_editor::Style {
     let style = text_editor::default(theme, status);
     let background = match style.background {

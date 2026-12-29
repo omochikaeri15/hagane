@@ -36,6 +36,7 @@ const HEADLINE: Scale = Scale {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Tone {
     Alert,
+    Success,
     Info,
     Hint,
 }
@@ -65,6 +66,7 @@ fn build<'a, Message: 'a>(message: &'a str, detail: Option<&'a str>, showing: bo
         .padding(Padding { top: OVERHANG + scale.padding_top, right: scale.padding_x, bottom: scale.padding_bottom, left: scale.padding_x })
         .style(match tone {
             Tone::Alert => theme::notice_banner,
+            Tone::Success => theme::success_banner,
             Tone::Info => theme::info_banner,
             Tone::Hint => theme::hint_banner,
         });
