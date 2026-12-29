@@ -65,17 +65,9 @@ impl Home {
 
 fn point_private(private: &Path) {
     let config = private.join("config");
-    let old_cache = private.join("cache");
-    let cache = private.parent().map_or_else(|| old_cache.clone(), |parent| parent.join("cache"));
+    let cache = private.parent().map_or_else(|| private.join("cache"), |parent| parent.join("cache"));
     let state = private.join("state");
     let data = private.join("data");
-
-    if cache != old_cache
-        && old_cache.exists()
-        && let Err(err) = fs::remove_dir_all(&old_cache)
-    {
-        error!("The old cache folder {} could not be removed: {}", old_cache.display(), err);
-    }
 
     for dir in [&config, &cache, &state, &data] {
         if let Err(err) = fs::create_dir_all(dir) {
