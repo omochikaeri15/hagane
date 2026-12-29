@@ -96,16 +96,6 @@ pub(crate) enum Toggle {
     Flip,
 }
 
-impl Toggle {
-    pub(crate) fn turned(self, held: bool) -> bool {
-        match self {
-            Toggle::On => true,
-            Toggle::Off => false,
-            Toggle::Flip => !held,
-        }
-    }
-}
-
 #[derive(Debug, PartialEq)]
 pub(crate) enum Want {
     Stats(Stats),

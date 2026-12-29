@@ -11,6 +11,7 @@ use foundry::systems::combat::lens::{self as combat_lens, Lens};
 
 use crate::export::statblock;
 use crate::library::Library;
+use crate::people::prefs::Buttons;
 use crate::prose::{self, Prose};
 use crate::request::talents;
 use crate::request::grammar::{self, Versus};
@@ -18,7 +19,7 @@ use crate::store::demand::Subject;
 
 use super::{Data, Error, open};
 use super::presses::refuse;
-use super::statblocks::{Card, Sheet, recarded, redrawn};
+use super::statblocks::{BUILD, Card, Sheet, recarded, redrawn};
 use super::talents::{ORB_PART, on_orbs, orb_page, talents_rows};
 use super::versus::{ENEMY_HINT, ENEMY_LIMIT, orb_names, settle, versus_rows};
 use super::voice::touched;
@@ -72,7 +73,7 @@ impl Dialed {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Seat {
     Private,
-    Public(bool),
+    Public(Buttons),
 }
 
 #[derive(Clone, Copy)]
@@ -102,7 +103,7 @@ impl Board {
     pub(super) fn gone(self, prose: Prose, public: bool) -> String {
         let button = match self {
             Board::Versus => "Versus",
-            Board::Talents(_) => "Talents",
+            Board::Talents(_) => BUILD,
         };
 
         if public { prose::MENU_GONE.said(prose).to_owned() } else { prose::PANEL_GONE.filled(prose, &[("button", button)]) }
@@ -282,8 +283,8 @@ pub(super) async fn on_dial(ctx: &serenity::Context, press: &serenity::Component
         return Ok(());
     }
 
-    if let ("d", Seat::Public(interactive)) = (part, seat) {
-        return settle(ctx, press, data, Opened { key, token, message, dialed, seat }, interactive).await;
+    if let ("d", Seat::Public(buttons)) = (part, seat) {
+        return settle(ctx, press, data, Opened { key, token, message, dialed, seat }, buttons).await;
     }
 
     let values = match &press.data.kind {

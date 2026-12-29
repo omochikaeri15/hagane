@@ -18,7 +18,7 @@ use super::popular::{RANKED, on_ranked};
 use super::prefix::prefix_of;
 use super::presses::refuse;
 use super::sounds::{BOSS, THEME, picked as picked_theme, serve_audio, serve_theme};
-use super::stages::{charted, serve_map, serve_stage};
+use super::stages::{HOP, charted, hopped, serve_map, serve_stage};
 use super::units::{serve_cat, serve_enemy};
 use super::voice::{Voice, waits};
 
@@ -276,6 +276,7 @@ pub(super) async fn on_found(ctx: &serenity::Context, press: &serenity::Componen
         (None, SET | REMOVE, ..) => feed::picked(voice, tag == SET, unit, tail).await,
         (None, THEME, ..) => picked_theme(voice, data, owner, unit, tail == BOSS, label).await.map(|served| counted(voice, served)),
         (None, BACKDROP, ..) => backed(voice, data, owner, unit, tail).await,
+        (None, route, ..) if route.starts_with(HOP) => hopped(voice, route, unit).await,
         (None, _, _, Some((kind, Ok(request)))) => serve(voice, kind, request).await,
         (None, _, _, Some((_, Err(reason)))) => voice.say(prose::SEE_HELP.filled(voice.prose(), &[("reason", &reason), ("prefix", &prefix_of(data, owner))])).await,
         (None, _, _, None) => return Ok(()),

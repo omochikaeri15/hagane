@@ -280,6 +280,12 @@ impl Library {
         Area { id, map, host, grafted: false }
     }
 
+    pub(crate) fn stage_area(&self, found: &Staged<'_>) -> Option<Area<'_>> {
+        let (id, map) = self.stages.registry.maps.get_key_value(&GlobalMapId { category: found.id.category.clone(), map: found.id.map })?;
+
+        Some(if found.grafted { Area { id, map, host: None, grafted: true } } else { self.area(id, map) })
+    }
+
     pub(crate) fn areas(&self) -> impl Iterator<Item = Area<'_>> {
         let registry = &self.stages.registry;
         let grafted = self.filibusters.keys().filter_map(|id| registry.maps.get_key_value(id)).map(|(id, map)| Area { id, map, host: None, grafted: true });

@@ -38,10 +38,14 @@ fn options_of(motion: &Motion, prefs: &Prefs) -> Options {
     }
 }
 
-pub(super) fn interactive(buttons: Option<Toggle>, prefs: &Prefs) -> bool {
-    let held = prefs.buttons == Buttons::Interactive;
-
-    buttons.map_or(held, |toggle| toggle.turned(held))
+pub(super) fn buttons(asked: Option<Toggle>, prefs: &Prefs) -> Buttons {
+    match asked {
+        Some(Toggle::On) => Buttons::Interactive,
+        Some(Toggle::Off) => Buttons::Off,
+        Some(Toggle::Flip) if prefs.buttons == Buttons::Interactive => Buttons::Off,
+        Some(Toggle::Flip) => Buttons::Interactive,
+        None => prefs.buttons,
+    }
 }
 
 fn matched(matchup: &Matchup) -> Lens {
@@ -106,7 +110,7 @@ pub(super) async fn serve_cat(voice: Voice<'_>, request: Request) -> Result<(), 
 
     match request.want {
         Want::Stats(stats) => {
-            let buttoned = interactive(stats.buttons, &prefs);
+            let buttoned = buttons(stats.buttons, &prefs);
             let stance = grammar::stance(stats.versus, prefs.block == Block::Versus);
             let (versus, switches, lens, asking) = match stance {
                 Stance::Info => (Versus::default(), Switched::default(), Lens::default(), false),
@@ -205,7 +209,7 @@ pub(super) async fn serve_enemy(voice: Voice<'_>, request: Request) -> Result<()
 
     match request.want {
         Want::Stats(stats) => {
-            let buttoned = interactive(stats.buttons, &prefs);
+            let buttoned = buttons(stats.buttons, &prefs);
             let (switches, lens, asking) = match grammar::stance(stats.versus, prefs.block == Block::Versus) {
                 Stance::Info => (Switched::default(), Lens::default(), false),
                 Stance::Versus(matchup) => (Switched { own: grammar::switches_of(&matchup.words).unwrap_or_default(), spirit: Vec::new() }, matched(&matchup), matchup.ask),
@@ -225,5 +229,23 @@ pub(super) async fn serve_enemy(voice: Voice<'_>, request: Request) -> Result<()
 
             animate(voice, Arc::clone(&library), Subject::Enemy(enemy.id), set, options_of(&motion, &prefs), title).await
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // With no flag the setting decides, and a new user's setting is the one folded button.
+    // The long flags say outright; -i goes to every button, or to none from there.
+    #[test]
+    fn a_flag_picks_every_button_or_none_and_the_setting_picks_otherwise() {
+        let held = |buttons: Buttons| Prefs { buttons, ..Prefs::default() };
+
+        assert_eq!(buttons(None, &Prefs::default()), Buttons::Dormant);
+        assert_eq!([Buttons::Dormant, Buttons::Interactive, Buttons::Off].map(|setting| buttons(None, &held(setting))), [Buttons::Dormant, Buttons::Interactive, Buttons::Off]);
+        assert_eq!([Buttons::Dormant, Buttons::Interactive, Buttons::Off].map(|setting| buttons(Some(Toggle::Flip), &held(setting))), [Buttons::Interactive, Buttons::Off, Buttons::Interactive]);
+        assert_eq!(buttons(Some(Toggle::On), &held(Buttons::Off)), Buttons::Interactive);
+        assert_eq!(buttons(Some(Toggle::Off), &held(Buttons::Interactive)), Buttons::Off);
     }
 }

@@ -1,6 +1,5 @@
 use poise::serenity_prelude as serenity;
 
-pub(super) const LABEL: &str = "label";
 const EMBED_COLOR: u32 = 0x2468A8;
 pub(super) const JUMP: &str = "jump";
 pub(super) const PAGE_DIGITS: u16 = 2;
@@ -39,6 +38,10 @@ pub(super) fn page(title: &str, description: &str) -> serenity::CreateEmbed {
 
 pub(super) fn caption(custom: String, label: &str) -> serenity::CreateButton {
     serenity::CreateButton::new(custom).label(label).style(serenity::ButtonStyle::Secondary).disabled(true)
+}
+
+pub(super) fn folded(custom: String, label: &str) -> Vec<serenity::CreateActionRow> {
+    vec![serenity::CreateActionRow::Buttons(vec![serenity::CreateButton::new(custom).label(label).style(serenity::ButtonStyle::Primary)])]
 }
 
 pub(super) fn pick(current: bool, custom: String, label: &str) -> serenity::CreateButton {

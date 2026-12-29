@@ -533,7 +533,6 @@ fn a_buttons_flag_overrides_the_setting() {
     assert_eq!(stats("25 -i").buttons, Some(Toggle::Flip));
     assert_eq!(stats("25 t --interactive -t all").buttons, Some(Toggle::On));
     assert_eq!(stats("25 -i --interactive-off").buttons, Some(Toggle::Off));
-    assert_eq!([Toggle::On, Toggle::Off, Toggle::Flip].map(|toggle| (toggle.turned(false), toggle.turned(true))), [(true, true), (false, false), (true, false)]);
     assert!(parse("25 -l 30 -d", Kind::Cat).is_err(), "-d is gone");
     assert!(matches!(parse("akaza -i -m 400%", Kind::Enemy).map(|request| request.want), Ok(Want::Stats(Stats { buttons: Some(Toggle::Flip), magnification: Some((400, 400)), .. }))));
     assert_eq!(parse("bahamut cat -i", Kind::Cat).map(|request| request.unit), Ok(Unit::Name("bahamut cat".to_owned())));

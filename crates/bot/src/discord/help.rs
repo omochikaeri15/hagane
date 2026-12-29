@@ -11,7 +11,7 @@ use super::voice::{say, send};
 use super::widgets::page;
 
 const VERSUS_OFF_HELP: &str = "An Info Block this time: base stats, every hit, nothing switched. `-v` alone means this when your Mode is Versus";
-const BUTTONS_HELP: &str = "Buttons or none, this time only. `-i` flips your Buttons setting";
+const BUTTONS_HELP: &str = "Every button from the start or none at all, this time only. `-i` goes to Interactive, or to Off when Interactive is your Buttons setting";
 
 pub(super) async fn explain(ctx: Context<'_>, command: Option<&str>) -> Result<(), Error> {
     let asked = command.map(str::trim).filter(|asked| !asked.is_empty());
@@ -159,7 +159,7 @@ pub(super) fn help_page(page_name: &str, section: &str, prefix: &str, prose: Pro
             .field("`--versus-off`", VERSUS_OFF_HELP, false)
             .field("Examples", "`hg!c 25 -v red relic hits all stats base strengthen`\n`hg!c bahamut cat -v teacher bear`\n`hg!c 25 -v ask red`", false),
         ("cat", "animation") => Voiced::new(prefix, "hg!cat (c) • Animation", "`hg!cat <unit> [a | anim] [type] ...`").field("Types", CLIPS, false).field("Flags", MOTION_FLAGS, false),
-        ("cat", "buttons") => Voiced::new(prefix, "hg!cat (c) • Buttons", "With Buttons on Interactive, or `-i`, three rows sit under the picture: Form, Page, and Apply (Level, Talents, Versus). Talents and Versus open a panel only you can see: Talents changes the talents and each orb's trait, effect and grade, Versus has an enemy search, the traits, the hits, the stats and which abilities and orbs count, and switches between Versus Mode and an Info Block. Green is what's set or shown, gray isn't available. Only you can press them"),
+        ("cat", "buttons") => Voiced::new(prefix, "hg!cat (c) • Buttons", "To start, one blue Customize Statblock button sits under the picture, and pressing it opens the rest. With Buttons on Interactive, or `-i`, they are there from the start. Three rows: the forms, the pages (Stats, Talents, Details), and Level, Build and Versus. Build and Versus open a panel only you can see: Build changes the talents and each orb's trait, effect and grade, Versus has an enemy search, the traits, the hits, the stats and which abilities and orbs count, and switches between Versus Mode and an Info Block. Green is what's set or shown, gray isn't available. Only you can press them"),
         ("cat", _) => Voiced::new(prefix, "hg!cat (c)", "`hg!cat <unit> [stats | animation] ...`")
             .field("Stats or animation", "An animation name or flag means animation, `--level` or `--talents` stats, and `s` or `a` decides outright. `t` and `d` open Talents and Details, so the dig animation is `dig` or `a d`, and the soul is `soul` or `a s`", false)
             .field("Examples", "`hg!c 137_u -l 50+70 -t all`\n`hg!c 44 t 10 5 -l 40`\n`hg!c bahamut cat d`\n`hg!c bahamut cat -f normal`\n`hg!c jamiera cat a showcase -x webp`\n`hg!c 008 a walk -e -r 10~120`", false),
@@ -174,7 +174,7 @@ pub(super) fn help_page(page_name: &str, section: &str, prefix: &str, prose: Pro
             .field("`--versus-off`", VERSUS_OFF_HELP, false)
             .field("`--interactive` (`-i`), `--interactive-off`", BUTTONS_HELP, false),
         ("enemy", "animation") => Voiced::new(prefix, "hg!enemy (e) • Animation", "`hg!enemy <unit> [a | anim] [type] ...`").field("Types", CLIPS, false).field("Flags", MOTION_FLAGS, false),
-        ("enemy", "buttons") => Voiced::new(prefix, "hg!enemy (e) • Buttons", "With Buttons on Interactive, or `-i`, two rows sit under the picture: Page, and Apply (Magnification, Versus). Versus works as it does for cats, without the traits. Green is what's set or shown. Only you can press them"),
+        ("enemy", "buttons") => Voiced::new(prefix, "hg!enemy (e) • Buttons", "To start, one blue Customize Statblock button sits under the picture, and pressing it opens the rest. With Buttons on Interactive, or `-i`, they are there from the start. Two rows: the pages (Stats, Details), and Magnification and Versus. Versus works as it does for cats, without the traits. Green is what's set or shown. Only you can press them"),
         ("enemy", _) => Voiced::new(prefix, "hg!enemy (e)", "`hg!enemy <unit> [stats | animation] ...`")
             .field("Stats or animation", "An animation name or flag means animation, `--magnification` stats, and `s` or `a` decides outright. `d` opens Details, so the dig animation is `dig` or `a d`, and the soul is `soul` or `a s`", false)
             .field("Examples", "`hg!e akaza -m 400`\n`hg!e akaza d`\n`hg!e 763 a attack -c -w`", false),
@@ -183,7 +183,7 @@ pub(super) fn help_page(page_name: &str, section: &str, prefix: &str, prose: Pro
             .field("Name", "Spaces are fine and close spellings match; a name several stages share lists them. `--search` (`-s`) lists the closest, 24 to a page, and a number after it, 1 to 100, sets how close", false)
             .field("ID", "Prefix, map and stage: `R 001 02`, `R-1-2`, `r001_02` and `R1 2` are the same. A file's prefix works too, so `RN 0 7` is `N 0 7`. `SOL`, `UL` and `ZL` are the legend sagas: `ZL 24 2`", false)
             .field("`--crowns 2` (`-c`)", "1 to 4; the lowest open one without it", false)
-            .field("`--interactive` (`-i`), `--interactive-off`", "Crown buttons or none, this time only. `-i` flips your Buttons setting. Only you can press them", false)
+            .field("`--interactive` (`-i`), `--interactive-off`", "Its buttons from the start or none at all, this time only. To start, one blue button opens them: the crowns, and ◀ ▶ to walk the map's stages. The count between the arrows asks which stage, in a list only you can see. Only you can press them", false)
             .field("`--plate Steel Forge` (`-p`, `--nameplate`)", &plate_help("stage"), false)
             .field("Examples", "`hg!stage earthshaker`\n`hg!s sleeping lion -c 4`\n`hg!s moon -s`\n`hg!s -p Steel Forge Lv.7`", false),
         ("map", _) => Voiced::new(prefix, "hg!map (m)", "`hg!map <name | ID> ...`")
@@ -191,7 +191,7 @@ pub(super) fn help_page(page_name: &str, section: &str, prefix: &str, prose: Pro
             .field("Name", "Spaces are fine and close spellings match; a name several maps share lists them. `--search` (`-s`) lists the closest, 24 to a page", false)
             .field("ID", "Prefix and map: `R 100`, `R-100`, `r100`. `RN 0` is `N 0`. `SOL`, `UL` and `ZL` are the legend sagas: `ZL 24`", false)
             .field("`--crowns 2` (`-c`)", "1 to 4, for the stage you pick", false)
-            .field("`--interactive` (`-i`), `--interactive-off`", "The stage you pick comes with crown buttons or without, this time only. `-i` flips your Buttons setting", false)
+            .field("`--interactive` (`-i`), `--interactive-off`", "The stage you pick comes with its buttons from the start or with none at all, this time only", false)
             .field("Invasions", "An invasion is a map of its own, marked Invasion: `hg!map laboratory of relics` offers both", false)
             .field("`--plate Steel Foundry` (`-p`, `--nameplate`)", &plate_help("map"), false)
             .field("Examples", "`hg!map the legend begins`\n`hg!m N 0 -c 4`\n`hg!m empire of cats ch. 1`\n`hg!m -p Steel Foundry`", false),
@@ -218,7 +218,7 @@ pub(super) fn help_page(page_name: &str, section: &str, prefix: &str, prose: Pro
             .field("Format", "AVIF (to start, and smallest), WebP or GIF, for animations", false)
             .field("Default form", "What a bare ID gets. True to start, or the next form down", false)
             .field("Search", "Preferred (to start): a name gets your default form, or a higher one if you type that form's name. Exact: a form's exact name gets that form", false)
-            .field("Buttons", "Dormant (to start): pictures come alone. Interactive: with buttons to change them", false)
+            .field("Buttons", "Dormant (to start): one button under a picture opens the rest. Interactive: every button from the start. Off: pictures come alone", false)
             .field("Mode", "Info (to start): base stats and every hit. Versus: Versus Mode every time, at Avg Stats and Avg Hits. `-v` turns it around for one request", false)
             .field("Prefix", "What goes before a command, `hg!` for you now. Up to 16 characters, no spaces, and an emoji counts as one. From chat any emoji works: `hg!settings prefix 🐱`. The form reads a server emoji typed as `:name:`. Leave it empty to go back to `{default}`, which always works, and so do mentioning me and `/`", false)
             .field("Prose", "Human (to start) or Tsundere: how I word things. The facts stay the same", false)

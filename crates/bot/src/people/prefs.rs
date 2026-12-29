@@ -55,15 +55,17 @@ pub(crate) enum Buttons {
     #[default]
     Dormant,
     Interactive,
+    Off,
 }
 
 impl Buttons {
-    pub(crate) const ALL: [Buttons; 2] = [Buttons::Dormant, Buttons::Interactive];
+    pub(crate) const ALL: [Buttons; 3] = [Buttons::Dormant, Buttons::Interactive, Buttons::Off];
 
     pub(crate) fn label(self) -> &'static str {
         match self {
             Buttons::Dormant => "Dormant",
             Buttons::Interactive => "Interactive",
+            Buttons::Off => "Off",
         }
     }
 
@@ -71,6 +73,7 @@ impl Buttons {
         match self {
             Buttons::Dormant => "dormant",
             Buttons::Interactive => "interactive",
+            Buttons::Off => "off",
         }
     }
 }

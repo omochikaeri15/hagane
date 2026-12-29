@@ -10,7 +10,7 @@ use foundry::systems::combat::registry::Magnification;
 
 use crate::export::statblock;
 use crate::library::Library;
-use crate::people::prefs::FORMS;
+use crate::people::prefs::{Buttons, FORMS};
 use crate::prose::{self, Prose, Trouble};
 use crate::request::{orbs, talents};
 use crate::request::grammar::{self, Page, Versus};
@@ -21,13 +21,17 @@ use super::{Data, Error, blocking, counted, open};
 use super::panels::{Dialed, followed};
 use super::units::TRUE_FORM;
 use super::voice::{Post, Voice};
-use super::widgets::{LABEL, caption, lit, pick};
+use super::widgets::{folded, lit, pick};
 
 pub(super) const MAGNIFICATION_HINT: &str = "400% or 400%/200%";
 pub(super) const CARD_PAGE: &str = "ep";
 pub(super) const CARD_ASK: &str = "em";
 pub(super) const CARD_SET: &str = "ev";
 pub(super) const CARD_VERSUS: &str = "ex";
+pub(super) const CARD_OPEN: &str = "eo";
+pub(super) const SHEET_OPEN: &str = "so";
+const CUSTOMIZE: &str = "Customize Statblock";
+pub(super) const BUILD: &str = "Build";
 pub(super) const LEVEL_LIMIT: u16 = 12;
 
 #[derive(Clone)]
@@ -79,7 +83,7 @@ pub(super) struct Card {
 }
 
 impl Card {
-    const TAGS: [&'static str; 4] = [CARD_PAGE, CARD_ASK, CARD_SET, CARD_VERSUS];
+    const TAGS: [&'static str; 5] = [CARD_PAGE, CARD_ASK, CARD_SET, CARD_VERSUS, CARD_OPEN];
 
     pub(super) fn turned(&self, tag: &str, page: Page) -> String {
         format!("{tag}|{}|{}|{}|{}|{}", self.owner, self.id, page.tag(), self.magnification.map(percents).unwrap_or_default(), grammar::lens_tag(self.lens))
@@ -152,9 +156,8 @@ pub(super) fn card_png(library: &Library, cache: &Cache, card: &Card) -> Result<
 
 pub(super) fn card_rows(card: &Card) -> Vec<serenity::CreateActionRow> {
     let turn = |page: Page, label: &str| pick(card.page == page, card.turned(CARD_PAGE, page), label);
-    let pages = vec![caption(format!("{LABEL}|0"), "Page"), turn(Page::Stats, "Stats"), turn(Page::Details, "Details")];
+    let pages = vec![turn(Page::Stats, "Stats"), turn(Page::Details, "Details")];
     let tuning = vec![
-        caption(format!("{LABEL}|1"), "Apply"),
         serenity::CreateButton::new(card.turned(CARD_ASK, card.page)).label("Magnification").style(lit(card.magnification.is_some())),
         serenity::CreateButton::new(card.turned(CARD_VERSUS, card.page)).label("Versus").style(lit(card.lens.versus)),
     ];
@@ -166,28 +169,41 @@ pub(super) fn sheet_rows(library: &Library, sheet: &Sheet) -> Vec<serenity::Crea
     let Some(cat) = library.cat(sheet.id) else {
         return Vec::new();
     };
-    let mut forms = vec![caption(format!("{LABEL}|0"), "Form")];
-
-    forms.extend((0..FORMS.len()).map(|form| {
+    let forms = (0..FORMS.len()).map(|form| {
         let page = if sheet.page == Page::Talents && !talented(cat, form) { Page::Stats } else { sheet.page };
 
         pick(form == sheet.form, sheet.turned("sb", form, page), FORMS[form]).disabled(!cat.forms[form])
-    }));
+    }).collect();
 
     let turn = |page: Page, label: &str| pick(sheet.page == page, sheet.turned("sp", sheet.form, page), label);
     let gifted = talented(cat, sheet.form);
-    let pages = vec![caption(format!("{LABEL}|1"), "Page"), turn(Page::Stats, "Stats"), turn(Page::Talents, "Talents").disabled(!gifted), turn(Page::Details, "Details")];
+    let pages = vec![turn(Page::Stats, "Stats"), turn(Page::Talents, "Talents").disabled(!gifted), turn(Page::Details, "Details")];
     let tuning = vec![
-        caption(format!("{LABEL}|2"), "Apply"),
         serenity::CreateButton::new(sheet.custom("sl", sheet.form)).label("Level").style(lit(sheet.level.is_some())),
-        serenity::CreateButton::new(sheet.custom("st", sheet.form)).label("Talents").style(lit(sheet.talents.is_some())).disabled(!gifted),
+        serenity::CreateButton::new(sheet.custom("st", sheet.form)).label(BUILD).style(lit(sheet.talents.is_some())).disabled(!gifted),
         serenity::CreateButton::new(sheet.custom("sx", sheet.form)).label("Versus").style(lit(sheet.lens.versus)),
     ];
 
     vec![serenity::CreateActionRow::Buttons(forms), serenity::CreateActionRow::Buttons(pages), serenity::CreateActionRow::Buttons(tuning)]
 }
 
-pub(super) async fn send_sheet(voice: Voice<'_>, library: Arc<Library>, sheet: Sheet, interactive: bool) -> Result<(), Error> {
+pub(super) fn card_face(card: &Card, buttons: Buttons) -> Vec<serenity::CreateActionRow> {
+    match buttons {
+        Buttons::Interactive => card_rows(card),
+        Buttons::Dormant => folded(card.turned(CARD_OPEN, card.page), CUSTOMIZE),
+        Buttons::Off => Vec::new(),
+    }
+}
+
+pub(super) fn sheet_face(library: &Library, sheet: &Sheet, buttons: Buttons) -> Vec<serenity::CreateActionRow> {
+    match buttons {
+        Buttons::Interactive => sheet_rows(library, sheet),
+        Buttons::Dormant => folded(sheet.custom(SHEET_OPEN, sheet.form), CUSTOMIZE),
+        Buttons::Off => Vec::new(),
+    }
+}
+
+pub(super) async fn send_sheet(voice: Voice<'_>, library: Arc<Library>, sheet: Sheet, buttons: Buttons) -> Result<(), Error> {
     let rendered = {
         let (library, sheet) = (Arc::clone(&library), sheet.clone());
 
@@ -198,7 +214,7 @@ pub(super) async fn send_sheet(voice: Voice<'_>, library: Arc<Library>, sheet: S
 
     match rendered {
         Ok((bytes, name)) => {
-            voice.post(Post::file(bytes, name).rows(if interactive { sheet_rows(&library, &sheet) } else { Vec::new() })).await?;
+            voice.post(Post::file(bytes, name).rows(sheet_face(&library, &sheet, buttons))).await?;
             counted(voice, Some(Topic::Statblock(Subject::Cat(sheet.id, sheet.form))));
 
             Ok(())
@@ -207,7 +223,7 @@ pub(super) async fn send_sheet(voice: Voice<'_>, library: Arc<Library>, sheet: S
     }
 }
 
-pub(super) async fn send_card(voice: Voice<'_>, library: Arc<Library>, card: Card, interactive: bool) -> Result<(), Error> {
+pub(super) async fn send_card(voice: Voice<'_>, library: Arc<Library>, card: Card, buttons: Buttons) -> Result<(), Error> {
     let rendered = {
         let (library, card, cache) = (Arc::clone(&library), card.clone(), Arc::clone(&voice.data().cache));
 
@@ -216,7 +232,7 @@ pub(super) async fn send_card(voice: Voice<'_>, library: Arc<Library>, card: Car
 
     match rendered {
         Ok((bytes, name)) => {
-            voice.post(Post::file(bytes, name).rows(if interactive { card_rows(&card) } else { Vec::new() })).await?;
+            voice.post(Post::file(bytes, name).rows(card_face(&card, buttons))).await?;
             counted(voice, Some(Topic::Statblock(Subject::Enemy(card.id))));
 
             Ok(())
@@ -319,6 +335,35 @@ mod tests {
         let (_, read) = Sheet::read(&automatic.custom("sl", 3)).unwrap();
 
         assert_eq!((read.level, read.talents), (None, None), "no level means the automatic one, and it stays that way through a button");
+    }
+
+    // The folded button has to carry the whole statblock, or opening it would lose the
+    // level, talents and matchup the picture was drawn with.
+    #[test]
+    fn the_customize_button_opens_the_same_statblock() {
+        let ids = |rows: Vec<serenity::CreateActionRow>| -> Vec<(String, u64)> {
+            let rows = serde_json::to_value(rows).unwrap();
+
+            rows.as_array().unwrap().iter().flat_map(|row| row["components"].as_array().unwrap().clone()).map(|button| (button["custom_id"].as_str().unwrap().to_owned(), button["style"].as_u64().unwrap())).collect()
+        };
+        let card = Card { owner: 7, id: 763, page: Page::Details, magnification: Some((400, 200)), lens: Lens::default() };
+        let folded = ids(card_face(&card, Buttons::Dormant));
+
+        assert_eq!(folded.len(), 1, "one button, not two rows");
+        assert_eq!(folded[0].1, 1, "the blue one");
+
+        let (tag, read) = Card::read(&folded[0].0).unwrap();
+
+        assert_eq!((tag, read.owner, read.id, read.page, read.magnification), (CARD_OPEN, 7, 763, Page::Details, Some((400, 200))));
+        assert_eq!(ids(card_face(&card, Buttons::Interactive)).len(), 4);
+        assert!(card_face(&card, Buttons::Off).is_empty());
+
+        let sheet = Sheet { owner: u64::MAX, id: 9999, form: 3, level: Some("999+999".to_owned()), talents: Some("10.10.10.10.10.10.10.10.10.10".to_owned()), page: Page::Talents, versus: Versus::default(), lens: Lens::default(), orbs: vec![Some(0xfff), Some(0xfff)] };
+        let custom = sheet.custom(SHEET_OPEN, sheet.form);
+        let (tag, read) = Sheet::read(&custom).unwrap();
+
+        assert_eq!((tag, read.id, read.form, read.level.as_deref(), read.page), (SHEET_OPEN, 9999, 3, Some("999+999"), Page::Talents));
+        assert!(custom.len() <= 100);
     }
 
     #[test]

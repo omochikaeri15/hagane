@@ -16,8 +16,8 @@ use super::prefix::prefix_of;
 use super::search::{FIND, on_found};
 use super::settings::{OPEN_SETTINGS, SETTINGS_PAGES, SET_JUMP, SET_PREFIX, on_prefix, on_setting, settings_view};
 use super::sounds::{THEME_PRESS, on_theme};
-use super::stages::{CHART, CHART_JUMP, CROWN, chart, chart_pages, on_chart, on_crown};
-use super::statblocks::{CARD_ASK, CARD_SET, CARD_VERSUS, Card, LEVEL_LIMIT, MAGNIFICATION_HINT, Sheet, on_level, percents, recarded, redrawn};
+use super::stages::{ATLAS, CHART, CHART_JUMP, CROWN, UNFOLD, chart, chart_pages, on_atlas, on_chart, on_crown, on_unfold};
+use super::statblocks::{CARD_ASK, CARD_OPEN, CARD_SET, CARD_VERSUS, Card, LEVEL_LIMIT, MAGNIFICATION_HINT, SHEET_OPEN, Sheet, card_rows, on_level, percents, recarded, redrawn, sheet_rows};
 use super::talents::{ORB_PART, on_panel_talents};
 use super::versus::on_search;
 use super::voice::touched;
@@ -74,6 +74,14 @@ pub(super) async fn on_press(ctx: &serenity::Context, press: &serenity::Componen
         return on_crown(ctx, press, data, rest).await;
     }
 
+    if let Some(rest) = custom.strip_prefix(UNFOLD) {
+        return on_unfold(ctx, press, data, rest).await;
+    }
+
+    if let Some(rest) = custom.strip_prefix(ATLAS) {
+        return on_atlas(ctx, press, data, rest).await;
+    }
+
     if let Some(rest) = custom.strip_prefix(THEME_PRESS) {
         return on_theme(ctx, press, data, rest).await;
     }
@@ -120,6 +128,13 @@ pub(super) async fn on_press(ctx: &serenity::Context, press: &serenity::Componen
             return open_panel(ctx, press, data, Dialed::Card(card), Board::Versus).await;
         }
 
+        if tag == CARD_OPEN {
+            let opened = serenity::CreateInteractionResponseMessage::new().components(card_rows(&card));
+
+            press.create_response(ctx, serenity::CreateInteractionResponse::UpdateMessage(opened)).await?;
+            return Ok(());
+        }
+
         if tag == CARD_ASK {
             let mut input = serenity::CreateInputText::new(serenity::InputTextStyle::Short, "Magnification (empty goes back to 100%)", "magnification").placeholder(MAGNIFICATION_HINT).max_length(LEVEL_LIMIT).required(false);
 
@@ -158,6 +173,13 @@ pub(super) async fn on_press(ctx: &serenity::Context, press: &serenity::Componen
                 press.edit_response(ctx, edit).await?;
             }
 
+            Ok(())
+        }
+        SHEET_OPEN => {
+            let Some((_guard, library)) = open(data, &data.book.get(sheet.owner).language).await? else { return Ok(()) };
+            let opened = serenity::CreateInteractionResponseMessage::new().components(sheet_rows(&library, &sheet));
+
+            press.create_response(ctx, serenity::CreateInteractionResponse::UpdateMessage(opened)).await?;
             Ok(())
         }
         "st" => open_panel(ctx, press, data, Dialed::Sheet(sheet), Board::Talents(0)).await,

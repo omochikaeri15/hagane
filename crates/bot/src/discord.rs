@@ -58,6 +58,7 @@ use panels::Panels;
 use prefix::{invocation, unasked};
 use search::{Scope, asked};
 use servers::{on_event, refusal};
+use stages::Jumps;
 use voice::{Voice, Waits, say};
 
 const REFRESH: Duration = Duration::from_secs(60);
@@ -79,6 +80,7 @@ pub(crate) struct Data {
     book: Arc<Book>,
     lists: Mutex<Lists>,
     panels: Mutex<Panels>,
+    jumps: Mutex<Jumps>,
     usage: Mutex<Ledger>,
     waits: Waits,
     board: Arc<Board>,
@@ -102,6 +104,7 @@ pub(crate) async fn run(config: Config, cache: Cache, demand: Arc<Demand>) -> Re
         book: Arc::new(Book::open()),
         lists: Mutex::new(Lists::new(born)),
         panels: Mutex::new(Panels::default()),
+        jumps: Mutex::new(Jumps::new(born)),
         usage: Mutex::new(Ledger::default()),
         waits: Arc::new(Mutex::new(HashMap::new())),
         board: Arc::new(Board::open(born)),

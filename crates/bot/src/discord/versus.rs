@@ -10,6 +10,7 @@ use foundry::systems::combat::registry::get_display_def;
 
 use crate::prose;
 use crate::library::Library;
+use crate::people::prefs::Buttons;
 use crate::request::fuzzy;
 use crate::request::alias::{Aliases, Target};
 use crate::request::grammar::{self, Kind, Lookup, Versus};
@@ -19,7 +20,7 @@ use super::{Data, Error, blocking, counted, open};
 use super::panels::{Board, DIAL, Dialed, Opened, Seat, dialed_spirit, dialed_stats, panels, public, redial};
 use super::presses::typed;
 use super::settings::BLANK;
-use super::statblocks::{card_png, card_rows, sheet_png, sheet_rows};
+use super::statblocks::{card_face, card_png, sheet_face, sheet_png};
 use super::voice::{Post, Voice, expiring, touched, waits};
 
 pub(super) const ENEMY_HINT: &str = "teacher bear, 12-e or an alias";
@@ -105,11 +106,11 @@ pub(super) fn versus_rows(key: u64, dialed: &Dialed, stats: &Entity, spirit: Opt
     rows
 }
 
-pub(super) async fn ask_versus(voice: Voice<'_>, library: &Library, dialed: Dialed, interactive: bool) -> Result<(), Error> {
+pub(super) async fn ask_versus(voice: Voice<'_>, library: &Library, dialed: Dialed, buttons: Buttons) -> Result<(), Error> {
     let Some(stats) = dialed_stats(library, &dialed) else {
         return voice.say(prose::FAILED.said(voice.prose())).await;
     };
-    let seat = Seat::Public(interactive);
+    let seat = Seat::Public(buttons);
     let key = panels(voice.data()).keep(voice.user().get(), 0, String::new(), dialed.clone(), seat);
     let rows = Board::Versus.rows(key, &dialed, &stats, library, seat);
     let posted = voice.post(Post::text(Board::Versus.said(voice.prose(), seat, None)).rows(rows)).await?;
@@ -118,7 +119,7 @@ pub(super) async fn ask_versus(voice: Voice<'_>, library: &Library, dialed: Dial
     Ok(())
 }
 
-pub(super) async fn settle(ctx: &serenity::Context, press: &serenity::ComponentInteraction, data: &Data, opened: Opened, interactive: bool) -> Result<(), Error> {
+pub(super) async fn settle(ctx: &serenity::Context, press: &serenity::ComponentInteraction, data: &Data, opened: Opened, buttons: Buttons) -> Result<(), Error> {
     press.create_response(ctx, serenity::CreateInteractionResponse::Acknowledge).await?;
     panels(data).forget(opened.key);
     waits(data).remove(&press.message.id.get());
@@ -138,10 +139,9 @@ pub(super) async fn settle(ctx: &serenity::Context, press: &serenity::ComponentI
     let served = rendered.is_ok().then(|| Topic::Statblock(dialed.subject()));
     let post = match rendered {
         Ok((bytes, name)) => {
-            let rows = match (&dialed, interactive) {
-                (Dialed::Sheet(sheet), true) => sheet_rows(&library, sheet),
-                (Dialed::Card(card), true) => card_rows(card),
-                (_, false) => Vec::new(),
+            let rows = match &dialed {
+                Dialed::Sheet(sheet) => sheet_face(&library, sheet, buttons),
+                Dialed::Card(card) => card_face(card, buttons),
             };
 
             Post::file(bytes, name).rows(rows)
@@ -246,7 +246,6 @@ pub(super) fn foes<'a>(library: &'a Library, aliases: &'a Aliases) -> impl Fn(Lo
 #[cfg(test)]
 mod tests {
     use crate::discord::statblocks::{CARD_ASK, CARD_PAGE, CARD_VERSUS, Card, Sheet};
-    use crate::discord::widgets::LABEL;
     use crate::people::prefs::FORMS;
     use crate::request::grammar::Page;
 
@@ -256,7 +255,7 @@ mod tests {
     #[test]
     fn panel_button_ids_never_repeat() {
         let card = Card { owner: 1, id: 2, page: Page::Stats, magnification: None, lens: Lens::default() };
-        let ids = [card.turned(CARD_PAGE, Page::Stats), card.turned(CARD_PAGE, Page::Details), card.turned(CARD_ASK, card.page), card.turned(CARD_VERSUS, card.page), format!("{LABEL}|0"), format!("{LABEL}|1")];
+        let ids = [card.turned(CARD_PAGE, Page::Stats), card.turned(CARD_PAGE, Page::Details), card.turned(CARD_ASK, card.page), card.turned(CARD_VERSUS, card.page)];
 
         for (at, id) in ids.iter().enumerate() {
             assert!(!ids[..at].contains(id), "{id} is used twice");
@@ -304,8 +303,8 @@ mod tests {
     fn the_public_menu_ends_with_done() {
         let sheet = Sheet { owner: 1, id: 25, form: 2, level: None, talents: None, page: Page::Stats, versus: Versus::default(), lens: Lens::default(), orbs: Vec::new() };
         let card = Card { owner: 1, id: 2, page: Page::Stats, magnification: None, lens: Lens::default() };
-        let asked = ids(&serde_json::to_value(versus_rows(7, &Dialed::Sheet(sheet), &Entity::default(), None, &|_| String::new(), Seat::Public(false), &[])).unwrap());
-        let enemy = ids(&serde_json::to_value(versus_rows(7, &Dialed::Card(card), &Entity::default(), None, &|_| String::new(), Seat::Public(true), &[])).unwrap());
+        let asked = ids(&serde_json::to_value(versus_rows(7, &Dialed::Sheet(sheet), &Entity::default(), None, &|_| String::new(), Seat::Public(Buttons::Off), &[])).unwrap());
+        let enemy = ids(&serde_json::to_value(versus_rows(7, &Dialed::Card(card), &Entity::default(), None, &|_| String::new(), Seat::Public(Buttons::Interactive), &[])).unwrap());
         let parts = |ids: &[String]| ids.iter().map(|id| id.rsplit('|').next().unwrap().to_owned()).collect::<Vec<_>>();
 
         assert_eq!(parts(&asked), ["e", "-", "d", "v", "h", "m"]);
