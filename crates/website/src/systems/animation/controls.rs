@@ -20,6 +20,7 @@ const LINE_HEIGHT: f32 = 1.1;
 const GRID_ROWS: usize = 2;
 const PLAY_GLYPH: &str = "\u{25B6}";
 const EXPORT_LABEL: &str = "Export";
+const EXPORT_CLASS: &str = "btn btn-toggle control-btn viewer-export";
 const PAUSE_GLYPH: &str = "\u{25AE}\u{25AE}";
 
 fn fitted_size(label: &str) -> f32 {
@@ -182,7 +183,7 @@ pub(super) fn Controls(motions: Memo<Motions>, loaded: Memo<Held>, slots: Memo<V
         true => feedback::label(phase(), if playing { "Export WebP" } else { "Export PNG" }, "Exporting...", "Exported!"),
         false => EXPORT_LABEL.to_owned(),
     };
-    let export_class = format!("{} viewer-export", class(phase()));
+    let export_class = if phase() == Phase::Idle { EXPORT_CLASS.to_owned() } else { format!("{} viewer-export", class(phase())) };
     let shooter = platform.clone();
 
     use_effect(move || {
