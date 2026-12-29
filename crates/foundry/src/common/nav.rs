@@ -28,7 +28,7 @@ impl Page {
             Self::Seedtrack => "Seedtrack",
             Self::Mods => "Mods",
             Self::Studio => "Studio",
-            Self::Utilities => "Utilities",
+            Self::Utilities => "Tools",
             Self::Prototype => "Prototype",
             Self::Import => "Import",
             Self::Files => "Files",

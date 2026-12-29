@@ -57,7 +57,7 @@ Right-clicking a part offers to add a part beneath it, add or remove a channel, 
 ## Offset
 The combo above `Export` picks the offset row the viewer places the entity by. The game always places an entity by one of these rows, so `None` shows a position the game never draws.
 
-Studio and Utilities list the rows by number, as the file states them. Cats and Enemies name them instead: `Combat` and `Gacha` for a cat, `Combat` and `Base HP` for an enemy, with `Raw` for no row at all. A row the page does not name still appears by number.
+Studio and Tools list the rows by number, as the file states them. Cats and Enemies name them instead: `Combat` and `Gacha` for a cat, `Combat` and `Base HP` for an enemy, with `Raw` for no row at all. A row the page does not name still appears by number.
 
 The row is pinned to the part its first column names, usually the root. That part cannot be moved: the offset moves with it and the game draws it unmoved. Rotating and scaling it still work.
 

@@ -616,7 +616,7 @@ impl State {
             (Tab::Import, "Import"),
             (Tab::Mining, "Mining"),
             (Tab::Studio, "Studio"),
-            (Tab::Utilities, "Utilities"),
+            (Tab::Utilities, "Tools"),
             (Tab::Animation, "Animation"),
             (Tab::AddOns, "Add-Ons"),
             (Tab::About, "About"),
