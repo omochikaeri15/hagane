@@ -58,7 +58,7 @@ pub fn motions(cat: &CatEntry, form: usize, vfs: &Vfs) -> MotionSet {
             let extra = stats.and_then(|stats| animation::special_pose(vfs, &suffix, stats, Faction::Cat));
 
             motions.push(Motion {
-                name: motion_name(&suffix).map(str::to_string),
+                name: motion_name(&suffix).or_else(|| extra.and_then(animation::pose_name)).map(str::to_string),
                 slot: named.map(|(_, slot, _)| slot),
                 role: named.map(|(_, _, role)| role),
                 looping: match (named, extra) {
@@ -73,6 +73,10 @@ pub fn motions(cat: &CatEntry, form: usize, vfs: &Vfs) -> MotionSet {
         }
 
         motions.push(Motion::model(Arc::clone(rig)).fought_by(fighter.as_ref()));
+    }
+
+    if let Some(effect) = stats.and_then(|stats| animation::spawn_effect(vfs, stats, &base)) {
+        motions.push(effect);
     }
 
     if let Some(spirit) = spirit_motion(cat, form, vfs) {

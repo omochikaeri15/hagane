@@ -36,6 +36,8 @@ pub const SLOT_MODEL: usize = 7;
 
 const MODEL_NAME: &str = "Model";
 pub(crate) const SOUL_NAME: &str = "Soul";
+const SPAWN_NAME: &str = "Spawn";
+const SUMMON_NAME: &str = "Summon";
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum Role {
@@ -299,6 +301,41 @@ pub fn special_pose(vfs: &Vfs, suffix: &str, stats: &Entity, faction: Faction) -
     }
 }
 
+pub(crate) fn pose_name(pose: Pose) -> Option<&'static str> {
+    match pose {
+        Pose::Entry { .. } => Some(SPAWN_NAME),
+        Pose::Soul { .. } => Some(SOUL_NAME),
+        _ => None,
+    }
+}
+
+pub(crate) fn spawn_effect(vfs: &Vfs, stats: &Entity, bases: &[String]) -> Option<Motion> {
+    if stats.spawn_animation_type < 0 {
+        return None;
+    }
+
+    let base = format!("{ENTRY_EFFECT}_{:03}", stats.spawn_animation_type);
+    let rig = rigging(vfs, &base, std::slice::from_ref(&base))?;
+    let file = vfs.find(&format!("{base}{MAANIM_EXT}")).map(|path| vfs.source(&path))?;
+    let own = if stats.spawn_animation_flag != 0 {
+        let names: Vec<String> = bases.iter().map(|base| format!("{base}{ENTRY_SUFFIX}{MAANIM_EXT}")).collect();
+
+        vfs.find(names.as_slice()).and_then(|path| vfs.read(&path).ok()).and_then(|bytes| Animation::scan_length(&bytes))
+    } else {
+        None
+    };
+
+    Some(Motion {
+        name: Some(SUMMON_NAME.to_string()),
+        slot: None,
+        role: None,
+        looping: Loop::Pose(Pose::Entry { effect: own }),
+        rig,
+        file: Some(file),
+        combat: None,
+    })
+}
+
 pub(crate) fn own_soul(suffix: &str, stats: Option<&Entity>) -> bool {
     suffix == SOUL_SUFFIX && stats.is_some_and(|stats| stats.use_gudetama_soul != 0)
 }
@@ -510,9 +547,9 @@ mod tests {
     use codex::combat::{Entity, Faction};
     use codex::graphics::rig::{AnimModification, Animation, Keyframe, Pose};
 
-    use crate::{Source, Vfs};
+    use crate::{Memory, Source, Vfs};
 
-    use super::{cycle, own_soul, owns, playback_frames, restart, soul, Loop, Motion, Rigging, Role};
+    use super::{cycle, own_soul, owns, playback_frames, pose_name, restart, soul, spawn_effect, special_pose, Loop, Motion, Rigging, Role};
 
     fn curve(loop_count: i32, first: i32, last: i32) -> AnimModification {
         AnimModification {
@@ -661,6 +698,53 @@ mod tests {
         assert_eq!(shown.map(|motion| motion.looping), Some(Loop::Pose(Pose::Soul { effect: None })));
         assert!(own_soul("_soul", Some(&custom)));
         assert!(!own_soul("_soul", Some(&plain)));
+    }
+
+    #[test]
+    fn a_spawn_animation_is_named_only_for_a_unit_that_plays_one() {
+        // The battle loads a unit's own entry file only when its flag is set, and the shared
+        // effect only when its type is zero or more. Each runs for the longer of the two.
+        const OWN: &str = "[modelanim:animation]\n1\n1\n0,0,1,0,0,\n2\n0,0,0,0\n19,0,0,0\n";
+        const SHARED: &str = "[modelanim:animation]\n1\n1\n0,0,1,0,0,\n2\n0,0,0,0\n44,0,0,0\n";
+
+        let stocked = |name: &str, text: &str| (Box::from(name), Arc::from(text.as_bytes()));
+        let vfs = Vfs::with_priority(&[]);
+
+        vfs.create(Memory {
+            key: "game",
+            files: vec![
+                stocked("205_c_entry.maanim", OWN),
+                stocked("battle_entry_000.maanim", SHARED),
+                stocked("battle_entry_000.png", ""),
+                stocked("battle_entry_000.imgcut", ""),
+                stocked("battle_entry_000.mamodel", ""),
+            ],
+        })
+        .expect("the files mount");
+
+        let bases = ["205_c".to_owned()];
+        let (own, shared) = (Animation::scan_length(OWN), Animation::scan_length(SHARED));
+        let carded = Entity { spawn_animation_type: 0, spawn_animation_flag: 1, ..Entity::default() };
+        let alone = Entity { spawn_animation_type: -1, spawn_animation_flag: 1, ..Entity::default() };
+        let plain = Entity { spawn_animation_type: -1, ..Entity::default() };
+
+        assert!(own.is_some() && shared > own);
+
+        let pose = special_pose(&vfs, "_entry", &carded, Faction::Cat);
+        let effect = spawn_effect(&vfs, &carded, &bases);
+
+        assert_eq!(pose, Some(Pose::Entry { effect: shared }));
+        assert_eq!(pose.and_then(pose_name), Some("Spawn"));
+        assert_eq!(effect.as_ref().map(Motion::label).as_deref(), Some("Summon"));
+        assert_eq!(effect.as_ref().map(|motion| motion.rig.id.as_str()), Some("battle_entry_000"));
+        assert_eq!(effect.map(|motion| motion.looping), Some(Loop::Pose(Pose::Entry { effect: own })));
+
+        assert_eq!(special_pose(&vfs, "_entry", &alone, Faction::Cat).and_then(pose_name), Some("Spawn"));
+        assert!(spawn_effect(&vfs, &alone, &bases).is_none());
+
+        assert!(special_pose(&vfs, "_entry", &plain, Faction::Cat).is_none(), "an entry file the battle never loads keeps its file name");
+        assert!(special_pose(&vfs, "04", &carded, Faction::Cat).is_none(), "no part of the game asks for a fifth numbered file");
+        assert!(spawn_effect(&vfs, &plain, &bases).is_none());
     }
 
     #[test]

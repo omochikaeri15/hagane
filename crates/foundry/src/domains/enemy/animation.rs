@@ -54,7 +54,7 @@ pub fn motions(enemy: &EnemyEntry, vfs: &Vfs) -> MotionSet {
         let extra = animation::special_pose(vfs, &suffix, &enemy.stats, Faction::Enemy);
 
         motions.push(Motion {
-            name: motion_name(&suffix).map(str::to_string),
+            name: motion_name(&suffix).or_else(|| extra.and_then(animation::pose_name)).map(str::to_string),
             slot: named.map(|(_, slot, _)| slot),
             role: named.map(|(_, _, role)| role),
             looping: match (named, extra) {
@@ -66,6 +66,10 @@ pub fn motions(enemy: &EnemyEntry, vfs: &Vfs) -> MotionSet {
             file: Some(path),
             combat: None,
         }.fought_by(Some(&fighter)));
+    }
+
+    if let Some(effect) = animation::spawn_effect(vfs, &enemy.stats, &bases) {
+        motions.push(effect);
     }
 
     if let Some(soul) = animation::soul(vfs, &enemy.stats, Some(&rig), own_soul) {

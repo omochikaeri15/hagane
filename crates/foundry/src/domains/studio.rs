@@ -10,7 +10,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use codex::{combat::{Entity, Faction}, graphics::{rig::Pose, tools::crash::Side}};
+use codex::{combat::{Entity, Faction}, graphics::tools::crash::Side};
 
 pub use aim::{resolve, Aim, Roster};
 
@@ -196,10 +196,10 @@ impl Set {
                     .zip(stats.zip(faction))
                     .and_then(|(suffix, (stats, faction))| animation::special_pose(vfs, suffix, stats, faction));
 
-                let soul = matches!(special, Some(Pose::Soul { .. })).then_some(animation::SOUL_NAME);
+                let posed = special.and_then(animation::pose_name);
 
                 Motion {
-                    name: named.map(|(name, _, _)| name).or(soul).map(str::to_owned),
+                    name: named.map(|(name, _, _)| name).or(posed).map(str::to_owned),
                     slot: named.map(|(_, slot, _)| slot),
                     role: named.map(|(_, _, role)| role),
                     looping: match (named, faction, special) {
