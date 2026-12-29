@@ -3,7 +3,6 @@ use std::fs;
 #[cfg(feature = "disk")]
 use std::path::{Path, PathBuf};
 
-use ab_glyph::FontRef;
 use image::{Rgba, RgbaImage};
 use imageproc::rect::Rect;
 use codex::combat::Identity;
@@ -27,7 +26,7 @@ const COLOR_CARD: Rgba<u8> = Rgba([7, 7, 7, 255]);
 const CELL_WIDTH: f32 = layout::CELL_WIDTH;
 const CELL_HEIGHT: f32 = layout::CELL_HEIGHT;
 const CELL_GAP: f32 = layout::CELL_GAP;
-const CELL_TEXT_SIZE: f32 = 12.5 * GROWN;
+const CELL_TEXT_SIZE: f32 = 11.8 * GROWN;
 const CELL_BORDER_WIDTH: f32 = layout::CELL_BORDER;
 
 const ABILITY_ICON_SIZE: f32 = 40.0;
@@ -50,12 +49,15 @@ pub struct Fonts<'a> {
     pub kr: &'a [u8],
     pub tc: &'a [u8],
     pub th: &'a [u8],
+    pub strong: Option<Box<Fonts<'a>>>,
 }
 
 #[cfg(feature = "disk")]
 impl Fonts<'static> {
     pub fn embedded() -> Self {
-        Self { latin: assets::FONT_LATIN, jp: assets::FONT_JP, kr: assets::FONT_KR, tc: assets::FONT_TC, th: assets::FONT_TH }
+        let strong = Self { latin: assets::FONT_LATIN_STRONG, jp: assets::FONT_JP_BOLD, kr: assets::FONT_KR_BOLD, tc: assets::FONT_TC_BOLD, th: assets::FONT_TH_BOLD, strong: None };
+
+        Self { latin: assets::FONT_LATIN, jp: assets::FONT_JP, kr: assets::FONT_KR, tc: assets::FONT_TC, th: assets::FONT_TH, strong: Some(Box::new(strong)) }
     }
 }
 
@@ -99,9 +101,10 @@ pub fn build_statblock_image(
     let header_width = head.width();
 
     let faces = Faces::load(fonts)?;
-    let jp_font = &faces.jp;
+    let strong = Faces::strong(fonts)?;
+    let lettered = strong.as_ref().unwrap_or(&faces);
     let font = faces.named(priority, &data.name);
-    let line_font = |line: &str| -> &FontRef { if covers(font, line) { font } else { jp_font } };
+    let line_font = |line: &str| faces.worded(font, line);
 
     let measure_style = SuperscriptStyle::desk(ABILITY_TEXT_SIZE, COLOR_SUPERSCRIPT);
     let ability_style = SuperscriptStyle::new(ABILITY_TEXT_SIZE, COLOR_SUPERSCRIPT);
@@ -162,10 +165,10 @@ pub fn build_statblock_image(
     max_needed_width = max_needed_width.max(check_icon_row_width(&data.footer));
 
     let canvas_width = px(max_needed_width.ceil());
-    let title = Title { faces: &faces, name: &data.name, id: &data.id_str, top: Some((&data.top_label, &data.top_value)) };
+    let title = Title { faces: lettered, spoken: lettered.named(priority, &data.name), words: &faces, name: &data.name, id: &data.id_str, top: Some((&data.top_label, &data.top_value)) };
     let mut board = Board::open(max_needed_width, CANVAS_ROWS, &head, font, &title);
 
-    let room = board.tag(font, &data.tag);
+    let room = board.tag(line_font(&data.tag), &data.tag);
 
     board.orbs(&data.orbs, room);
 
@@ -185,16 +188,18 @@ pub fn build_statblock_image(
 
             let h_cell = CellShape::new(Rect::at(current_x, h_y).of_size(cell_width as u32, cell_height as u32), cell_radius, cell_border);
             draw_bordered_rect_mut(ui_img, h_cell, COLOR_CELL_HEADER, COLOR_CELL_BORDER);
-            draw_centered_text(ui_img, COLOR_TEXT, h_cell, cell_style.base, font, &headers[col]);
+            draw_centered_text(ui_img, COLOR_TEXT, h_cell, cell_style.base, line_font(&headers[col]), &headers[col]);
 
             let d_cell = CellShape::new(Rect::at(current_x, d_y).of_size(cell_width as u32, cell_height as u32), cell_radius, cell_border);
             draw_bordered_rect_mut(ui_img, d_cell, COLOR_CELL_VALUE, COLOR_CELL_BORDER);
 
             match &row_data[col] {
-                StatCell::Frames(frames) => draw_centered_superscript(
-                    ui_img, COLOR_TEXT, d_cell, &cell_style, font, &frame_text(*frames),
-                ),
-                StatCell::Text(text) => draw_centered_text(ui_img, COLOR_TEXT, d_cell, cell_style.base, font, text),
+                StatCell::Frames(frames) => {
+                    let shown = frame_text(*frames);
+
+                    draw_centered_superscript(ui_img, COLOR_TEXT, d_cell, &cell_style, line_font(&shown), &shown);
+                }
+                StatCell::Text(text) => draw_centered_text(ui_img, COLOR_TEXT, d_cell, cell_style.base, line_font(text), text),
             }
 
             if let Some(colors) = marks.get(col).copied().and_then(mark_colors) {

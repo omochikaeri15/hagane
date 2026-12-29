@@ -38,7 +38,7 @@ pub struct Subject<'a> {
 
 const NO_DESCRIPTION: &str = "No description available";
 const XP_ITEM: i32 = 6;
-const LEVEL_LABEL: &str = "Level:";
+const LEVEL_LABEL: &str = "Lv";
 
 fn head(cat: &CatEntry, form: usize, global: GlobalContext<'_>, top: Option<(String, String)>) -> SheetHead {
     SheetHead {

@@ -2,7 +2,8 @@ use iced::advanced::text::{self, Paragraph as _, Renderer as _};
 use iced::advanced::widget::{self, Tree};
 use iced::advanced::{layout, mouse, renderer, Layout, Widget};
 use iced::alignment::Vertical;
-use iced::{Element, Length, Pixels, Rectangle, Renderer as IcedRenderer, Size, Theme};
+use iced::font::Weight;
+use iced::{Element, Font, Length, Pixels, Rectangle, Renderer as IcedRenderer, Size, Theme};
 
 use foundry::common::layout::fit::{self, Shape};
 
@@ -14,6 +15,10 @@ type RendererParagraph = <IcedRenderer as text::Renderer>::Paragraph;
 struct Fitted {
     key: Option<(String, f32)>,
     paragraph: RendererParagraph,
+}
+
+fn strong(font: Font) -> Font {
+    Font { weight: Weight::Bold, ..font }
 }
 
 fn lines(paragraph: &RendererParagraph, size: f32) -> f32 {
@@ -60,7 +65,7 @@ impl<Message> Widget<Message, Theme, IcedRenderer> for NameBox {
                 return bounds;
             }
 
-            let font = renderer.default_font();
+            let font = strong(renderer.default_font());
             let shaping = glyphs::shaping(&self.content);
             let shape = |content: &str, size: f32, wrapping: text::Wrapping| {
                 RendererParagraph::with_text(text::Text {
@@ -116,7 +121,7 @@ impl<Message> Widget<Message, Theme, IcedRenderer> for NameBox {
 
 #[cfg(test)]
 mod tests {
-    use super::RendererParagraph;
+    use super::{strong, RendererParagraph};
     use crate::common::glyphs;
     use foundry::common::layout::fit::{self, Shape};
     use foundry::common::layout::{NAME_LARGEST, NAME_LINES, NAME_WRAP};
@@ -131,7 +136,7 @@ mod tests {
             bounds: Size::new(wrap, f32::INFINITY),
             size: Pixels(size),
             line_height: text::LineHeight::default(),
-            font: Font::DEFAULT,
+            font: strong(Font::DEFAULT),
             align_x: text::Alignment::Left,
             align_y: Vertical::Center,
             shaping: glyphs::shaping(content),

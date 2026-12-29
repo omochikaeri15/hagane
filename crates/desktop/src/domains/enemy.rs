@@ -15,7 +15,7 @@ use iced::widget::{
     button, column, container, image as iced_image, row, rule,
     text, text_input, Id, Space,
 };
-use iced::{Color, Element, Length, Size, Subscription, Task, Theme};
+use iced::{Element, Length, Size, Subscription, Task, Theme};
 use codex::combat::{Entity, Foe, Identity, Terms};
 use tracing::info;
 
@@ -44,7 +44,7 @@ use crate::common::SpriteSheet;
 use crate::systems::combat::enemy_filter::Art;
 use crate::common::header_icon::{self, HeaderIcon};
 use crate::editor;
-use crate::widget::{grid_frames, grid_header, grid_value, name_box, popup, roster_list, sideways, statblock_export, status};
+use crate::widget::{cell_body, cell_input, grid_frames, grid_header, grid_value, header_cell, name_box, popup, roster_list, sideways, statblock_export, status, unit_id};
 
 const HEADER_BUTTON_WIDTH: f32 = 65.0;
 const HEADER_BUTTON_HEIGHT: f32 = 26.0;
@@ -164,7 +164,7 @@ impl Default for EnemyState {
             selected_enemy: None,
             selected_tab: DetailTab::Abilities,
             search_query: String::new(),
-            mag_input: String::from("100"),
+            mag_input: Magnification::default().marked(),
             magnification: Magnification::default(),
 
             img015_sheets: Vec::new(),
@@ -462,7 +462,7 @@ impl EnemyState {
                 }
 
                 self.selected_enemy = Some(id);
-                self.mag_input = String::from("100");
+                self.mag_input = Magnification::default().marked();
                 self.magnification = Magnification::default();
                 self.animation.reset_playhead();
 
@@ -746,6 +746,10 @@ impl EnemyState {
 
         let flow = match self.selected_tab {
             DetailTab::Abilities => row![
+                self.magnify_cell(),
+                split(),
+                ruled(),
+                split(),
                 column![
                     self.dials.hits_card(&enemy.stats, !self.versus).map(Message::Dials),
                     self.dials.mode_card(!self.versus).map(Message::Dials),
@@ -831,26 +835,16 @@ impl EnemyState {
     fn view_info_box<'a>(&'a self, enemy: &'a EnemyEntry) -> Element<'a, Message> {
         let disp_name = enemy.display_name();
 
-        let id_text = text(format!("ID: {}", enemy.id_str()))
-            .size(layout::INFO_TEXT_SIZE)
-            .style(|theme: &Theme| text::Style { color: Some(Color { a: 0.4, ..theme.palette().text }) });
-
-        let mag_row = row![
-            text("Magnify:").size(layout::INFO_TEXT_SIZE).align_y(Vertical::Center),
-            text_input("100", &self.mag_input)
-                .on_input(Message::MagnificationChanged)
-                .size(layout::INFO_TEXT_SIZE)
-                .padding(3)
-                .width(Length::Fixed(45.0))
-                .style(theme::rounded_input),
-            text("%").size(layout::INFO_TEXT_SIZE).align_y(Vertical::Center),
-        ].spacing(6).align_y(Vertical::Center);
-
         column![
             editor::target(name_box(disp_name, layout::NAME_WIDTH, layout::NAME_HEIGHT, layout::NAME_WRAP), editor::Target::EnemyName),
-            id_text,
-            mag_row,
+            unit_id(enemy.id_str()),
         ].spacing(0).into()
+    }
+
+    fn magnify_cell(&self) -> Element<'_, Message> {
+        let field = cell_input("100%", &self.mag_input, Message::MagnificationChanged).width(Length::Fixed(layout::ORB_ROOM));
+
+        header_cell("Magnify", cell_body(field))
     }
 
     fn view_abilities<'a>(&'a self, enemy: &'a EnemyEntry, settings: &'a Settings, global_ctx: GlobalContext<'a>) -> Element<'a, Message> {

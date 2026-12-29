@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 use std::io::Cursor;
 
-use ab_glyph::FontRef;
 use codex::files::img019;
 use image::{ImageFormat, Rgba, RgbaImage};
 
@@ -99,13 +98,14 @@ const PIP_WORTH: i32 = 100;
 
 struct Pen<'a, 'f> {
     faces: &'a Faces<'f>,
-    bold: &'a FontRef<'f>,
+    strong: Option<&'a Faces<'f>>,
+    bold: &'a Glyphs<'f>,
     priority: &'a [String],
 }
 
 impl<'a, 'f> Pen<'a, 'f> {
     fn kind(&self, line: &str) -> Type<'a, 'f> {
-        Type { text: self.faces.named(self.priority, line), spare: &self.faces.jp, bold: self.bold }
+        Type::of(self.faces, self.strong, self.faces.named(self.priority, line), self.bold)
     }
 
     fn fit(&self, weight: Weight, size: f32, floor: f32, room: f32, line: &str) -> (f32, String) {
@@ -332,8 +332,9 @@ pub fn build_lineup_image(
     fonts: &PageFonts<'_>,
 ) -> Result<RgbaImage, String> {
     let faces = Faces::load(&fonts.text)?;
-    let bold = FontRef::try_from_slice(fonts.bold).map_err(|err| format!("Failed to load the bold font: {err}"))?;
-    let pen = Pen { faces: &faces, bold: &bold, priority };
+    let strong = Faces::strong(&fonts.text)?;
+    let bold = Glyphs::bold(fonts.bold)?;
+    let pen = Pen { faces: &faces, strong: strong.as_ref(), bold: &bold, priority };
     let custom: HashMap<CustomIcon, RgbaImage> = custom_icons();
     let width = CONTENT_PADDING * 2.0 + CARD * COLUMNS as f32 + CARD_GAP * (COLUMNS as f32 - 1.0);
     let mut board = Board::bare(width, CANVAS_ROWS);

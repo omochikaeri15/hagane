@@ -1,4 +1,3 @@
-use ab_glyph::FontRef;
 use image::{Rgba, RgbaImage};
 
 use super::board::*;
@@ -175,9 +174,11 @@ fn combo(board: &mut Board, kind: &Type<'_, '_>, held: &Combo<'_>) {
 
 pub fn build_details_image(priority: &[String], data: &DetailsData, fonts: &PageFonts<'_>) -> Result<RgbaImage, String> {
     let faces = Faces::load(&fonts.text)?;
-    let bold = FontRef::try_from_slice(fonts.bold).map_err(|err| format!("Failed to load the bold font: {err}"))?;
+    let strong = Faces::strong(&fonts.text)?;
+    let lettered = strong.as_ref().unwrap_or(&faces);
+    let bold = Glyphs::bold(fonts.bold)?;
     let font = faces.named(priority, &data.head.name);
-    let kind = Type { text: font, spare: &faces.jp, bold: &bold };
+    let kind = Type::of(&faces, strong.as_ref(), font, &bold);
     let head = Head::load(data.head.icon.as_ref());
 
     let seated = |source: &crate::Source, canvas: f32, side: f32| picture(source).map(|found| boxed(found, canvas, side));
@@ -205,7 +206,7 @@ pub fn build_details_image(priority: &[String], data: &DetailsData, fonts: &Page
     }
 
     let width = (inner + CONTENT_PADDING * 2.0).max(head.width()).max(MIN_WIDTH);
-    let title = Title { faces: &faces, name: &data.head.name, id: &data.head.id_str, top: data.head.top.as_ref().map(|(label, value)| (label.as_str(), value.as_str())) };
+    let title = Title { faces: lettered, spoken: lettered.named(priority, &data.head.name), words: &faces, name: &data.head.name, id: &data.head.id_str, top: data.head.top.as_ref().map(|(label, value)| (label.as_str(), value.as_str())) };
     let mut board = Board::open(width, CANVAS_ROWS, &head, font, &title);
 
     board.section(&kind, Some(DESCRIPTION));

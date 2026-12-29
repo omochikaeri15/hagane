@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-use ab_glyph::FontRef;
 use codex::files::img022;
 use image::{Rgba, RgbaImage};
 
@@ -216,9 +215,11 @@ pub fn build_talents_image(
     fonts: &PageFonts<'_>,
 ) -> Result<RgbaImage, String> {
     let faces = Faces::load(&fonts.text)?;
-    let bold = FontRef::try_from_slice(fonts.bold).map_err(|err| format!("Failed to load the bold font: {err}"))?;
+    let strong = Faces::strong(&fonts.text)?;
+    let lettered = strong.as_ref().unwrap_or(&faces);
+    let bold = Glyphs::bold(fonts.bold)?;
     let font = faces.named(priority, &data.head.name);
-    let kind = Type { text: font, spare: &faces.jp, bold: &bold };
+    let kind = Type::of(&faces, strong.as_ref(), font, &bold);
     let head = Head::load(data.head.icon.as_ref());
     let custom: HashMap<CustomIcon, RgbaImage> = custom_icons();
     let coins = coins(coin_layers);
@@ -242,10 +243,10 @@ pub fn build_talents_image(
     };
     let widest = cards.iter().map(|held| card_width(&kind, held, columns)).fold(0.0, f32::max);
     let width = (widest + CONTENT_PADDING * 2.0).max(head.width() + TOTAL_ROOM + total_wide).max(MIN_WIDTH);
-    let title = Title { faces: &faces, name: &data.head.name, id: &data.head.id_str, top: data.head.top.as_ref().map(|(label, value)| (label.as_str(), value.as_str())) };
+    let title = Title { faces: lettered, spoken: lettered.named(priority, &data.head.name), words: &faces, name: &data.head.name, id: &data.head.id_str, top: data.head.top.as_ref().map(|(label, value)| (label.as_str(), value.as_str())) };
     let mut board = Board::open(width, CANVAS_ROWS, &head, font, &title);
 
-    let total_top = CONTENT_PADDING + HEADER_HEIGHT - TOTAL_COIN;
+    let total_top = back(board.foot as f32) - TOTAL_COIN;
     let mut total_left = width - CONTENT_PADDING - total_wide;
 
     if let Some(coin) = &coins.large {

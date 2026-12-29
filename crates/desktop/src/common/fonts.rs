@@ -1,4 +1,8 @@
+use iced::advanced::graphics::text::cosmic_text::fontdb::Database;
+use iced::advanced::graphics::text::font_system;
 use iced::Font;
+
+pub(crate) const LATIN: &str = "IBM Plex Sans";
 
 pub(crate) const MISC_SYMBOLS: Font = Font::with_name("Miscellaneous-Symbols");
 
@@ -16,13 +20,46 @@ pub(crate) const UPLOAD: &str = "\u{E000}";
 pub(crate) const MOON_OPEN: &str = "\u{263E}";
 pub(crate) const MOON_CLOSE: &str = "\u{263D}";
 
+pub(crate) fn adopt() {
+    if let Ok(mut system) = font_system().write() {
+        settle(system.raw().db_mut());
+    }
+}
+
+fn settle(db: &mut Database) {
+    db.set_sans_serif_family(LATIN);
+}
+
 #[cfg(test)]
 mod tests {
-    use iced::advanced::graphics::text::{cosmic_text, font_system};
+    use iced::advanced::graphics::text::cosmic_text;
+    use foundry::common::assets::{FONT_LATIN, FONT_LATIN_STRONG};
 
     use super::*;
 
     const MARKERS: [char; 4] = ['\u{25b4}', '\u{25b8}', '\u{25be}', '\u{25c2}'];
+
+    #[test]
+    fn plain_text_is_drawn_in_the_bundled_face() {
+        // iced ships no font of its own, so an unnamed family used to fall to whatever
+        // the system had: one sans on Linux, another on Windows, each with its glyphs
+        // at a different height in the line. Both weights have to land on the faces
+        // in the binary. A database of its own, so the tests that measure text beside
+        // this one keep the family they started with.
+        let mut db = Database::new();
+
+        db.load_font_data(FONT_LATIN.to_vec());
+        db.load_font_data(FONT_LATIN_STRONG.to_vec());
+        settle(&mut db);
+
+        for weight in [cosmic_text::fontdb::Weight::NORMAL, cosmic_text::fontdb::Weight::BOLD] {
+            let query = cosmic_text::fontdb::Query { families: &[cosmic_text::fontdb::Family::SansSerif], weight, ..Default::default() };
+            let face = db.query(&query).and_then(|id| db.face(id)).unwrap();
+
+            assert!(face.families.iter().any(|(name, _)| name == LATIN), "resolved {:?}", face.families);
+            assert_eq!(face.weight, weight);
+        }
+    }
 
     #[test]
     fn the_symbol_font_carries_the_small_triangles() {

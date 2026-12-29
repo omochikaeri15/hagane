@@ -54,11 +54,14 @@ use crate::common::SpriteSheet;
 use crate::common::feedback::Slot;
 use crate::common::header_icon::{self, HeaderIcon};
 use crate::editor;
-use crate::widget::{grid_frames, grid_header, grid_pair, grid_value, hover_hint, name_box, popup, roster_list, sideways, statblock_export, status};
+use crate::widget::{cell_body, cell_input, grid_frames, grid_header, grid_pair, grid_value, header_cell, hover_hint, name_box, popup, roster_list, sideways, statblock_export, status, unit_id};
 
 const HEADER_BUTTON_WIDTH: f32 = 65.0;
 const HEADER_BUTTON_HEIGHT: f32 = 26.0;
 const HEADER_BUTTON_TOP_PADDING: f32 = 5.0;
+const FORM_GAP: f32 = 4.0;
+const FORM_COUNT: f32 = 4.0;
+const IDENTITY_LEAD: f32 = HEADER_BUTTON_WIDTH * FORM_COUNT + FORM_GAP * (FORM_COUNT - 1.0) - (ICON_BOX_WIDTH + layout::NAME_GAP + layout::NAME_WIDTH) - layout::HEADER_GAP;
 const ACTION_RULE_GAP: f32 = layout::RULE_GAP;
 const TALENT_HISTORY_CAP: usize = 3;
 const EMPTY_CAT_ICON: &str = "uni.png";
@@ -66,7 +69,6 @@ const ICON_BOX_WIDTH: f32 = layout::ICON_WIDTH;
 const ICON_BOX_HEIGHT: f32 = layout::ICON_HEIGHT;
 const ORB_POPUP: Size = Size::new(310.0, 256.0);
 const ORB_POPUP_PAIR: Size = Size::new(310.0, 416.0);
-const ORB_TITLE_LIFT: f32 = 4.0;
 const ORB_HOLD: Duration = Duration::from_millis(orb::HOLD_MS);
 const LOCKED_SLOT: &str = "Opens at Lv60";
 
@@ -557,10 +559,7 @@ impl State {
             .on_release(Message::OrbRelease)
             .on_enter(Message::OrbHover(true))
             .on_exit(Message::OrbHover(false));
-        let block = column![theme::bold_text("Orbs").size(layout::ORB_TITLE_SIZE), pick].spacing(layout::ORB_GAP).align_x(Horizontal::Center);
-        let cell = column![block, Space::new().height(Length::Fixed(ORB_TITLE_LIFT))].align_x(Horizontal::Center);
-
-        Some(container(cell).width(Length::Fixed(layout::ORB_ROOM)).align_x(Horizontal::Center).into())
+        Some(header_cell("Orbs", pick))
     }
 
     pub(crate) fn seeded(&self, id: u32, banner_form: usize, settings: &Settings) -> Option<(usize, String)> {
@@ -1395,7 +1394,7 @@ impl State {
     }
 
     fn view_header<'a>(&'a self, cat: &'a CatEntry, settings: &'a Settings, global_ctx: GlobalContext<'a>) -> Element<'a, Message> {
-        let mut form_row = row![].spacing(4);
+        let mut form_row = row![].spacing(FORM_GAP);
         let form_labels = ["Normal", "Evolved", "True", "Ultra"];
 
         for (i, label) in form_labels.iter().enumerate() {
@@ -1448,7 +1447,7 @@ impl State {
                 form_row,
                 container(rule::vertical(1)).height(Length::Fixed(HEADER_BUTTON_HEIGHT - 4.0)),
                 tab_row,
-            ].spacing(12).align_y(Vertical::Center),
+            ].spacing(layout::HEADER_GAP).align_y(Vertical::Center),
             Space::new().height(Length::Fixed(8.0)),
             rule::horizontal(1),
             Space::new().height(Length::Fixed(8.0)),
@@ -1467,16 +1466,18 @@ impl State {
                 None => self.abilities.versus_card().map(Message::Abilities),
             };
 
-            groups.push(cards);
+            groups.push(self.level_cell());
 
             if let Some(orbs) = self.orb_header(cat, global_ctx) {
                 groups.push(Self::divided(orbs));
             }
 
+            groups.push(Self::divided(cards));
             groups.push(Self::divided(self.export.view_picked().map(Message::Export)));
         } else if self.selected_tab == DetailTab::Talents
             && let Some(talent_data) = cat.talent_data.as_ref() {
-            groups.push(self.talents.header_view(talent_data, self.talent_levels.get(&cat.id), &cat.talent_costs, &self.img022_sheets).map(Message::Talents));
+            groups.push(self.level_cell());
+            groups.push(Self::divided(self.talents.header_view(talent_data, self.talent_levels.get(&cat.id), &cat.talent_costs, &self.img022_sheets).map(Message::Talents)));
             groups.push(Self::divided(self.export.view_picked().map(Message::Export)));
         } else if self.selected_tab == DetailTab::Details {
             groups.push(self.export.view_picked().map(Message::Export));
@@ -1491,7 +1492,7 @@ impl State {
         let flow = Row::with_children(groups).align_y(Vertical::Center);
         let ruled = row![container(rule::vertical(1)).height(Length::Fixed(96.0)), sideways(flow)].spacing(ACTION_RULE_GAP).align_y(Vertical::Center);
 
-        row![identity, Space::new().width(Length::Fixed(15.0)), ruled].spacing(12).align_y(Vertical::Center).into()
+        row![identity, Space::new().width(Length::Fixed(IDENTITY_LEAD)), ruled].spacing(layout::HEADER_GAP).align_y(Vertical::Center).into()
     }
 
     fn divided<'a>(body: Element<'a, Message>) -> Element<'a, Message> {
@@ -1533,25 +1534,16 @@ impl State {
     fn view_info_box<'a>(&'a self, cat: &'a CatEntry) -> Element<'a, Message> {
         let disp_name = cat.display_name(self.selected_form);
 
-        let id_text = text(format!("ID: {}", cat.id_str(self.selected_form)))
-            .size(layout::INFO_TEXT_SIZE)
-            .style(|theme: &Theme| text::Style { color: Some(Color { a: 0.4, ..theme.palette().text }) });
-
-        let level_row = row![
-            text("Level:").size(layout::INFO_TEXT_SIZE).align_y(Vertical::Center),
-            text_input("Level", &self.level_input)
-                .on_input(Message::LevelInputChanged)
-                .size(layout::INFO_TEXT_SIZE)
-                .padding(3)
-                .width(Length::Fixed(45.0))
-                .style(theme::rounded_input)
-        ].spacing(6).align_y(Vertical::Center);
-
         column![
             editor::target(name_box(disp_name, layout::NAME_WIDTH, layout::NAME_HEIGHT, layout::NAME_WRAP), editor::Target::CatExplanation),
-            id_text,
-            editor::target(level_row, editor::Target::CatLevels),
+            unit_id(cat.id_str(self.selected_form)),
         ].spacing(0).into()
+    }
+
+    fn level_cell(&self) -> Element<'_, Message> {
+        let field = cell_input("Level", &self.level_input, Message::LevelInputChanged).width(Length::Fixed(layout::ORB_ROOM));
+
+        editor::target(header_cell("Level", cell_body(field)), editor::Target::CatLevels)
     }
 
     fn view_abilities<'a>(&'a self, cat: &'a CatEntry, settings: &'a Settings, global_ctx: GlobalContext<'a>) -> Element<'a, Message> {

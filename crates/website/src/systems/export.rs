@@ -76,6 +76,7 @@ impl Shot {
 
 struct FontSet {
     latin: Bytes,
+    strong: Bytes,
     jp: Bytes,
     kr: Bytes,
     tc: Bytes,
@@ -89,7 +90,9 @@ struct StageSet {
 
 impl FontSet {
     fn fonts(&self) -> Fonts<'_> {
-        Fonts { latin: &self.latin, jp: &self.jp, kr: &self.kr, tc: &self.tc, th: &self.th }
+        let strong = Fonts { latin: &self.strong, jp: &self.jp, kr: &self.kr, tc: &self.tc, th: &self.th, strong: None };
+
+        Fonts { latin: &self.latin, jp: &self.jp, kr: &self.kr, tc: &self.tc, th: &self.th, strong: Some(Box::new(strong)) }
     }
 }
 
@@ -106,7 +109,7 @@ async fn fonts(platform: &Platform, typefaces: &Typefaces) -> Result<Rc<FontSet>
     }
 
     let host = platform.host();
-    let set = Rc::new(FontSet { latin: host.font(Script::Latin).await?, jp: host.font(Script::Japanese).await?, kr: host.font(Script::Korean).await?, tc: host.font(Script::TraditionalChinese).await?, th: host.font(Script::Thai).await? });
+    let set = Rc::new(FontSet { latin: host.font(Script::Latin).await?, strong: host.font(Script::LatinBold).await?, jp: host.font(Script::Japanese).await?, kr: host.font(Script::Korean).await?, tc: host.font(Script::TraditionalChinese).await?, th: host.font(Script::Thai).await? });
 
     *typefaces.0.borrow_mut() = Some(Rc::clone(&set));
 
@@ -615,7 +618,7 @@ pub(crate) fn StageExportButtons(request: Callback<(), Option<Rc<StageSheet>>>) 
             let outcome = async {
                 let text = fonts(&platform, &typefaces).await?;
                 let extra = stage_fonts(&platform, &typefaces).await?;
-                let faces = StageFonts { regular: &text.jp, bold: &extra.bold, symbols: &extra.symbols, fallbacks: vec![&text.kr, &text.tc, &text.th] };
+                let faces = StageFonts { latin: &text.latin, strong: &text.strong, regular: &text.jp, bold: &extra.bold, symbols: &extra.symbols, fallbacks: vec![&text.kr, &text.tc, &text.th] };
                 let bytes = png(&statblock::build_stage_image(&sheet, &faces).map_err(Fault)?)?;
 
                 match action {

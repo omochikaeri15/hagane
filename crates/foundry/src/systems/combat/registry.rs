@@ -20,6 +20,7 @@ const SHARES: i64 = 10_000;
 const TENTHS: f64 = 1000.0;
 const SPLITS: [char; 3] = ['/', '|', '\\'];
 const CROWNS: [char; 4] = ['x', 'X', '*', '\u{d7}'];
+const PERCENT: char = '%';
 const CONTROL: &str = "Crowd Control";
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -83,12 +84,13 @@ impl Magnification {
     }
 
     pub fn typable(value: &str) -> bool {
-        value.chars().all(|glyph| glyph.is_ascii_digit() || SPLITS.contains(&glyph) || CROWNS.contains(&glyph))
+        value.chars().all(|glyph| glyph.is_ascii_digit() || glyph == PERCENT || SPLITS.contains(&glyph) || CROWNS.contains(&glyph))
     }
 
     pub fn parse(input: &str) -> Self {
-        let (stats, crown) = input.trim().split_once(CROWNS).map_or((input.trim(), None), |(stats, crown)| (stats, crown.trim().parse::<i32>().ok()));
-        let mut parts = stats.split(SPLITS).map(|part| part.trim().parse::<i32>().ok());
+        let read = |part: &str| part.trim().trim_end_matches(PERCENT).trim().parse::<i32>().ok();
+        let (stats, crown) = input.trim().split_once(CROWNS).map_or((input.trim(), None), |(stats, crown)| (stats, read(crown)));
+        let mut parts = stats.split(SPLITS).map(read);
         let hitpoints = parts.next().flatten().unwrap_or(WHOLE);
         let attack = parts.next().flatten().unwrap_or(hitpoints);
 
@@ -97,6 +99,12 @@ impl Magnification {
 
     pub fn text(self) -> String {
         let stats = if self.split() { format!("{}/{}", self.hitpoints, self.attack) } else { self.hitpoints.to_string() };
+
+        if self.crown == WHOLE { stats } else { format!("{stats}x{}", self.crown) }
+    }
+
+    pub fn marked(self) -> String {
+        let stats = if self.split() { format!("{}{PERCENT}/{}{PERCENT}", self.hitpoints, self.attack) } else { format!("{}{PERCENT}", self.hitpoints) };
 
         if self.crown == WHOLE { stats } else { format!("{stats}x{}", self.crown) }
     }
@@ -1980,7 +1988,14 @@ mod tests {
         assert_eq!(Magnification::parse("75 x 150"), Magnification { hitpoints: 75, attack: 75, crown: 150 });
         assert_eq!(Magnification::parse(""), Magnification::default());
         assert!(Magnification::typable("75/100x150"));
-        assert!(!Magnification::typable("75%"));
+        assert!(!Magnification::typable("75 percent"));
+
+        // the enemy page's box holds the sign itself, so "300%" has to read as 300
+        assert!(Magnification::typable("200%/300%x150"));
+        assert_eq!(Magnification::parse("300%"), Magnification::even(300));
+        assert_eq!(Magnification::parse("200%/300%"), Magnification::pair(200, 300));
+        assert_eq!(Magnification::parse(&crowned.marked()), crowned);
+        assert_eq!(Magnification::pair(200, 300).marked(), "200%/300%");
     }
 
     // A crown folds into one plain percent only where that gives this enemy the very same numbers.

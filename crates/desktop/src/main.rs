@@ -20,6 +20,7 @@ use foundry::common::system::dirs::APP_DIR;
 
 pub fn main() -> iced::Result {
     architecture::anchor();
+    common::fonts::adopt();
 
     let (backend, auto) = app::startup::saved_graphics();
 
@@ -39,6 +40,8 @@ pub fn main() -> iced::Result {
     )
         .title("Hagane")
         .theme(app::HaganeApp::theme)
+        .font(assets::FONT_LATIN)
+        .font(assets::FONT_LATIN_STRONG)
         .font(assets::FONT_JP)
         .font(assets::FONT_KR)
         .font(assets::FONT_TC)

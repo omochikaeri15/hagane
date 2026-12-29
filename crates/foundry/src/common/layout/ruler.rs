@@ -9,7 +9,7 @@ pub struct Face {
 }
 
 impl Face {
-    pub const FIRA: Self = Self::new(935.0, 265.0, 0.0, 1000.0);
+    pub const PLEX: Self = Self::new(1025.0, 275.0, 0.0, 1000.0);
     pub const NOTO: Self = Self::new(1160.0, 288.0, 0.0, 1000.0);
 
     pub const fn new(ascent: f32, descent: f32, gap: f32, units: f32) -> Self {
@@ -118,33 +118,34 @@ mod tests {
     fn desktop_is_the_base_and_changes_nothing() {
         assert_eq!(Ruler::DESKTOP.px(123.0), 123.0);
         assert_eq!(Ruler::DESKTOP.px(0.5), 0.5);
-        assert_eq!(Ruler::DESKTOP.pt(22.0, Face::FIRA), 22.0);
+        assert_eq!(Ruler::DESKTOP.pt(22.0, Face::PLEX), 22.0);
         assert!(near(Ruler::DESKTOP.lead(22.0), 28.6));
-        assert_eq!(Ruler::DESKTOP.slack(22.0, Face::FIRA, 2.0), 0.0);
+        assert_eq!(Ruler::DESKTOP.slack(22.0, Face::PLEX, 2.0), 0.0);
     }
 
-    // Measured on a real render: two wrapped lines of Fira Sans at 22 are 57.2 tall in
-    // iced and in a browser, and 53 in Slint, which gives a line the font's own height
-    // and rounds the block up. One line at 11 is 14 there, one at 16 is 20.
+    // Measured on a real render: two wrapped lines of IBM Plex Sans at 22 are 57.2 tall
+    // in iced and in a browser, and 58 in Slint, which gives a line the font's own height
+    // and rounds the block up. One line at 11 is 15 there, one at 16 is 21. Plex's own
+    // line is the 1.3 the other two use, so only the rounding is left between them.
     #[test]
     fn a_natural_line_is_the_fonts_own_height_rounded_up() {
-        assert_eq!(SLINT.tall(22.0, Face::FIRA, 2.0), 53.0);
-        assert_eq!(SLINT.tall(11.0, Face::FIRA, 1.0), 14.0);
-        assert_eq!(SLINT.tall(16.0, Face::FIRA, 1.0), 20.0);
-        assert!(near(SLINT.slack(22.0, Face::FIRA, 2.0), 4.2));
+        assert_eq!(SLINT.tall(22.0, Face::PLEX, 2.0), 58.0);
+        assert_eq!(SLINT.tall(11.0, Face::PLEX, 1.0), 15.0);
+        assert_eq!(SLINT.tall(16.0, Face::PLEX, 1.0), 21.0);
+        assert!(near(SLINT.slack(22.0, Face::PLEX, 2.0), -0.8));
         assert_eq!(SLINT.px(123.0), 123.0);
-        assert_eq!(SLINT.pt(22.0, Face::FIRA), 22.0);
+        assert_eq!(SLINT.pt(22.0, Face::PLEX), 22.0);
     }
 
     // The image rasterizer takes a font size as ascent to descent, so the same glyphs
-    // need 1.448 times the number for Noto Sans and 1.2 times for Fira Sans.
+    // need 1.448 times the number for Noto Sans and 1.3 times for IBM Plex Sans.
     #[test]
     fn a_raster_doubles_lengths_and_sizes_type_by_its_rise() {
         assert_eq!(IMAGE.px(8.0), 16.0);
         assert_eq!(IMAGE.px(1.3), 3.0);
         assert_eq!(IMAGE.px(-1.5), -3.0);
         assert!(near(IMAGE.pt(11.0, Face::NOTO), 31.856));
-        assert!(near(IMAGE.pt(22.0, Face::FIRA), 52.8));
+        assert!(near(IMAGE.pt(22.0, Face::PLEX), 57.2));
         assert_eq!(IMAGE.lead(22.0), 57.0);
         assert_eq!(IMAGE.back(IMAGE.px(145.0)), 145.0);
         assert_eq!(IMAGE.exact(1.3), 2.6);
@@ -154,6 +155,6 @@ mod tests {
     fn a_descent_reads_the_same_with_either_sign() {
         assert_eq!(Face::new(1160.0, -288.0, 0.0, 1000.0), Face::NOTO);
         assert!(near(Face::NOTO.rise(), 1.448));
-        assert!(near(Face::FIRA.natural(), 1.2));
+        assert!(near(Face::PLEX.natural(), 1.3));
     }
 }

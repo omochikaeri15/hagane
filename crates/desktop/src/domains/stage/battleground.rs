@@ -364,7 +364,7 @@ impl State {
 
             let clickable_icon = button(icon_content)
                 .padding(0)
-                .on_press(super::Message::JumpToEnemy(spawn.enemy_id, enemy_registry.get(&spawn.enemy_id).map_or(magnification, |entry| magnification.folded(&entry.stats)).text()))
+                .on_press(super::Message::JumpToEnemy(spawn.enemy_id, enemy_registry.get(&spawn.enemy_id).map_or(magnification, |entry| magnification.folded(&entry.stats)).marked()))
                 .style(|theme: &Theme, _status| button::Style { text_color: theme.palette().text, ..button::Style::default() });
 
             let icon_element: Element<'a, super::Message> = tooltip(

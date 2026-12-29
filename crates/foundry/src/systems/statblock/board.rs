@@ -1,4 +1,4 @@
-use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
+use ab_glyph::{CodepointIdIter, Font, FontRef, GlyphId, Outline, PxScale, ScaleFont};
 use image::imageops;
 use image::{Rgba, RgbaImage};
 use imageproc::drawing::{draw_filled_rect_mut, draw_text_mut, text_size};
@@ -39,17 +39,16 @@ const ICON_BOX_WIDTH: f32 = layout::ICON_WIDTH;
 const HEADER_GAP_X: f32 = layout::NAME_GAP;
 
 const NAME_WRAP_WIDTH: f32 = layout::NAME_WRAP;
-const NAME_TO_ID_GAP: f32 = -1.5;
+const NAME_TO_ID_GAP: f32 = 3.2;
+const TITLE_INSET: f32 = 6.5;
 
 const INFO_TEXT_SIZE: f32 = layout::INFO_TEXT_SIZE * GROWN;
-const INFO_LINE: f32 = INFO_TEXT_SIZE * Face::NOTO.rise();
-const LEVEL_ROW_GAP: f32 = 6.0;
-const LEVEL_INPUT_MIN_WIDTH: f32 = 28.0;
-const LEVEL_INPUT_PADDING_X: f32 = 7.0;
-const LEVEL_INPUT_PADDING_Y: f32 = 2.0;
-const LEVEL_ROW: f32 = INFO_LINE + LEVEL_INPUT_PADDING_Y * 2.0;
+const ID_TEXT_SIZE: f32 = layout::ID_SIZE * GROWN;
+const ID_JOIN: &str = " \u{00b7} ";
+const TAG_PADDING_X: f32 = 7.0;
+const TAG_PADDING_Y: f32 = 2.0;
 
-pub(super) const HEADER_HEIGHT: f32 = layout::NAME_HEIGHT + NAME_TO_ID_GAP + INFO_LINE + LEVEL_ROW;
+pub(super) const HEADER_HEIGHT: f32 = 91.5;
 
 const HEADING_SIZE: f32 = 18.0;
 const HEADING_GAP: f32 = 6.0;
@@ -86,26 +85,122 @@ pub(super) fn rise(size: f32) -> f32 {
     back(RULER.pt(size, Face::NOTO))
 }
 
-pub(super) fn covers(font: &FontRef<'_>, text: &str) -> bool {
+pub(super) fn covers(font: &impl Font, text: &str) -> bool {
     text.chars().all(|glyph| glyph.is_ascii() || glyph.is_whitespace() || font.glyph_id(glyph).0 != 0)
 }
 
+#[derive(Clone)]
+pub(super) struct Glyphs<'a> {
+    held: FontRef<'a>,
+    seat: Option<[f32; 3]>,
+}
+
+impl<'a> Glyphs<'a> {
+    fn plain(held: FontRef<'a>) -> Self {
+        Self { held, seat: None }
+    }
+
+    fn seated(held: FontRef<'a>, like: &FontRef<'_>) -> Self {
+        let share = held.units_per_em().zip(like.units_per_em()).map_or(1.0, |(own, other)| own / other);
+
+        Self { seat: Some([like.ascent_unscaled() * share, like.descent_unscaled() * share, like.line_gap_unscaled() * share]), held }
+    }
+
+    pub(super) fn bold(bytes: &'a [u8]) -> Result<Self, String> {
+        FontRef::try_from_slice(bytes).map(Self::plain).map_err(|err| format!("Failed to load the bold font: {err}"))
+    }
+}
+
+impl Font for Glyphs<'_> {
+    fn units_per_em(&self) -> Option<f32> {
+        self.held.units_per_em()
+    }
+
+    fn ascent_unscaled(&self) -> f32 {
+        self.seat.map_or_else(|| self.held.ascent_unscaled(), |seat| seat[0])
+    }
+
+    fn descent_unscaled(&self) -> f32 {
+        self.seat.map_or_else(|| self.held.descent_unscaled(), |seat| seat[1])
+    }
+
+    fn line_gap_unscaled(&self) -> f32 {
+        self.seat.map_or_else(|| self.held.line_gap_unscaled(), |seat| seat[2])
+    }
+
+    fn glyph_id(&self, glyph: char) -> GlyphId {
+        self.held.glyph_id(glyph)
+    }
+
+    fn h_advance_unscaled(&self, id: GlyphId) -> f32 {
+        self.held.h_advance_unscaled(id)
+    }
+
+    fn h_side_bearing_unscaled(&self, id: GlyphId) -> f32 {
+        self.held.h_side_bearing_unscaled(id)
+    }
+
+    fn v_advance_unscaled(&self, id: GlyphId) -> f32 {
+        self.held.v_advance_unscaled(id)
+    }
+
+    fn v_side_bearing_unscaled(&self, id: GlyphId) -> f32 {
+        self.held.v_side_bearing_unscaled(id)
+    }
+
+    fn kern_unscaled(&self, first: GlyphId, second: GlyphId) -> f32 {
+        self.held.kern_unscaled(first, second)
+    }
+
+    fn outline(&self, id: GlyphId) -> Option<Outline> {
+        self.held.outline(id)
+    }
+
+    fn glyph_count(&self) -> usize {
+        self.held.glyph_count()
+    }
+
+    fn codepoint_ids(&self) -> CodepointIdIter<'_> {
+        self.held.codepoint_ids()
+    }
+
+    fn glyph_raster_image2(&self, id: GlyphId, size: u16) -> Option<ab_glyph::v2::GlyphImage<'_>> {
+        self.held.glyph_raster_image2(id, size)
+    }
+}
+
 pub(super) struct Faces<'a> {
-    latin: FontRef<'a>,
-    pub(super) jp: FontRef<'a>,
-    kr: FontRef<'a>,
-    tc: FontRef<'a>,
-    th: FontRef<'a>,
+    latin: Glyphs<'a>,
+    pub(super) jp: Glyphs<'a>,
+    kr: Glyphs<'a>,
+    tc: Glyphs<'a>,
+    th: Glyphs<'a>,
 }
 
 impl<'a> Faces<'a> {
     pub(super) fn load(fonts: &Fonts<'a>) -> Result<Self, String> {
         let face = |bytes: &'a [u8], name: &str| FontRef::try_from_slice(bytes).map_err(|err| format!("Failed to load {name} font: {err}"));
+        let jp = face(fonts.jp, "JP")?;
+        let latin = Glyphs::seated(face(fonts.latin, "Latin")?, &jp);
 
-        Ok(Self { latin: face(fonts.latin, "Latin")?, jp: face(fonts.jp, "JP")?, kr: face(fonts.kr, "KR")?, tc: face(fonts.tc, "TC")?, th: face(fonts.th, "TH")? })
+        Ok(Self { latin, jp: Glyphs::plain(jp), kr: Glyphs::plain(face(fonts.kr, "KR")?), tc: Glyphs::plain(face(fonts.tc, "TC")?), th: Glyphs::plain(face(fonts.th, "TH")?) })
     }
 
-    fn spoken(&self, lang: &str) -> &FontRef<'a> {
+    pub(super) fn worded<'s>(&'s self, spoken: &'s Glyphs<'a>, line: &str) -> &'s Glyphs<'a> {
+        if covers(&self.latin, line) {
+            &self.latin
+        } else if covers(spoken, line) {
+            spoken
+        } else {
+            &self.jp
+        }
+    }
+
+    pub(super) fn strong(fonts: &Fonts<'a>) -> Result<Option<Self>, String> {
+        fonts.strong.as_deref().map(Self::load).transpose()
+    }
+
+    fn spoken(&self, lang: &str) -> &Glyphs<'a> {
         match lang {
             "ko" | "kr" => &self.kr,
             "tw" | "zh" | "zh-tw" => &self.tc,
@@ -114,7 +209,7 @@ impl<'a> Faces<'a> {
         }
     }
 
-    pub(super) fn named(&self, priority: &[String], name: &str) -> &FontRef<'a> {
+    pub(super) fn named(&self, priority: &[String], name: &str) -> &Glyphs<'a> {
         priority
             .iter()
             .map(|lang| self.spoken(lang))
@@ -125,17 +220,17 @@ impl<'a> Faces<'a> {
 
 pub(super) struct Lettering<'a, 'f> {
     faces: &'a Faces<'f>,
-    spoken: &'a FontRef<'f>,
+    spoken: &'a Glyphs<'f>,
 }
 
 impl<'a, 'f> Lettering<'a, 'f> {
     fn font(&self, glyph: char) -> &'a FontRef<'f> {
         let faces = self.faces;
 
-        [&faces.latin, self.spoken, &faces.jp, &faces.kr, &faces.tc, &faces.th]
+        [&faces.latin.held, &self.spoken.held, &faces.jp.held, &faces.kr.held, &faces.tc.held, &faces.th.held]
             .into_iter()
             .find(|font| font.glyph_id(glyph).0 != 0)
-            .unwrap_or(self.spoken)
+            .unwrap_or(&self.spoken.held)
     }
 
     fn scale(font: &FontRef<'_>, size: f32) -> PxScale {
@@ -196,6 +291,8 @@ impl<'a, 'f> Lettering<'a, 'f> {
 
 pub(super) struct Title<'a> {
     pub(super) faces: &'a Faces<'a>,
+    pub(super) spoken: &'a Glyphs<'a>,
+    pub(super) words: &'a Faces<'a>,
     pub(super) name: &'a str,
     pub(super) id: &'a str,
     pub(super) top: Option<(&'a str, &'a str)>,
@@ -204,6 +301,18 @@ pub(super) struct Title<'a> {
 pub(super) struct Head {
     icon: Option<RgbaImage>,
     column: i32,
+}
+
+impl Head {
+    fn lift(&self) -> i32 {
+        let spare = self.icon.as_ref().map_or(i32::MAX, |icon| (px(HEADER_HEIGHT) - icon.height() as i32).max(0));
+
+        spare.min(px(TITLE_INSET))
+    }
+
+    pub(super) fn foot(&self) -> i32 {
+        px(CONTENT_PADDING) + px(HEADER_HEIGHT) - self.lift()
+    }
 }
 
 impl Head {
@@ -234,25 +343,21 @@ impl Head {
         (CONTENT_PADDING * 2.0) + HEADER_GAP_X + NAME_WRAP_WIDTH + back(self.column as f32)
     }
 
-    pub(super) fn draw(&self, target_image: &mut RgbaImage, font: &FontRef<'_>, title: &Title<'_>) {
+    pub(super) fn draw<'a>(&self, target_image: &mut RgbaImage, font: &'a Glyphs<'a>, title: &Title<'a>) {
         let padding = px(CONTENT_PADDING);
         let header_height = px(HEADER_HEIGHT);
-        let cell_radius = px(RADIUS_SM);
 
-        let info_scale = pt(INFO_TEXT_SIZE);
-        let info_line_height = px(rise(INFO_TEXT_SIZE));
-        let input_padding_x = px(LEVEL_INPUT_PADDING_X);
-        let input_height = info_line_height + px(LEVEL_INPUT_PADDING_Y) * 2;
-        let level_row_height = if title.top.is_some() { input_height.max(info_line_height) } else { 0 };
+        let id_scale = pt(ID_TEXT_SIZE);
+        let id_line_height = px(rise(ID_TEXT_SIZE));
 
         let name_to_id_gap = px(NAME_TO_ID_GAP);
-        let name_box_height = (header_height - name_to_id_gap - info_line_height - level_row_height).max(0);
-        let lettering = Lettering { faces: title.faces, spoken: font };
+        let name_box_height = px(layout::NAME_HEIGHT);
+        let lettering = Lettering { faces: title.faces, spoken: title.spoken };
         let fitted = fit::name(title.name, NAME_WRAP_WIDTH, |text, size| lettering.shape(text, size, NAME_WRAP_WIDTH));
         let name_lines = lettering.wrapped(&fitted.text, fitted.size, NAME_WRAP_WIDTH);
         let name_lead = RULER.exact(fitted.size * LEAD);
 
-        let header_top = padding;
+        let header_top = padding - self.lift();
 
         if let Some(icon) = &self.icon {
             let x_offset = padding as i64 + ((self.column - icon.width() as i32) / 2) as i64;
@@ -262,7 +367,7 @@ impl Head {
         }
 
         let text_start_x = padding + self.column + px(HEADER_GAP_X);
-        let info_top = header_top;
+        let info_top = header_top + px(TITLE_INSET);
 
         let mut name_top = info_top as f32 + (name_box_height as f32 - name_lead * name_lines.len() as f32) / 2.0;
 
@@ -271,38 +376,15 @@ impl Head {
             name_top += name_lead;
         }
 
-        let info_offset = line_offset(font, info_scale, info_line_height);
-        let id_top = info_top + name_box_height + name_to_id_gap;
-        draw_text_mut(
-            target_image, COLOR_TEXT_WEAK, text_start_x, id_top + info_offset,
-            info_scale, font, &format!("ID: {}", title.id),
-        );
+        let line = title.top.map_or_else(|| title.id.to_owned(), |(label, value)| format!("{}{ID_JOIN}{label}{value}", title.id));
+        let font = title.words.worded(font, &line);
+        let id_top = info_top + name_box_height + name_to_id_gap + line_offset(font, id_scale, id_line_height);
 
-        let Some((top_label, top_value)) = title.top else {
-            return;
-        };
-
-        let level_top = id_top + info_line_height;
-        draw_text_mut(
-            target_image, COLOR_TEXT, text_start_x,
-            level_top + (level_row_height - info_line_height) / 2 + info_offset,
-            info_scale, font, top_label,
-        );
-
-        let (prefix_width, _) = text_size(info_scale, font, top_label);
-        let (value_width, _) = text_size(info_scale, font, top_value);
-        let input_width = (value_width as i32 + input_padding_x * 2).max(px(LEVEL_INPUT_MIN_WIDTH));
-        let input_x = text_start_x + prefix_width as i32 + px(LEVEL_ROW_GAP);
-        let input_y = level_top + (level_row_height - input_height) / 2;
-        let input_rect = Rect::at(input_x, input_y).of_size(input_width as u32, input_height as u32);
-
-        let input_cell = CellShape::new(input_rect, cell_radius, px(BORDER_WIDTH));
-        draw_bordered_rect_mut(target_image, input_cell, COLOR_INPUT, COLOR_INPUT_BORDER);
-        draw_centered_text(target_image, COLOR_TEXT, input_cell, info_scale, font, top_value);
+        draw_text_mut(target_image, COLOR_TEXT, text_start_x, id_top, id_scale, font, &line);
     }
 }
 
-pub(super) fn tag_width(font: &FontRef<'_>, text: &str) -> f32 {
+pub(super) fn tag_width(font: &Glyphs<'_>, text: &str) -> f32 {
     if text.is_empty() {
         return 0.0;
     }
@@ -310,7 +392,7 @@ pub(super) fn tag_width(font: &FontRef<'_>, text: &str) -> f32 {
     let scale = pt(INFO_TEXT_SIZE);
     let widest = text.lines().map(|line| text_size(scale, font, line).0).max().unwrap_or(0);
 
-    back(widest as f32) + LEVEL_INPUT_PADDING_X * 2.0 + HEADER_GAP_X
+    back(widest as f32) + TAG_PADDING_X * 2.0 + HEADER_GAP_X
 }
 
 pub(super) fn framed(content: &RgbaImage) -> RgbaImage {
@@ -374,16 +456,32 @@ pub(super) enum Weight {
 
 #[derive(Clone, Copy)]
 pub(super) struct Type<'a, 'f> {
-    pub(super) text: &'a FontRef<'f>,
-    pub(super) spare: &'a FontRef<'f>,
-    pub(super) bold: &'a FontRef<'f>,
+    text: &'a Glyphs<'f>,
+    spare: &'a Glyphs<'f>,
+    bold: &'a Glyphs<'f>,
+    latin: &'a Glyphs<'f>,
+    strong: &'a Glyphs<'f>,
 }
 
 impl<'a, 'f> Type<'a, 'f> {
-    fn face(&self, weight: Weight, line: &str) -> &'a FontRef<'f> {
-        let plain = if covers(self.text, line) { self.text } else { self.spare };
+    pub(super) fn of(faces: &'a Faces<'f>, strong: Option<&'a Faces<'f>>, text: &'a Glyphs<'f>, bold: &'a Glyphs<'f>) -> Self {
+        Self { text, spare: &faces.jp, bold, latin: &faces.latin, strong: strong.map_or(bold, |held| &held.latin) }
+    }
 
-        if weight == Weight::Bold && covers(self.bold, line) { self.bold } else { plain }
+    fn face(&self, weight: Weight, line: &str) -> &'a Glyphs<'f> {
+        let heavy = weight == Weight::Bold;
+
+        if heavy && covers(self.strong, line) {
+            self.strong
+        } else if heavy && covers(self.bold, line) {
+            self.bold
+        } else if covers(self.latin, line) {
+            self.latin
+        } else if covers(self.text, line) {
+            self.text
+        } else {
+            self.spare
+        }
     }
 
     fn style(size: f32, color: Rgba<u8>) -> SuperscriptStyle {
@@ -406,23 +504,24 @@ impl<'a, 'f> Type<'a, 'f> {
 pub(super) struct Board {
     pub(super) image: RgbaImage,
     pub(super) at: i32,
+    pub(super) foot: i32,
     sections: usize,
 }
 
 impl Board {
-    pub(super) fn open(width: f32, rows: f32, head: &Head, font: &FontRef<'_>, title: &Title<'_>) -> Self {
+    pub(super) fn open<'a>(width: f32, rows: f32, head: &Head, font: &'a Glyphs<'a>, title: &Title<'a>) -> Self {
         let wide = px(width.ceil()) as u32;
         let mut image = RgbaImage::from_pixel(wide, px(rows) as u32, COLOR_BACKGROUND);
         let padding = px(CONTENT_PADDING);
-        let rule = padding + px(HEADER_HEIGHT) + px(SECTION_GAP);
+        let rule = head.foot() + px(SECTION_GAP);
 
         head.draw(&mut image, font, title);
         draw_filled_rect_mut(&mut image, Rect::at(padding, rule).of_size(wide - padding as u32 * 2, px(RULE_THICKNESS) as u32), COLOR_RULE);
 
-        Self { image, at: rule + px(RULE_THICKNESS) + px(SECTION_GAP), sections: 0 }
+        Self { image, at: rule + px(RULE_THICKNESS) + px(SECTION_GAP), foot: head.foot(), sections: 0 }
     }
 
-    pub(super) fn tag(&mut self, font: &FontRef<'_>, text: &str) -> i32 {
+    pub(super) fn tag(&mut self, font: &Glyphs<'_>, text: &str) -> i32 {
         if text.is_empty() {
             return 0;
         }
@@ -432,15 +531,15 @@ impl Board {
         let line = px(rise(INFO_TEXT_SIZE));
         let lines: Vec<&str> = text.lines().collect();
         let widest = lines.iter().map(|held| text_size(scale, font, held).0).max().unwrap_or(0);
-        let wide = widest as i32 + px(LEVEL_INPUT_PADDING_X) * 2;
-        let tall = line * lines.len() as i32 + px(LEVEL_INPUT_PADDING_Y) * 2;
+        let wide = widest as i32 + px(TAG_PADDING_X) * 2;
+        let tall = line * lines.len() as i32 + px(TAG_PADDING_Y) * 2;
         let left = self.image.width() as i32 - padding - wide;
         let cell = CellShape::new(Rect::at(left, padding).of_size(wide.max(1) as u32, tall.max(1) as u32), px(RADIUS_SM), px(BORDER_WIDTH));
 
         draw_bordered_rect_mut(&mut self.image, cell, COLOR_INPUT, COLOR_INPUT_BORDER);
 
         for (row, held) in lines.iter().enumerate() {
-            let top = padding + px(LEVEL_INPUT_PADDING_Y) + line * row as i32;
+            let top = padding + px(TAG_PADDING_Y) + line * row as i32;
             let band = CellShape::new(Rect::at(left, top).of_size(wide.max(1) as u32, line.max(1) as u32), 0, 0);
 
             draw_centered_text(&mut self.image, COLOR_TEXT, band, scale, font, held);
@@ -458,7 +557,7 @@ impl Board {
         let size = px(ORB_SIZE).min(room);
         let step = if count > 1 { (room - size) / (count - 1) } else { 0 };
         let padding = px(CONTENT_PADDING);
-        let top = padding + px(HEADER_HEIGHT) - size;
+        let top = self.foot - size;
         let left = self.image.width() as i32 - padding - room;
 
         for (at, face) in faces.iter().enumerate() {
@@ -490,7 +589,7 @@ impl Board {
     pub(super) fn bare(width: f32, rows: f32) -> Self {
         let wide = px(width.ceil()) as u32;
 
-        Self { image: RgbaImage::from_pixel(wide, px(rows) as u32, COLOR_BACKGROUND), at: 0, sections: 0 }
+        Self { image: RgbaImage::from_pixel(wide, px(rows) as u32, COLOR_BACKGROUND), at: 0, foot: 0, sections: 0 }
     }
 
     fn set(&mut self, kind: &Type<'_, '_>, at: (f32, i32), weight: Weight, size: f32, color: Rgba<u8>, line: &str) {

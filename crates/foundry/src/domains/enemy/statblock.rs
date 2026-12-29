@@ -97,7 +97,7 @@ fn assemble(ctx: &RenderContext<'_>, enemy_entry: &EnemyEntry, lens: Lens) -> St
         id_str: enemy_entry.id_str(),
         name: enemy_entry.display_name(),
         icon: files::portrait(&ctx.global.vault.vfs, enemy_entry.icon_path.as_ref()),
-        top_label: "Magnify:".to_string(),
+        top_label: String::new(),
         top_value: top_val_str,
         headers_1,
         data_1,

@@ -98,6 +98,8 @@ const FRAME_PADDING: f32 = 4.0;
 const FRAME_RADIUS: f32 = 6.0;
 
 pub struct StageFonts<'a> {
+    pub latin: &'a [u8],
+    pub strong: &'a [u8],
     pub regular: &'a [u8],
     pub bold: &'a [u8],
     pub symbols: &'a [u8],
@@ -107,7 +109,7 @@ pub struct StageFonts<'a> {
 #[cfg(feature = "disk")]
 impl StageFonts<'static> {
     pub fn embedded() -> Self {
-        Self { regular: assets::FONT_JP, bold: assets::FONT_JP_BOLD, symbols: assets::FONT_SYMBOLS, fallbacks: vec![assets::FONT_KR, assets::FONT_TC, assets::FONT_TH] }
+        Self { latin: assets::FONT_LATIN, strong: assets::FONT_LATIN_STRONG, regular: assets::FONT_JP, bold: assets::FONT_JP_BOLD, symbols: assets::FONT_SYMBOLS, fallbacks: vec![assets::FONT_KR, assets::FONT_TC, assets::FONT_TH] }
     }
 }
 
@@ -130,6 +132,8 @@ enum Plate {
 }
 
 struct Faces<'a> {
+    latin: FontRef<'a>,
+    strong: FontRef<'a>,
     regular: FontRef<'a>,
     bold: FontRef<'a>,
     symbols: FontRef<'a>,
@@ -204,13 +208,19 @@ fn portions(widths: &[u16], total: f32, gap: f32) -> Vec<(f32, f32)> {
 
 impl<'a> Page<'a> {
     fn face(&self, weight: Weight, text: &str) -> &FontRef<'a> {
-        let chosen = match weight {
-            Weight::Regular => &self.faces.regular,
-            Weight::Bold => &self.faces.bold,
+        let (first, chosen) = match weight {
+            Weight::Regular => (&self.faces.latin, &self.faces.regular),
+            Weight::Bold => (&self.faces.strong, &self.faces.bold),
             Weight::Symbols => return &self.faces.symbols,
         };
 
-        if covers(chosen, text) { chosen } else { self.faces.fallbacks.iter().find(|font| covers(font, text)).unwrap_or(chosen) }
+        if covers(first, text) {
+            first
+        } else if covers(chosen, text) {
+            chosen
+        } else {
+            self.faces.fallbacks.iter().find(|font| covers(font, text)).unwrap_or(chosen)
+        }
     }
 
     fn scale(font: &FontRef<'_>, size: f32) -> PxScale {
@@ -635,6 +645,8 @@ fn faces<'a>(fonts: &StageFonts<'a>) -> Result<Faces<'a>, String> {
     let face = |bytes, name: &str| FontRef::try_from_slice(bytes).map_err(|err| format!("Failed to load the {name} font: {err}"));
 
     Ok(Faces {
+        latin: face(fonts.latin, "Latin")?,
+        strong: face(fonts.strong, "strong")?,
         regular: face(fonts.regular, "regular")?,
         bold: face(fonts.bold, "bold")?,
         symbols: face(fonts.symbols, "symbol")?,

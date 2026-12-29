@@ -68,8 +68,8 @@ const NOTICE_ALPHA: f32 = 220.0 / 255.0;
 const TOGGLE_KNOB_HOVER_ALPHA: f32 = 0.5;
 
 static SYMBOLS: Asset = asset!("/assets/fonts/Miscellaneous-Symbols.ttf");
-pub static FIRA: Asset = asset!("/assets/fonts/FiraSans-Regular.ttf");
-static FIRA_BOLD: Asset = asset!("/assets/fonts/FiraSans-Bold.ttf");
+pub static LATIN: Asset = asset!("/assets/fonts/IBMPlexSans-Regular.ttf");
+pub static LATIN_BOLD: Asset = asset!("/assets/fonts/IBMPlexSans-Bold.ttf");
 pub static NOTO_JP: Asset = asset!("/assets/fonts/NotoSansJP-Regular.ttf");
 pub static NOTO_KR: Asset = asset!("/assets/fonts/NotoSansKR-Regular.ttf");
 pub static NOTO_TC: Asset = asset!("/assets/fonts/NotoSansTC-Regular.ttf");
@@ -329,8 +329,8 @@ pub fn stylesheet() -> String {
     }
 
     let _ = writeln!(css, "@font-face {{ font-family: \"Miscellaneous-Symbols\"; src: url(\"{SYMBOLS}\") format(\"truetype\"); font-display: block; }}");
-    let _ = writeln!(css, "@font-face {{ font-family: \"Fira Sans\"; src: url(\"{FIRA}\") format(\"truetype\"); font-weight: 400; font-display: block; }}");
-    let _ = writeln!(css, "@font-face {{ font-family: \"Fira Sans\"; src: url(\"{FIRA_BOLD}\") format(\"truetype\"); font-weight: 700; font-display: block; }}");
+    let _ = writeln!(css, "@font-face {{ font-family: \"IBM Plex Sans\"; src: url(\"{LATIN}\") format(\"truetype\"); font-weight: 400; font-display: block; }}");
+    let _ = writeln!(css, "@font-face {{ font-family: \"IBM Plex Sans\"; src: url(\"{LATIN_BOLD}\") format(\"truetype\"); font-weight: 700; font-display: block; }}");
 
     for (family, face, range) in FONT_FACES {
         let _ = writeln!(css, "@font-face {{ font-family: \"{family}\"; src: url(\"{face}\") format(\"truetype\"); font-weight: 400; font-display: swap; unicode-range: {range}; }}");
