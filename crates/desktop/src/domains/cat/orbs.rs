@@ -29,6 +29,8 @@ const POPUP_PADDING: f32 = 10.0;
 const OVERSAMPLE: f32 = 2.0;
 const BEST_GRADE: usize = 4;
 const IDLE_PADDING: f32 = 5.0;
+const PLUS_REACH: f32 = 12.0;
+const PLUS_STROKE: f32 = 2.0;
 const NONE: &str = "None";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -278,7 +280,7 @@ impl State {
 
         match face.orb {
             Some(orb) => parts.push(container(self.shaded(orb, layout::ORB_SIZE, face.dim || face.shut, face.ringed && !face.shut)).center(Length::Fixed(inner)).into()),
-            None if !face.shut => parts.push(container(text("+").size(layout::ORB_PLUS_SIZE)).center(Length::Fixed(inner)).into()),
+            None if !face.shut => parts.extend([bar(PLUS_REACH, PLUS_STROKE, inner), bar(PLUS_STROKE, PLUS_REACH, inner)]),
             None => {}
         }
 
@@ -391,6 +393,15 @@ impl State {
 
         body.into()
     }
+}
+
+fn bar<'a, M: 'a>(width: f32, height: f32, room: f32) -> Element<'a, M> {
+    let ink = container(Space::new().width(Length::Fixed(width)).height(Length::Fixed(height))).style(|theme: &Theme| container::Style {
+        background: Some(Background::Color(theme.extended_palette().background.base.text)),
+        ..container::Style::default()
+    });
+
+    container(ink).center(Length::Fixed(room)).into()
 }
 
 fn label(effects: &[String], content: i32) -> String {
