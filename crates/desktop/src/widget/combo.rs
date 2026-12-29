@@ -2,8 +2,8 @@ use std::borrow::Borrow;
 use std::fmt::Display;
 
 use iced::alignment::Vertical;
-use iced::widget::{container, pick_list, row, text};
-use iced::{Element, Length};
+use iced::widget::{container, pick_list, row, text, Container, Text};
+use iced::{Element, Length, Padding, Theme};
 
 use crate::app::theme;
 
@@ -11,7 +11,11 @@ use super::entry::LABEL_WIDTH;
 use super::hover_hint;
 
 const LABEL_SPACING: f32 = 10.0;
-const IDLE_PADDING: f32 = 5.0;
+const PICK_PADDING: Padding = Padding { top: 5.0, right: 10.0, bottom: 5.0, left: 10.0 };
+
+pub(crate) fn idle_pick<'a, Message: 'a>(shown: Text<'a>) -> Container<'a, Message> {
+    container(shown.style(|theme: &Theme| text::Style { color: Some(theme::weak_text_color(theme)) })).padding(PICK_PADDING).style(theme::combo_box_idle)
+}
 
 pub fn combo_row<'a, T, L, V, Message>(
     label: &'a str,
@@ -27,12 +31,7 @@ where
     Message: Clone + 'a,
 {
     let Some(on_select) = on_select else {
-        let idle = container(
-            text(selected.map_or_else(String::new, |value| value.to_string()))
-                .style(|theme: &iced::Theme| text::Style { color: Some(theme::weak_text_color(theme)) }),
-        )
-        .padding(IDLE_PADDING)
-        .style(theme::combo_box_idle);
+        let idle = idle_pick(text(selected.map_or_else(String::new, |value| value.to_string())));
 
         return hover_hint(aligned(row![text(label), idle]), hint);
     };
@@ -60,12 +59,7 @@ where
     let titled = text(label).width(Length::Fixed(LABEL_WIDTH));
 
     let Some(on_select) = on_select else {
-        let idle = container(
-            text(selected.map_or_else(String::new, |value| value.to_string()))
-                .style(|theme: &iced::Theme| text::Style { color: Some(theme::weak_text_color(theme)) }),
-        )
-        .padding(IDLE_PADDING)
-        .style(theme::combo_box_idle);
+        let idle = idle_pick(text(selected.map_or_else(String::new, |value| value.to_string())));
 
         return hover_hint(aligned(row![titled, idle]), hint);
     };

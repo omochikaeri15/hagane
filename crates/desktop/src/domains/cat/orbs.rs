@@ -18,7 +18,7 @@ use codex::cat::unit::Equipment;
 
 use crate::app::theme;
 use crate::common::{ensure_sheet_loaded, SpriteSheet};
-use crate::widget::darken;
+use crate::widget::{darken, idle_pick};
 
 const ROW_SPACING: f32 = 8.0;
 const LABEL_WIDTH: f32 = 44.0;
@@ -27,7 +27,6 @@ const PICK_TEXT: f32 = 12.0;
 const POPUP_PADDING: f32 = 10.0;
 const OVERSAMPLE: f32 = 2.0;
 const BEST_GRADE: usize = 4;
-const IDLE_PADDING: f32 = 5.0;
 const PLUS_REACH: f32 = 12.0;
 const PLUS_STROKE: f32 = 2.0;
 const NONE: &str = "None";
@@ -342,11 +341,7 @@ impl State {
         });
         let grade = held.and_then(|orb| orb::grade(&self.orbs, orb)).map(Grade);
         let idle = |shown: Option<String>| -> Element<'a, Message> {
-            container(text(shown.unwrap_or_else(|| NONE.to_owned())).size(PICK_TEXT).style(|theme: &Theme| text::Style { color: Some(theme::weak_text_color(theme)) }))
-                .padding(IDLE_PADDING)
-                .width(Length::Fixed(PICK_WIDTH))
-                .style(theme::combo_box_idle)
-                .into()
+            idle_pick(text(shown.unwrap_or_else(|| NONE.to_owned())).size(PICK_TEXT)).width(Length::Fixed(PICK_WIDTH)).into()
         };
         let effect_pick: Element<'a, Message> = if face.shut {
             idle(chosen.map(|choice| choice.label))
