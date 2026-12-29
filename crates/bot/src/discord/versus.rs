@@ -26,6 +26,7 @@ use super::voice::{Post, Voice, expiring, touched, waits};
 pub(super) const ENEMY_HINT: &str = "teacher bear, 12-e or an alias";
 const PANEL_PICKS: usize = 25;
 const SPIRIT_LABEL: &str = "Conjure: ";
+const ORB_LABEL: &str = "Orb: ";
 pub(super) const ENEMY_LIMIT: u16 = 100;
 
 pub(super) fn orb_names(library: &Library) -> impl Fn(&Worn) -> String + '_ {
@@ -95,7 +96,7 @@ pub(super) fn versus_rows(key: u64, dialed: &Dialed, stats: &Entity, spirit: Opt
         let options: Vec<serenity::CreateSelectMenuOption> = held
             .iter()
             .map(|(switch, identity)| serenity::CreateSelectMenuOption::new(get_display_def(*identity).name, grammar::switch_word(*switch)).default_selection(lens.switches.lit(*switch, lens.mode)))
-            .chain(toggles.iter().map(|(switch, worn)| serenity::CreateSelectMenuOption::new(named(worn), grammar::switch_word(*switch)).default_selection(worn.toggled(lens.switches, lens.mode))))
+            .chain(toggles.iter().map(|(switch, worn)| serenity::CreateSelectMenuOption::new(format!("{ORB_LABEL}{}", named(worn)), grammar::switch_word(*switch)).default_selection(worn.toggled(lens.switches, lens.mode))))
             .chain(lent.iter().map(|(switch, identity)| serenity::CreateSelectMenuOption::new(format!("{SPIRIT_LABEL}{}", get_display_def(*identity).name), grammar::spirit_word(*switch)).default_selection(lens.spirit.lit(*switch, lens.mode))))
             .collect();
         let most = u8::try_from(options.len()).unwrap_or(u8::MAX);

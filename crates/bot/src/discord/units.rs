@@ -53,7 +53,7 @@ fn matched(matchup: &Matchup) -> Lens {
 }
 
 fn switched(library: &Library, dialed: Dialed, asked: &Switched) -> Dialed {
-    if asked.own.is_empty() && asked.spirit.is_empty() {
+    if asked.own.is_empty() && asked.spirit.is_empty() && asked.orbs.is_empty() {
         return dialed;
     }
 
@@ -62,7 +62,8 @@ fn switched(library: &Library, dialed: Dialed, asked: &Switched) -> Dialed {
     let foe = dialed.versus().against(&stats);
     let offered = combat_lens::held_switches(&stats, foe);
     let toggles = foundry_orbs::toggles(&stats.orbs);
-    let switches = asked.own.iter().fold(held.switches, |switches, switch| {
+    let named = toggles.iter().filter(|(_, worn)| asked.orbs.contains(&worn.content)).map(|(switch, _)| switch);
+    let switches = asked.own.iter().chain(named).fold(held.switches, |switches, switch| {
         let worn = toggles.iter().find(|(toggle, _)| toggle == switch).map(|(_, worn)| worn.toggled(Switches::default(), held.mode));
         let lit = worn.or_else(|| offered.iter().any(|(offer, _)| offer == switch).then(|| switch.by_default(held.mode)));
 
@@ -212,7 +213,7 @@ pub(super) async fn serve_enemy(voice: Voice<'_>, request: Request) -> Result<()
             let buttoned = buttons(stats.buttons, &prefs);
             let (switches, lens, asking) = match grammar::stance(stats.versus, prefs.block == Block::Versus) {
                 Stance::Info => (Switched::default(), Lens::default(), false),
-                Stance::Versus(matchup) => (Switched { own: grammar::switches_of(&matchup.words).unwrap_or_default(), spirit: Vec::new() }, matched(&matchup), matchup.ask),
+                Stance::Versus(matchup) => (Switched { own: grammar::switches_of(&matchup.words).unwrap_or_default(), ..Switched::default() }, matched(&matchup), matchup.ask),
             };
             let card = Card { owner: voice.user().get(), id: enemy.id, page: stats.page, magnification: stats.magnification, lens };
             let dialed = switched(&library, Dialed::Card(card), &switches);

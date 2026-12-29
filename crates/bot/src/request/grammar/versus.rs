@@ -1,3 +1,4 @@
+use codex::combat::orb::{BERSERKER, CASH_BACK, COOLDOWN, COST_DOWN};
 use codex::combat::{Entity, Foe, Hits, Identity, Mode as Gauge, Switch, Switches};
 use foundry::systems::combat::lens::Lens;
 
@@ -45,6 +46,7 @@ pub(crate) enum Lookup<'a> {
 pub(crate) struct Switched {
     pub(crate) own: Vec<Switch>,
     pub(crate) spirit: Vec<Switch>,
+    pub(crate) orbs: Vec<i32>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -80,6 +82,8 @@ const NO_TRAITS: &str = "none";
 const SPIRIT_PREFIXES: [&str; 2] = ["conjure:", "c:"];
 const SPIRIT_WORD: &str = "c:";
 const SPIRIT_TAG: char = '~';
+const ORB_PREFIXES: [&str; 2] = ["orb:", "o:"];
+const ORB_SPAN: usize = 3;
 
 const TRAITS: [(Identity, &[&str]); 15] = [
     (Identity::TraitRed, &["red"]),
@@ -137,6 +141,25 @@ fn conjured(word: &str) -> Option<&str> {
 
 fn toggle_of(word: &str) -> Option<(Switch, bool)> {
     conjured(word).map_or_else(|| switch_of(word).map(|switch| (switch, false)), |rest| switch_of(rest).map(|switch| (switch, true)))
+}
+
+fn orb_named(word: &str) -> Option<i32> {
+    match word.replace('-', "").trim_end_matches('s') {
+        "berserker" | "berserk" => Some(BERSERKER),
+        "cashback" | "cash" | "refund" => Some(CASH_BACK),
+        "costdown" | "cost" => Some(COST_DOWN),
+        "shortenedcooldown" | "cooldown" | "recharge" | "cd" => Some(COOLDOWN),
+        _ => None,
+    }
+}
+
+fn orb_at(words: &[String], at: usize) -> Option<(i32, usize)> {
+    (1..=ORB_SPAN).rev().find_map(|step| {
+        let joined = words.get(at..at + step)?.concat();
+        let named = ORB_PREFIXES.iter().find_map(|prefix| joined.strip_prefix(prefix))?;
+
+        orb_named(named).map(|content| (content, step))
+    })
 }
 
 fn switch_at(words: &[String], at: usize) -> Option<(Switch, bool, usize)> {
@@ -354,6 +377,15 @@ pub(crate) fn versus_of(tokens: &[&str], enemy: &dyn Fn(Lookup<'_>) -> Option<Fo
 
     while let Some(word) = words.get(at).map(String::as_str) {
         let spanned = (at + 2..=words.len()).rev().find_map(|end| enemy(Lookup::Named(&words[at..end].join(" "))).map(|foe| (Some(foe), end - at)));
+
+        if spanned.is_none()
+            && let Some((content, step)) = orb_at(&words, at)
+        {
+            versus = settled(versus, &mut pending, enemy)?;
+            asked.orbs.push(content);
+            at += step;
+            continue;
+        }
 
         if spanned.is_none()
             && let Some((switch, spirit, step)) = switch_at(&words, at)

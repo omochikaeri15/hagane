@@ -66,7 +66,7 @@ pub(crate) fn worn(library: &Library, cat: &CatEntry, form: usize, level: i32, s
 }
 
 pub(crate) fn cat_stats(library: &Library, shown: Shown<'_>) -> Option<Entity> {
-    cat_statblock::final_stats(&shown.subject(library))
+    cat_statblock::final_stats(&CatSubject { lens: Lens { versus: true, ..Lens::default() }, ..shown.subject(library) })
 }
 
 pub(crate) fn spirit_stats(library: &Library, shown: Shown<'_>) -> Option<Entity> {

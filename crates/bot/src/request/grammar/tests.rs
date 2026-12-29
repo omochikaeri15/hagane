@@ -1,3 +1,4 @@
+use codex::combat::orb::{BERSERKER, CASH_BACK, COOLDOWN, COST_DOWN};
 use codex::combat::{Entity, Foe, Hits, Identity, Mode as Gauge, Switch, Switches};
 use foundry::systems::combat::lens::Lens;
 
@@ -25,6 +26,7 @@ fn orbs_ride_along_with_the_talents() {
     assert_eq!(pinned.orbs, [orb(Some(1), "dodge"), orb(Some(0), "cash back")]);
     assert_eq!(pinned.talents, None, "orbs alone leave the talents as they are");
     assert_eq!(stats("25 -t 10 orb1 metal killer").orbs, [orb(Some(0), "metal killer")]);
+    assert_eq!(stats("25 -t all o:berserker s o2: cash back").orbs, [orb(None, "berserker s"), orb(Some(1), "cash back")], "a colon starts an orb too");
     assert!(parse("25 -2", Kind::Cat).is_err(), "the old orb flags are gone");
     assert!(matches!(parse("25 attack -r -1 30", Kind::Cat).unwrap().want, Want::Motion(_)), "a negative frame stays a frame");
 }
@@ -427,8 +429,18 @@ fn versus_reads_abilities_beside_traits() {
 fn conjure_words_switch_the_spirit() {
     let read = versus_of(&["red", "c:weaken", "crit", "conjure:savage", "blow", "c:", "surge"], &known).map(|(_, asked)| asked);
 
-    assert_eq!(read, Ok(Switched { own: vec![Switch::Critical], spirit: vec![Switch::Weaken, Switch::Savage, Switch::Surge] }));
+    assert_eq!(read, Ok(Switched { own: vec![Switch::Critical], spirit: vec![Switch::Weaken, Switch::Savage, Switch::Surge], orbs: Vec::new() }));
     assert_eq!(switches_of(&words("c:weaken")), Err(ENEMY_VERSUS_HINT.to_owned()));
+}
+
+// An orb: or o: in front names an on/off orb by its effect, spaced or not, wherever it is worn. Enemies wear none.
+#[test]
+fn orb_words_switch_an_orb_by_name() {
+    let read = versus_of(&["red", "o:berserker", "crit", "orb:cash", "back", "o:", "shortened", "cooldown", "o:cost-down", "teacher", "bear"], &known);
+
+    assert_eq!(read.map(|(versus, asked)| (versus.foe.labels().collect::<Vec<_>>(), asked)), Ok((vec![Identity::TraitRed, Identity::TraitWitch], Switched { own: vec![Switch::Critical], spirit: Vec::new(), orbs: vec![BERSERKER, CASH_BACK, COOLDOWN, COST_DOWN] })));
+    assert_eq!(versus_of(&["o"], &known).map(|(_, asked)| asked.own), Ok(vec![Switch::Orb1]), "a bare o is still the first slot");
+    assert_eq!(switches_of(&words("o:berserker")), Err(ENEMY_VERSUS_HINT.to_owned()));
 }
 
 #[test]

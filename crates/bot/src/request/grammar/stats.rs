@@ -47,12 +47,24 @@ fn orb_token(token: &str, next: Option<&&str>) -> Option<(Option<usize>, usize)>
     }
 }
 
+fn orb_lead(token: &str) -> Option<(Option<usize>, &str)> {
+    let (head, rest) = token.split_once(':')?;
+
+    orb_token(head, None).map(|(slot, _)| (slot, rest))
+}
+
 fn orbed<'a>(words: &[&'a str]) -> (Vec<&'a str>, Vec<OrbAsk>) {
     let mut talents = Vec::new();
     let mut orbs: Vec<OrbAsk> = Vec::new();
     let mut at = 0;
 
     while let Some(word) = words.get(at) {
+        if let Some((slot, rest)) = orb_lead(word) {
+            orbs.push(OrbAsk { slot, words: Some(rest).filter(|rest| !rest.is_empty()).map(str::to_owned).into_iter().collect() });
+            at += 1;
+            continue;
+        }
+
         match orb_token(word, words.get(at + 1)) {
             Some((slot, step)) => {
                 orbs.push(OrbAsk { slot, words: Vec::new() });
