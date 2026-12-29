@@ -2,7 +2,7 @@ import { ListView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { Btn, Tone, Input, Combo, Toggle, Label, Status, Dialog, Panel, Rule, VRule, Card, OutlinedCard, Tip, Slider, PopTip } from "../widgets/basics.slint";
 import { Drawer, EdgeGrab } from "../widgets/drawer.slint";
-import { Line, Seg, AbilityIcon, AbilityLine, StatCell, HeaderBtn, RosterRow, Lines, IconBox, IconRow, AbilityRows, StatGrid, HeaderToggle, HeaderScroll, HeaderSplit, OrbSlot, OrbPile } from "../widgets/detail.slint";
+import { Line, Seg, AbilityIcon, AbilityLine, StatCell, HeaderBtn, RosterRow, Lines, IconBox, IconRow, AbilityRows, StatGrid, HeaderToggle, HeaderScroll, HeaderSplit, OrbSlot, OrbPile, SplitBadge } from "../widgets/detail.slint";
 import { AnimViewer, Viewer, DebugToggles } from "../widgets/viewer.slint";
 import { Shell, Tap, DialogKind } from "../shell.slint";
 import { FilterIcon, FilterLabeled, RangeField, FilterIconsWrap, FilterLabeledList, RangeRows } from "../widgets/filter.slint";
@@ -75,7 +75,6 @@ export global Cats {
 
     in property <bool> has-talents;
     in property <string> np-total;
-    in property <string> np-room;
     in property <image> np-icon;
     in property <bool> has-np-icon;
     in property <string> normal-label: "All Talents";
@@ -391,19 +390,9 @@ component Header inherits VerticalLayout {
             if Cats.tab == 1 && Cats.has-talents: VerticalLayout {
                 alignment: center;
                 spacing: 4px;
-                HorizontalLayout {
-                    spacing: 6px;
-                    alignment: center;
-                    if Cats.has-np-icon: Image { source: Cats.np-icon; height: 22px; width: self.source.width * 22px / max(self.source.height, 1); }
-                    if !Cats.has-np-icon: Label { text: "NP Cost"; bold: true; color: Theme.white; }
-                    Rectangle {
-                        width: room.preferred-width;
-                        room := Text { text: Cats.np-room; font-size: 18px; font-weight: 700; color: transparent; vertical-alignment: center; }
-                        Label { text: Cats.np-total; font-size: 18px; bold: true; color: Theme.white; vertical-alignment: center; }
-                    }
-                }
                 Btn { width: 100px; height: 24px; text-size: 12px; label: Cats.normal-label; enabled: !Cats.locked; pad-y: 0px; clicked => { Cats.toggle-talents(false); } }
                 Btn { width: 100px; height: 24px; text-size: 12px; label: Cats.ultra-label; enabled: Cats.ultra-available && !Cats.locked; pad-y: 0px; clicked => { Cats.toggle-talents(true); } }
+                SplitBadge { width: 100px; label: "NP"; value: Cats.np-total; }
             }
             if Cats.tab == 0 || (Cats.tab == 1 && Cats.has-talents): HeaderSplit { }
             if Cats.tab == 2 || (Cats.tab == 1 && Cats.has-talents): VerticalLayout {

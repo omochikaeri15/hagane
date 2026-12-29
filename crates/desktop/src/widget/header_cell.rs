@@ -19,12 +19,12 @@ const INPUT_PADDING: [u16; 2] = [4, 6];
 const INPUT_TEXT_SIZE: f32 = 12.0;
 const ID_DROP: f32 = 6.0;
 const ID_REST: f32 = 2.2;
-const ROW_HEIGHT: f32 = 24.0;
+const ROW_HEIGHT: f32 = layout::BADGE_HEIGHT;
 const ROW_GAP: f32 = 6.0;
-const BADGE_TEXT_SIZE: f32 = 11.0;
-const BADGE_PAD: [u16; 2] = [0, 6];
-const BADGE_EDGE: f32 = 1.0;
-const BADGE_SHADE: f32 = 0.5;
+const BADGE_TEXT_SIZE: f32 = layout::BADGE_TEXT_SIZE;
+const BADGE_PAD: [f32; 2] = [0.0, layout::BADGE_PAD];
+const BADGE_EDGE: f32 = layout::BADGE_EDGE;
+const BADGE_SHADE: f32 = layout::BADGE_SHADE;
 const BADGE_FLOOR: f32 = 8.0;
 const BADGE_STEP: f32 = 0.5;
 const BADGE_INSET: f32 = 4.0;
@@ -59,7 +59,7 @@ impl Tag {
     }
 
     fn room(label: &str) -> f32 {
-        layout::ORB_ROOM - BADGE_EDGE * 2.0 - span(label, BADGE_TEXT_SIZE, BOLD) - f32::from(BADGE_PAD[1]) * 2.0 - BADGE_INSET * 2.0
+        layout::ORB_ROOM - BADGE_EDGE * 2.0 - span(label, BADGE_TEXT_SIZE, BOLD) - BADGE_PAD[1] * 2.0 - BADGE_INSET * 2.0
     }
 }
 

@@ -62,6 +62,11 @@ pub(crate) fn dress(window: &AppWindow) {
     theme.set_player_time_pad_y(px(layout::PLAYER_TIME_PAD_Y));
     theme.set_player_scrub_gap(px(layout::PLAYER_SCRUB_GAP));
     theme.set_player_loop(px(layout::PLAYER_LOOP_SIZE));
+    theme.set_badge_height(px(layout::BADGE_HEIGHT));
+    theme.set_badge_text(px(layout::BADGE_TEXT_SIZE));
+    theme.set_badge_pad(px(layout::BADGE_PAD));
+    theme.set_badge_edge(px(layout::BADGE_EDGE));
+    theme.set_badge_shade(layout::BADGE_SHADE);
     theme.set_orb_room(px(layout::ORB_ROOM));
     theme.set_orb_tile(px(layout::ORB_TILE));
     theme.set_orb_step(px(layout::ORB_STEP));

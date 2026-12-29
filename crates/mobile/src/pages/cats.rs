@@ -1581,7 +1581,6 @@ fn refresh_talents(ui: &AppWindow, state: &Shared, globals: &Rc<Globals>, vault:
     let np_icon = images.cut(vault, IMG022, img022::ICON_NP_COST);
 
     cats.set_np_total(total.to_string().into());
-    cats.set_np_room("8".repeat(talent_logic::get_max_np_cost(talent_data, costs).max(0).to_string().len()).into());
     cats.set_has_np_icon(np_icon.is_some());
     cats.set_np_icon(np_icon.unwrap_or_default());
     cats.set_normal_label(if availability.has_normal_enabled { "No Talents".into() } else { "All Talents".into() });

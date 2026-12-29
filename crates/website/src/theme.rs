@@ -337,7 +337,7 @@ pub fn stylesheet() -> String {
     }
     let _ = writeln!(css, ":root {{");
 
-    let tokens: [(&str, String); 45] = [
+    let tokens: [(&str, String); 50] = [
         ("text-size", format!("{TEXT_SIZE}px")),
         ("radius-sm", format!("{RADIUS_SM}px")),
         ("radius-md", format!("{RADIUS_MD}px")),
@@ -352,6 +352,11 @@ pub fn stylesheet() -> String {
         ("tab-spacing", format!("{TAB_SPACING}px")),
         ("tab-rule-height", format!("{}px", px(layout::TAB_RULE_HEIGHT))),
         ("tab-rule-gap", format!("{}px", px(layout::TAB_RULE_GAP))),
+        ("badge-height", format!("{}px", px(layout::BADGE_HEIGHT))),
+        ("badge-text", format!("{}px", px(layout::BADGE_TEXT_SIZE))),
+        ("badge-pad", format!("{}px", px(layout::BADGE_PAD))),
+        ("badge-edge", format!("{}px", px(layout::BADGE_EDGE))),
+        ("badge-shade", format!("{}%", layout::BADGE_SHADE * 100.0)),
         ("orb-room", format!("{}px", px(layout::ORB_ROOM))),
         ("orb-tile", format!("{}px", px(layout::ORB_TILE))),
         ("orb-rim", format!("{}px", px(layout::ORB_RIM))),

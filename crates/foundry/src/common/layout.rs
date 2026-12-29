@@ -69,6 +69,12 @@ pub const PLAYER_TIME_PAD_Y: f32 = 2.0;
 pub const PLAYER_SCRUB_GAP: f32 = 10.0;
 pub const PLAYER_LOOP_SIZE: f32 = 23.0;
 
+pub const BADGE_HEIGHT: f32 = 24.0;
+pub const BADGE_TEXT_SIZE: f32 = 11.0;
+pub const BADGE_PAD: f32 = 6.0;
+pub const BADGE_EDGE: f32 = 1.0;
+pub const BADGE_SHADE: f32 = 0.5;
+
 pub const ORB_ROOM: f32 = 100.0;
 pub const ORB_TILE: f32 = 58.0;
 pub const ORB_STEP: f32 = 36.0;

@@ -244,11 +244,13 @@ img { user-select: none; -webkit-user-select: none; }
 .aim { display: contents; }
 .tip-body { position: fixed; transform: translate(-50%, -100%); padding: 6px; font-size: 13px; white-space: pre-wrap; max-width: min(320px, calc(100cqw - 16px)); width: max-content; z-index: 60; color: var(--text); pointer-events: none; }
 .tip-body.below { transform: translate(-50%, 0); }
-.talent-header { display: flex; flex-direction: column; align-items: center; gap: 5px; }
+.talent-header { display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .np-row { display: flex; align-items: center; gap: 6px; }
-.np-total { font-size: 20px; color: #fff; font-variant-numeric: tabular-nums; }
+.split-badge { display: flex; flex: none; box-sizing: border-box; width: var(--orb-room); height: var(--badge-height); border: var(--badge-edge) solid var(--bg-strong); border-radius: var(--radius-sm); overflow: hidden; font-size: var(--badge-text); font-weight: 700; line-height: 1.3; color: var(--text); white-space: nowrap; }
+.split-badge .badge-name { display: flex; align-items: center; padding: 0 var(--badge-pad); background: color-mix(in srgb, var(--bg) var(--badge-shade), #000); }
+.split-badge .badge-worth { flex: 1 1 0; min-width: 0; display: flex; align-items: center; justify-content: center; background: var(--bg-strong); font-variant-numeric: tabular-nums; }
 .np-cost { font-size: 18px; }
-.talent-btn { width: 100px; height: 23px; min-height: 23px; padding: 0; font-size: 12px; }
+.talent-btn { width: 100px; height: 24px; min-height: 24px; padding: 0; font-size: 12px; }
 .talent-groups { display: flex; flex-direction: column; gap: 8px; }
 .talent-group { padding: 6px; border-radius: 5px; }
 .talent-group.normal { background: #b48c14; }

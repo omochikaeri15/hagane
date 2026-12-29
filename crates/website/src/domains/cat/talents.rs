@@ -13,7 +13,7 @@ use foundry::systems::combat::NameBook;
 use crate::systems::context::{self, Shared};
 use crate::systems::images::{self, Pictures};
 use crate::systems::picture::Pic;
-use crate::widget::{Slider, Superscript};
+use crate::widget::{Slider, SplitBadge, Superscript};
 
 use super::icons::{self, IMG015, IMG022};
 use super::{Picked, SelectedCat, state};
@@ -22,7 +22,7 @@ const HEADER_SCALE: f32 = 0.75;
 const HEADER_ICON_SIZE: f32 = 40.0 * HEADER_SCALE;
 const HEADER_NAME_HEIGHT: f32 = 35.0 * HEADER_SCALE;
 const NP_ICON_SIZE: f32 = 20.0;
-const HEADER_NP_ICON_SIZE: f32 = 24.0;
+const NP_LABEL: &str = "NP";
 
 pub(crate) struct ToggleAvailability {
     pub(crate) has_normal_enabled: bool,
@@ -58,14 +58,12 @@ fn np_icon(pictures: &Pictures, size: f32) -> Element {
 pub(crate) fn Header(cat: SelectedCat, globals: Shared) -> Element {
     let settings = context::settings();
     let mut state = state();
-    let pictures = images::pictures();
     let Some(talent_data) = cat.0.talent_data.as_ref() else {
         return rsx! {};
     };
     let levels = state.levels_for(cat.0.id);
     let costs = globals.0.vault().vds.cats.talent_costs(&globals.0.vault().vfs);
     let total = talent_logic::get_total_np_cost(talent_data, &levels, &costs);
-    let room = talent_logic::get_max_np_cost(talent_data, &costs).max(0).to_string().len();
     let availability = toggle_availability(talent_data, Some(&levels));
     let normal_label = if availability.has_normal_enabled { "No Talents" } else { "All Talents" };
     let ultra_label = if availability.has_ultra_enabled { "No Ultra" } else { "All Ultra" };
@@ -74,10 +72,6 @@ pub(crate) fn Header(cat: SelectedCat, globals: Shared) -> Element {
 
     rsx! {
         div { class: "talent-header",
-            div { class: "np-row",
-                {np_icon(&pictures, HEADER_NP_ICON_SIZE)}
-                span { class: "np-total bold", style: "min-width: {room}ch", "{total}" }
-            }
             button { class: "btn btn-primary talent-btn", onclick: move |_| state.toggle_talents(&for_normal.0, false, &settings.read()), "{normal_label}" }
             button {
                 class: "btn btn-primary talent-btn",
@@ -85,6 +79,7 @@ pub(crate) fn Header(cat: SelectedCat, globals: Shared) -> Element {
                 onclick: move |_| state.toggle_talents(&for_ultra.0, true, &settings.read()),
                 "{ultra_label}"
             }
+            SplitBadge { label: NP_LABEL, value: total.to_string() }
         }
     }
 }

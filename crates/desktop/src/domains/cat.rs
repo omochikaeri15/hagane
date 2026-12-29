@@ -1479,7 +1479,7 @@ impl State {
         } else if self.selected_tab == DetailTab::Talents
             && let Some(talent_data) = cat.talent_data.as_ref() {
             groups.push(self.level_cell(cat));
-            groups.push(Self::divided(self.talents.header_view(talent_data, self.talent_levels.get(&cat.id), &cat.talent_costs, &self.img022_sheets).map(Message::Talents)));
+            groups.push(Self::divided(self.talents.header_view(talent_data, self.talent_levels.get(&cat.id), &cat.talent_costs).map(Message::Talents)));
             groups.push(Self::divided(self.export.view().map(Message::Export)));
         } else if self.selected_tab == DetailTab::Details {
             groups.push(self.export.view().map(Message::Export));
