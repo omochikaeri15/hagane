@@ -119,6 +119,7 @@ export global Settings {
     in property <bool> purpose-dismissed;
 
     in property <string> licenses;
+    in property <string> about;
 
     callback tab-set(int);
     in property <int> source-mode;
@@ -678,7 +679,7 @@ export component SettingsPage inherits Rectangle {
                 if Settings.tab == 10: VerticalLayout {
                     spacing: 15px;
                     Label { text: "About Hagane"; font-size: 32px; wrap: word-wrap; }
-                    Label { text: "Suite for a tower-defense cat game. Create custom characters, build unique combat encounters, and share your own grand adventures!"; wrap: word-wrap; }
+                    Label { text: Settings.about; wrap: word-wrap; }
                     Label { text: "Open Source & Legal Info"; font-size: 20px; }
                     Rule { }
                     Label { text: "This app is built with Slint, used under the Slint Royalty-free License. Slint is a trademark of SixtyFPS GmbH. https://slint.dev"; font-size: 13px; wrap: word-wrap; }

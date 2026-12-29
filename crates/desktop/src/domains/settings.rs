@@ -18,6 +18,7 @@ use iced::{Alignment, Element, Length, Size, Task, Theme};
 
 use foundry::common::game::region::Region;
 use foundry::common::nav;
+use foundry::common::text::ABOUT;
 use foundry::domains::cat::files as cat_files;
 use foundry::systems::treasure::Catalog;
 use foundry::domains::sandbox::keybind::Bind;
@@ -1086,7 +1087,7 @@ impl State {
     fn view_about<'a>(&'a self) -> Element<'a, Message> {
         let header = column![
             text("About Hagane").size(32),
-            text("Suite for a tower-defense cat game. Create custom characters, build unique combat encounters, and share your own grand adventures!"),
+            text(ABOUT),
             text("Open Source & Legal Info").size(20),
         ].spacing(10);
 

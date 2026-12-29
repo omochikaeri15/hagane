@@ -425,6 +425,15 @@ mod tests {
         assert!(sheet.contains(&format!("--raised-alpha: {};", layout::RAISED_ALPHA)));
     }
 
+    // a link preview and a search result show the page's description, which is the About tab's own pitch
+    #[test]
+    fn the_page_template_describes_the_site_as_the_about_tab_does() {
+        let page = include_str!("../index.html");
+        let pitch = foundry::common::text::ABOUT.split_once(". ").map(|(_, pitch)| pitch).unwrap();
+
+        assert_eq!(page.matches(&format!("content=\"{pitch}\"")).count(), 2, "both description tags carry the pitch");
+    }
+
     // the page paints before any of the app's own styles arrive, so it has to agree with the palette
     #[test]
     fn the_page_template_starts_on_the_theme_backgrounds() {

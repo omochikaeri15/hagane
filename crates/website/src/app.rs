@@ -34,8 +34,8 @@ const FORM_LETTERS: [&str; 4] = ["f", "c", "s", "u"];
 const OPEN_ARROW: &str = "\u{25b6}";
 const CLOSED_ARROW: &str = "\u{25c0}";
 const LAYOUT_PROBE: f64 = 1.5;
-const OUTDATED_TITLE: &str = "New files available";
-const OUTDATED_DETAIL: &str = "Please refresh the page";
+pub(crate) const RELOAD_TITLE: &str = "Reload Hagane";
+const OUTDATED_DETAIL: &str = "Reload the page for updated game data";
 
 impl Route {
     pub fn cat(id: u32) -> Self {
@@ -335,7 +335,7 @@ fn Shell() -> Element {
             notice::Notice {}
             div { class: "toast-slot app-toast",
                 div { class: if outdated() { "toast notice-banner" } else { "toast notice-banner hidden" },
-                    div { "{OUTDATED_TITLE}" }
+                    div { class: "title", "{RELOAD_TITLE}" }
                     div { "{OUTDATED_DETAIL}" }
                 }
             }

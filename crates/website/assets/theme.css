@@ -147,6 +147,7 @@ input, select, textarea { font: inherit; color: inherit; }
 .info-banner { background: var(--hint-bg); border: 1px solid var(--info-border); border-top: none; border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
 .notice-banner { background: var(--notice-bg); color: #fff; border: 1px solid var(--danger); border-top: none; border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
 .toast .detail { font-size: 12px; color: var(--weak-text); }
+.toast .title { font-size: 15px; font-weight: 700; }
 .app-toast { z-index: 80; }
 .headline { font-size: 28px; padding: calc(var(--toast-overhang) + 8px) 32px 12px; }
 

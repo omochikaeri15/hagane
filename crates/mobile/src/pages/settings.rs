@@ -17,6 +17,7 @@ use foundry::common::system::architecture;
 use foundry::common::files::io::APP_LANGUAGES;
 use foundry::common::text::keys::sanitize;
 use foundry::common::system::logs::{self, Outcome};
+use foundry::common::text::ABOUT;
 use foundry::domains::cat::files as cat_files;
 use foundry::domains::import;
 use foundry::domains::settings::{
@@ -291,6 +292,7 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
     settings.set_fullscreen(context.state.fullscreen());
 
     settings.set_licenses(LICENSES.into());
+    settings.set_about(ABOUT.into());
     settings.set_tabs(ModelRc::new(VecModel::from(tabs())));
     settings.set_can_open_files(platform::OPEN_FOLDER);
     settings.set_forms(ModelRc::new(VecModel::from((0..cat_files::FORM_COUNT).map(|form| SharedString::from(cat_files::form_name(form))).collect::<Vec<_>>())));

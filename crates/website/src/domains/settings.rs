@@ -7,6 +7,7 @@ use tracing::{info, warn};
 use codex::chapter::treasure::ARC_SLOTS;
 use foundry::common::nav;
 use foundry::common::system::logs::{self, Outcome};
+use foundry::common::text::ABOUT;
 use foundry::domains::cat::files as cat_files;
 use foundry::domains::sandbox::keybind::Bind;
 use foundry::domains::sandbox::{TERMS, purpose};
@@ -14,7 +15,7 @@ use foundry::domains::settings::Settings as GameSettings;
 use foundry::domains::settings::{AnimSettings, COMBAT_HEIGHT_FLOOR, CatDataSettings, COMBAT_OPACITY_CEILING, CombatLayer, ContextScope, HitPositions, ReplaySource, SavedBcvName, SidebarBehavior, lang};
 use foundry::systems::treasure::{ARCS, Catalog, Config as TreasureConfig, FULL_PERCENT};
 
-use crate::app::{Route, remember_settings};
+use crate::app::{RELOAD_TITLE, Route, remember_settings};
 use crate::domains::sandbox;
 use crate::platform::{FILE_CHECK_DEFAULT, FILE_CHECK_KEY, LOGGING_KEY, LOGGING_ON, Platform, URL_DOMAIN, URL_FOLLOWING, URL_TYPE_KEY};
 use crate::systems::animation::{self, Rigs};
@@ -134,8 +135,7 @@ const ORIENTATION_HINT: &str = "Automatic follows the browser\nPortrait keeps th
 const LOGGING_HINT: &str = "Enables logs for easy debugging\nDisable to improve performance\nDevs may refuse to debug without logs";
 const LOGGING_OFF: &str = "off";
 const URL_TYPES: [(&str, &str); 2] = [(URL_DOMAIN, "Domain"), (URL_FOLLOWING, "Following")];
-const RELOAD_REQUIRED: &str = "!! Reload Required !!";
-const LOGGING_DETAIL: &str = "The Logging change applies the next time the page loads";
+const RELOAD_DETAIL: &str = "Reload the page to apply settings changes";
 
 #[derive(Clone, Copy)]
 pub(crate) struct Logging {
@@ -256,8 +256,8 @@ pub(crate) fn Settings() -> Element {
         div { class: "settings-page",
             div { class: "toast-slot",
                 div { class: if reload { "toast notice-banner" } else { "toast notice-banner hidden" },
-                    div { "{RELOAD_REQUIRED}" }
-                    div { class: "detail", "{LOGGING_DETAIL}" }
+                    div { class: "title", "{RELOAD_TITLE}" }
+                    div { "{RELOAD_DETAIL}" }
                 }
             }
             Drawer { open: tabs_open,
@@ -321,7 +321,7 @@ fn About() -> Element {
         div { class: "about",
             div { class: "about-header",
                 div { class: "about-title", "About Hagane" }
-                div { "Suite for a tower-defense cat game. Use your friends' custom characters, experience their unique combat encounters, and partake in their grand adventures!" }
+                div { "{ABOUT}" }
                 div { class: "about-subtitle", "Open Source & Legal Info" }
             }
             div { class: "rule" }
