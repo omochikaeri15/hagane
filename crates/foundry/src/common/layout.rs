@@ -31,7 +31,13 @@ pub const HEADER_GAP: f32 = 12.0;
 pub const NAME_GAP: f32 = 8.0;
 pub const RULE_GAP: f32 = 10.0;
 pub const INFO_TEXT_SIZE: f32 = 11.0;
+pub const HEADER_TAB_WIDTH: f32 = 65.0;
+pub const HEADER_TAB_GAP: f32 = 4.0;
+pub const HEADER_FORM_RUN: f32 = 4.0;
+pub const IDENTITY_LEAD: f32 = HEADER_TAB_WIDTH * HEADER_FORM_RUN + HEADER_TAB_GAP * (HEADER_FORM_RUN - 1.0) - (ICON_WIDTH + NAME_GAP + NAME_WIDTH) - HEADER_GAP;
 pub const ID_SIZE: f32 = 16.0;
+pub const ID_DROP: f32 = 6.0;
+pub const ID_REST: f32 = 2.2;
 
 pub const NAME_WIDTH: f32 = 123.0;
 pub const NAME_HEIGHT: f32 = 56.0;
@@ -74,6 +80,10 @@ pub const BADGE_TEXT_SIZE: f32 = 11.0;
 pub const BADGE_PAD: f32 = 6.0;
 pub const BADGE_EDGE: f32 = 1.0;
 pub const BADGE_SHADE: f32 = 0.5;
+pub const BADGE_GAP: f32 = 6.0;
+pub const BADGE_FLOOR: f32 = 8.0;
+pub const BADGE_INSET: f32 = 4.0;
+pub const CELL_INPUT_SIZE: f32 = 12.0;
 
 pub const ORB_ROOM: f32 = 100.0;
 pub const ORB_TILE: f32 = 58.0;

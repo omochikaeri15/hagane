@@ -11,6 +11,7 @@ use foundry::domains::enemy::animation as enemy_animation;
 use foundry::domains::enemy::scanner::{self, EnemyEntry};
 use foundry::domains::enemy::statblock::{self as enemy_statblock, Subject};
 use foundry::domains::settings::Settings;
+use foundry::domains::stage::peaks::Peaks;
 use foundry::systems::combat::RenderContext;
 use foundry::systems::combat::lens::{self, Lens, Pace};
 use foundry::systems::combat::registry::{
@@ -31,14 +32,17 @@ use crate::systems::images::{self, Pictures};
 use crate::systems::library::Library;
 use crate::systems::menu::{self, Aim, Target};
 use crate::systems::picture::Pic;
-use crate::widget::{Drawer, FitWidth, HALTED, HEADER, Halted, Hold, NameBox, Settled, Sideways, StatFrames, StatHeader, StatValue, Status, span};
+use crate::widget::{Drawer, FitWidth, HALTED, HEADER, Halted, HeaderCell, Hold, NameBox, Settled, Sideways, SplitBadge, StatFrames, StatHeader, StatValue, Status, span};
 
 pub(crate) use filter::FilterPopup;
 
 const EMPTY_ICON: &str = "uni.png";
 const LAST_ENEMY_KEY: &str = "last-enemy";
 const BLOCK_KEY: &str = "enemy-block";
-const DEFAULT_MAGNIFICATION: &str = "100";
+const MAGNIFY_TITLE: &str = "Magnify";
+const MAGNIFY_HINT: &str = "100%";
+const MOST_LABEL: &str = "Max";
+const UNSEEN: &str = "None";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) enum DetailTab {
@@ -65,22 +69,29 @@ pub(crate) struct EnemyState {
     pub(crate) appearances: Signal<Option<u32>>,
     pub(crate) lens: Signal<Lens>,
     pub(crate) versus: Signal<bool>,
+    pub(crate) peaks: Memo<Option<Rc<Peaks>>>,
 }
 
 pub(crate) fn provide() -> EnemyState {
     let platform = use_context::<Platform>();
+    let catalogs = catalog::catalogs();
+    let peaks = use_memo(move || match catalogs.stages() {
+        Load::Ready(bundle) => Some(Rc::new(Peaks::survey(&bundle.registry))),
+        _ => None,
+    });
 
     use_context_provider(|| EnemyState {
         search: Signal::new(String::new()),
         filter: Signal::new(EnemyFilterState::default()),
         filter_open: Signal::new(false),
         tab: Signal::new(DetailTab::Abilities),
-        mag_input: Signal::new(DEFAULT_MAGNIFICATION.to_owned()),
+        mag_input: Signal::new(Magnification::default().marked()),
         magnification: Signal::new(Magnification::default()),
         seeded_for: Signal::new(None),
         appearances: Signal::new(None),
         lens: Signal::new(Lens::default()),
         versus: Signal::new(app::versus_block(&platform, BLOCK_KEY)),
+        peaks,
     })
 }
 
@@ -95,7 +106,7 @@ impl EnemyState {
         }
 
         self.seeded_for.set(Some(id));
-        self.mag_input.set(DEFAULT_MAGNIFICATION.to_owned());
+        self.mag_input.set(Magnification::default().marked());
         self.magnification.set(Magnification::default());
     }
 
@@ -155,7 +166,8 @@ fn Browser(selected: Option<u32>) -> Element {
     use_hook(move || {
         let config = settings.read().scanner_config(None);
 
-        catalogs.load_enemies(&platform, config);
+        catalogs.load_enemies(&platform, config.clone());
+        catalogs.load_stages(&platform, config);
     });
 
     let globals = context::globals();
@@ -255,6 +267,7 @@ fn Detail(enemy: SelectedEnemy, globals: Shared) -> Element {
     let name = enemy.display_name();
     let id_text = enemy.id_str();
     let mag_input = (state.mag_input)();
+    let peak = (state.peaks)().map(|peaks| peaks.of(id).map_or_else(|| UNSEEN.to_owned(), |peak| peak.folded(&enemy.stats).marked()));
     let shot = shot_request(Rc::clone(&enemy), globals.clone(), settings, pictures.clone(), state);
 
     rsx! {
@@ -277,24 +290,25 @@ fn Detail(enemy: SelectedEnemy, globals: Shared) -> Element {
                         Aim { target: aimed(Aimed::EnemyName),
                             NameBox { name: name.clone(), width: name_size.0, height: name_size.1, wrap_width: name_size.2 }
                         }
-                        div { class: "id-text weak", "ID: {id_text}" }
-                        label { class: "level-row",
-                            span { "Magnify:" }
-                            input {
-                                class: "input level-input",
-                                r#type: "text",
-                                inputmode: "numeric",
-                                placeholder: "100",
-                                value: "{mag_input}",
-                                oninput: move |event| state.set_magnification(event.value()),
-                            }
-                            span { "%" }
-                        }
+                        div { class: "id-text", "{id_text}" }
                     }
                     div { class: "vrule tall" }
                     Sideways { class: "header-scroll scroll", stamp: format!("{id}:{tab:?}"),
                         match tab {
                             DetailTab::Abilities => rsx! {
+                                HeaderCell { title: MAGNIFY_TITLE, paired: peak.is_some(),
+                                    input {
+                                        class: "input cell-input",
+                                        r#type: "text",
+                                        placeholder: MAGNIFY_HINT,
+                                        value: "{mag_input}",
+                                        oninput: move |event| state.set_magnification(event.value()),
+                                    }
+                                    if let Some(peak) = peak {
+                                        SplitBadge { label: MOST_LABEL, value: peak }
+                                    }
+                                }
+                                div { class: "vrule tall snug" }
                                 div { class: "dials",
                                     Dials { stats: enemy.stats.clone(), lens: state.lens, versus: (state.versus)() }
                                     BlockToggle { versus: state.versus, store: BLOCK_KEY }

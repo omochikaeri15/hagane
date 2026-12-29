@@ -1381,16 +1381,17 @@ pub fn refresh(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
         }
     }
 
-    let (form, tab, level, level_input) = {
+    let (form, tab, level, level_input, granted) = {
         let held = state.borrow();
 
-        (held.form, held.tab, held.level, held.level_input.clone())
+        (held.form, held.tab, held.level, held.level_input.clone(), held.granted.is_some())
     };
 
     cats.set_selected(cat.id as i32);
     cats.set_form(form as i32);
     cats.set_tab(tab.index());
     cats.set_level_input(level_input.as_str().into());
+    cats.set_level_most(cat.unitbuy.level_caps().filter(|_| !granted).map(level::limit).unwrap_or_default().into());
     cats.set_forms(ModelRc::new(VecModel::from(FORM_LABELS.iter().enumerate().map(|(index, label)| HeaderBtn { label: (*label).into(), available: cat.forms.get(index).copied().unwrap_or(false) }).collect::<Vec<_>>())));
     cats.set_tabs(ModelRc::new(VecModel::from(
         TAB_LABELS.iter().enumerate().map(|(index, label)| HeaderBtn { label: (*label).into(), available: index != 1 || (state.borrow().tabbed(form) && cat.talent_data.is_some()) }).collect::<Vec<_>>(),
@@ -1402,7 +1403,7 @@ pub fn refresh(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
 
     cats.set_name(lines.into());
     cats.set_name_size(size);
-    cats.set_id_text(format!("ID: {}", cat.id_str(form)).into());
+    cats.set_id_text(cat.id_str(form).into());
 
     let icon = cat.deploy_icon_paths.get(form).and_then(Option::as_ref).and_then(|path| images.trimmed(&vault, path)).or_else(|| vault.vfs.find(EMPTY_CAT_ICON).and_then(|path| images.trimmed(&vault, &path)));
 

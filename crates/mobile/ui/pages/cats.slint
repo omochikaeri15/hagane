@@ -2,7 +2,7 @@ import { ListView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { Btn, Tone, Input, Combo, Toggle, Label, Status, Dialog, Panel, Rule, VRule, Card, OutlinedCard, Tip, Slider, PopTip } from "../widgets/basics.slint";
 import { Drawer, EdgeGrab } from "../widgets/drawer.slint";
-import { Line, Seg, AbilityIcon, AbilityLine, StatCell, HeaderBtn, RosterRow, Lines, IconBox, IconRow, AbilityRows, StatGrid, HeaderToggle, HeaderScroll, HeaderSplit, OrbSlot, OrbPile, SplitBadge } from "../widgets/detail.slint";
+import { Line, Seg, AbilityIcon, AbilityLine, StatCell, HeaderBtn, RosterRow, Lines, IconBox, IconRow, AbilityRows, StatGrid, HeaderToggle, HeaderScroll, HeaderSplit, HeaderCell, FieldCell, HeaderStack, OrbSlot, OrbPile, SplitBadge } from "../widgets/detail.slint";
 import { AnimViewer, Viewer, DebugToggles } from "../widgets/viewer.slint";
 import { Shell, Tap, DialogKind } from "../shell.slint";
 import { FilterIcon, FilterLabeled, RangeField, FilterIconsWrap, FilterLabeledList, RangeRows } from "../widgets/filter.slint";
@@ -34,6 +34,7 @@ export global Cats {
     in property <[HeaderBtn]> tabs;
     in property <int> tab;
     in-out property <string> level-input;
+    in property <string> level-most;
     in property <bool> locked;
 
     in property <[StatCell]> stat-headers-1;
@@ -303,8 +304,8 @@ component Header inherits VerticalLayout {
         }
         Rectangle { width: Theme.name-gap; }
         VerticalLayout {
-            alignment: start;
-            spacing: 2px;
+            alignment: center;
+            spacing: 0px;
             horizontal-stretch: 0;
             Rectangle {
                 width: 113px;
@@ -314,41 +315,23 @@ component Header inherits VerticalLayout {
                     text: Cats.name;
                     color: Theme.text;
                     font-size: Cats.name-size;
+                    font-weight: 700;
                     wrap: no-wrap;
                     height: parent.height;
                     vertical-alignment: center;
                 }
             }
-            Label { text: Cats.id-text; weak: true; font-size: 11px; }
-            HorizontalLayout {
-                spacing: 6px;
-                alignment: start;
-                Label { text: "Level:"; font-size: 11px; vertical-alignment: center; }
-                Input { width: 45px; height: 22px; text-size: 11px; text <=> Cats.level-input; read-only: Cats.locked; input-type: InputType.text; edited(value) => { Cats.level-edited(value); } }
-            }
+            Rectangle { height: Theme.id-drop; }
+            Label { text: Cats.id-text; font-size: Theme.id-size; }
+            Rectangle { height: Theme.id-rest; }
         }
         Rectangle { width: 16px; }
         VRule { height: 96px; }
         HeaderScroll {
-            if Cats.tab == 0: VerticalLayout {
-                alignment: center;
-                spacing: 4px;
-                if Cats.picks-hits: Combo { width: 100px; height: 28px; text-size: 12px; enabled: Cats.versus; options: Cats.hit-options; current <=> Cats.hit-index; selected(index) => { Cats.hits-picked(index); } }
-                if !Cats.picks-hits: Rectangle {
-                    width: 100px;
-                    height: 28px;
-                    Combo { width: 100%; height: 100%; text-size: 12px; enabled: false; options: Cats.hit-options; current: 0; }
-                    PopTip { text: Cats.hit-hint; width: 100%; height: 100%; }
-                }
-                Combo { width: 100px; height: 28px; text-size: 12px; enabled: Cats.versus; options: Cats.mode-options; current <=> Cats.mode-index; selected(index) => { Cats.mode-picked(index); } }
-                Btn { width: 100px; height: 28px; text-size: 12px; tone: Tone.toggle; active: Cats.versus; label: Cats.block-label; pad-y: 0px; clicked => { Cats.versus-toggled(); } }
-            }
+            if Cats.tab == 0 || (Cats.tab == 1 && Cats.has-talents): FieldCell { title: "Level"; placeholder: "Level"; text <=> Cats.level-input; read-only: Cats.locked; most: Cats.level-most; edited(value) => { Cats.level-edited(value); } }
             if Cats.tab == 0 && Cats.has-orbs: HeaderSplit { }
-            if Cats.tab == 0 && Cats.has-orbs: VerticalLayout {
-                alignment: center;
-                spacing: Theme.orb-gap;
-                min-width: Theme.orb-room;
-                Label { text: "Orbs"; bold: true; font-size: Theme.orb-title; horizontal-alignment: center; }
+            if Cats.tab == 0 && Cats.has-orbs: HeaderCell {
+                title: "Orbs";
                 HorizontalLayout {
                     alignment: center;
                     orbs := OrbPile {
@@ -387,9 +370,22 @@ component Header inherits VerticalLayout {
                     }
                 }
             }
-            if Cats.tab == 1 && Cats.has-talents: VerticalLayout {
+            if Cats.tab == 0: HeaderSplit { }
+            if Cats.tab == 0: VerticalLayout {
                 alignment: center;
                 spacing: 4px;
+                if Cats.picks-hits: Combo { width: 100px; height: 28px; text-size: 12px; enabled: Cats.versus; options: Cats.hit-options; current <=> Cats.hit-index; selected(index) => { Cats.hits-picked(index); } }
+                if !Cats.picks-hits: Rectangle {
+                    width: 100px;
+                    height: 28px;
+                    Combo { width: 100%; height: 100%; text-size: 12px; enabled: false; options: Cats.hit-options; current: 0; }
+                    PopTip { text: Cats.hit-hint; width: 100%; height: 100%; }
+                }
+                Combo { width: 100px; height: 28px; text-size: 12px; enabled: Cats.versus; options: Cats.mode-options; current <=> Cats.mode-index; selected(index) => { Cats.mode-picked(index); } }
+                Btn { width: 100px; height: 28px; text-size: 12px; tone: Tone.toggle; active: Cats.versus; label: Cats.block-label; pad-y: 0px; clicked => { Cats.versus-toggled(); } }
+            }
+            if Cats.tab == 1 && Cats.has-talents: HeaderSplit { }
+            if Cats.tab == 1 && Cats.has-talents: HeaderStack {
                 Btn { width: 100px; height: 24px; text-size: 12px; label: Cats.normal-label; enabled: !Cats.locked; pad-y: 0px; clicked => { Cats.toggle-talents(false); } }
                 Btn { width: 100px; height: 24px; text-size: 12px; label: Cats.ultra-label; enabled: Cats.ultra-available && !Cats.locked; pad-y: 0px; clicked => { Cats.toggle-talents(true); } }
                 SplitBadge { width: 100px; label: "NP"; value: Cats.np-total; }

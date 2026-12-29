@@ -25,7 +25,7 @@ pub(crate) fn lasting<T: 'static>(first: impl FnOnce() -> T) -> Signal<T> {
     use_hook(|| Signal::new_in_scope(first(), ScopeId::ROOT))
 }
 
-pub(crate) use badge::SplitBadge;
+pub(crate) use badge::{HeaderCell, SplitBadge};
 pub(crate) use console::Console;
 pub(crate) use drawer::Drawer;
 pub(crate) use fit_column::FitColumn;

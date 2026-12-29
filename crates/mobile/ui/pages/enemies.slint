@@ -2,7 +2,7 @@ import { ListView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { Btn, Tone, Input, Combo, Label, Status, Dialog, Panel, Rule, VRule, PopTip } from "../widgets/basics.slint";
 import { Drawer, EdgeGrab } from "../widgets/drawer.slint";
-import { Line, AbilityIcon, AbilityLine, StatCell, HeaderBtn, RosterRow, Lines, IconRow, AbilityRows, StatGrid, HeaderToggle, HeaderScroll, HeaderSplit } from "../widgets/detail.slint";
+import { Line, AbilityIcon, AbilityLine, StatCell, HeaderBtn, RosterRow, Lines, IconRow, AbilityRows, StatGrid, HeaderToggle, HeaderScroll, HeaderSplit, FieldCell } from "../widgets/detail.slint";
 import { FilterIcon, FilterLabeled, RangeField, FilterIconsWrap, FilterLabeledList, RangeRows } from "../widgets/filter.slint";
 import { AnimViewer, Viewer, DebugToggles } from "../widgets/viewer.slint";
 import { Shell, Tap, DialogKind } from "../shell.slint";
@@ -28,6 +28,7 @@ export global Enemies {
     in property <[HeaderBtn]> tabs;
     in property <int> tab;
     in-out property <string> mag-input;
+    in property <string> mag-most;
 
     in property <[StatCell]> stat-headers-1;
     in property <[StatCell]> stat-values-1;
@@ -195,8 +196,8 @@ component Header inherits VerticalLayout {
         }
         Rectangle { width: Theme.name-gap; }
         VerticalLayout {
-            alignment: start;
-            spacing: 2px;
+            alignment: center;
+            spacing: 0px;
             horizontal-stretch: 0;
             Rectangle {
                 width: 113px;
@@ -206,23 +207,21 @@ component Header inherits VerticalLayout {
                     text: Enemies.name;
                     color: Theme.text;
                     font-size: Enemies.name-size;
+                    font-weight: 700;
                     wrap: no-wrap;
                     height: parent.height;
                     vertical-alignment: center;
                 }
             }
-            Label { text: Enemies.id-text; weak: true; font-size: 11px; }
-            HorizontalLayout {
-                spacing: 6px;
-                alignment: start;
-                Label { text: "Magnify:"; font-size: 11px; vertical-alignment: center; }
-                Input { width: 60px; height: 22px; text-size: 11px; text <=> Enemies.mag-input; placeholder: "100"; edited(value) => { Enemies.mag-edited(value); } }
-                Label { text: "%"; font-size: 11px; vertical-alignment: center; }
-            }
+            Rectangle { height: Theme.id-drop; }
+            Label { text: Enemies.id-text; font-size: Theme.id-size; }
+            Rectangle { height: Theme.id-rest; }
         }
         Rectangle { width: 16px; }
         VRule { height: 96px; }
         HeaderScroll {
+            if Enemies.tab == 0: FieldCell { title: "Magnify"; placeholder: "100%"; text <=> Enemies.mag-input; most: Enemies.mag-most; edited(value) => { Enemies.mag-edited(value); } }
+            if Enemies.tab == 0: HeaderSplit { }
             if Enemies.tab == 0: VerticalLayout {
                 alignment: center;
                 spacing: 4px;

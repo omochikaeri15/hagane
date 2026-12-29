@@ -8,6 +8,7 @@ use tracing::info;
 use foundry::domains::cat::scanner::{self as cat_scanner, CatEntry};
 use foundry::domains::enemy::scanner::{self as enemy_scanner, EnemyEntry};
 use foundry::domains::settings::ScannerConfig;
+use foundry::domains::stage::peaks::Peaks;
 use foundry::domains::stage::scanner::{self as stage_scanner, StageBundle};
 use foundry::Evicted;
 
@@ -48,6 +49,7 @@ struct Inner {
     cats: RefCell<Load<Vec<CatEntry>>>,
     enemies: RefCell<Load<Vec<EnemyEntry>>>,
     stages: RefCell<Load<StageBundle>>,
+    peaks: RefCell<Option<Rc<Peaks>>>,
     generation: Cell<u32>,
     listeners: RefCell<Vec<Listener>>,
     progress: Cell<Option<Ticket>>,
@@ -83,6 +85,7 @@ impl Catalogs {
             cats: RefCell::new(Load::Idle),
             enemies: RefCell::new(Load::Idle),
             stages: RefCell::new(Load::Idle),
+            peaks: RefCell::new(None),
             generation: Cell::new(0),
             listeners: RefCell::new(Vec::new()),
             progress: Cell::new(None),
@@ -143,11 +146,16 @@ impl Catalogs {
         self.0.stages.borrow().clone()
     }
 
+    pub fn peaks(&self) -> Option<Rc<Peaks>> {
+        self.0.peaks.borrow().clone()
+    }
+
     pub fn reset(&self, ui: &AppWindow) {
         self.0.generation.set(self.0.generation.get().wrapping_add(1));
         *self.0.cats.borrow_mut() = Load::Idle;
         *self.0.enemies.borrow_mut() = Load::Idle;
         *self.0.stages.borrow_mut() = Load::Idle;
+        *self.0.peaks.borrow_mut() = None;
         self.notify(ui);
     }
 
@@ -157,7 +165,8 @@ impl Catalogs {
     }
 
     pub fn load_enemies(&self, window: &AppWindow, engine: &Engine, config: ScannerConfig) {
-        self.start(window, engine, Kind::Enemies, config);
+        self.start(window, engine, Kind::Enemies, config.clone());
+        self.start(window, engine, Kind::Stages, config);
     }
 
     pub fn load_stages(&self, window: &AppWindow, engine: &Engine, config: ScannerConfig) {
@@ -246,15 +255,20 @@ impl Catalogs {
 
                     scan.data
                 })),
-                Kind::Stages => Landed::Stages(Box::new(cached.then(stage_scanner::hydrate).flatten().and_then(|kept| current(kept, expected, kind)).unwrap_or_else(|| {
-                    let scan = stage_scanner::load(config, Arc::clone(&vault), report);
+                Kind::Stages => {
+                    let bundle = cached.then(stage_scanner::hydrate).flatten().and_then(|kept| current(kept, expected, kind)).unwrap_or_else(|| {
+                        let scan = stage_scanner::load(config, Arc::clone(&vault), report);
 
-                    if let Some(bytes) = scan.key.and_then(|key| stage_scanner::payload(key, &scan.data)) {
-                        stage_scanner::persist(&bytes);
-                    }
+                        if let Some(bytes) = scan.key.and_then(|key| stage_scanner::payload(key, &scan.data)) {
+                            stage_scanner::persist(&bytes);
+                        }
 
-                    scan.data
-                }))),
+                        scan.data
+                    });
+                    let peaks = Peaks::survey(&bundle.registry);
+
+                    Landed::Stages(Box::new(bundle), peaks)
+                }
             };
 
             bridge::post(&weak, landing, (round, kind, landed));
@@ -275,9 +289,10 @@ impl Catalogs {
                 info!(count = enemies.len(), "Enemies are ready");
                 *self.0.enemies.borrow_mut() = Load::Ready(Arc::new(enemies));
             }
-            (Kind::Stages, Landed::Stages(bundle)) => {
+            (Kind::Stages, Landed::Stages(bundle, peaks)) => {
                 info!(stages = bundle.registry.stages.len(), "Stages are ready");
                 *self.0.stages.borrow_mut() = Load::Ready(Arc::new(*bundle));
+                *self.0.peaks.borrow_mut() = Some(Rc::new(peaks));
             }
             _ => {}
         }
@@ -298,5 +313,5 @@ fn current<T>((key, data): (u64, T), expected: u64, kind: Kind) -> Option<T> {
 enum Landed {
     Cats(Vec<CatEntry>),
     Enemies(Vec<EnemyEntry>),
-    Stages(Box<StageBundle>),
+    Stages(Box<StageBundle>, Peaks),
 }

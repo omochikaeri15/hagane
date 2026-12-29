@@ -37,6 +37,9 @@ pub(crate) fn dress(window: &AppWindow) {
     theme.set_icon_width(px(layout::ICON_WIDTH));
     theme.set_icon_height(px(layout::ICON_HEIGHT));
     theme.set_name_gap(px(layout::NAME_GAP));
+    theme.set_id_size(px(layout::ID_SIZE));
+    theme.set_id_drop(px(layout::ID_DROP));
+    theme.set_id_rest(px(layout::ID_REST));
     theme.set_rule_gap(px(layout::RULE_GAP));
     theme.set_crown_width(px(layout::CROWN_WIDTH));
     theme.set_crown_height(px(layout::CROWN_HEIGHT));
@@ -66,7 +69,11 @@ pub(crate) fn dress(window: &AppWindow) {
     theme.set_badge_text(px(layout::BADGE_TEXT_SIZE));
     theme.set_badge_pad(px(layout::BADGE_PAD));
     theme.set_badge_edge(px(layout::BADGE_EDGE));
+    theme.set_badge_inset(px(layout::BADGE_INSET));
     theme.set_badge_shade(layout::BADGE_SHADE);
+    theme.set_badge_gap(px(layout::BADGE_GAP));
+    theme.set_cell_input(px(layout::CELL_INPUT_SIZE));
+    theme.set_header_cell(RULER.tall(layout::ORB_TITLE_SIZE, Face::PLEX, 1.0) + px(layout::ORB_GAP) + px(layout::ORB_TILE));
     theme.set_orb_room(px(layout::ORB_ROOM));
     theme.set_orb_tile(px(layout::ORB_TILE));
     theme.set_orb_step(px(layout::ORB_STEP));
@@ -90,7 +97,7 @@ fn faces() -> &'static [FontRef<'static>] {
     static FACES: OnceLock<Vec<FontRef<'static>>> = OnceLock::new();
 
     FACES.get_or_init(|| {
-        [assets::FONT_LATIN, assets::FONT_JP, assets::FONT_KR, assets::FONT_TC, assets::FONT_TH]
+        [assets::FONT_LATIN_STRONG, assets::FONT_JP_BOLD, assets::FONT_KR_BOLD, assets::FONT_TC_BOLD, assets::FONT_TH_BOLD]
             .into_iter()
             .filter_map(|bytes| FontRef::try_from_slice(bytes).ok())
             .collect()

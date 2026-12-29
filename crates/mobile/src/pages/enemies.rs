@@ -13,6 +13,7 @@ use foundry::domains::enemy::filter::evaluation::{entity_passes_filter, get_iden
 use foundry::domains::enemy::filter::{ATTACK_TYPE_IDENTITIES, EnemyFilterState, Rule};
 use foundry::domains::enemy::scanner::{self, EnemyEntry};
 use foundry::domains::enemy::statblock::{self as enemy_statblock, Subject};
+use foundry::domains::stage::peaks::Peaks;
 use foundry::systems::combat::lens::{self, Lens, Pace, MODES, ONE_HIT};
 use foundry::systems::combat::registry::{
     DisplayGroup, Magnification, STAT_ATK_CYCLE, STAT_ATTACK, STAT_CASH_DROP, STAT_DPS, STAT_HITPOINTS, STAT_KNOCKBACKS, STAT_RANGE, STAT_SPEED, StatContext, get_display_def,
@@ -32,7 +33,7 @@ use crate::{AppWindow, DialogKind, Enemies, FilterIcon, FilterLabeled, HeaderBtn
 
 const TAB_LABELS: [&str; 3] = ["Abilities", "Details", "Animation"];
 const EMPTY_ICON: &str = "uni.png";
-const DEFAULT_MAGNIFICATION: &str = "100";
+const UNSEEN: &str = "None";
 const ICON_BOX_WIDTH: f32 = 110.0;
 const ICON_BOX_HEIGHT: f32 = 96.0;
 pub const STAT_KEYS: [&str; 8] = ["Attack", "Dps", "Range", "Atk Cycle (f)", "Hitpoints", "Knockbacks", "Speed", "Cash Drop"];
@@ -69,6 +70,8 @@ pub struct State {
     tab: Tab,
     mag_input: String,
     magnification: Magnification,
+    peaks: Option<Rc<Peaks>>,
+    peaked: Option<u32>,
     search: String,
     filter: EnemyFilterState,
     stats: HashMap<u32, Option<Entity>>,
@@ -128,8 +131,10 @@ impl State {
             selected: None,
             arriving: None,
             tab: Tab::Abilities,
-            mag_input: DEFAULT_MAGNIFICATION.to_owned(),
+            mag_input: Magnification::default().marked(),
             magnification: Magnification::default(),
+            peaks: None,
+            peaked: None,
             search: String::new(),
             filter: EnemyFilterState::default(),
             stats: HashMap::new(),
@@ -422,12 +427,17 @@ fn wire_filter(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
 fn sync(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
     let enemies = ui.global::<Enemies>();
     let load = context.catalogs.enemies();
+    let surveyed = adopt_peaks(state, context);
 
     match &load {
         Load::Ready(found) => {
             let fresh = state.borrow().enemies.as_ref().is_none_or(|held| !Arc::ptr_eq(held, found));
 
             if !fresh {
+                if surveyed {
+                    write_peak(ui, state);
+                }
+
                 return;
             }
 
@@ -439,6 +449,7 @@ fn sync(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
                 held.enemies = Some(Arc::clone(found));
                 held.stats.clear();
                 held.available = None;
+                held.peaked = None;
             }
 
             let shown = state.borrow().shown(&context.treasure());
@@ -466,11 +477,41 @@ fn sync(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
     }
 }
 
+fn adopt_peaks(state: &Shared, context: &Rc<Context>) -> bool {
+    let found = context.catalogs.peaks();
+    let mut held = state.borrow_mut();
+    let moved = match (&held.peaks, &found) {
+        (Some(known), Some(found)) => !Rc::ptr_eq(known, found),
+        (None, None) => false,
+        _ => true,
+    };
+
+    if moved {
+        held.peaks = found;
+    }
+
+    moved
+}
+
+fn write_peak(ui: &AppWindow, state: &Shared) {
+    let most = {
+        let mut held = state.borrow_mut();
+
+        held.peaked = held.selected;
+
+        let shown = held.selected.and_then(|id| held.enemies.as_ref()?.iter().find(|entry| entry.id == id));
+
+        shown.zip(held.peaks.as_ref()).map(|(entry, peaks)| peaks.of(entry.id).map_or_else(|| UNSEEN.to_owned(), |peak| peak.folded(&entry.stats).marked()))
+    };
+
+    ui.global::<Enemies>().set_mag_most(most.unwrap_or_default().into());
+}
+
 fn apply(state: &Shared, id: u32) {
     let mut held = state.borrow_mut();
 
     if held.selected != Some(id) {
-        held.mag_input = DEFAULT_MAGNIFICATION.to_owned();
+        held.mag_input = Magnification::default().marked();
         held.magnification = Magnification::default();
     }
 
@@ -549,7 +590,11 @@ fn refresh(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
 
     enemies.set_name(lines.into());
     enemies.set_name_size(size);
-    enemies.set_id_text(format!("ID: {}", enemy.id_str()).into());
+    enemies.set_id_text(enemy.id_str().into());
+
+    if state.borrow().peaked != Some(enemy.id) {
+        write_peak(ui, state);
+    }
 
     let icon = enemy.icon_path.as_ref().and_then(|path| images.trimmed(&vault, path)).or_else(|| vault.vfs.find(EMPTY_ICON).and_then(|path| images.trimmed(&vault, &path)));
 

@@ -1,5 +1,5 @@
 import { Theme } from "../theme.slint";
-import { Tip, VRule } from "basics.slint";
+import { Input, Label, PopTip, Tip, VRule } from "basics.slint";
 import { Shell, SwipeGuard, Tap } from "../shell.slint";
 
 export struct Seg { text: string, raised: bool, symbol: bool }
@@ -322,9 +322,51 @@ export component SplitBadge inherits Rectangle {
             background: Theme.bg-strong;
             border-top-right-radius: root.inner;
             border-bottom-right-radius: root.inner;
-            Text { width: 100%; height: 100%; text: root.value; color: Theme.text; font-size: Theme.badge-text; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+            worth := Text { x: Theme.badge-inset; width: parent.width - Theme.badge-inset * 2; height: 100%; text: root.value; color: Theme.text; font-size: Theme.badge-text; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
         }
     }
+    if worth.preferred-width > worth.width: PopTip { width: 100%; height: 100%; text: root.value; }
+}
+
+export component HeaderCell inherits VerticalLayout {
+    in property <string> title;
+    alignment: center;
+    spacing: Theme.orb-gap;
+    min-width: Theme.orb-room;
+    Label { text: root.title; bold: true; font-size: Theme.orb-title; horizontal-alignment: center; }
+    @children
+}
+
+export component FieldCell inherits HeaderCell {
+    in-out property <string> text;
+    in property <string> placeholder;
+    in property <bool> read-only;
+    in property <string> most;
+    callback edited(string);
+    Rectangle {
+        width: Theme.orb-room;
+        height: Theme.orb-tile;
+        Input {
+            x: 0;
+            y: root.most == "" ? (parent.height - self.height) / 2 : parent.height - self.height * 2 - Theme.badge-gap;
+            width: parent.width;
+            height: Theme.badge-height;
+            text-size: Theme.cell-input;
+            align: center;
+            text <=> root.text;
+            placeholder: root.placeholder;
+            read-only: root.read-only;
+            edited(value) => { root.edited(value); }
+        }
+        if root.most != "": SplitBadge { x: 0; y: parent.height - self.height; width: parent.width; label: "Max"; value: root.most; }
+    }
+}
+
+export component HeaderStack inherits VerticalLayout {
+    alignment: end;
+    spacing: Theme.badge-gap;
+    padding-bottom: (Theme.icon-height - Theme.header-cell) / 2;
+    @children
 }
 
 export component HeaderSplit inherits Rectangle {

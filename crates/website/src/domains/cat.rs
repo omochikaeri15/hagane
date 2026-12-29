@@ -42,7 +42,7 @@ use crate::systems::images::{self, Pictures};
 use crate::systems::library::Library;
 use crate::systems::menu::{self, Aim, Target};
 use crate::systems::picture::Pic;
-use crate::widget::{Drawer, HALTED, HEADER, Halted, Hold, NameBox, Settled, Sideways, Status};
+use crate::widget::{Drawer, HALTED, HEADER, Halted, HeaderCell, Hold, NameBox, Settled, Sideways, SplitBadge, Status};
 
 pub(crate) use filter::FilterPopup;
 
@@ -52,6 +52,8 @@ const BLOCK_KEY: &str = "cat-block";
 const EXPORT_ACTION_KEY: &str = "cat-export-action";
 const EXPORT_FORMAT_KEY: &str = "cat-export-format";
 const EMPTY_CAT_ICON: &str = "uni.png";
+const LEVEL_TITLE: &str = "Level";
+const MOST_LABEL: &str = "Max";
 const TALENT_HISTORY_CAP: usize = 3;
 const ULTRA_BUMP: i32 = 60;
 
@@ -686,6 +688,24 @@ pub(crate) fn Detail(cat: SelectedCat, globals: Shared, #[props(default)] extra:
         state.reclamp(caps);
     }));
     let selected = Rc::new(Selected { cat: (*cat).clone(), stats: stats() });
+    let most = caps.filter(|_| state.granted.read().is_none()).map(level::limit);
+    let level_cell = rsx! {
+        Aim { target: aimed(Aimed::CatLevels),
+            HeaderCell { title: LEVEL_TITLE, paired: most.is_some(),
+                input {
+                    class: "input cell-input",
+                    r#type: "text",
+                    inputmode: "numeric",
+                    value: "{level_input}",
+                    readonly: state.locked,
+                    oninput: move |event| state.set_level_input(event.value(), caps),
+                }
+                if let Some(most) = most {
+                    SplitBadge { label: MOST_LABEL, value: most }
+                }
+            }
+        }
+    };
 
     rsx! {
         Hold { stamp: format!("{id}:{form}:{tab:?}"),
@@ -709,20 +729,7 @@ pub(crate) fn Detail(cat: SelectedCat, globals: Shared, #[props(default)] extra:
                         Aim { target: aimed(Aimed::CatExplanation),
                             NameBox { name: name.clone(), width: name_size.0, height: name_size.1, wrap_width: name_size.2 }
                         }
-                        div { class: "id-text weak", "ID: {id_text}" }
-                        Aim { target: aimed(Aimed::CatLevels),
-                            label { class: "level-row",
-                                span { "Level:" }
-                                input {
-                                    class: "input level-input",
-                                    r#type: "text",
-                                    inputmode: "numeric",
-                                    value: "{level_input}",
-                                    readonly: state.locked,
-                                    oninput: move |event| state.set_level_input(event.value(), caps),
-                                }
-                            }
-                        }
+                        div { class: "id-text", "{id_text}" }
                     }
                     if tab != DetailTab::Talents || cat.talent_data.is_some() {
                         div { class: "vrule tall" }
@@ -730,19 +737,23 @@ pub(crate) fn Detail(cat: SelectedCat, globals: Shared, #[props(default)] extra:
                             match tab {
                                 DetailTab::Animation => rsx! { crate::systems::animation::DebugToggles {} },
                                 DetailTab::Abilities => rsx! {
-                                    div { class: "dials",
-                                        Dials { stats: dial_stats, lens: state.lens, versus: versus_on, on_mode: move |()| { let (mut switches, mut spirit) = (state.switches, state.spirit); switches.set(Switches::default()); spirit.set(Switches::default()); } }
-                                        BlockToggle { versus: state.versus, store: BLOCK_KEY }
-                                    }
+                                    {level_cell}
                                     if let Some(extra) = extra {
                                         div { class: "vrule tall snug" }
                                         {extra}
+                                    }
+                                    div { class: "vrule tall snug" }
+                                    div { class: "dials",
+                                        Dials { stats: dial_stats, lens: state.lens, versus: versus_on, on_mode: move |()| { let (mut switches, mut spirit) = (state.switches, state.spirit); switches.set(Switches::default()); spirit.set(Switches::default()); } }
+                                        BlockToggle { versus: state.versus, store: BLOCK_KEY }
                                     }
                                     div { class: "vrule tall snug" }
                                     {picker}
                                 },
                                 DetailTab::Details => rsx! { export::ExportButtons { request: shot } },
                                 DetailTab::Talents => rsx! {
+                                    {level_cell}
+                                    div { class: "vrule tall snug" }
                                     talents::Header { cat: SelectedCat(Rc::clone(&cat)), globals: globals.clone() }
                                     div { class: "vrule tall snug" }
                                     export::ExportButtons { request: shot }

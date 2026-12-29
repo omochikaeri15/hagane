@@ -89,6 +89,8 @@ pub static GAME_FONTS: [Asset; 6] = [
     asset!("/assets/fonts/NotoSansThai-Bold.ttf"),
     asset!("/assets/fonts/Miscellaneous-Symbols.ttf"),
 ];
+const STRONG_FACES: [(usize, &str); 4] = [(1, "opentype"), (2, "opentype"), (3, "opentype"), (4, "truetype")];
+const STRONG_SUFFIX: &str = "Bold";
 pub const FONT_FACES: [(&str, &Asset, &str); 4] = [
     ("Noto Sans JP", &NOTO_JP, "U+3000-30FF, U+3190-319F, U+31F0-31FF, U+3200-33FF, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF, U+20000-2FA1F"),
     ("Noto Sans KR", &NOTO_KR, "U+1100-11FF, U+3000-303F, U+3130-318F, U+3200-32FF, U+3400-4DBF, U+4E00-9FFF, U+A960-A97F, U+AC00-D7AF, U+D7B0-D7FF, U+F900-FAFF, U+FF00-FFEF"),
@@ -332,12 +334,13 @@ pub fn stylesheet() -> String {
     let _ = writeln!(css, "@font-face {{ font-family: \"IBM Plex Sans\"; src: url(\"{LATIN}\") format(\"truetype\"); font-weight: 400; font-display: block; }}");
     let _ = writeln!(css, "@font-face {{ font-family: \"IBM Plex Sans\"; src: url(\"{LATIN_BOLD}\") format(\"truetype\"); font-weight: 700; font-display: block; }}");
 
-    for (family, face, range) in FONT_FACES {
+    for ((family, face, range), (strong, format)) in FONT_FACES.into_iter().zip(STRONG_FACES) {
         let _ = writeln!(css, "@font-face {{ font-family: \"{family}\"; src: url(\"{face}\") format(\"truetype\"); font-weight: 400; font-display: swap; unicode-range: {range}; }}");
+        let _ = writeln!(css, "@font-face {{ font-family: \"{family} {STRONG_SUFFIX}\"; src: url(\"{}\") format(\"{format}\"); font-weight: 700; font-display: swap; unicode-range: {range}; }}", GAME_FONTS[strong]);
     }
     let _ = writeln!(css, ":root {{");
 
-    let tokens: [(&str, String); 50] = [
+    let tokens: [(&str, String); 56] = [
         ("text-size", format!("{TEXT_SIZE}px")),
         ("radius-sm", format!("{RADIUS_SM}px")),
         ("radius-md", format!("{RADIUS_MD}px")),
@@ -357,6 +360,13 @@ pub fn stylesheet() -> String {
         ("badge-pad", format!("{}px", px(layout::BADGE_PAD))),
         ("badge-edge", format!("{}px", px(layout::BADGE_EDGE))),
         ("badge-shade", format!("{}%", layout::BADGE_SHADE * 100.0)),
+        ("badge-gap", format!("{}px", px(layout::BADGE_GAP))),
+        ("badge-inset", format!("{}px", px(layout::BADGE_INSET))),
+        ("cell-input", format!("{}px", px(layout::CELL_INPUT_SIZE))),
+        ("id-size", format!("{}px", px(layout::ID_SIZE))),
+        ("id-drop", format!("{}px", px(layout::ID_DROP))),
+        ("id-rest", format!("{}px", px(layout::ID_REST))),
+        ("identity-lead", format!("{}px", px(layout::IDENTITY_LEAD))),
         ("orb-room", format!("{}px", px(layout::ORB_ROOM))),
         ("orb-tile", format!("{}px", px(layout::ORB_TILE))),
         ("orb-rim", format!("{}px", px(layout::ORB_RIM))),
@@ -380,7 +390,6 @@ pub fn stylesheet() -> String {
         ("crown-height", format!("{}px", px(layout::CROWN_HEIGHT))),
         ("crown-gap", format!("{}px", px(layout::CROWN_GAP))),
         ("crown-text", format!("{}px", px(layout::CROWN_TEXT_SIZE))),
-        ("info-text", format!("{}px", px(layout::INFO_TEXT_SIZE))),
         ("cell-width", format!("{}px", px(layout::CELL_WIDTH))),
         ("cell-height", format!("{}px", px(layout::CELL_HEIGHT))),
         ("cell-gap", format!("{}px", px(layout::CELL_GAP))),
@@ -433,7 +442,17 @@ mod tests {
             ("crown-height", layout::CROWN_HEIGHT),
             ("crown-gap", layout::CROWN_GAP),
             ("crown-text", layout::CROWN_TEXT_SIZE),
-            ("info-text", layout::INFO_TEXT_SIZE),
+            ("badge-height", layout::BADGE_HEIGHT),
+            ("badge-text", layout::BADGE_TEXT_SIZE),
+            ("badge-pad", layout::BADGE_PAD),
+            ("badge-edge", layout::BADGE_EDGE),
+            ("badge-gap", layout::BADGE_GAP),
+            ("badge-inset", layout::BADGE_INSET),
+            ("cell-input", layout::CELL_INPUT_SIZE),
+            ("id-size", layout::ID_SIZE),
+            ("id-drop", layout::ID_DROP),
+            ("id-rest", layout::ID_REST),
+            ("identity-lead", layout::IDENTITY_LEAD),
             ("cell-width", layout::CELL_WIDTH),
             ("cell-height", layout::CELL_HEIGHT),
             ("cell-gap", layout::CELL_GAP),

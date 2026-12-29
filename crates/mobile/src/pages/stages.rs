@@ -1758,7 +1758,7 @@ fn refresh_battleground(ui: &AppWindow, images: &Images, vault: &Arc<Vault>, glo
                 id: format!("{:0width$}", spawn.enemy_id, width = id_width).into(),
                 name: name.into(),
                 enemy_id: spawn.enemy_id as i32,
-                magnification: entry.map_or(magnification, |entry| magnification.folded(&entry.stats)).text().into(),
+                magnification: entry.map_or(magnification, |entry| magnification.folded(&entry.stats)).marked().into(),
                 cells: ModelRc::new(VecModel::from(cells)),
             }
         })

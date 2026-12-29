@@ -16,25 +16,24 @@ use super::hint::hover_hint;
 
 const TITLE_LIFT: f32 = 4.0;
 const INPUT_PADDING: [u16; 2] = [4, 6];
-const INPUT_TEXT_SIZE: f32 = 12.0;
-const ID_DROP: f32 = 6.0;
-const ID_REST: f32 = 2.2;
+const INPUT_TEXT_SIZE: f32 = layout::CELL_INPUT_SIZE;
+const ID_DROP: f32 = layout::ID_DROP;
+const ID_REST: f32 = layout::ID_REST;
 const ROW_HEIGHT: f32 = layout::BADGE_HEIGHT;
-const ROW_GAP: f32 = 6.0;
+const ROW_GAP: f32 = layout::BADGE_GAP;
 const BADGE_TEXT_SIZE: f32 = layout::BADGE_TEXT_SIZE;
 const BADGE_PAD: [f32; 2] = [0.0, layout::BADGE_PAD];
 const BADGE_EDGE: f32 = layout::BADGE_EDGE;
 const BADGE_SHADE: f32 = layout::BADGE_SHADE;
-const BADGE_FLOOR: f32 = 8.0;
+const BADGE_FLOOR: f32 = layout::BADGE_FLOOR;
 const BADGE_STEP: f32 = 0.5;
-const BADGE_INSET: f32 = 4.0;
+const BADGE_INSET: f32 = layout::BADGE_INSET;
 const BADGE_CUT: &str = "...";
 const BOLD: Font = Font { weight: Weight::Bold, ..Font::DEFAULT };
-const FORM_RUN: f32 = 4.0;
 
-pub(crate) const TAB_WIDTH: f32 = 65.0;
-pub(crate) const TAB_GAP: f32 = 4.0;
-pub(crate) const IDENTITY_LEAD: f32 = TAB_WIDTH * FORM_RUN + TAB_GAP * (FORM_RUN - 1.0) - (layout::ICON_WIDTH + layout::NAME_GAP + layout::NAME_WIDTH) - layout::HEADER_GAP;
+pub(crate) const TAB_WIDTH: f32 = layout::HEADER_TAB_WIDTH;
+pub(crate) const TAB_GAP: f32 = layout::HEADER_TAB_GAP;
+pub(crate) const IDENTITY_LEAD: f32 = layout::IDENTITY_LEAD;
 
 pub(crate) struct Tag {
     shown: String,

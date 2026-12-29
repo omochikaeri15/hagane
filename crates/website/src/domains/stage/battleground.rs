@@ -218,7 +218,7 @@ pub(crate) fn view(stage: &Stage, map: &Map, crown: u8, savings: Savings, data: 
                                     let gap = entry.map_or(0, |entry| globals.0.treasure.weakening(&entry.stats, chapter));
                                     let (health, attack) = magnification.shown(gap);
                                     let formatted = if magnification.split() { format!("{health}% / {attack}%") } else { format!("{health}%") };
-                                    let magnification_input = entry.map_or(magnification, |entry| magnification.folded(&entry.stats)).text();
+                                    let magnification_input = entry.map_or(magnification, |entry| magnification.folded(&entry.stats)).marked();
                                     let enemy_class = if icon.is_some() { "ground-enemy" } else { "ground-enemy named" };
                                     let enemy_id = spawn.enemy_id;
                                     let class = if index % 2 == 0 { "zebra-row-even" } else { "zebra-row-odd" };
