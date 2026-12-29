@@ -13,6 +13,7 @@ const LOW_LABEL: &str = "Low";
 const MEDIUM_LABEL: &str = "Med";
 const HIGH_LABEL: &str = "High";
 const FINE_BELOW: Duration = Duration::from_secs(10);
+const DRIFT: Duration = Duration::from_millis(80);
 const MINUTE: u64 = 60;
 const TENTH: u32 = 100;
 
@@ -175,6 +176,16 @@ impl Transport {
         self.position = if self.seekable() { position.min(self.length) } else { position };
     }
 
+    pub fn glide(&mut self, heard: Duration, passed: Duration) {
+        let coasted = self.position.saturating_add(passed);
+
+        self.follow(if coasted.abs_diff(heard) <= DRIFT { coasted } else { heard });
+    }
+
+    pub fn swift(&self) -> bool {
+        self.fine()
+    }
+
     pub fn finish(&mut self) {
         self.playing = false;
         self.position = Duration::ZERO;
@@ -267,6 +278,30 @@ mod tests {
 
         assert!(!track.playing());
         assert_eq!(track.position(), Duration::ZERO);
+    }
+
+    // Between two reports from the speaker the dot keeps moving with the clock, and a jump (a loop, a seek) is taken at once.
+    #[test]
+    fn a_short_sound_glides_between_reports() {
+        let mut effect = Transport::new(Some(Duration::from_secs(1)));
+        let frame = Duration::from_millis(7);
+
+        assert!(effect.swift() && !Transport::new(Some(Duration::from_secs(185))).swift());
+
+        effect.play();
+        effect.glide(Duration::from_millis(30), Duration::ZERO);
+        effect.glide(Duration::from_millis(30), frame);
+        effect.glide(Duration::from_millis(41), frame);
+
+        assert_eq!(effect.position(), frame * 2, "the same report twice still moved it");
+
+        effect.glide(Duration::from_millis(600), frame);
+
+        assert_eq!(effect.position(), Duration::from_millis(600));
+
+        effect.glide(Duration::from_millis(3), frame);
+
+        assert_eq!(effect.position(), Duration::from_millis(3), "a loop starts over");
     }
 
     // A file whose length cannot be read still plays, it just cannot be scrubbed.

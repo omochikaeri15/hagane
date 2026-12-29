@@ -1,11 +1,13 @@
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::text::{LineHeight, Wrapping};
 use iced::widget::{button, container, row, slider, space, text, Button, Container};
-use iced::{font, Element, Font, Length, Padding, Pixels, Subscription, Theme};
+use iced::time::Instant;
+use iced::{font, window, Element, Font, Length, Padding, Pixels, Subscription, Theme};
 use tracing::warn;
 
 use codex::files::sound;
@@ -30,7 +32,7 @@ pub enum Message {
     Released,
     Repeat,
     Volume,
-    Tick,
+    Tick(Instant),
 }
 
 struct Track {
@@ -48,6 +50,7 @@ pub(super) struct State {
     track: Option<Track>,
     repeat: Repeat,
     loudness: Loudness,
+    ticked: Option<Instant>,
 }
 
 impl State {
@@ -76,6 +79,7 @@ impl State {
     pub(super) fn close(&mut self) {
         self.audition.stop();
         self.track = None;
+        self.ticked = None;
     }
 
     pub(super) fn halt(&mut self) {
@@ -88,22 +92,29 @@ impl State {
     }
 
     pub(super) fn subscription(&self) -> Subscription<Message> {
-        if !self.track.as_ref().is_some_and(|track| track.transport.playing()) {
-            return Subscription::none();
+        match self.track.as_ref().filter(|track| track.transport.playing()) {
+            Some(track) if track.transport.swift() => window::frames().map(Message::Tick),
+            Some(_) => iced::time::every(player::TICK).map(Message::Tick),
+            None => Subscription::none(),
         }
-
-        iced::time::every(player::TICK).map(|_| Message::Tick)
     }
 
     pub(super) fn update(&mut self, message: Message) {
-        let Self { audition, track, repeat, loudness } = self;
+        let Self { audition, track, repeat, loudness, ticked } = self;
 
         let Some(track) = track else {
             return;
         };
 
+        let passed = match message {
+            Message::Tick(now) => ticked.replace(now).map_or(Duration::ZERO, |last| now.saturating_duration_since(last)),
+            Message::Toggle | Message::Scrubbed(_) | Message::Released | Message::Repeat | Message::Volume => Duration::ZERO,
+        };
+
         match message {
             Message::Toggle => {
+                *ticked = None;
+
                 if track.transport.playing() {
                     audition.pause(true);
                     track.transport.pause();
@@ -128,6 +139,8 @@ impl State {
             }
             Message::Scrubbed(fraction) => track.transport.drag(fraction),
             Message::Released => {
+                *ticked = None;
+
                 if let Some(target) = track.transport.release() {
                     audition.seek(target);
                 }
@@ -140,12 +153,12 @@ impl State {
                 *loudness = loudness.louder();
                 audition.tune(gain(*loudness));
             }
-            Message::Tick => {
+            Message::Tick(_) => {
                 if audition.ended() {
                     audition.stop();
                     track.transport.finish();
                 } else if let Some(position) = audition.position() {
-                    track.transport.follow(position);
+                    track.transport.glide(position, passed);
                 }
             }
         }
