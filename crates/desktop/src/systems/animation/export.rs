@@ -216,6 +216,7 @@ impl ExportForm {
     fn with_settings(settings: &Settings) -> Self {
         Self {
             cull_percent: settings.animation.bounds_cull,
+            cull_percent_str: typed(settings.animation.bounds_cull, DEFAULT_CULL),
             showcase_walk_len: settings.animation.default_showcase_walk,
             showcase_idle_len: settings.animation.default_showcase_idle,
             showcase_kb_len: settings.animation.default_showcase_kb,
@@ -1519,6 +1520,10 @@ fn percentage(input: &str, empty: i32) -> Option<(i32, String)> {
     Some((clamped, text))
 }
 
+fn typed(percent: i32, empty: i32) -> String {
+    if percent == empty { String::new() } else { percent.to_string() }
+}
+
 fn is_typable_number(value: &str, allow_negative: bool, allow_decimal: bool) -> bool {
     let body = if allow_negative { value.strip_prefix('-').unwrap_or(value) } else { value };
 
@@ -1687,5 +1692,25 @@ mod tests {
             ExportMode::Manual,
             "and the mode it can no longer honor is dropped",
         );
+    }
+
+    // The cull is a saved setting, so a form rebuilt for the next unit has to show it. Left
+    // empty, the box read as the default while the saved value was the one measured with.
+    #[test]
+    fn a_saved_cull_shows_in_its_box() {
+        let mut settings = Settings::default();
+        let anim_state = AnimState::default();
+
+        let mut held = State::new(popup::Kind::CatAnimationExport);
+        held.sync(&seeded("first", Some(Role::Walk)), &settings, &anim_state);
+
+        assert_eq!(held.exporter.cull_percent, DEFAULT_CULL);
+        assert!(held.exporter.cull_percent_str.is_empty(), "the default stays a hint");
+
+        settings.animation.bounds_cull = 0;
+        held.sync(&seeded("second", Some(Role::Walk)), &settings, &anim_state);
+
+        assert_eq!(held.exporter.cull_percent, 0);
+        assert_eq!(held.exporter.cull_percent_str, "0", "an override is typed text");
     }
 }

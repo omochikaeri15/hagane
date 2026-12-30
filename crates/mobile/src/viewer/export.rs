@@ -200,6 +200,10 @@ fn percentage(input: &str, empty: i32) -> Option<(i32, String)> {
     (PERCENT_MIN..=PERCENT_MAX).contains(&parsed).then(|| (parsed, trimmed.to_owned()))
 }
 
+fn typed(percent: i32, empty: i32) -> String {
+    if percent == empty { String::new() } else { percent.to_string() }
+}
+
 fn is_typable_number(value: &str, allow_negative: bool, allow_decimal: bool) -> bool {
     let mut seen_dot = false;
 
@@ -243,6 +247,7 @@ impl Form {
 
         Self {
             cull_percent: settings.animation.bounds_cull,
+            cull_percent_str: typed(settings.animation.bounds_cull, DEFAULT_CULL),
             showcase_walk_len: settings.animation.default_showcase_walk,
             showcase_idle_len: settings.animation.default_showcase_idle,
             showcase_kb_len: settings.animation.default_showcase_kb,
