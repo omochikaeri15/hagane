@@ -349,6 +349,10 @@ impl Job {
         self.key.text()
     }
 
+    pub(crate) fn still(&self) -> bool {
+        self.looping.is_none() && self.planned_frames() == STILL
+    }
+
     fn lengths(&self) -> ShowcaseLengths {
         let length = |role: Role| self.tracks.iter().find(|track| track.role == Some(role)).map_or(0, |track| track.length);
 

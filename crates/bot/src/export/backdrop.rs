@@ -160,6 +160,10 @@ impl Job {
         self.key.text()
     }
 
+    pub(crate) fn still(&self) -> bool {
+        self.first == self.last
+    }
+
     pub(crate) fn run(mut self, cache: &Cache, progress: &Progress, limit: u64) -> Result<(Vec<u8>, String), Trouble> {
         let started = Instant::now();
         let (width, height) = size(self.camera);

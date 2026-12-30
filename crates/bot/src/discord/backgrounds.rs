@@ -6,13 +6,15 @@ use tracing::{error, info};
 use crate::prose;
 use crate::export::backdrop;
 use crate::export::encode::Kept;
+use crate::export::render::Progress;
 use crate::library::Library;
 use crate::people::prefs::Prefs;
 use crate::request::grammar::{self, Backing, Kind, Scenery};
+use crate::store::cache::Cache;
 use crate::store::demand::Wish;
 
 use super::{Data, Error, UPLOAD_LIMIT, open};
-use super::encodes::{encoded, oversized};
+use super::encodes::{encoded, oversized, quick};
 use super::prefix::prefix_of;
 use super::search::{Scope, sought};
 use super::stages::listed;
@@ -40,9 +42,12 @@ async fn send_background(voice: Voice<'_>, library: Arc<Library>, id: u32, scene
             Ok(())
         }
         Ok(backdrop::Planned::Encode(job)) => {
-            let key = job.key().to_owned();
+            let label = format!("Background {id} • {}", format.label());
+            let (key, still) = (job.key().to_owned(), job.still());
+            let work = move |cache: &Cache, progress: &Progress| job.run(cache, progress, UPLOAD_LIMIT as u64);
+            let served = if still { quick(voice, &label, work).await? } else { encoded(voice, label, false, work).await? };
 
-            if encoded(voice, format!("Background {id} • {}", format.label()), false, move |cache, progress| job.run(cache, progress, UPLOAD_LIMIT as u64)).await? {
+            if served {
                 voice.data().demand.note(voice.user().get(), wish, key);
             }
 

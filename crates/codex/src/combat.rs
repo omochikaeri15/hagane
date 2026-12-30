@@ -12,7 +12,7 @@ pub use abilities::{
     Ability, AttrUnit, AttrValue, Attribute, Identity, REGISTRY, Reach, Stored, TalentValue, get_ability,
     get_talent, targets_traits,
 };
-pub use arena::{knockback_push, knockback_reach, range_of, Span, KNOCKBACK_FRAMES};
+pub use arena::{knockback_push, knockback_reach, range_of, Body, Span, KNOCKBACK_FRAMES};
 pub use crate::common::Scale;
 pub use crate::common::Separator;
 pub use entity::{Column, Entity, EntityError, Faction};

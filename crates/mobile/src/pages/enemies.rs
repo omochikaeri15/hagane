@@ -14,6 +14,7 @@ use foundry::domains::enemy::filter::{ATTACK_TYPE_IDENTITIES, EnemyFilterState, 
 use foundry::domains::enemy::scanner::{self, EnemyEntry};
 use foundry::domains::enemy::statblock::{self as enemy_statblock, Subject};
 use foundry::domains::stage::peaks::Peaks;
+use foundry::systems::combat::graph;
 use foundry::systems::combat::lens::{self, Lens, Pace, MODES, ONE_HIT};
 use foundry::systems::combat::registry::{
     DisplayGroup, Magnification, STAT_ATK_CYCLE, STAT_ATTACK, STAT_CASH_DROP, STAT_DPS, STAT_HITPOINTS, STAT_KNOCKBACKS, STAT_RANGE, STAT_SPEED, StatContext, get_display_def,
@@ -842,7 +843,15 @@ fn export(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
     let picked = Export::ENEMY.get(usize::from(context.memory.get().enemy_export_format)).copied().unwrap_or_default();
 
     match picked {
-        Export::Graph => detail::export_graph(ui, context, enemy_statblock::graph(subject), Rc::new(set_export_face), finished),
+        Export::Graph => {
+            let Some(cats) = context.catalogs.cats().ready() else {
+                state.borrow_mut().exporting = false;
+                return context.toast(ui, "The graph could not be built", true);
+            };
+            let target = graph::typical(cats.iter().flat_map(|cat| cat.stats.iter().flatten()));
+
+            detail::export_graph(ui, context, enemy_statblock::graph(subject, target), Rc::new(set_export_face), finished)
+        }
         Export::Image | Export::Yaml | Export::WikiText => detail::export_statblock(ui, context, enemy_statblock::build(subject), Rc::new(set_export_face), finished),
     }
 }

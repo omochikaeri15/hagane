@@ -17,6 +17,7 @@ use smol::Timer;
 use tracing::{debug, info, trace, warn};
 
 use foundry::common::context::GlobalContext;
+use foundry::systems::combat::graph;
 use foundry::systems::combat::NameBook;
 use foundry::common::game::{localizable, param};
 use foundry::common::files::io::json;
@@ -1884,6 +1885,11 @@ impl HaganeApp {
                 let global_ctx = GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names };
                 let enemies_loaded = matches!(msg, enemy::Message::Loaded(..));
                 let retabbed = matches!(msg, enemy::Message::SelectTab(..));
+
+                if matches!(msg, enemy::Message::Export(..)) {
+                    self.enemy_state.aim(graph::typical(self.cat_state.data.cats.iter().flat_map(|cat| cat.stats.iter().flatten())));
+                }
+
                 let task = self.enemy_state.update(msg, &mut self.settings, &mut self.app_state, global_ctx).map(Message::Enemy);
                 if enemies_loaded {
                     self.stage_state.sync_enemies(&self.enemy_state.data.enemies, &self.vault);

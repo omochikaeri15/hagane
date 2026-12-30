@@ -20,6 +20,12 @@ impl Span {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct Body {
+    pub position: i32,
+    pub width: i32,
+}
+
 impl Entity {
     pub fn strike_frames(&self) -> Vec<i32> {
         [self.time_until_attack_1, self.time_until_attack_2, self.time_until_attack_3]
@@ -38,7 +44,7 @@ impl Entity {
         })
     }
 
-    pub(super) fn strike_band(&self, attack: usize) -> (i32, i32) {
+    fn long_band(&self, attack: usize) -> Option<(i32, i32)> {
         let first = (self.long_distance_1_anchor, self.long_distance_1_span);
 
         let (flag, own) = match attack {
@@ -48,14 +54,24 @@ impl Entity {
         };
 
         let (anchor, span) = if flag != 0 { own } else { first };
-
-        if anchor == 0 {
-            return (0, self.standing_range);
-        }
-
         let end = anchor.wrapping_add(span);
 
-        (anchor.min(end), anchor.max(end))
+        (anchor != 0).then_some((anchor.min(end), anchor.max(end)))
+    }
+
+    pub(super) fn strike_band(&self, attack: usize) -> (i32, i32) {
+        self.long_band(attack).unwrap_or((0, self.standing_range))
+    }
+
+    pub(super) fn strike_span(&self, attack: usize, target: Body) -> (i32, i32) {
+        self.long_band(attack).map_or_else(
+            || (target.width.saturating_mul(RANGE_STEPS).saturating_neg(), self.standing_range.saturating_mul(RANGE_STEPS).saturating_sub(target.position)),
+            |(near, far)| (near.saturating_mul(RANGE_STEPS), far.saturating_mul(RANGE_STEPS)),
+        )
+    }
+
+    pub fn body(&self) -> Body {
+        Body { position: self.hitbox_position, width: self.hitbox_width }
     }
 
     pub fn strike_reach(&self, attack: usize) -> Span {

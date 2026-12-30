@@ -14,6 +14,7 @@ use foundry::domains::cat::scanner::CatEntry;
 use foundry::domains::cat::statblock::{self as cat_statblock, Subject as CatSubject};
 use foundry::domains::enemy::scanner::EnemyEntry;
 use foundry::domains::enemy::statblock::{self as enemy_statblock, Subject as EnemySubject};
+use foundry::systems::combat::graph::typical;
 use foundry::systems::combat::lens::Lens;
 use foundry::systems::combat::registry::Magnification;
 use foundry::systems::statblock::{DetailsData, Fonts, GraphData, PageFonts, StatblockData, build_details_image, build_graph_image, build_statblock_image, build_talents_image};
@@ -100,7 +101,9 @@ pub(crate) fn cat_graph(library: &Library, cache: &Cache, shown: Shown<'_>, vers
 pub(crate) fn enemy_graph(library: &Library, cache: &Cache, enemy: &EnemyEntry, magnification: Magnification, lens: Lens) -> Result<Vec<u8>, Trouble> {
     let subject = EnemySubject { enemy, magnification, show_invalid: library.settings.show_invalid_enemies(), global: library.context(), vault: &library.vault, lens };
 
-    graph(library, cache, &enemy_statblock::graph(subject))
+    let target = typical(library.cats.iter().flat_map(|cat| cat.stats.iter().flatten()));
+
+    graph(library, cache, &enemy_statblock::graph(subject, target))
 }
 
 pub(crate) fn talents(library: &Library, cache: &Cache, shown: Shown<'_>) -> Result<Vec<u8>, Trouble> {

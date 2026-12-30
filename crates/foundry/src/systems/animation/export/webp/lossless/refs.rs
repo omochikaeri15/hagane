@@ -5,6 +5,7 @@ const REACH: usize = 4096;
 const TABLE_BITS: u32 = 15;
 const ABSENT: u32 = u32::MAX;
 const PLENTY: usize = 48;
+const FARTHEST: usize = (1 << 20) - 120;
 
 pub(super) trait Sample: Copy + Eq {
     const SPAN: usize;
@@ -78,7 +79,7 @@ pub(super) fn parse<T: Sample>(data: &[T], width: usize, depth: usize, least: us
         if hashed && length < PLENTY {
             let mut candidate = heads[slot];
             let mut tries = depth;
-            while candidate != ABSENT && tries > 0 {
+            while candidate != ABSENT && tries > 0 && at - candidate as usize <= FARTHEST {
                 let from = candidate as usize;
                 if length < room && data[from + length] == data[at + length] {
                     let found = same(data, at, from, room);
@@ -133,5 +134,43 @@ pub(super) fn cached(tokens: &mut [Token], data: &[u32], bits: u32) {
             }
             at += length;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::bits::BitWriter;
+    use super::super::stream;
+    use super::{CACHED, COLOR_LEAST, FARTHEST, parse};
+
+    fn noise(count: usize) -> Vec<u32> {
+        let mut state = 0x2545_f491u32;
+        (0..count)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state
+            })
+            .collect()
+    }
+
+    fn farthest(echo: usize) -> usize {
+        // 64 pixels of noise, a flat stretch, then the same 64 pixels again, `echo` pixels after the first.
+        let mut data = noise(64);
+        data.resize(echo, 0);
+        data.extend_from_within(..64);
+        let tokens = parse(&data, 1200, 12, COLOR_LEAST);
+        stream::write(&mut BitWriter::new(data.len()), &tokens, 1200, true, 0, None);
+        tokens.iter().filter(|token| token.length != 0 && token.length != CACHED).map(|token| token.value as usize).max().unwrap_or(0)
+    }
+
+    #[test]
+    fn a_match_stops_where_the_format_does() {
+        // The format has 40 distance codes, which end at 1,048,456 pixels back. A picture over a megapixel
+        // can repeat itself from farther than that, and such a match cannot be written.
+        assert_eq!(farthest(FARTHEST), FARTHEST, "the last distance the format can write is still used");
+        assert!(farthest(FARTHEST + 1) < FARTHEST, "a match one pixel too far was taken");
+        assert!(farthest(FARTHEST * 2) < FARTHEST);
     }
 }

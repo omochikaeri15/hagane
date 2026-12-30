@@ -13,6 +13,7 @@ use foundry::domains::enemy::statblock::{self as enemy_statblock, Subject};
 use foundry::domains::settings::Settings;
 use foundry::domains::stage::peaks::Peaks;
 use foundry::systems::combat::RenderContext;
+use foundry::systems::combat::graph;
 use foundry::systems::combat::lens::{self, Lens, Pace};
 use foundry::systems::loadout::{Action, Export};
 use foundry::systems::combat::registry::{
@@ -25,7 +26,7 @@ use crate::domains::cat::{abilities, header_class};
 use crate::domains::studio::Unit;
 use crate::platform::Platform;
 use crate::platform::edit::{Aimed, Sight};
-use crate::systems::catalog::{self, Load};
+use crate::systems::catalog::{self, Catalogs, Load};
 use crate::systems::context::{self, Shared};
 use crate::systems::dials::{BlockToggle, Dials};
 use crate::systems::export::{self, Shot, Statblock};
@@ -275,7 +276,7 @@ fn Detail(enemy: SelectedEnemy, globals: Shared) -> Element {
     let id_text = enemy.id_str();
     let mag_input = (state.mag_input)();
     let peak = (state.peaks)().map(|peaks| peaks.of(id).map_or_else(|| UNSEEN.to_owned(), |peak| peak.folded(&enemy.stats).marked()));
-    let shot = shot_request(Rc::clone(&enemy), globals.clone(), settings, pictures.clone(), state);
+    let shot = shot_request(Rc::clone(&enemy), globals.clone(), settings, pictures.clone(), state, catalog::catalogs());
 
     rsx! {
         Hold { stamp: format!("{id}:{tab:?}"),
@@ -367,7 +368,7 @@ fn Detail(enemy: SelectedEnemy, globals: Shared) -> Element {
     }
 }
 
-fn shot_request(enemy: Rc<EnemyEntry>, globals: Shared, settings: Signal<Settings>, pictures: Pictures, state: EnemyState) -> Callback<(), Option<Shot>> {
+fn shot_request(enemy: Rc<EnemyEntry>, globals: Shared, settings: Signal<Settings>, pictures: Pictures, state: EnemyState, catalogs: Catalogs) -> Callback<(), Option<Shot>> {
     Callback::new(move |()| {
         let priority = settings.peek().general.language_priority.clone();
 
@@ -385,10 +386,17 @@ fn shot_request(enemy: Rc<EnemyEntry>, globals: Shared, settings: Signal<Setting
         };
         let sheets = icons::sheets(&pictures, &globals, IMG015);
 
-        Some(match *state.export_format.peek() {
-            Export::Graph => Shot::Graph { data: enemy_statblock::graph(subject), sheets, priority },
-            Export::Image | Export::Yaml | Export::WikiText => Shot::Stats(Box::new(Statblock { data: enemy_statblock::build(subject), sheets, priority })),
-        })
+        match *state.export_format.peek() {
+            Export::Graph => {
+                let Load::Ready(cats) = catalogs.cats() else {
+                    return None;
+                };
+                let target = graph::typical(cats.iter().flat_map(|cat| cat.stats.iter().flatten()));
+
+                Some(Shot::Graph { data: enemy_statblock::graph(subject, target), sheets, priority })
+            }
+            Export::Image | Export::Yaml | Export::WikiText => Some(Shot::Stats(Box::new(Statblock { data: enemy_statblock::build(subject), sheets, priority }))),
+        }
     })
 }
 

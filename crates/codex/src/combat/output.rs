@@ -1,6 +1,6 @@
 use crate::files::Param;
 
-use super::arena::{RANGE_STEPS, WAVE_LEAD, WAVE_STRIDE};
+use super::arena::{Body, RANGE_STEPS, WAVE_LEAD, WAVE_STRIDE};
 use super::versus::{Carrier, Foe, Roll, Terms};
 use super::{Entity, Faction};
 
@@ -335,6 +335,10 @@ impl Entity {
             .collect()
     }
 
+    fn spans(&self, target: Body) -> Vec<(i32, i32)> {
+        (0..self.strike_frames().len()).map(|attack| self.strike_span(attack, target)).collect()
+    }
+
     pub fn exposure(&self, cycle: i32, recharge: i32, length: Option<i32>, hits: Hits, rules: &Rules) -> Exposure {
         let bands = self.bands();
         let standing = self.standing_range.saturating_mul(RANGE_STEPS);
@@ -344,18 +348,22 @@ impl Entity {
             _ => (standing, (0..bands.len()).collect::<Vec<_>>(), false),
         };
 
-        self.exposed(spot, counted, forced, (cycle, recharge), length, rules)
+        self.exposed(spot, bands, counted, forced, (cycle, recharge), length, rules)
     }
 
-    pub fn exposure_at(&self, spot: i32, cycle: i32, recharge: i32, length: Option<i32>, rules: &Rules) -> Exposure {
-        self.exposed(spot, (0..self.bands().len()).collect(), false, (cycle, recharge), length, rules)
+    pub fn exposure_at(&self, spot: i32, target: Body, cycle: i32, recharge: i32, length: Option<i32>, rules: &Rules) -> Exposure {
+        let spans = self.spans(target);
+        let counted = (0..spans.len()).collect();
+
+        self.exposed(spot, spans, counted, false, (cycle, recharge), length, rules)
     }
 
-    pub fn coverage(&self, length: Option<i32>, rules: &Rules) -> Option<(i32, i32)> {
+    pub fn coverage(&self, target: Body, length: Option<i32>, rules: &Rules) -> Option<(i32, i32)> {
         let fires = self.fires(length);
         let flags = [self.attack_1_abilities, self.attack_2_abilities, self.attack_3_abilities];
-        let live: Vec<usize> = (0..self.bands().len()).filter(|attack| self.attack_count_total != 0 && fires[*attack]).collect();
-        let mut marks: Vec<i32> = self.bands().iter().enumerate().filter(|(attack, _)| live.contains(attack)).flat_map(|(_, (near, far))| [*near, *far]).collect();
+        let spans = self.spans(target);
+        let live: Vec<usize> = (0..spans.len()).filter(|attack| self.attack_count_total != 0 && fires[*attack]).collect();
+        let mut marks: Vec<i32> = spans.iter().enumerate().filter(|(attack, _)| live.contains(attack)).flat_map(|(_, (near, far))| [*near, *far]).collect();
 
         if live.iter().any(|attack| flags[*attack] != 0) {
             let waves = self.wave_steps(rules).iter().map(|(index, _)| *index).max().unwrap_or(0);
@@ -379,7 +387,7 @@ impl Entity {
         }
 
         let (low, high) = (marks.iter().copied().min()?, marks.iter().copied().max()?);
-        let touched = |spot: &i32| self.exposure_at(*spot, 1, 1, length, rules).touched();
+        let touched = |spot: &i32| self.exposure_at(*spot, target, 1, 1, length, rules).touched();
 
         (low..=high).find(touched).zip((low..=high).rev().find(touched))
     }
@@ -394,11 +402,10 @@ impl Entity {
         }
     }
 
-    fn exposed(&self, spot: i32, counted: Vec<usize>, forced: bool, (cycle, recharge): (i32, i32), length: Option<i32>, rules: &Rules) -> Exposure {
+    fn exposed(&self, spot: i32, bands: Vec<(i32, i32)>, counted: Vec<usize>, forced: bool, (cycle, recharge): (i32, i32), length: Option<i32>, rules: &Rules) -> Exposure {
         let flags = [self.attack_1_abilities, self.attack_2_abilities, self.attack_3_abilities];
         let strikes = self.strike_frames();
         let fires = self.fires(length);
-        let bands = self.bands();
         let counted: Vec<usize> = counted.into_iter().filter(|attack| self.attack_count_total != 0 && fires[*attack]).collect();
         let lands: [bool; HITS] = std::array::from_fn(|attack| counted.contains(&attack) && (forced || bands.get(attack).is_some_and(|(near, far)| (*near..=*far).contains(&spot))));
         let able: [bool; HITS] = std::array::from_fn(|attack| flags[attack] != 0);
@@ -721,21 +728,40 @@ mod tests {
     // enemy's in front, and the coverage is every distance anything can land at.
     #[test]
     fn damage_follows_the_distance() {
+        let point = Body::default();
         let far = Entity { standing_range: 400, long_distance_1_anchor: 300, long_distance_1_span: 400, time_until_attack_1: 10, attack_1_abilities: 1, attack_count_total: -1, ..Entity::default() };
-        let dealt = |unit: &Entity, range: i32| unit.exposure_at(range * RANGE_STEPS, 100, 0, None, &RULES).damage(unit, [100, 0, 0], Foe::default(), Terms::default(), Mode::Average, Switches::default());
+        let dealt = |unit: &Entity, target: Body, range: i32| unit.exposure_at(range * RANGE_STEPS, target, 100, 0, None, &RULES).damage(unit, [100, 0, 0], Foe::default(), Terms::default(), Mode::Average, Switches::default());
 
-        assert_eq!([299, 300, 700, 701].map(|range| dealt(&far, range)), [0.0, 100.0, 100.0, 0.0]);
-        assert_eq!(far.coverage(None, &RULES), Some((1200, 2800)));
+        assert_eq!([299, 300, 700, 701].map(|range| dealt(&far, point, range)), [0.0, 100.0, 100.0, 0.0]);
+        assert_eq!(far.coverage(point, None, &RULES), Some((1200, 2800)));
 
         let waver = Entity { standing_range: 150, wave_chance: 100, wave_level: 2, ..far.clone() };
         let foe = Entity { faction: Faction::Enemy, ..waver.clone() };
 
-        assert_eq!(waver.coverage(None, &RULES), Some((-269, 2800)), "the band outreaches a level 2 wave");
-        assert_eq!(Entity { long_distance_1_anchor: 0, ..waver.clone() }.coverage(None, &RULES), Some((-269, 2130)));
-        assert_eq!(Entity { long_distance_1_anchor: 0, ..foe.clone() }.coverage(None, &RULES), Some((0, 2669)));
-        assert_eq!([-68, -67, 100, 299].map(|range| dealt(&waver, range)), [0.0, 100.0, 100.0, 100.0]);
-        assert_eq!([0, 67, 68, 300].map(|range| dealt(&foe, range)), [0.0, 0.0, 100.0, 200.0]);
-        assert_eq!(Entity { attack_count_total: 0, ..far }.coverage(None, &RULES), None);
+        assert_eq!(waver.coverage(point, None, &RULES), Some((-269, 2800)), "the band outreaches a level 2 wave");
+        assert_eq!(Entity { long_distance_1_anchor: 0, ..waver.clone() }.coverage(point, None, &RULES), Some((-269, 2130)));
+        assert_eq!(Entity { long_distance_1_anchor: 0, ..foe.clone() }.coverage(point, None, &RULES), Some((0, 2669)));
+        assert_eq!([-68, -67, 100, 299].map(|range| dealt(&waver, point, range)), [0.0, 100.0, 100.0, 100.0]);
+        assert_eq!([0, 67, 68, 300].map(|range| dealt(&foe, point, range)), [0.0, 0.0, 100.0, 200.0]);
+        assert_eq!(Entity { attack_count_total: 0, ..far.clone() }.coverage(point, None, &RULES), None);
+    }
+
+    // A plain hit is its box against the target's body: it lands on a target that has walked past, until the
+    // whole body is behind, and stops short by the target's hitbox position. A long-distance hit tests the
+    // target's position alone, so its band does not move.
+    #[test]
+    fn a_plain_hit_reaches_back_by_the_targets_width() {
+        let wide = Body { position: 0, width: 320 };
+        let plain = Entity { standing_range: 140, time_until_attack_1: 10, attack_count_total: -1, ..Entity::default() };
+        let far = Entity { long_distance_1_anchor: 300, long_distance_1_span: 400, ..plain.clone() };
+        let dealt = |unit: &Entity, target: Body, range: i32| unit.exposure_at(range * RANGE_STEPS, target, 100, 0, None, &RULES).damage(unit, [100, 0, 0], Foe::default(), Terms::default(), Mode::Average, Switches::default());
+
+        assert_eq!([-321, -320, 0, 140, 141].map(|range| dealt(&plain, wide, range)), [0.0, 100.0, 100.0, 100.0, 0.0]);
+        assert_eq!(plain.coverage(wide, None, &RULES), Some((-1280, 560)));
+        assert_eq!(plain.coverage(Body { position: 40, width: 100 }, None, &RULES), Some((-400, 520)), "the position is already in the engine's steps");
+        assert_eq!(far.coverage(wide, None, &RULES), Some((1200, 2800)));
+        assert_eq!(plain.coverage(Body { position: 2000, width: 0 }, None, &RULES), None, "a body that starts past the range is never reached");
+        assert_eq!(Entity { hitbox_position: 12, hitbox_width: 320, ..Entity::default() }.body(), Body { position: 12, width: 320 });
     }
 
     #[test]

@@ -17,7 +17,7 @@ use crate::prose::{self, Prose, Trouble};
 use crate::store::cache::Cache;
 use crate::store::demand::{Subject, Wish};
 
-use super::{Data, Error, UPLOAD_LIMIT};
+use super::{Data, Error, UPLOAD_LIMIT, blocking};
 use super::servers::encodes_for;
 use super::voice::{Post, Voice, quiet};
 
@@ -130,14 +130,37 @@ pub(super) async fn animate(voice: Voice<'_>, library: Arc<Library>, subject: Su
         }
     };
     let label = format!("{title} • {} • {}", clip.motion(), format.label());
+    let (key, still) = (job.key().to_owned(), job.still());
+    let work = move |cache: &Cache, progress: &Progress| job.run(cache, progress, UPLOAD_LIMIT as u64);
+    let served = if still { quick(voice, &label, work).await? } else { encoded(voice, label, options_looping, work).await? };
 
-    let key = job.key().to_owned();
-
-    if encoded(voice, label, options_looping, move |cache, progress| job.run(cache, progress, UPLOAD_LIMIT as u64)).await? {
+    if served {
         voice.data().demand.note(voice.user().get(), wish, key);
     }
 
     Ok(())
+}
+
+pub(super) async fn quick(voice: Voice<'_>, label: &str, work: impl FnOnce(&Cache, &Progress) -> Result<(Vec<u8>, String), Trouble> + Send + 'static) -> Result<bool, Error> {
+    let prose = voice.prose();
+    let cache = Arc::clone(&voice.data().cache);
+
+    match blocking(voice.data(), move || work(&cache, &Progress::default())).await? {
+        Ok((bytes, _)) if bytes.len() > UPLOAD_LIMIT => voice.say(oversized(bytes.len(), prose)).await?,
+        Ok((bytes, name)) => {
+            voice.post(Post::file(bytes, name)).await?;
+            return Ok(true);
+        }
+        Err(trouble) => {
+            if let Some(reason) = trouble.unexpected() {
+                error!(label, "A picture could not be finished: {}", reason);
+            }
+
+            voice.say(trouble.told(prose)).await?;
+        }
+    }
+
+    Ok(false)
 }
 
 pub(super) async fn encoded(voice: Voice<'_>, label: String, searching: bool, work: impl FnOnce(&Cache, &Progress) -> Result<(Vec<u8>, String), Trouble> + Send + 'static) -> Result<bool, Error> {
