@@ -83,6 +83,7 @@ const EARLY_ROOT: &str = "root";
 const EARLY_INDEX: &str = "index";
 const EARLY_MANIFEST: &str = "manifest";
 const FORESEE_MS: i32 = 2_000;
+const AHEAD_MS: i32 = 250;
 const BACKOFF_MS: [i32; 3] = [500, 1_500, 4_000];
 const RETRY_MS: [i32; 6] = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000];
 const CONFIRM_MS: [i32; 5] = [2_000, 5_000, 10_000, 20_000, 30_000];
@@ -277,6 +278,9 @@ thread_local! {
     static MISSES: Cell<u64> = const { Cell::new(0) };
     static RECHECK: Cell<Option<u32>> = const { Cell::new(Some(RECHECK_SECONDS)) };
     static IDLE: RefCell<Vec<oneshot::Sender<()>>> = const { RefCell::new(Vec::new()) };
+    static SERVING: Cell<usize> = const { Cell::new(0) };
+    static QUIET: RefCell<Vec<oneshot::Sender<()>>> = const { RefCell::new(Vec::new()) };
+    static FORESAW: Cell<bool> = const { Cell::new(false) };
     static ATTACHED: RefCell<HashMap<u32, JsValue>> = RefCell::new(HashMap::new());
     static HELD: RefCell<Scans> = RefCell::default();
 }
@@ -572,7 +576,7 @@ async fn boot(scope: DedicatedWorkerGlobalScope) {
     info!(storage_ms = (now() - indexed) as u32, total_ms = (now() - started) as u32, "Data engine ready");
     drain();
     spawn_local(warm_tables(Rc::clone(&engine)));
-    spawn_local(foresee(scope.clone(), Rc::clone(&engine)));
+    spawn_local(foresight(scope.clone(), Rc::clone(&engine)));
     spawn_local(watch_index(scope.clone(), url, held, verified));
 
     if let (Some(root), Some(bytes)) = (&root, stored)
@@ -593,6 +597,11 @@ async fn warm_tables(engine: Rc<Engine>) {
     phase(TABLES, 0, total);
     warm_frames(&engine, tables, false, |_, done, _| phase(TABLES, done.min(total), total)).await;
     phase(TABLES, total, total);
+}
+
+async fn foresight(scope: DedicatedWorkerGlobalScope, engine: Rc<Engine>) {
+    foresee(scope, engine).await;
+    FORESAW.with(|done| done.set(true));
 }
 
 async fn foresee(scope: DedicatedWorkerGlobalScope, engine: Rc<Engine>) {
@@ -676,7 +685,103 @@ fn received(event: MessageEvent) {
 }
 
 fn handle(call: Call) {
-    spawn_local(serve(call));
+    if matches!(call.request, Request::Ahead(_)) {
+        spawn_local(serve(call));
+
+        return;
+    }
+
+    SERVING.with(|count| count.set(count.get() + 1));
+    spawn_local(async move {
+        serve(call).await;
+
+        let remaining = SERVING.with(|count| {
+            count.set(count.get().saturating_sub(1));
+            count.get()
+        });
+
+        if remaining == 0 {
+            for sender in QUIET.with(|quiet| std::mem::take(&mut *quiet.borrow_mut())) {
+                let _ = sender.send(());
+            }
+        }
+    });
+}
+
+async fn quiet() {
+    loop {
+        if SERVING.with(Cell::get) == 0 {
+            return;
+        }
+
+        let (sender, receiver) = oneshot::channel();
+
+        QUIET.with(|quiet| quiet.borrow_mut().push(sender));
+
+        let _ = receiver.await;
+    }
+}
+
+fn holds(request: &Request) -> bool {
+    match request {
+        Request::Cats(config) => held(config, |held| held.cats.clone()).is_some(),
+        Request::Enemies(config) => held(config, |held| held.enemies.clone()).is_some(),
+        Request::Stages(config) => held(config, |held| held.stages.clone()).is_some(),
+        _ => false,
+    }
+}
+
+fn occupied(engine: &Engine) -> bool {
+    engine.loader.layered_now() || crate::mods::enabled() || crate::arena::engaged()
+}
+
+async fn ahead(engine: &Rc<Engine>, id: u32, config: ScannerConfig) {
+    let Some(scope) = scope() else {
+        return;
+    };
+
+    while !FORESAW.with(Cell::get) {
+        pause(&scope, AHEAD_MS).await;
+    }
+
+    for request in [Request::Cats(config.clone()), Request::Enemies(config.clone()), Request::Stages(config)] {
+        quiet().await;
+
+        if occupied(engine) {
+            return;
+        }
+
+        if holds(&request) || recalled(engine, &request).await.is_some() {
+            continue;
+        }
+
+        let missing = misses();
+
+        gather(engine, id, needs(engine, &request), false).await;
+        quiet().await;
+
+        if occupied(engine) {
+            return;
+        }
+
+        if holds(&request) {
+            continue;
+        }
+
+        let started = now();
+        let (reply, kept) = answer(engine, id, request);
+
+        info!(ms = (now() - started) as u32, "A list was scanned ahead of its page");
+
+        if let Some((name, key)) = kept
+            && misses() == missing
+            && let Some(bytes) = payload(&reply, key)
+        {
+            keep_scan(name, bytes).await;
+        }
+
+        breathe().await;
+    }
 }
 
 async fn serve(call: Call) {
@@ -710,6 +815,11 @@ async fn serve(call: Call) {
         }
         Request::Studio(command) => {
             post(Answer { id: call.id, reply: crate::sets::command(&engine, command).await });
+
+            return;
+        }
+        Request::Ahead(config) => {
+            ahead(&engine, call.id, config).await;
 
             return;
         }
@@ -857,7 +967,7 @@ fn needs(engine: &Engine, request: &Request) -> Needs {
     let loader = &engine.loader;
 
     match request {
-        Request::Battle(_) | Request::Mods(_) | Request::Edit(_) | Request::Studio(_) | Request::Recheck(_) | Request::Names => Needs::default(),
+        Request::Battle(_) | Request::Mods(_) | Request::Edit(_) | Request::Studio(_) | Request::Recheck(_) | Request::Ahead(_) | Request::Names => Needs::default(),
         Request::Fetch(names) | Request::Warm(names) => Needs { frames: loader.frames_of(names.iter().map(Box::as_ref)), sides: Vec::new() },
         Request::Picture { kind, name } => Needs {
             frames: match kind {
@@ -1218,7 +1328,7 @@ fn answer(engine: &Engine, id: u32, request: Request) -> (Reply, Option<Kept>) {
     let kept = |name: &'static str, key: Option<u64>| key.filter(|_| keep).map(|key| (name, key));
 
     match request {
-        Request::Battle(_) | Request::Mods(_) | Request::Edit(_) | Request::Studio(_) | Request::Recheck(_) | Request::Names => (Reply::Names { id: engine.loader.catalog.id.clone(), names: engine.loader.sorted.clone() }, None),
+        Request::Battle(_) | Request::Mods(_) | Request::Edit(_) | Request::Studio(_) | Request::Recheck(_) | Request::Ahead(_) | Request::Names => (Reply::Names { id: engine.loader.catalog.id.clone(), names: engine.loader.sorted.clone() }, None),
         Request::Fetch(names) => {
             (Reply::Files(names.into_iter().filter_map(|name| engine.loader.load(&name).map(|bytes| (name, bytes))).collect()), None)
         }

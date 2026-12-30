@@ -233,6 +233,7 @@ impl Context {
         self.catalogs.reset(ui);
         self.bulletin.survey(ui, self);
         self.entered(ui, ui.global::<Shell>().get_page());
+        self.catalogs.load_cats(ui, &self.engine, self.state.settings().scanner_config(self.engine.mounted()));
 
         if let Some(pages) = self.pages() {
             utilities::invalidate(ui, &pages.utilities, self);

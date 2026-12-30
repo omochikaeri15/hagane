@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::mem;
 use std::path::Path;
 use std::rc::Rc;
 use std::time::Instant;
@@ -31,7 +32,7 @@ use foundry::systems::combat::registry::{
     AbilityIcon as RegistryIcon, DisplayGroup, Magnification, STAT_ATK_CYCLE, STAT_ATTACK, STAT_COOLDOWN, STAT_COST, STAT_DPS, STAT_HITPOINTS, STAT_KNOCKBACKS,
     STAT_RANGE, STAT_RARITY, STAT_SPEED, StatContext, StatsDef, format_stat, get_display_def,
 };
-use foundry::systems::combat::{AbilityItem, CustomIcon, Mark, NameBook, RenderContext, TalentIdentities, present_identities, talent_identities};
+use foundry::systems::combat::{AbilityItem, Bodies, CustomIcon, Mark, NameBook, RenderContext, TalentIdentities, present_identities, talent_identities};
 use foundry::systems::loadout::{self, Export};
 use foundry::systems::statblock::mark_ring;
 use foundry::systems::treasure::Bonus;
@@ -118,6 +119,7 @@ pub struct State {
     expanded_groups: HashMap<(u32, u8), bool>,
     conjure_expanded: HashMap<u32, bool>,
     seeded_for: Option<u32>,
+    aimed: Bodies,
     ultra_active: bool,
     saved_level: Option<(i32, String)>,
     stats: HashMap<u32, Option<Arc<Vec<Entity>>>>,
@@ -464,6 +466,7 @@ impl State {
             expanded_groups: HashMap::new(),
             conjure_expanded: HashMap::new(),
             seeded_for: None,
+            aimed: Bodies::default(),
             ultra_active: false,
             saved_level: None,
             stats: HashMap::new(),
@@ -1212,10 +1215,16 @@ fn wire_filter(window: &AppWindow, state: &Shared, context: &Rc<Context>) {
 pub fn sync(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
     let cats = ui.global::<Cats>();
     let load = context.catalogs.cats();
+    let bodies = context.bodies();
+    let moved = state.try_borrow_mut().is_ok_and(|mut held| mem::replace(&mut held.aimed, bodies) != bodies);
 
     match &load {
         Load::Ready(found) => {
             let fresh = state.borrow().cats.as_ref().is_none_or(|held| !Arc::ptr_eq(held, found));
+
+            if !fresh && moved && state.borrow().selected.is_some() && (ui.global::<Shell>().get_page() == Page::Cats || ui.global::<crate::Sandbox>().get_unit_open()) {
+                refresh(ui, state, context);
+            }
 
             if fresh {
                 let entries: Vec<Entry> = found.iter().map(|cat| Entry { id: cat.id, banner: cat.image_path.clone(), tooltip: tooltip(cat).into() }).collect();

@@ -193,6 +193,7 @@ pub trait Host {
     fn outdated_watch(&self, watch: Box<dyn Fn()>);
     fn reload(&self);
     fn file_check(&self, seconds: Option<u32>);
+    fn scan_ahead(&self, config: ScannerConfig);
     fn mods(&self, command: mods::ModCommand, report: Report) -> Pending<Result<mods::ModState, Fault>>;
     fn edit(&self, command: edit::EditCommand, report: Report) -> Pending<Result<edit::EditState, Fault>>;
     fn studio(&self, command: studio::StudioCommand) -> Pending<Result<studio::StudioShelf, Fault>>;

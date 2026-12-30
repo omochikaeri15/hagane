@@ -423,6 +423,10 @@ pub(crate) fn command(engine: &Rc<Engine>, command: BattleCommand) {
     }
 }
 
+pub(crate) fn engaged() -> bool {
+    ARENA.with(|slot| slot.try_borrow().map_or(true, |arena| arena.as_ref().is_some_and(|arena| arena.session.phase() != Phase::Idle)))
+}
+
 pub(crate) fn remount() {
     with(|arena| {
         arena.session.refit();

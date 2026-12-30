@@ -170,21 +170,16 @@ pub fn App() -> Element {
         });
     });
 
-    let globals = context::provide(library, settings);
+    let catalogs = catalog::provide();
+    let globals = context::provide(library, settings, catalogs);
+    let scout = use_context::<Platform>();
+
+    use_hook(move || scout.host().scan_ahead(settings.peek().scanner_config(None)));
     let mut fonts_due = use_signal(|| false);
 
     use_effect(move || {
         if globals().is_some() && !*fonts_due.peek() {
             fonts_due.set(true);
-        }
-    });
-    let catalogs = catalog::provide();
-
-    use_effect(move || {
-        let bodies = catalogs.bodies();
-
-        if let Some(shared) = globals() {
-            shared.0.aim(bodies);
         }
     });
     export::provide();

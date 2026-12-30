@@ -260,6 +260,17 @@ impl WebHost {
         host
     }
 
+    fn tell(&self, request: Request, unencodable: &str) -> Result<(), Fault> {
+        let Some(link) = &self.link else {
+            return Ok(());
+        };
+        let id = link.next.get();
+
+        link.next.set(id.wrapping_add(1).max(HELLO + 1));
+
+        protocol::encode(&Call { id, request }).ok_or_else(|| Fault(unencodable.to_owned())).and_then(|bytes| link.post(Uint8Array::from(&bytes[..]).buffer(), None))
+    }
+
     fn call(&self, request: Request, report: Option<Report>) -> Pending<Result<Reply, Fault>> {
         self.call_with(request, report, None)
     }
@@ -1390,19 +1401,14 @@ impl Host for WebHost {
     }
 
     fn file_check(&self, seconds: Option<u32>) {
-        let Some(link) = &self.link else {
-            return;
-        };
-        let id = link.next.get();
-
-        link.next.set(id.wrapping_add(1).max(HELLO + 1));
-
-        let posted = protocol::encode(&Call { id, request: Request::Recheck(seconds) })
-            .ok_or_else(|| Fault("the file check interval could not be encoded".to_owned()))
-            .and_then(|bytes| link.post(Uint8Array::from(&bytes[..]).buffer(), None));
-
-        if let Err(fault) = posted {
+        if let Err(fault) = self.tell(Request::Recheck(seconds), "the file check interval could not be encoded") {
             warn!("The file check interval could not be posted: {fault}");
+        }
+    }
+
+    fn scan_ahead(&self, config: ScannerConfig) {
+        if let Err(fault) = self.tell(Request::Ahead(config), "the scan settings could not be encoded") {
+            warn!("The lists could not be asked for ahead of their pages: {fault}");
         }
     }
 

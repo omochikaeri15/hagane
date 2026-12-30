@@ -161,11 +161,13 @@ impl Catalogs {
 
     pub fn load_cats(&self, window: &AppWindow, engine: &Engine, config: ScannerConfig) {
         self.start(window, engine, Kind::Cats, config.clone());
+        self.start(window, engine, Kind::Enemies, config.clone());
         self.start(window, engine, Kind::Stages, config);
     }
 
     pub fn load_enemies(&self, window: &AppWindow, engine: &Engine, config: ScannerConfig) {
         self.start(window, engine, Kind::Enemies, config.clone());
+        self.start(window, engine, Kind::Cats, config.clone());
         self.start(window, engine, Kind::Stages, config);
     }
 

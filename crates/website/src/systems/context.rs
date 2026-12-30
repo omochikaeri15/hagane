@@ -12,6 +12,7 @@ use foundry::systems::combat::{Bodies, NameBook};
 use foundry::systems::treasure::{Bonus, Catalog};
 use foundry::Vault;
 
+use crate::systems::catalog::Catalogs;
 use crate::systems::library::{Core, Library};
 
 pub(crate) struct Globals {
@@ -25,9 +26,18 @@ pub(crate) struct Globals {
 }
 
 #[derive(Clone)]
-pub(crate) struct Shared(pub(crate) Rc<Globals>);
+pub(crate) struct Shared(pub(crate) Rc<Globals>, Bodies);
 
 impl PartialEq for Shared {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0) && self.1 == other.1
+    }
+}
+
+#[derive(Clone)]
+struct Built(Rc<Globals>);
+
+impl PartialEq for Built {
     fn eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
     }
@@ -49,10 +59,6 @@ impl Globals {
         self.core.vault()
     }
 
-    pub(crate) fn aim(&self, bodies: Bodies) {
-        self.bodies.set(bodies);
-    }
-
     pub(crate) fn bodies(&self) -> Bodies {
         self.bodies.get()
     }
@@ -62,8 +68,17 @@ impl Globals {
     }
 }
 
-pub(crate) fn provide(library: Library, settings: Signal<Settings>) -> Memo<Option<Shared>> {
-    let globals = use_memo(move || library.tables().map(|core| Shared(Rc::new(Globals::build(core, &settings.read())))));
+pub(crate) fn provide(library: Library, settings: Signal<Settings>, catalogs: Catalogs) -> Memo<Option<Shared>> {
+    let built = use_memo(move || library.tables().map(|core| Built(Rc::new(Globals::build(core, &settings.read())))));
+    let globals = use_memo(move || {
+        let bodies = catalogs.bodies();
+
+        built().map(|built| {
+            built.0.bodies.set(bodies);
+
+            Shared(built.0, bodies)
+        })
+    });
 
     use_context_provider(|| globals);
 

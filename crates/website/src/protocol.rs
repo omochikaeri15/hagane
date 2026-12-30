@@ -69,6 +69,7 @@ pub(crate) enum Request {
     Edit(EditCommand),
     Studio(StudioCommand),
     Recheck(Option<u32>),
+    Ahead(ScannerConfig),
 }
 
 #[derive(Serialize, Deserialize)]

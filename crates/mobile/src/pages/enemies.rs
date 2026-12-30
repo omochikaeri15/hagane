@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::mem;
 use std::path::Path;
 use std::rc::Rc;
 use std::time::Instant;
@@ -18,7 +19,7 @@ use foundry::systems::combat::lens::{self, Lens, Pace, MODES, ONE_HIT};
 use foundry::systems::combat::registry::{
     DisplayGroup, Magnification, STAT_ATK_CYCLE, STAT_ATTACK, STAT_CASH_DROP, STAT_DPS, STAT_HITPOINTS, STAT_KNOCKBACKS, STAT_RANGE, STAT_SPEED, StatContext, get_display_def,
 };
-use foundry::systems::combat::{RenderContext, present_identities};
+use foundry::systems::combat::{Bodies, RenderContext, present_identities};
 use foundry::systems::loadout::Export;
 use foundry::systems::treasure::Bonus;
 
@@ -73,6 +74,7 @@ pub struct State {
     magnification: Magnification,
     peaks: Option<Rc<Peaks>>,
     peaked: Option<u32>,
+    aimed: Bodies,
     search: String,
     filter: EnemyFilterState,
     stats: HashMap<u32, Option<Entity>>,
@@ -136,6 +138,7 @@ impl State {
             magnification: Magnification::default(),
             peaks: None,
             peaked: None,
+            aimed: Bodies::default(),
             search: String::new(),
             filter: EnemyFilterState::default(),
             stats: HashMap::new(),
@@ -439,12 +442,18 @@ fn sync(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
     let enemies = ui.global::<Enemies>();
     let load = context.catalogs.enemies();
     let surveyed = adopt_peaks(state, context);
+    let bodies = context.bodies();
+    let moved = state.try_borrow_mut().is_ok_and(|mut held| mem::replace(&mut held.aimed, bodies) != bodies);
 
     match &load {
         Load::Ready(found) => {
             let fresh = state.borrow().enemies.as_ref().is_none_or(|held| !Arc::ptr_eq(held, found));
 
             if !fresh {
+                if moved && state.borrow().selected.is_some() && ui.global::<Shell>().get_page() == Page::Enemies {
+                    refresh(ui, state, context);
+                }
+
                 if surveyed {
                     write_peak(ui, state);
                 }
