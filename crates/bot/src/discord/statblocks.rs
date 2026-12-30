@@ -66,7 +66,7 @@ impl Sheet {
         let page = Page::tagged(parts.next()?)?;
         let versus = Versus::from_bits(u32::from_str_radix(parts.next()?, 16).ok()?);
         let lens = grammar::lens_tagged(parts.next()?)?;
-        let orbs = parts.next().map(orbs::tagged).unwrap_or_default();
+        let orbs = orbs::tagged(parts.next()?);
 
         Some((tag, Self { owner, id, form, level, talents, page, versus, lens, orbs }))
     }

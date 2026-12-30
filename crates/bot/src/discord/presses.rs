@@ -308,45 +308,11 @@ pub(super) async fn on_modal(ctx: &serenity::Context, form: &serenity::ModalInte
         return Ok(());
     }
 
-    let Some((tag, mut sheet)) = Sheet::read(&form.data.custom_id) else { return Ok(()) };
+    let Some((tag, sheet)) = Sheet::read(&form.data.custom_id) else { return Ok(()) };
 
-    if form.user.id.get() != sheet.owner {
+    if form.user.id.get() != sheet.owner || tag != "sv" {
         return Ok(());
     }
 
-    let typed = typed(form);
-
-    match tag {
-        "sv" => return on_level(ctx, form, data, sheet, &typed).await,
-        "sm" => {}
-        _ => return Ok(()),
-    }
-
-    let prefs = data.book.get(sheet.owner);
-    let Some((_guard, library)) = open(data, &prefs.language).await? else { return Ok(()) };
-    let Some(cat) = library.cat(sheet.id) else { return Ok(()) };
-    let words: Vec<&str> = typed.split_whitespace().collect();
-
-    form.create_response(ctx, serenity::CreateInteractionResponse::Acknowledge).await?;
-
-    sheet.talents = if words.is_empty() {
-        None
-    } else {
-        match talents::levels(&library, cat, &grammar::talents_of(&words)) {
-            Ok(levels) => talents::encoded(&levels, cat.talent_data.as_ref().map_or(0, |held| held.groups.len())),
-            Err(trouble) => {
-                let notice = serenity::CreateInteractionResponseFollowup::new().content(format!("{}\n{}", trouble.told(prefs.prose), talents::listed(&library, cat, None))).ephemeral(true);
-
-                form.create_followup(ctx, notice).await?;
-                return Ok(());
-            }
-        }
-    };
-
-    if let Some(edit) = redrawn(data, &sheet).await? {
-        followed(data, form, Dialed::Sheet(sheet));
-        form.edit_response(ctx, edit).await?;
-    }
-
-    Ok(())
+    on_level(ctx, form, data, sheet, &typed(form)).await
 }
