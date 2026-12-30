@@ -216,6 +216,7 @@ fn card(draft: &Draft, index: usize, dimmed: bool) -> Element<'_, Message> {
     let slots = span(face);
 
     let field = match face {
+        Face::Number if draft.tuned(index) => track_field(draft, index),
         Face::Toggle(current) => toggle_field(index, current),
         Face::Choice(options, current) => choice_field(index, options, current),
         Face::Disabled(reason) => disabled_field(reason),
@@ -291,6 +292,20 @@ fn number_field(draft: &Draft, index: usize) -> Element<'_, Message> {
         .padding(FIELD_INSET)
         .align_x(Horizontal::Center)
         .style(theme::rounded_input)
+        .into()
+}
+
+fn track_field(draft: &Draft, index: usize) -> Element<'_, Message> {
+    let label = theme::centered_text(draft.held(index))
+        .size(INPUT_SIZE)
+        .width(Length::Fill)
+        .wrapping(text::Wrapping::None);
+
+    button(label)
+        .width(Length::Fill)
+        .padding(FIELD_INSET)
+        .style(theme::neutral_button)
+        .on_press(Message::Jukebox(index))
         .into()
 }
 

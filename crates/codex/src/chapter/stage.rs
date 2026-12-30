@@ -1,5 +1,6 @@
 mod background;
 mod battleground;
+pub mod castle;
 mod certification_preset;
 mod charagroup;
 mod continuation;

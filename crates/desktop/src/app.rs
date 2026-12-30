@@ -687,6 +687,8 @@ impl HaganeApp {
             subs.push(iced::time::every(animation::PLAYING_TICK).map(|_| Message::Editor(editor::Message::PortraitTick)));
         }
 
+        subs.push(self.editor.subscription().map(Message::Editor));
+
         if self.sandbox_state.transitioning() {
             subs.push(
                 iced::time::every(host::STEP_TIME)
@@ -2289,6 +2291,8 @@ impl HaganeApp {
                     .editor
                     .update(msg, &self.vault.vfs, &mut self.studio_state)
                     .map(Message::Editor);
+
+                let task = Task::batch([task, self.editor.furnish(&self.vault, self.density).map(Message::Editor)]);
 
                 if self.editor.take_refused() {
                     self.refuse();

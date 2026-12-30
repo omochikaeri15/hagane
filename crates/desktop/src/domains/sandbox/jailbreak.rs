@@ -26,12 +26,12 @@ use crate::common::feedback::{Slot as Confirm, CONFIRM_SHORT_LABEL};
 use crate::common::header_icon;
 use crate::domains::cat::{self, Picked};
 use crate::editor;
-use crate::widget::{fallback_icon, hover_hint, list_row, popup, smooth_scroll};
+use crate::widget::{chip, fallback_icon, hover_hint, list_row, popup, smooth_scroll};
 
 use super::combos;
 use crate::common::glyphs::Clipper;
 
-use super::lineup::{cell_badge, cell_frame, cell_outline, deck_card, name_clipper, Landing, Metrics, BADGE_SIZE, CARD_GAP, GHOST_ALPHA, LEFT_WIDTH, LEVEL_SIZE, NAME_SIZE, PANEL_PADDING, RIGHT_WIDTH, RIPE, SAVED_GAP, SAVED_PADDING, SLACK, TOP_PAD};
+use super::lineup::{cell_frame, cell_outline, deck_card, name_clipper, Landing, Metrics, BADGE_SIZE, CARD_GAP, GHOST_ALPHA, LEFT_WIDTH, LEVEL_SIZE, NAME_SIZE, PANEL_PADDING, RIGHT_WIDTH, RIPE, SAVED_GAP, SAVED_PADDING, SLACK, TOP_PAD};
 
 const GLOBAL_POPUP: popup::Spec = popup::Spec::new(popup::Kind::SandboxJailbreakGlobal, Size::new(700.0, 480.0));
 const CAT_POPUP: popup::Spec = popup::Spec::new(popup::Kind::SandboxJailbreakCat, Size::new(700.0, 480.0));
@@ -1022,7 +1022,7 @@ impl State {
         );
         let (level, plus) = member.levels(None);
         let shown = if plus > 0 { format!("Lv{level}+{plus}") } else { format!("Lv{level}") };
-        let badge = container(cell_badge(shown, metrics.text(BADGE_SIZE))).width(Length::Fill).height(Length::Fill).align_x(Horizontal::Right).align_y(Vertical::Top);
+        let badge = container(chip(shown, metrics.text(BADGE_SIZE))).width(Length::Fill).height(Length::Fill).align_x(Horizontal::Right).align_y(Vertical::Top);
         let mut tile = stack![container(face).width(width).height(height).style(frame)].width(width).height(height);
 
         if flagged {
@@ -1032,7 +1032,7 @@ impl State {
         tile = tile.push(badge);
 
         if self.run.registered.contains(&member.id) {
-            let registered = cell_badge(rules::REGISTERED.to_owned(), metrics.text(BADGE_SIZE));
+            let registered = chip(rules::REGISTERED.to_owned(), metrics.text(BADGE_SIZE));
 
             tile = tile.push(container(registered).width(Length::Fill).height(Length::Fill).align_x(Horizontal::Left).align_y(Vertical::Top));
         }

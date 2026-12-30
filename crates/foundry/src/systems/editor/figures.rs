@@ -1396,6 +1396,20 @@ impl Draft {
         self.plan.schema.index_of(field).and_then(|index| self.cells.get(index).copied())
     }
 
+    pub fn tuned(&self, index: usize) -> bool {
+        self.plan.subject() == Subject::MapStage
+            && self.plan.values == EditorMode::Resolved
+            && self.plan.schema.field(index).is_some_and(|field| mapdata::TRACK_FIELDS.contains(&field))
+            && matches!(self.face(index), Face::Number)
+    }
+
+    pub fn held(&self, index: usize) -> String {
+        let (schema, values) = (self.plan.schema, self.plan.values);
+        let raw = self.cells.get(index).copied().unwrap_or_default();
+
+        format_scaled(self.rule(index).to_display(schema.to_display(index, raw, values), values), schema.decimals(index))
+    }
+
     pub fn address(&self) -> Address {
         self.keyed.map_or(self.plan.address, Address::Keyed)
     }

@@ -19,9 +19,11 @@ mod portrait;
 mod preset;
 mod records;
 mod roster;
+mod scenery;
 mod sheet;
 mod treasure;
 mod ground;
+mod jukebox;
 mod menu;
 mod registry;
 mod figures;
@@ -33,8 +35,9 @@ use std::io::{self, Read};
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 
-use iced::{Element, Point, Size, Task};
+use iced::{Element, Point, Size, Subscription, Task};
 use tracing::{info, trace, warn};
 
 use foundry::domains::cat::animation as cat_animation;
@@ -53,7 +56,7 @@ use foundry::systems::editor::plans::*;
 use foundry::systems::editor::maker::{self, Making, Offer, Offers as MakeTarget};
 use foundry::systems::editor::{self as core};
 use foundry::systems::addons::ffmpeg::{self, audio as sound};
-use foundry::Vfs;
+use foundry::{Vault, Vfs};
 use codex::graphics::tools::crash::Side;
 
 use crate::app::state::SandboxTab;
@@ -150,6 +153,7 @@ struct GroundTarget {
     label: String,
     unlocked: bool,
     active_mod: Option<String>,
+    castle: Option<u32>,
 }
 
 struct ChannelTarget {
@@ -356,6 +360,9 @@ pub enum Message {
     Exported(Exported),
     Figures(Seat, figures::Subject, figures::Message),
     Ground(Seat, ground::Message),
+    Scenery(scenery::Message),
+    Castles(scenery::Message),
+    Jukebox(jukebox::Message),
     Prose(Seat, prose::Subject, prose::Message),
     Find(finder::Message),
     Artwork(artwork::Message),
@@ -1059,6 +1066,9 @@ pub(crate) struct State {
     failed: Slot<Trail>,
     banks: Box<[Bank]>,
     finder: finder::State,
+    scenery: Box<scenery::State>,
+    castles: Box<scenery::State>,
+    jukebox: Box<jukebox::State>,
     synced: Option<Key>,
     barred: bool,
     refused: bool,
@@ -1077,6 +1087,9 @@ impl Default for State {
             failed: Slot::default(),
             banks: (0..SEATS).map(|_| Bank::default()).collect(),
             finder: finder::State::default(),
+            scenery: Box::new(scenery::State::new(scenery::Shelf::Backgrounds)),
+            castles: Box::new(scenery::State::new(scenery::Shelf::Castles)),
+            jukebox: Box::default(),
             synced: None,
             barred: false,
             refused: false,
@@ -1197,6 +1210,47 @@ impl State {
                 bank.unpin();
 
                 task
+            }
+            Message::Figures(seat, subject, figures::Message::Jukebox(index)) => {
+                if let Some(title) = self.banks[seat.slot()].figures[subject.slot()].caption(index) {
+                    self.jukebox.open(jukebox::Aim { seat, subject, index }, title, vfs);
+                }
+
+                Task::none()
+            }
+            Message::Ground(seat, ground::Message::Gallery(row, column, picture)) => {
+                let aim = scenery::Aim { seat, row, column };
+
+                match picture {
+                    ground::Picture::Background => self.scenery.open(aim, None, vfs),
+                    ground::Picture::Castle => self.castles.open(aim, self.banks[seat.slot()].ground.castle(), vfs),
+                }
+
+                Task::none()
+            }
+            Message::Castles(msg) => {
+                let aim = self.castles.aim();
+
+                match self.castles.update(msg).zip(aim) {
+                    Some((id, aim)) => self.update(Message::Ground(aim.seat, ground::Message::Changed(aim.row, aim.column, id.to_string())), vfs, studio),
+                    None => Task::none(),
+                }
+            }
+            Message::Scenery(msg) => {
+                let aim = self.scenery.aim();
+
+                match self.scenery.update(msg).zip(aim) {
+                    Some((id, aim)) => self.update(Message::Ground(aim.seat, ground::Message::Changed(aim.row, aim.column, id.to_string())), vfs, studio),
+                    None => Task::none(),
+                }
+            }
+            Message::Jukebox(msg) => {
+                let aim = self.jukebox.aim();
+
+                match self.jukebox.update(msg, vfs).zip(aim) {
+                    Some((id, aim)) => self.update(Message::Figures(aim.seat, aim.subject, figures::Message::Changed(aim.index, id.to_string())), vfs, studio),
+                    None => Task::none(),
+                }
             }
             Message::Figures(seat, subject, msg) => {
                 let bank = &mut self.banks[seat.slot()];
@@ -1453,6 +1507,12 @@ impl State {
             if let Some(view) = slot.view(window, cap, used, &app.cat_state.data.cats, &app.vault, &app.names) {
                 views.push((slot.raised(), figures::kind(subject), view.map(move |inner| Message::Figures(seat, subject, inner))));
             }
+
+            if let Some(aim) = self.jukebox.aim().filter(|aim| aim.seat == seat && aim.subject == subject)
+                && let Some(view) = self.jukebox.view(window, slot.held(aim.index))
+            {
+                views.push((self.jukebox.raised(), jukebox::kind(), view.map(Message::Jukebox)));
+            }
         }
 
         if pinned || scene(app) == Page::Stages {
@@ -1464,6 +1524,18 @@ impl State {
 
             if let Some(view) = bank.ground.picker_view(window, enemies) {
                 views.push((bank.ground.raised() + 1, ground::pick_kind(), view.map(move |inner| Message::Ground(seat, inner))));
+            }
+
+            if let Some(aim) = self.scenery.aim().filter(|aim| aim.seat == seat)
+                && let Some(view) = self.scenery.view(window, bank.ground.held(aim.row, aim.column))
+            {
+                views.push((self.scenery.raised(), scenery::Shelf::Backgrounds.kind(), view.map(Message::Scenery)));
+            }
+
+            if let Some(aim) = self.castles.aim().filter(|aim| aim.seat == seat)
+                && let Some(view) = self.castles.view(window, bank.ground.held(aim.row, aim.column))
+            {
+                views.push((self.castles.raised(), scenery::Shelf::Castles.kind(), view.map(Message::Castles)));
             }
         }
 
@@ -1564,7 +1636,7 @@ impl State {
             .into_iter()
             .map(prose::Subject::kind)
             .chain(figures::SUBJECTS.into_iter().map(figures::kind))
-            .chain([ground::kind(), ground::pick_kind(), finder::kind(), artwork::kind(), portrait::kind(), nameplate::kind(), sheet::kind(), ledger::kind(), records::kind(), preset::kind(), group::kind(), treasure::kind(), gift::kind(), filter::kind(), evolve::kind(), roster::kind(), captions::kind(), catfruit::kind(), maplayout::kind(), dungeon::kind(), unused::kind(), audio::kind(), cuts::kind(), logins::kind()])
+            .chain([ground::kind(), ground::pick_kind(), scenery::Shelf::Backgrounds.kind(), scenery::Shelf::Castles.kind(), jukebox::kind(), finder::kind(), artwork::kind(), portrait::kind(), nameplate::kind(), sheet::kind(), ledger::kind(), records::kind(), preset::kind(), group::kind(), treasure::kind(), gift::kind(), filter::kind(), evolve::kind(), roster::kind(), captions::kind(), catfruit::kind(), maplayout::kind(), dungeon::kind(), unused::kind(), audio::kind(), cuts::kind(), logins::kind()])
             .collect()
     }
 
@@ -1680,6 +1752,48 @@ impl State {
         if seat == Seat::Mods {
             bank.unpin();
         }
+
+        for gallery in [&mut self.scenery, &mut self.castles] {
+            if gallery.aim().is_some_and(|aim| aim.seat != seat) {
+                gallery.close();
+            }
+        }
+
+        if self.jukebox.aim().is_some_and(|aim| aim.seat != seat) {
+            self.jukebox.close();
+        }
+
+        self.settle();
+    }
+
+    fn settle(&mut self) {
+        for gallery in [&mut self.scenery, &mut self.castles] {
+            if gallery.aim().is_some_and(|aim| !self.banks[aim.seat.slot()].ground.drafting()) {
+                gallery.close();
+            }
+        }
+
+        if self.castles.aim().is_some_and(|aim| self.banks[aim.seat.slot()].ground.castle().is_none()) {
+            self.castles.close();
+        }
+
+        if self.jukebox.aim().is_some_and(|aim| !self.banks[aim.seat.slot()].figures[aim.subject.slot()].drafting()) {
+            self.jukebox.close();
+        }
+    }
+
+    pub(crate) fn furnish(&mut self, vault: &Arc<Vault>, density: f32) -> Task<Message> {
+        self.settle();
+
+        Task::batch([
+            self.scenery.furnish(vault, density).map(Message::Scenery),
+            self.castles.furnish(vault, density).map(Message::Castles),
+            self.jukebox.furnish(vault).map(Message::Jukebox),
+        ])
+    }
+
+    pub(crate) fn subscription(&self) -> Subscription<Message> {
+        self.jukebox.subscription().map(Message::Jukebox)
     }
 
     pub(crate) fn finding(&self) -> bool {
@@ -2419,6 +2533,7 @@ fn ground_source(app: &HaganeApp, focus: &Focus) -> Option<GroundTarget> {
         mod_copy,
         unlocked: focus.unlocked,
         active_mod,
+        castle: ground::castle(chosen),
     })
 }
 
@@ -3200,6 +3315,7 @@ fn current_ground(app: &HaganeApp, focus: &Focus) -> Option<ground::Plan> {
         target.game,
         target.active_mod,
         app.settings.files.editor_mode,
+        target.castle,
     ))
 }
 
@@ -3412,7 +3528,7 @@ fn pick_plan(app: &HaganeApp, pick: &Pick, values: EditorMode) -> Option<Planned
         Pane::Ground => {
             let target = ground_source(app, focus)?;
 
-            Some(Planned::Ground(ground::plan(target.label, target.file, target.game, target.active_mod, values)))
+            Some(Planned::Ground(ground::plan(target.label, target.file, target.game, target.active_mod, values, target.castle)))
         }
         Pane::Artwork(_) => {
             let target = focus.active_mod.clone()?;

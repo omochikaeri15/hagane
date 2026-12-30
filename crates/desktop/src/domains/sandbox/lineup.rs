@@ -38,7 +38,7 @@ use crate::common::SpriteSheet;
 use crate::domains::cat::{self, Picked};
 use crate::editor;
 use crate::widget::statblock_export::copy_to_clipboard;
-use crate::widget::{list_row, popup, roster_list, scrim, smooth_scroll, subsection};
+use crate::widget::{chip, list_row, popup, roster_list, scrim, smooth_scroll, subsection, CHIP_FILL, CHIP_SIZE};
 
 use super::combos;
 
@@ -75,14 +75,14 @@ pub(super) const SMALLEST: f32 = 0.45;
 const TEXT_FLOOR: f32 = 0.8;
 
 pub(super) const LEVEL_SIZE: f32 = 11.0;
-pub(super) const BADGE_SIZE: f32 = 12.0;
+pub(super) const BADGE_SIZE: f32 = CHIP_SIZE;
 const COST_SIZE: f32 = 12.0;
 const BARRED_SHADE: f32 = 0.6;
 const ORB_SIZE: f32 = 26.0;
 const COIN_SIZE: f32 = 18.0;
 const ORB_STEP: f32 = 0.55;
 const NP_ICON: &str = "gatyaitemD_07_f.png";
-const BADGE_FILL: f32 = 0.62;
+const BADGE_FILL: f32 = CHIP_FILL;
 pub(super) const GHOST_ALPHA: f32 = 0.75;
 const EMPTY_FILL: f32 = 0.07;
 pub(super) const NAME_SIZE: f32 = 13.0;
@@ -320,14 +320,6 @@ pub(super) fn cell_frame(aimed: bool) -> impl Fn(&Theme) -> container::Style {
 
 pub(super) fn cell_outline(theme: &Theme) -> container::Style {
     container::Style { border: Border::default().rounded(6.0).width(2.0).color(theme.palette().danger), ..container::Style::default() }
-}
-
-pub(super) fn cell_badge<'a, M: 'a>(shown: String, size: f32) -> iced::widget::Container<'a, M> {
-    container(theme::bold_text(shown).size(size).color(Color::WHITE)).padding([1, 6]).style(|_: &Theme| container::Style {
-        background: Some(Color { a: BADGE_FILL, ..Color::BLACK }.into()),
-        border: Border::default().rounded(6.0),
-        ..container::Style::default()
-    })
 }
 
 pub(super) fn deck_card<'a, M: 'a>(metrics: Metrics, bench_note: &'a str, actions: Option<Element<'a, M>>, mut cell: impl FnMut(Cell) -> Element<'a, M>) -> Element<'a, M> {
@@ -1410,7 +1402,7 @@ impl State {
             (levels, None) => levels,
         };
         let shown = if plus > 0 { format!("Lv{level}+{plus}") } else { format!("Lv{level}") };
-        let badge = cell_badge(shown, metrics.text(BADGE_SIZE));
+        let badge = chip(shown, metrics.text(BADGE_SIZE));
 
         let orb_size = ORB_SIZE * metrics.scale;
         let spread = self.worn(member).count().saturating_sub(1) as f32 * orb_size * ORB_STEP + orb_size;

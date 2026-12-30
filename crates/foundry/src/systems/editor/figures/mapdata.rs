@@ -7,6 +7,8 @@ pub const NOTICE: &str = "The cells above apply to every stage of the map, and a
 
 pub const MAP_HEADER_LINES: usize = 2;
 
+pub const TRACK_FIELDS: [&str; 2] = ["init_track", "boss_track"];
+
 // codex publishes `absent -1` for the whole header table, which is the value a *cell*
 // reads as when the column is missing -- not the value the field resolves to. The two
 // disagree for cost_type, whose struct default is Energy and whose own tests assert an

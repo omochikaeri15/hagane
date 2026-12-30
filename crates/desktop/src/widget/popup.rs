@@ -231,6 +231,9 @@ pub enum Kind {
     EnemyGlossary,
     Battleground,
     EnemyPick,
+    BackgroundPick,
+    CastlePick,
+    MusicPick,
     Animator,
     StudioManage,
     StudioOnion,
@@ -273,7 +276,7 @@ pub enum Kind {
     ModNotice,
 }
 
-pub(crate) const KIND_COUNT: usize = 195;
+pub(crate) const KIND_COUNT: usize = 198;
 
 const KINDS: [Kind; KIND_COUNT] = [
     Kind::CatFilter,
@@ -430,6 +433,9 @@ const KINDS: [Kind; KIND_COUNT] = [
     Kind::EnemyGlossary,
     Kind::Battleground,
     Kind::EnemyPick,
+    Kind::BackgroundPick,
+    Kind::CastlePick,
+    Kind::MusicPick,
     Kind::Animator,
     Kind::UtilityAnimationSettings,
     Kind::StudioManage,
@@ -631,6 +637,9 @@ impl Kind {
             Self::EnemyGlossary => "enemy_glossary",
             Self::Battleground => "battleground",
             Self::EnemyPick => "enemy_pick",
+            Self::BackgroundPick => "background_pick",
+            Self::CastlePick => "castle_pick",
+            Self::MusicPick => "music_pick",
             Self::Animator => "animator",
             Self::StudioManage => "studio_manage",
             Self::StudioOnion => "studio_onion",

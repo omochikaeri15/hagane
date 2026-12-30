@@ -354,6 +354,7 @@ pub enum Message {
     Picked(usize, i32),
     Scrolled(f32),
     Picker(Option<usize>),
+    Jukebox(usize),
     CommentChanged(String),
     SearchChanged(String),
     HuntChanged(String),
@@ -397,6 +398,14 @@ impl State {
     fn reload(&mut self, plan: Plan, vfs: &Vfs) {
         self.draft = Draft::load(plan, vfs);
         self.pinned = self.draft.as_ref().and_then(Draft::pin);
+    }
+
+    pub(super) fn held(&self, index: usize) -> Option<u32> {
+        self.draft.as_ref().and_then(|draft| draft.held(index).parse().ok())
+    }
+
+    pub(super) fn caption(&self, index: usize) -> Option<String> {
+        self.draft.as_ref().map(|draft| draft.label(index).into_owned())
     }
 
     pub(super) fn relocalize(&self) {
@@ -515,6 +524,7 @@ impl State {
                 self.hunt.clear();
                 self.offset = 0.0;
             }
+            Message::Jukebox(_) => {}
             Message::Aimed(address) => {
                 let Some(draft) = self.draft.as_mut().filter(|draft| draft.aimed() != address) else {
                     return Task::none();

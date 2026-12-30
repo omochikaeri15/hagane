@@ -1,8 +1,11 @@
+use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::path::Path;
 use std::time::Duration;
 
 use codex::files::{sound, Caf};
+
+use crate::Vfs;
 
 pub const TICK: Duration = Duration::from_millis(33);
 pub const STEPS: i32 = 1000;
@@ -78,6 +81,38 @@ pub fn plays(path: &Path) -> bool {
     path.extension()
         .and_then(OsStr::to_str)
         .is_some_and(|extension| extension.eq_ignore_ascii_case(sound::MUSIC) || extension.eq_ignore_ascii_case(sound::EFFECT))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Song {
+    pub id: u32,
+    pub file: String,
+}
+
+const SONG_LEADS: [&str; 11] = ["snd", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+
+fn numbered(name: &str) -> Option<u32> {
+    let (stem, extension) = name.rsplit_once('.')?;
+
+    if !extension.eq_ignore_ascii_case(sound::MUSIC) {
+        return None;
+    }
+
+    let digits = stem.strip_prefix(SONG_LEADS[0]).unwrap_or(stem);
+
+    if digits.is_empty() || !digits.bytes().all(|digit| digit.is_ascii_digit()) {
+        return None;
+    }
+
+    digits.parse().ok()
+}
+
+pub fn songs(vfs: &Vfs) -> Vec<Song> {
+    let ids: BTreeSet<u32> = SONG_LEADS.iter().flat_map(|lead| vfs.glob(lead)).filter_map(|name| numbered(&name)).collect();
+
+    ids.into_iter()
+        .filter_map(|id| sound::names(id, sound::MUSIC).into_iter().find(|name| vfs.find(name.as_str()).is_some()).map(|file| Song { id, file }))
+        .collect()
 }
 
 pub fn length(bytes: &[u8]) -> Option<Duration> {
@@ -228,6 +263,18 @@ mod tests {
         assert!(plays(Path::new("SND010.CAF")));
         assert!(!plays(Path::new("unit001.csv")));
         assert!(!plays(Path::new("ogg")));
+    }
+
+    // A song is listed under the id the game would open it by, so a look-alike name is not one.
+    #[test]
+    fn a_song_is_numbered_only_by_a_name_the_game_opens() {
+        assert_eq!(numbered("snd048.ogg"), Some(48));
+        assert_eq!(numbered("003.ogg"), Some(3));
+        assert_eq!(numbered("snd1204.OGG"), Some(1204));
+        assert_eq!(numbered("snd048.caf"), None);
+        assert_eq!(numbered("snd.ogg"), None);
+        assert_eq!(numbered("snd04b.ogg"), None);
+        assert_eq!(numbered("000_a.ogg"), None);
     }
 
     #[test]

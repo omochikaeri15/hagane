@@ -13,9 +13,10 @@ use foundry::Vfs;
 
 use crate::app::theme;
 use crate::common::fonts;
+use crate::systems::player;
 
 use crate::widget::picture;
-use super::{both_ways, player, EMPTY_TEXT_SIZE, TEXT_SIZE};
+use super::{both_ways, EMPTY_TEXT_SIZE, TEXT_SIZE};
 
 const OVERSIZED_LABEL: &str = "File Too Large to Preview";
 const BINARY_LABEL: &str = "No Preview for Binary Files";

@@ -19,7 +19,7 @@ use crate::app::theme;
 use crate::common::fonts;
 use crate::systems::host::Audition;
 
-pub(super) use foundry::common::files::player::plays;
+pub(crate) use foundry::common::files::player::plays;
 
 const SCRUB_STEP: f32 = 1.0 / player::STEPS as f32;
 const LOOP_DROP: f32 = 1.0;
@@ -44,8 +44,16 @@ struct Track {
     refused: bool,
 }
 
+pub(crate) struct Look<'a> {
+    pub(crate) playing: bool,
+    pub(crate) refused: bool,
+    pub(crate) fraction: f32,
+    pub(crate) elapsed: &'a str,
+    pub(crate) total: &'a str,
+}
+
 #[derive(Default)]
-pub(super) struct State {
+pub(crate) struct State {
     audition: Audition,
     track: Option<Track>,
     repeat: Repeat,
@@ -54,7 +62,7 @@ pub(super) struct State {
 }
 
 impl State {
-    pub(super) fn open(&mut self, path: &Path) -> bool {
+    pub(crate) fn open(&mut self, path: &Path) -> bool {
         self.close();
 
         let Ok(bytes) = fs::read(path).inspect_err(|err| warn!(path = %path.display(), "sound read failed: {}", err)) else {
@@ -62,27 +70,34 @@ impl State {
         };
 
         let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+
+        self.load(name, Arc::from(bytes));
+
+        true
+    }
+
+    pub(crate) fn load(&mut self, name: String, bytes: Arc<[u8]>) {
+        self.close();
+
         let transport = Transport::new(player::length(&bytes));
 
         self.track = Some(Track {
             name,
-            bytes: Arc::from(bytes),
+            bytes,
             elapsed: transport.elapsed(),
             total: transport.total(),
             transport,
             refused: false,
         });
-
-        true
     }
 
-    pub(super) fn close(&mut self) {
+    pub(crate) fn close(&mut self) {
         self.audition.stop();
         self.track = None;
         self.ticked = None;
     }
 
-    pub(super) fn halt(&mut self) {
+    pub(crate) fn halt(&mut self) {
         self.audition.stop();
 
         if let Some(track) = &mut self.track {
@@ -91,7 +106,7 @@ impl State {
         }
     }
 
-    pub(super) fn subscription(&self) -> Subscription<Message> {
+    pub(crate) fn subscription(&self) -> Subscription<Message> {
         match self.track.as_ref().filter(|track| track.transport.playing()) {
             Some(track) if track.transport.swift() => window::frames().map(Message::Tick),
             Some(_) => iced::time::every(player::TICK).map(Message::Tick),
@@ -99,8 +114,24 @@ impl State {
         }
     }
 
-    pub(super) fn update(&mut self, message: Message) {
+    pub(crate) fn update(&mut self, message: Message) {
         let Self { audition, track, repeat, loudness, ticked } = self;
+
+        match message {
+            Message::Repeat => {
+                *repeat = repeat.toggled();
+                audition.repeat(repeat.looped());
+
+                return;
+            }
+            Message::Volume => {
+                *loudness = loudness.louder();
+                audition.tune(gain(*loudness));
+
+                return;
+            }
+            Message::Toggle | Message::Scrubbed(_) | Message::Released | Message::Tick(_) => {}
+        }
 
         let Some(track) = track else {
             return;
@@ -145,14 +176,7 @@ impl State {
                     audition.seek(target);
                 }
             }
-            Message::Repeat => {
-                *repeat = repeat.toggled();
-                audition.repeat(repeat.looped());
-            }
-            Message::Volume => {
-                *loudness = loudness.louder();
-                audition.tune(gain(*loudness));
-            }
+            Message::Repeat | Message::Volume => {}
             Message::Tick(_) => {
                 if audition.ended() {
                     audition.stop();
@@ -166,30 +190,45 @@ impl State {
         track.elapsed = track.transport.elapsed();
     }
 
-    pub(super) fn view(&self) -> Element<'_, Message> {
-        let Some(track) = &self.track else {
-            return space().into();
-        };
-
-        let glyph = if track.transport.playing() { fonts::PAUSE } else { fonts::PLAY };
+    pub(crate) fn strip<'a>(&'a self, look: Look<'a>) -> Element<'a, Message> {
+        let glyph = if look.playing { fonts::PAUSE } else { fonts::PLAY };
         let repeat_font = if self.repeat.symbol() { fonts::MISC_SYMBOLS } else { BOLD };
-        let scrub = slider(0.0..=1.0, track.transport.fraction(), Message::Scrubbed)
+        let scrub = slider(0.0..=1.0, look.fraction, Message::Scrubbed)
             .step(SCRUB_STEP)
             .on_release(Message::Released)
             .width(Length::Fill)
             .height(layout::PLAYER_HEIGHT);
 
         let (repeat_size, repeat_drop) = if self.repeat.symbol() { (layout::PLAYER_LOOP_SIZE, LOOP_DROP) } else { (layout::PLAYER_GLYPH_SIZE, 0.0) };
-        let scrubber = row![time(&track.elapsed), scrub, time(&track.total)].spacing(layout::PLAYER_SCRUB_GAP).align_y(Vertical::Center).width(Length::Fill);
+        let scrubber = row![time(look.elapsed), scrub, time(look.total)].spacing(layout::PLAYER_SCRUB_GAP).align_y(Vertical::Center).width(Length::Fill);
 
-        let bar = row![
-            control(glyph, fonts::MISC_SYMBOLS, layout::PLAYER_GLYPH_SIZE, layout::PLAYER_BUTTON_WIDTH).on_press_maybe((!track.refused).then_some(Message::Toggle)),
+        row![
+            control(glyph, fonts::MISC_SYMBOLS, layout::PLAYER_GLYPH_SIZE, layout::PLAYER_BUTTON_WIDTH).on_press_maybe((!look.refused).then_some(Message::Toggle)),
             scrubber,
             lowered(self.repeat.label(), repeat_font, repeat_size, layout::PLAYER_BUTTON_WIDTH, repeat_drop).on_press(Message::Repeat),
             control(self.loudness.label(), Font::DEFAULT, layout::PLAYER_TEXT_SIZE, layout::PLAYER_VOLUME_WIDTH).on_press(Message::Volume),
         ]
             .spacing(layout::PLAYER_GAP)
-            .align_y(Vertical::Center);
+            .align_y(Vertical::Center)
+            .into()
+    }
+
+    pub(crate) fn bar(&self) -> Option<Element<'_, Message>> {
+        let track = self.track.as_ref()?;
+
+        Some(self.strip(Look {
+            playing: track.transport.playing(),
+            refused: track.refused,
+            fraction: track.transport.fraction(),
+            elapsed: &track.elapsed,
+            total: &track.total,
+        }))
+    }
+
+    pub(crate) fn view(&self) -> Element<'_, Message> {
+        let Some(bar) = self.bar() else {
+            return space().into();
+        };
 
         let panel = container(bar)
             .max_width(layout::PLAYER_WIDTH)

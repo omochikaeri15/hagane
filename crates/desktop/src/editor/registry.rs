@@ -738,6 +738,7 @@ impl<'a> Payload<'a> {
                     target.game.clone(),
                     target_mod.clone(),
                     self.values,
+                    target.castle,
                 );
 
                 items.push((

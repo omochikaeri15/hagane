@@ -3,10 +3,12 @@ use std::fmt::Write as _;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use image::RgbaImage;
+use rayon::prelude::*;
 use codex::chapter::stage::{Background, BackgroundEntry};
-use codex::graphics::backdrop::{self, Assets, EffectRig, EffectsFile, Quad, Surface};
+use codex::graphics::backdrop::{self, Assets, Backdrop, Camera, EffectRig, EffectsFile, Quad, Screen, Surface};
 use codex::graphics::rig::{Animation, Model, SpriteSheet};
 use tracing::warn;
 
@@ -17,6 +19,8 @@ pub const TABLE: &str = "bg.csv";
 pub const DEFAULT_SEED: u32 = 100;
 pub const STAGE_WIDTH: i32 = 4000;
 pub const FRAME_RATE: u32 = 30;
+pub const STILL_SEED: u32 = 1000;
+pub const STILL_FRAME: u32 = 40;
 
 const REDIRECT_LIMIT: usize = 8;
 
@@ -115,6 +119,46 @@ pub struct Loaded {
     pub names: Names,
     pub watched: BTreeSet<String>,
     pub files: Vec<String>,
+}
+
+pub struct Still {
+    pub id: u32,
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+
+pub fn still(vfs: &Vfs, id: u32, width: u32) -> Result<Still, String> {
+    let loaded = load(vfs, id, &Overrides::default())?;
+    let mut scene = Backdrop::new(loaded.assets, Screen::default(), STAGE_WIDTH, STILL_SEED);
+
+    if scene.animated() {
+        (0..STILL_FRAME).for_each(|_| scene.tick());
+    }
+
+    let usual = Camera::default();
+    let camera = usual.rescaled(width.max(1) as f32 / usual.width);
+    let (width, height) = (camera.width.round().max(1.0) as u32, camera.height.round().max(1.0) as u32);
+    let camera = Camera { width: width as f32, height: height as f32, ..camera };
+    let quads = scene.render(camera);
+    let mut pixels = vec![0; width as usize * height as usize * 4];
+
+    paint(&mut pixels, width, height, &quads, |surface| scene.image(surface).map(Arc::clone));
+
+    Ok(Still { id, width, height, pixels })
+}
+
+pub fn stills(vfs: &Vfs, ids: &[u32], width: u32, emit: impl Fn(Still) + Sync, abort: &AtomicBool) {
+    ids.par_iter().for_each(|id| {
+        if abort.load(Ordering::Relaxed) {
+            return;
+        }
+
+        match still(vfs, *id, width) {
+            Ok(drawn) => emit(drawn),
+            Err(err) => warn!(id, "Background still could not be drawn: {}", err),
+        }
+    });
 }
 
 pub fn export_stem(id: u32) -> String {

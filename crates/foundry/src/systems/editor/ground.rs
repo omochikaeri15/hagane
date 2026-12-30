@@ -9,7 +9,7 @@ use crate::common::system::architecture;
 use crate::common::files::saving::Stamp;
 use crate::domains::mods;
 use crate::domains::settings::EditorMode;
-use crate::domains::stage::GlobalMapId;
+use crate::domains::stage::{GlobalMapId, GlobalStageId};
 use crate::Vfs;
 
 use super::figures::resolved::{Face, Rule, Toggle};
@@ -97,6 +97,17 @@ pub const LABELS: [&str; WIDTH] = [
 ];
 
 pub const HEAD_LABELS: [&str; 2] = ["Base ID", "No Continues"];
+
+pub const BACKGROUND_COLUMN: usize = 4;
+pub const BACKGROUND_TITLE: &str = "Background";
+pub const CASTLE_COLUMN: usize = 0;
+pub const CASTLE_TITLE: &str = "Enemy Base";
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Picture {
+    Background,
+    Castle,
+}
 
 pub const SETUP_LABELS: [&str; 10] = [
     "Width",
@@ -312,6 +323,7 @@ pub struct Plan {
     pub game: Option<PathBuf>,
     pub target_mod: Option<String>,
     pub values: EditorMode,
+    pub castle: Option<u32>,
 }
 
 impl Plan {
@@ -320,6 +332,7 @@ impl Plan {
             && self.game == other.game
             && self.target_mod == other.target_mod
             && self.values == other.values
+            && self.castle == other.castle
     }
 
     pub fn held(&self, vfs: &Vfs) -> Option<PathBuf> {
@@ -432,6 +445,24 @@ impl Draft {
 
     pub fn input(&self, row: usize, column: usize) -> &str {
         self.inputs.get(row).and_then(|held| held.get(column)).map_or("", String::as_str)
+    }
+
+    pub fn pictured(&self, row: usize, column: usize) -> Option<Picture> {
+        if self.plan.values != EditorMode::Resolved {
+            return None;
+        }
+
+        match (self.kind(row), column) {
+            (Kind::Setup, BACKGROUND_COLUMN) => Some(Picture::Background),
+            (Kind::Head, CASTLE_COLUMN) => self.plan.castle.map(|_| Picture::Castle),
+            _ => None,
+        }
+    }
+
+    pub fn shown(&self, row: usize, column: usize) -> String {
+        let kind = self.kind(row);
+
+        rule(kind, column).to_display(to_display(kind, column, self.reads(row, column), self.plan.values), self.plan.values).to_string()
     }
 
     pub fn edit(&mut self, row: usize, column: usize, typed: &str) {
@@ -925,8 +956,13 @@ pub fn plan(
     game: Option<PathBuf>,
     target_mod: Option<String>,
     values: EditorMode,
+    castle: Option<u32>,
 ) -> Plan {
-    Plan { label, file, game, target_mod, values }
+    Plan { label, file, game, target_mod, values, castle }
+}
+
+pub fn castle(chosen: &GlobalStageId) -> Option<u32> {
+    chosen.category.lists_castle().then_some(chosen.stage)
 }
 
 pub fn mark(plan: &Plan, vfs: &Vfs, reader: &mut Reader) -> Mark {
@@ -975,7 +1011,7 @@ pub fn planned(sources: &Sources<'_>, pick: &Pick, target: &str, values: EditorM
     };
     let label = chapter.into_iter().chain(named).chain(std::iter::once(held)).collect::<Vec<&str>>().join(super::SEPARATOR);
 
-    Some(plan(label, file, game, Some(target.to_owned()), values))
+    Some(plan(label, file, game, Some(target.to_owned()), values, castle(chosen)))
 }
 
 pub struct Bench {

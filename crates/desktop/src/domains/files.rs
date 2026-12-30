@@ -1,5 +1,4 @@
 mod body;
-mod player;
 mod tree;
 
 use std::borrow::Cow;

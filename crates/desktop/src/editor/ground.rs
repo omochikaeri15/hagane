@@ -23,6 +23,7 @@ pub enum Message {
     Hunted(String),
     Confirmed(u32),
     Picking(Option<usize>),
+    Gallery(usize, usize, Picture),
     Pick(crate::widget::popup::Message),
     Scrolled(f32),
     Sync,
@@ -279,6 +280,14 @@ impl State {
         }
     }
 
+    pub(super) fn castle(&self) -> Option<u32> {
+        self.draft.as_ref().and_then(|draft| draft.plan.castle)
+    }
+
+    pub(super) fn held(&self, row: usize, column: usize) -> Option<u32> {
+        self.draft.as_ref().and_then(|draft| draft.shown(row, column).parse().ok())
+    }
+
     pub(super) fn forget(&self, id: u32) {
         self.icons.borrow_mut().remove(&id);
     }
@@ -400,6 +409,7 @@ impl State {
                     self.pick_frame = crate::widget::popup::cascaded(1);
                 }
             }
+            Message::Gallery(..) => {}
             Message::Hunted(typed) => self.hunt = typed,
             Message::Pick(msg) => {
                 if self.pick_frame.update(msg, PICK_POPUP) {
@@ -834,6 +844,7 @@ fn band_fields<'a>(
             Some(column) => {
                 let held = match rule(draft.kind(row), *column) {
                     Rule::Flag if draft.values() != EditorMode::Raw => flagged(draft, row, *column),
+                    _ if let Some(picture) = draft.pictured(row, *column) => pictured_field(draft, row, *column, picture),
                     _ => field(draft, row, *column),
                 };
 
@@ -1005,6 +1016,23 @@ fn chosen<'a>(
     .into()
 }
 
+fn pictured_field<'a>(draft: &'a Draft, row: usize, column: usize, picture: Picture) -> iced::Element<'a, Message> {
+    use iced::widget::{button, text};
+    use iced::Length;
+
+    let label = crate::app::theme::centered_text(draft.shown(row, column))
+        .size(CELL_SIZE)
+        .width(Length::Fill)
+        .wrapping(text::Wrapping::None);
+
+    button(label)
+        .width(Length::Fill)
+        .padding(CELL_INSET)
+        .style(crate::app::theme::neutral_button)
+        .on_press(Message::Gallery(row, column, picture))
+        .into()
+}
+
 fn ranged<'a>(draft: &'a Draft, row: usize, least: usize, most: usize) -> iced::Element<'a, Message> {
     use iced::alignment::Vertical;
     use iced::widget::{container, text, Row};
@@ -1106,6 +1134,37 @@ mod tests {
         assert_eq!(super::shown_cell(Kind::Setup, 46, 6, EditorMode::Resolved), "44");
         assert_eq!(super::shown_cell(Kind::Setup, 46, 6, EditorMode::Raw), "46");
         assert_eq!(super::hint(Kind::Setup, 6, EditorMode::Resolved), "");
+    }
+
+    // The background cell is a button in Resolved mode only, and a picked ID is written the way a typed one is.
+    #[test]
+    fn a_picked_background_lands_in_the_setup_row() {
+        let (path, mut state, vfs) = seeded("backdrop", "0,0\n300,1000,30,90,0,100,9,9,0,100\n5,1,2,2,2,100,9,9,0,100\n0\n");
+        let row = state.draft.as_ref().map_or(0, |draft| draft.chrome()) - 1;
+        let pictured = |state: &super::State, row: usize, column: usize| state.draft.as_ref().and_then(|draft| draft.pictured(row, column));
+
+        assert_eq!(pictured(&state, row, super::BACKGROUND_COLUMN), Some(super::Picture::Background));
+        assert_eq!(pictured(&state, row + 1, super::BACKGROUND_COLUMN), None, "a spawn row has no background");
+        assert_eq!(pictured(&state, 0, super::CASTLE_COLUMN), None, "a stage whose castle follows its place has no base to pick");
+
+        if let Some(draft) = state.draft.as_mut() {
+            draft.plan.castle = Some(0);
+        }
+
+        assert_eq!(pictured(&state, 0, super::CASTLE_COLUMN), Some(super::Picture::Castle));
+
+        let _ = state.update(super::Message::Changed(0, super::CASTLE_COLUMN, 12.to_string()), &vfs);
+
+        assert_eq!(state.held(0, super::CASTLE_COLUMN), Some(12));
+
+        assert_eq!(state.held(row, super::BACKGROUND_COLUMN), Some(0), "a cell at its default still reads as an ID");
+
+        let _ = state.update(super::Message::Changed(row, super::BACKGROUND_COLUMN, 37.to_string()), &vfs);
+
+        assert_eq!(state.held(row, super::BACKGROUND_COLUMN), Some(37));
+        let written = fs::read_to_string(&path).expect("the editor should have written the file");
+
+        assert_eq!(written.lines().take(2).collect::<Vec<&str>>(), ["12,0", "300,1000,30,90,37,100,9,9,0,100"]);
     }
 
     #[test]
@@ -1254,7 +1313,7 @@ mod tests {
         let path = scratch_dir(label).join("stage00.csv");
         fs::write(&path, body).expect("failed to seed the temp fixture file");
 
-        let seed = super::plan("test".to_owned(), "stage00.csv".to_owned(), Some(path.clone()), None, EditorMode::Resolved);
+        let seed = super::plan("test".to_owned(), "stage00.csv".to_owned(), Some(path.clone()), None, EditorMode::Resolved, None);
         let vfs = foundry::Vfs::with_priority(&[]);
         let state = super::State { draft: super::Draft::load(seed, &vfs), ..super::State::default() };
 
@@ -1300,7 +1359,7 @@ mod tests {
         vfs.create(dir.as_path()).expect("failed to mount the temp mod");
 
         let name = dir.file_name().and_then(|name| name.to_str()).map(str::to_owned);
-        let plan = super::plan("test".to_owned(), "stageRN001_08.csv".to_owned(), None, name, EditorMode::Resolved);
+        let plan = super::plan("test".to_owned(), "stageRN001_08.csv".to_owned(), None, name, EditorMode::Resolved, None);
 
         assert_eq!(super::mark(&plan, &vfs, &mut Reader::default()), Mark::Added);
 
