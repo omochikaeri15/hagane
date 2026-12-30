@@ -22,7 +22,7 @@ You can view the data of the game using the `Cats`, `Enemies`, and `Stages` page
 Stats are calculated with your treasures, which you can change using `Settings > General > Treasures`.
 
 ### Images
-You can turn what you are viewing into an image. Cats can also be exported as `YAML` or `WikiText`. Images are either saved as a file or copied to your clipboard, unless your browser is unable to copy images.
+You can turn what you are viewing into an image. Cats can also be exported as `YAML` or `WikiText`. Cats and enemies can be exported as a `Graph` of their DPS at every range. Images are either saved as a file or copied to your clipboard, unless your browser is unable to copy images.
 
 ### Animations
 The `Animation` tab plays every animation that a unit has. Click and drag to move the view, and scroll to zoom. The button in the corner expands the viewer over the entire page.

@@ -26,7 +26,7 @@ use foundry::domains::cat::waiter::unitid;
 use foundry::domains::sandbox::jailbreak::Grants;
 use foundry::domains::settings::Settings;
 use foundry::systems::combat::lens::{self, Lens};
-use foundry::systems::loadout::{self, Format};
+use foundry::systems::loadout::{self, Export, Format};
 use foundry::systems::treasure::Bonus;
 use foundry::Vault;
 
@@ -94,7 +94,7 @@ pub(crate) struct CatState {
     pub(crate) spirit: Signal<Switches>,
     pub(crate) orbs: Signal<Vec<Option<u32>>>,
     pub(crate) export_action: Signal<loadout::Action>,
-    pub(crate) export_format: Signal<Format>,
+    pub(crate) export_format: Signal<Export>,
     ultra_active: Signal<bool>,
     saved_level: Signal<Option<(i32, String)>>,
 }
@@ -134,7 +134,7 @@ fn provided(locked: bool) -> CatState {
         spirit: Signal::new(Switches::default()),
         orbs: Signal::new(Vec::new()),
         export_action: Signal::new(platform.host().recall(EXPORT_ACTION_KEY).and_then(|held| loadout::Action::named(&held)).unwrap_or_default()),
-        export_format: Signal::new(platform.host().recall(EXPORT_FORMAT_KEY).and_then(|held| Format::named(&held)).unwrap_or_default()),
+        export_format: Signal::new(platform.host().recall(EXPORT_FORMAT_KEY).and_then(|held| Export::named(&held)).unwrap_or_default()),
         ultra_active: Signal::new(false),
         saved_level: Signal::new(None),
     })
@@ -567,8 +567,11 @@ fn shot_request(cat: Rc<CatEntry>, globals: Shared, settings: Signal<Settings>, 
         let sheets = icons::sheets(&pictures, &globals, icons::IMG015);
         let foe = state.versus.peek().then(|| *state.foe.peek()).unwrap_or_default();
 
+        let graphed = tab == DetailTab::Abilities && *state.export_format.peek() == Export::Graph;
+
         subjected(&cat, &globals, settings, state, form, |subject| match tab {
             DetailTab::Talents => Some(Shot::Talents { data: cat_statblock::talents(subject)?, sheets, coins: icons::sheets(&pictures, &globals, icons::IMG022), priority }),
+            _ if graphed => Some(Shot::Graph { data: cat_statblock::graph(subject, |_| foe)?, sheets, priority }),
             _ => Some(Shot::Stats(Box::new(Statblock { data: cat_statblock::build_against(subject, |_| foe)?, sheets, priority }))),
         })
     })
@@ -673,7 +676,7 @@ pub(crate) fn Detail(cat: SelectedCat, globals: Shared, #[props(default)] extra:
     let text = text_request(Rc::clone(&cat), globals.clone(), settings, state);
     let picker = rsx! {
         div { class: "export-buttons",
-            export::ExportChoices { action: state.export_action, format: state.export_format, action_key: EXPORT_ACTION_KEY, format_key: EXPORT_FORMAT_KEY }
+            export::PageChoices { action: state.export_action, format: state.export_format, offered: &Export::CAT, action_key: EXPORT_ACTION_KEY, format_key: EXPORT_FORMAT_KEY }
             export::Generate { request: shot, text, action: state.export_action, format: state.export_format }
         }
     };

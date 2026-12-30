@@ -32,6 +32,7 @@ use foundry::domains::enemy::scanner::{self, EnemyEntry};
 use foundry::domains::enemy::EnemyDataState;
 use foundry::domains::stage::peaks::Peaks;
 use foundry::domains::settings::Settings;
+use foundry::systems::loadout::Export;
 use foundry::systems::treasure::Bonus;
 use foundry::{Vfs, Vault};
 
@@ -215,12 +216,14 @@ impl EnemyState {
         self.selected_enemy = state.selected_enemy;
         self.search_query = state.search_query.clone();
         self.versus = state.versus;
+        self.export.choose(state.export_action, state.export_format);
     }
 
     pub(crate) fn sync_state(&self, state: &mut EnemyListState) {
         state.list_scroll_offset = self.list.scroll_offset();
         state.selected_enemy = self.selected_enemy;
         state.versus = self.versus;
+        (state.export_action, state.export_format) = self.export.choice();
 
         if state.search_query != self.search_query {
             state.search_query = self.search_query.clone();
@@ -577,7 +580,7 @@ impl EnemyState {
                     lens: sighted(&self.dials, self.versus, &enemy.stats),
                 });
 
-                self.export.update(msg, || ctx.and_then(export::request)).map(Message::Export)
+                self.export.update_output(msg, |picked| ctx.and_then(|ctx| export::output(ctx, picked))).map(Message::Export)
             }
             Message::Animation(msg) => self.animation.update(msg, settings, &mut app_state.animation).map(Message::Animation),
             Message::Dials(msg) => {
@@ -795,7 +798,7 @@ impl EnemyState {
                 split(),
                 ruled(),
                 split(),
-                self.export.view().map(Message::Export),
+                self.export.view_picked(&Export::ENEMY).map(Message::Export),
             ],
             DetailTab::Details => row![
                 self.view_appearances_button(enemy.id),

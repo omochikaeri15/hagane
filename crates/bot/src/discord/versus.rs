@@ -256,7 +256,7 @@ mod tests {
     #[test]
     fn panel_button_ids_never_repeat() {
         let card = Card { owner: 1, id: 2, page: Page::Stats, magnification: None, lens: Lens::default() };
-        let ids = [card.turned(CARD_PAGE, Page::Stats), card.turned(CARD_PAGE, Page::Details), card.turned(CARD_ASK, card.page), card.turned(CARD_VERSUS, card.page)];
+        let ids = [card.turned(CARD_PAGE, Page::Stats), card.turned(CARD_PAGE, Page::Graph), card.turned(CARD_PAGE, Page::Details), card.turned(CARD_ASK, card.page), card.turned(CARD_VERSUS, card.page)];
 
         for (at, id) in ids.iter().enumerate() {
             assert!(!ids[..at].contains(id), "{id} is used twice");
@@ -264,7 +264,7 @@ mod tests {
 
         let sheet = Sheet { owner: 1, id: 25, form: 2, level: None, talents: None, page: Page::Stats, versus: Versus::default(), lens: Lens::default(), orbs: Vec::new() };
         let forms = (0..FORMS.len()).map(|form| sheet.turned("sb", form, sheet.page));
-        let pages = [Page::Stats, Page::Talents, Page::Details].into_iter().map(|page| sheet.turned("sp", sheet.form, page));
+        let pages = [Page::Stats, Page::Graph, Page::Talents, Page::Details].into_iter().map(|page| sheet.turned("sp", sheet.form, page));
         let ids: Vec<String> = forms.chain(pages).chain([sheet.custom("sl", sheet.form), sheet.custom("st", sheet.form), sheet.custom("sx", sheet.form)]).collect();
 
         for (at, id) in ids.iter().enumerate() {

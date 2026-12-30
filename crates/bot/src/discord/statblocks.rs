@@ -134,6 +134,7 @@ pub(super) fn sheet_png(library: &Library, cache: &Cache, sheet: &Sheet) -> Resu
     let asked = statblock::Shown { cat, form: sheet.form, level: total, level_input: &shown, talents: levels.as_ref(), orbs: &worn };
 
     match sheet.page {
+        Page::Graph => Ok((statblock::cat_graph(library, cache, asked, sheet.versus, sheet.lens)?, format!("{id}.graph.png"))),
         Page::Talents => Ok((statblock::talents(library, cache, asked)?, format!("{id}.talents.png"))),
         _ => Ok((statblock::cat(library, cache, asked, sheet.versus, sheet.lens)?, format!("{id}.png"))),
     }
@@ -143,20 +144,20 @@ pub(super) fn card_png(library: &Library, cache: &Cache, card: &Card) -> Result<
     let enemy = library.enemy(card.id).ok_or(Trouble::NoEnemy)?;
     let id = enemy.id_str();
 
+    let plain = Magnification::default();
+    let (hitpoints, attack) = card.magnification.unwrap_or((plain.hitpoints, plain.attack));
+    let magnification = Magnification::pair(hitpoints, attack);
+
     match card.page {
         Page::Details => Ok((statblock::enemy_details(library, cache, enemy)?, format!("{id}.details.png"))),
-        _ => {
-            let plain = Magnification::default();
-            let (hitpoints, attack) = card.magnification.unwrap_or((plain.hitpoints, plain.attack));
-
-            Ok((statblock::enemy(library, cache, enemy, Magnification::pair(hitpoints, attack), card.lens)?, format!("{id}.png")))
-        }
+        Page::Graph => Ok((statblock::enemy_graph(library, cache, enemy, magnification, card.lens)?, format!("{id}.graph.png"))),
+        _ => Ok((statblock::enemy(library, cache, enemy, magnification, card.lens)?, format!("{id}.png"))),
     }
 }
 
 pub(super) fn card_rows(card: &Card) -> Vec<serenity::CreateActionRow> {
     let turn = |page: Page, label: &str| pick(card.page == page, card.turned(CARD_PAGE, page), label);
-    let pages = vec![turn(Page::Stats, "Stats"), turn(Page::Details, "Details")];
+    let pages = vec![turn(Page::Stats, "Stats"), turn(Page::Graph, "Graph"), turn(Page::Details, "Details")];
     let tuning = vec![
         serenity::CreateButton::new(card.turned(CARD_ASK, card.page)).label("Magnification").style(lit(card.magnification.is_some())),
         serenity::CreateButton::new(card.turned(CARD_VERSUS, card.page)).label("Versus").style(lit(card.lens.versus)),
@@ -177,7 +178,7 @@ pub(super) fn sheet_rows(library: &Library, sheet: &Sheet) -> Vec<serenity::Crea
 
     let turn = |page: Page, label: &str| pick(sheet.page == page, sheet.turned("sp", sheet.form, page), label);
     let gifted = talented(cat, sheet.form);
-    let pages = vec![turn(Page::Stats, "Stats"), turn(Page::Talents, "Talents").disabled(!gifted), turn(Page::Details, "Details")];
+    let pages = vec![turn(Page::Stats, "Stats"), turn(Page::Graph, "Graph"), turn(Page::Talents, "Talents").disabled(!gifted), turn(Page::Details, "Details")];
     let tuning = vec![
         serenity::CreateButton::new(sheet.custom("sl", sheet.form)).label("Level").style(lit(sheet.level.is_some())),
         serenity::CreateButton::new(sheet.custom("st", sheet.form)).label(BUILD).style(lit(sheet.talents.is_some())).disabled(!gifted),
@@ -355,7 +356,7 @@ mod tests {
         let (tag, read) = Card::read(&folded[0].0).unwrap();
 
         assert_eq!((tag, read.owner, read.id, read.page, read.magnification), (CARD_OPEN, 7, 763, Page::Details, Some((400, 200))));
-        assert_eq!(ids(card_face(&card, Buttons::Interactive)).len(), 4);
+        assert_eq!(ids(card_face(&card, Buttons::Interactive)).len(), 5);
         assert!(card_face(&card, Buttons::Off).is_empty());
 
         let sheet = Sheet { owner: u64::MAX, id: 9999, form: 3, level: Some("999+999".to_owned()), talents: Some("10.10.10.10.10.10.10.10.10.10".to_owned()), page: Page::Talents, versus: Versus::default(), lens: Lens::default(), orbs: vec![Some(0xfff), Some(0xfff)] };

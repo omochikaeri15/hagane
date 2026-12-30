@@ -66,6 +66,7 @@ impl Unit {
 pub(crate) enum Page {
     #[default]
     Stats,
+    Graph,
     Talents,
     Details,
 }
@@ -74,13 +75,14 @@ impl Page {
     pub(crate) fn tag(self) -> &'static str {
         match self {
             Page::Stats => "s",
+            Page::Graph => "g",
             Page::Talents => "t",
             Page::Details => "d",
         }
     }
 
     pub(crate) fn tagged(tag: &str) -> Option<Self> {
-        [Page::Stats, Page::Talents, Page::Details].into_iter().find(|page| page.tag() == tag)
+        [Page::Stats, Page::Graph, Page::Talents, Page::Details].into_iter().find(|page| page.tag() == tag)
     }
 }
 
@@ -212,7 +214,7 @@ fn inferred(rest: &[&str], kind: Kind) -> Result<bool, String> {
 }
 
 fn bare_keyword(token: &str, kind: Kind) -> bool {
-    matches!(lower(token).as_str(), "a" | "s") || matches!(want_of(token, kind), Some(Asked::Page(Page::Talents | Page::Details)))
+    matches!(lower(token).as_str(), "a" | "s") || matches!(want_of(token, kind), Some(Asked::Page(Page::Graph | Page::Talents | Page::Details)))
 }
 
 fn carries_on(rest: &[&str], kind: Kind) -> bool {
@@ -230,6 +232,7 @@ fn carries_on(rest: &[&str], kind: Kind) -> bool {
 fn want_of(token: &str, kind: Kind) -> Option<Asked> {
     match lower(token).as_str() {
         "stats" | "stat" | "s" => Some(Asked::Page(Page::Stats)),
+        "graph" | "g" => Some(Asked::Page(Page::Graph)),
         "talents" | "talent" | "t" if kind == Kind::Cat => Some(Asked::Page(Page::Talents)),
         "details" | "detail" | "description" | "d" => Some(Asked::Page(Page::Details)),
         "animation" | "anim" | "a" => Some(Asked::Motion),

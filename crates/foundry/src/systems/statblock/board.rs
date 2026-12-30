@@ -525,7 +525,7 @@ impl Board {
         Self { image, at: rule + px(RULE_THICKNESS) + px(SECTION_GAP), foot: head.foot(), sections: 0 }
     }
 
-    pub(super) fn tag(&mut self, font: &Glyphs<'_>, text: &str) -> i32 {
+    pub(super) fn tag(&mut self, font: &Glyphs<'_>, text: &str, least: usize) -> i32 {
         if text.is_empty() {
             return 0;
         }
@@ -534,16 +534,18 @@ impl Board {
         let padding = px(CONTENT_PADDING);
         let line = px(rise(INFO_TEXT_SIZE));
         let lines: Vec<&str> = text.lines().collect();
+        let rows = lines.len().max(least) as i32;
+        let spare = (rows - lines.len() as i32) * line / 2;
         let widest = lines.iter().map(|held| text_size(scale, font, held).0).max().unwrap_or(0);
         let wide = widest as i32 + px(TAG_PADDING_X) * 2;
-        let tall = line * lines.len() as i32 + px(TAG_PADDING_Y) * 2;
+        let tall = line * rows + px(TAG_PADDING_Y) * 2;
         let left = self.image.width() as i32 - padding - wide;
         let cell = CellShape::new(Rect::at(left, padding).of_size(wide.max(1) as u32, tall.max(1) as u32), px(RADIUS_SM), px(BORDER_WIDTH));
 
         draw_bordered_rect_mut(&mut self.image, cell, COLOR_INPUT, COLOR_INPUT_BORDER);
 
         for (row, held) in lines.iter().enumerate() {
-            let top = padding + px(TAG_PADDING_Y) + line * row as i32;
+            let top = padding + px(TAG_PADDING_Y) + spare + line * row as i32;
             let band = CellShape::new(Rect::at(left, top).of_size(wide.max(1) as u32, line.max(1) as u32), 0, 0);
 
             draw_centered_text(&mut self.image, COLOR_TEXT, band, scale, font, held);

@@ -9,8 +9,8 @@ use tracing::{error, warn};
 
 use foundry::common::files::formats::SpriteSheet as CoreSpriteSheet;
 use foundry::domains::settings::Settings;
-use foundry::systems::loadout::{self, Action, Format};
-use foundry::systems::statblock::{self, DetailsData, StatblockData, TalentsData};
+use foundry::systems::loadout::{self, Action, Export};
+use foundry::systems::statblock::{self, DetailsData, GraphData, StatblockData, TalentsData};
 
 use crate::app::theme;
 use crate::common::feedback::Slot;
@@ -52,7 +52,7 @@ pub enum Message {
     CopyFeedbackExpired,
     SaveFeedbackExpired,
     Picked(Action),
-    Formatted(Format),
+    Formatted(Export),
     Generate,
     GeneratedExpired,
 }
@@ -134,6 +134,20 @@ impl Request {
         }
     }
 
+    pub(crate) fn graph(data: GraphData, sheets: &[SpriteSheet], settings: &Settings) -> Self {
+        let name = data.file_name();
+        let layers = layers(sheets);
+        let priority = settings.general.language_priority.clone();
+
+        Self {
+            ready: settled(sheets),
+            work: Work {
+                draw: Box::new(move || statblock::build_graph_image(&priority, &layers, &data, &statblock::PageFonts::embedded())),
+                save: Box::new(move |image| statblock::save_page_to_disk(image, &name).map(|_| ())),
+            },
+        }
+    }
+
     pub(crate) fn details(data: DetailsData, settings: &Settings) -> Self {
         let name = data.file_name();
         let priority = settings.general.language_priority.clone();
@@ -156,7 +170,7 @@ pub(crate) struct State {
     save_feedback: Slot<bool>,
     generating: bool,
     action: Action,
-    format: Format,
+    format: Export,
     generated: Slot<(Action, bool)>,
 }
 
@@ -170,21 +184,21 @@ impl State {
             save_feedback: Slot::default(),
             generating: false,
             action: Action::default(),
-            format: Format::default(),
+            format: Export::default(),
             generated: Slot::default(),
         }
     }
 
-    pub(crate) fn choice(&self) -> (Action, Format) {
+    pub(crate) fn choice(&self) -> (Action, Export) {
         (self.action, self.format)
     }
 
-    pub(crate) fn choose(&mut self, action: Action, format: Format) {
+    pub(crate) fn choose(&mut self, action: Action, format: Export) {
         self.action = action;
         self.format = format;
     }
 
-    pub(crate) fn update_output(&mut self, message: Message, produce: impl FnOnce(Format) -> Option<Output>) -> Task<Message> {
+    pub(crate) fn update_output(&mut self, message: Message, produce: impl FnOnce(Export) -> Option<Output>) -> Task<Message> {
         let format = self.format;
 
         self.handle(message, |held, action| match produce(format) {
@@ -192,10 +206,6 @@ impl State {
             Some(Output::Text(written)) => held.write(action, written),
             None => Task::none(),
         })
-    }
-
-    pub(crate) fn update(&mut self, message: Message, request: impl FnOnce() -> Option<Request>) -> Task<Message> {
-        self.handle(message, |held, action| request().map_or_else(Task::none, |request| held.start(action, request)))
     }
 
     pub(crate) fn update_work(&mut self, message: Message, work: impl FnOnce() -> Option<Work>) -> Task<Message> {
@@ -371,8 +381,8 @@ impl State {
         row![copy, save].spacing(BUTTON_SPACING).into()
     }
 
-    pub(crate) fn view_picked(&self) -> Element<'_, Message> {
-        column![self.action_card(), self.format_card(), self.generate_button()].spacing(BUTTON_SPACING).align_x(Horizontal::Center).into()
+    pub(crate) fn view_picked(&self, offered: &'static [Export]) -> Element<'_, Message> {
+        column![self.action_card(), self.format_card(offered), self.generate_button()].spacing(BUTTON_SPACING).align_x(Horizontal::Center).into()
     }
 
     fn generate_button(&self) -> Element<'_, Message> {
@@ -398,8 +408,8 @@ impl State {
             .into()
     }
 
-    fn format_card(&self) -> Element<'_, Message> {
-        pick_list(Format::ALL, Some(self.format), Message::Formatted)
+    fn format_card(&self, offered: &'static [Export]) -> Element<'_, Message> {
+        pick_list(offered, Some(self.format), Message::Formatted)
             .width(Length::Fixed(BUTTON_WIDTH))
             .text_size(BUTTON_TEXT_SIZE)
             .padding(CARD_PADDING)

@@ -41,6 +41,9 @@ export global Enemies {
     in property <[AbilityLine]> body-2;
     in property <[AbilityIcon]> footer;
     in property <string> export-label: "Export Image";
+    in property <string> generate-label: "Generate";
+    in-out property <int> export-format;
+    in property <[string]> export-formats: ["Image", "Graph"];
     in property <Tone> export-tone: Tone.primary;
     in property <[Line]> description;
 
@@ -69,6 +72,7 @@ export global Enemies {
     callback set-tab(int);
     callback mag-edited(string);
     callback export-image();
+    callback export-format-set(int);
     callback hits-picked(int);
     callback mode-picked(int);
     callback versus-toggled();
@@ -239,8 +243,9 @@ component Header inherits VerticalLayout {
             if Enemies.tab == 0: VerticalLayout {
                 alignment: center;
                 spacing: 4px;
-                Btn { width: 100px; height: 28px; text-size: 12px; enabled: false; label: "Copy Image"; pad-y: 0px; }
-                Btn { width: 100px; height: 28px; text-size: 12px; tone: Enemies.export-tone; label: Enemies.export-label; pad-y: 0px; clicked => { Enemies.export-image(); } }
+                Combo { width: 100px; height: 28px; text-size: 12px; enabled: false; options: ["File"]; current: 0; }
+                Combo { width: 100px; height: 28px; text-size: 12px; options: Enemies.export-formats; current <=> Enemies.export-format; selected(index) => { Enemies.export-format-set(index); } }
+                Btn { width: 100px; height: 28px; text-size: 12px; tone: Enemies.export-tone; label: Enemies.generate-label; pad-y: 0px; clicked => { Enemies.export-image(); } }
             }
             if Enemies.tab == 1: VerticalLayout {
                 alignment: center;

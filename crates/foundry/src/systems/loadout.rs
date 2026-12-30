@@ -104,6 +104,47 @@ impl fmt::Display for Format {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Export {
+    #[default]
+    Image,
+    Graph,
+    Yaml,
+    WikiText,
+}
+
+impl Export {
+    pub const CAT: [Export; 4] = [Export::Image, Export::Graph, Export::Yaml, Export::WikiText];
+    pub const ENEMY: [Export; 2] = [Export::Image, Export::Graph];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Export::Image => Format::Image.label(),
+            Export::Graph => "Graph",
+            Export::Yaml => Format::Yaml.label(),
+            Export::WikiText => Format::WikiText.label(),
+        }
+    }
+
+    pub fn named(label: &str) -> Option<Self> {
+        Self::CAT.into_iter().find(|export| export.label() == label)
+    }
+
+    pub fn text(self) -> Option<Format> {
+        match self {
+            Export::Yaml => Some(Format::Yaml),
+            Export::WikiText => Some(Format::WikiText),
+            Export::Image | Export::Graph => None,
+        }
+    }
+}
+
+impl fmt::Display for Export {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.label())
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Talent {
     pub name: String,

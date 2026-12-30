@@ -43,6 +43,7 @@ use foundry::domains::sandbox::jailbreak::Grants;
 use foundry::systems::combat::registry::{format_stat, Magnification, StatContext, STAT_ATK_CYCLE, STAT_ATTACK, STAT_COOLDOWN, STAT_COST, STAT_DPS, STAT_HITPOINTS, STAT_KNOCKBACKS, STAT_RANGE, STAT_RARITY, STAT_SPEED};
 use foundry::systems::combat::{Mark, RenderContext};
 use foundry::domains::settings::{ScannerConfig, Settings};
+use foundry::systems::loadout::Export;
 use foundry::systems::treasure::Bonus;
 use foundry::{Vfs, Vault};
 
@@ -1475,7 +1476,7 @@ impl State {
             }
 
             groups.push(Self::divided(cards));
-            groups.push(Self::divided(self.export.view_picked().map(Message::Export)));
+            groups.push(Self::divided(self.export.view_picked(&Export::CAT).map(Message::Export)));
         } else if self.selected_tab == DetailTab::Talents
             && let Some(talent_data) = cat.talent_data.as_ref() {
             groups.push(self.level_cell(cat));

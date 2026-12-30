@@ -8,10 +8,11 @@ use crate::common::context::GlobalContext;
 use crate::common::{files::io, game::region};
 use crate::domains::cat::combo;
 use crate::domains::cat::game::talents as talent_logic;
+use crate::systems::combat::graph::{self, RAISES};
 use crate::systems::combat::registry::{AbilityIcon, format_stat, Magnification, StatContext, STAT_ATK_CYCLE, STAT_ATTACK, STAT_COOLDOWN, STAT_COST, STAT_DPS, STAT_HITPOINTS, STAT_KNOCKBACKS, STAT_RANGE, STAT_RARITY, STAT_SPEED};
 use crate::systems::combat::{AbilityItem, CustomIcon, Mark, NameBook, RenderContext};
 use crate::systems::loadout;
-use crate::systems::statblock::{ComboCard, ComboSeat, DetailsData, EvolveCost, EvolveData, EvolveItem, OrbFace, SheetHead, SpiritData, StatCell, StatblockData, TalentCard, TalentsData};
+use crate::systems::statblock::{ComboCard, ComboSeat, DetailsData, EvolveCost, EvolveData, EvolveItem, GraphData, OrbFace, SheetHead, SpiritData, StatCell, StatblockData, TalentCard, TalentsData};
 
 use super::files;
 use super::game::stats::get_final_stats;
@@ -280,6 +281,65 @@ pub fn build_against(subject: Subject<'_>, versus: impl FnOnce(&Entity) -> Foe) 
     let worn = faces(&subject, &final_stats, foe);
 
     Some(StatblockData { orbs: worn, ..assemble(&ctx, cat, subject.form, subject.level_input.to_string(), subject.is_conjure_expanded, foe, lens) })
+}
+
+fn unraised(subject: &Subject<'_>) -> Vec<AbilityItem> {
+    let Some(data) = subject.cat.talent_data.as_ref().filter(|_| talented(subject)) else {
+        return Vec::new();
+    };
+    let level = |index: usize| u8::try_from(index).ok().and_then(|index| subject.talent_levels?.get(&index)).copied().unwrap_or(0);
+
+    data.groups
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| level(*index) == 0)
+        .filter_map(|(_, group)| get_talent(group.ability_id).map(|known| known.identity))
+        .filter(|identity| RAISES.contains(identity))
+        .map(|identity| {
+            let (icon_id, custom_icon) = match subject.global.names.icon(identity) {
+                AbilityIcon::Standard(id) => (Some(id), CustomIcon::None),
+                AbilityIcon::Custom(custom) => (None, custom),
+                AbilityIcon::None => (None, CustomIcon::None),
+            };
+
+            AbilityItem { identity, icon_id, text: subject.global.names.ability(identity, Faction::Cat).to_owned(), custom_icon, border_id: None, mark: Mark::None, dimmed: true, switchable: false }
+        })
+        .collect()
+}
+
+pub fn graph(subject: Subject<'_>, versus: impl FnOnce(&Entity) -> Foe) -> Option<GraphData> {
+    let matched = subject.lens.versus;
+    let subject = Subject { lens: graph::dialed(subject.lens), ..subject };
+    let cat = subject.cat;
+    let dynamic_stats = unitid(&subject.global.vault.vfs, cat.id as i32);
+    let base_stats = dynamic_stats.as_ref().and_then(|forms| forms.get(subject.form))?;
+    let form_allows_talents = talented(&subject);
+    let final_stats = resolved(&subject, base_stats);
+    let foe = if matched { versus(&final_stats) } else { Foe::default() };
+    let ctx = RenderContext {
+        global: subject.global,
+        base_stats,
+        final_stats: &final_stats,
+        magnification: Magnification::default(),
+        current_level: subject.current_level,
+        level_curve: cat.curve.as_ref(),
+        talent_data: if form_allows_talents { cat.talent_data.as_ref() } else { None },
+        talent_levels: if form_allows_talents { subject.talent_levels } else { None },
+        is_conjure_unit: false,
+    };
+    let stat_ctx = StatContext::cat(&final_stats, cat.atk_anim_frames[subject.form], Some(&cat.unitbuy), subject.global.treasure);
+    let mut rows = graph::rows(&final_stats, foe, versus::abilities(&ctx, foe, false, Pace::of(&stat_ctx), subject.lens));
+
+    rows.raises.extend(unraised(&subject));
+
+    Some(GraphData {
+        is_cat: true,
+        head: head(cat, subject.form, subject.global, Some((LEVEL_LABEL.to_owned(), subject.level_input.to_owned()))),
+        tag: lens::mode_label(subject.lens.mode).to_owned(),
+        orbs: faces(&subject, &final_stats, foe),
+        curve: graph::curve(&stat_ctx, &lens::rules(&subject.global), foe, versus::terms(&ctx, foe), subject.lens),
+        rows,
+    })
 }
 
 fn assemble(

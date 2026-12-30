@@ -16,7 +16,7 @@ use foundry::domains::enemy::scanner::EnemyEntry;
 use foundry::domains::enemy::statblock::{self as enemy_statblock, Subject as EnemySubject};
 use foundry::systems::combat::lens::Lens;
 use foundry::systems::combat::registry::Magnification;
-use foundry::systems::statblock::{DetailsData, Fonts, PageFonts, StatblockData, build_details_image, build_statblock_image, build_talents_image};
+use foundry::systems::statblock::{DetailsData, Fonts, GraphData, PageFonts, StatblockData, build_details_image, build_graph_image, build_statblock_image, build_talents_image};
 
 use crate::library::Library;
 use crate::prose::Trouble;
@@ -83,6 +83,24 @@ pub(crate) fn enemy(library: &Library, cache: &Cache, enemy: &EnemyEntry, magnif
     let subject = EnemySubject { enemy, magnification, show_invalid: library.settings.show_invalid_enemies(), global: library.context(), vault: &library.vault, lens };
 
     drawn(library, cache, enemy_statblock::build(subject))
+}
+
+fn graph(library: &Library, cache: &Cache, data: &GraphData) -> Result<Vec<u8>, Trouble> {
+    let key = keyed(library, cache, &format!("{data:?}"), data.head.icon.iter(), &[&library.icons]);
+
+    stored(cache, &key, || build_graph_image(&library.settings.general.language_priority, &library.sheets, data, &PageFonts::embedded()))
+}
+
+pub(crate) fn cat_graph(library: &Library, cache: &Cache, shown: Shown<'_>, versus: Versus, lens: Lens) -> Result<Vec<u8>, Trouble> {
+    let data = cat_statblock::graph(CatSubject { lens, ..shown.subject(library) }, |stats| versus.against(stats)).ok_or_else(|| Trouble::NoStats(shown.cat.display_name(shown.form)))?;
+
+    graph(library, cache, &data)
+}
+
+pub(crate) fn enemy_graph(library: &Library, cache: &Cache, enemy: &EnemyEntry, magnification: Magnification, lens: Lens) -> Result<Vec<u8>, Trouble> {
+    let subject = EnemySubject { enemy, magnification, show_invalid: library.settings.show_invalid_enemies(), global: library.context(), vault: &library.vault, lens };
+
+    graph(library, cache, &enemy_statblock::graph(subject))
 }
 
 pub(crate) fn talents(library: &Library, cache: &Cache, shown: Shown<'_>) -> Result<Vec<u8>, Trouble> {

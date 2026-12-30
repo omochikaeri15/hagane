@@ -5,6 +5,8 @@ mod details;
 #[cfg(feature = "statblock")]
 mod draw;
 #[cfg(feature = "statblock")]
+mod graph;
+#[cfg(feature = "statblock")]
 mod lineup;
 #[cfg(feature = "statblock")]
 mod render;
@@ -18,12 +20,15 @@ use std::fmt;
 use image::RgbaImage;
 
 use crate::Source;
+use crate::systems::combat::graph::{Curve, Rows};
 use crate::systems::combat::{AbilityItem, Mark};
 
 #[cfg(feature = "statblock")]
 pub use details::build_details_image;
 #[cfg(feature = "statblock")]
 pub use draw::mark_ring;
+#[cfg(feature = "statblock")]
+pub use graph::build_graph_image;
 #[cfg(feature = "statblock")]
 pub use lineup::{build_lineup_image, lineup_png};
 #[cfg(feature = "statblock")]
@@ -163,6 +168,25 @@ pub struct TalentsData {
     pub head: SheetHead,
     pub cost: i32,
     pub cards: Vec<TalentCard>,
+}
+
+#[derive(Clone, Debug)]
+pub struct GraphData {
+    pub is_cat: bool,
+    pub head: SheetHead,
+    pub tag: String,
+    pub orbs: Vec<OrbFace>,
+    pub curve: Curve,
+    pub rows: Rows,
+}
+
+impl GraphData {
+    pub fn file_name(&self) -> String {
+        let prefix = if self.is_cat { "Lv" } else { "Mag" };
+        let value: String = self.head.top.iter().flat_map(|(_, value)| value.chars()).filter(|glyph| glyph.is_alphanumeric() || *glyph == '+').collect();
+
+        format!("{}.{prefix}{value}.graph.png", self.head.id_str)
+    }
 }
 
 impl DetailsData {

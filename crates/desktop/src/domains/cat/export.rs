@@ -8,7 +8,7 @@ use foundry::domains::cat::grants::Grants;
 use foundry::domains::cat::scanner::CatEntry;
 use foundry::domains::cat::statblock::{self, Subject};
 use foundry::domains::settings::Settings;
-use foundry::systems::loadout::{self, Format};
+use foundry::systems::loadout::{self, Export};
 
 use crate::common::SpriteSheet;
 use crate::widget::statblock_export::{Output, Request, Written};
@@ -48,18 +48,25 @@ fn subject<'a>(ctx: &'a Ctx<'a>) -> Subject<'a> {
     }
 }
 
-pub(super) fn output(ctx: Ctx<'_>, catalog: &[Equipment], format: Format) -> Option<Output> {
-    if format == Format::Image || ctx.tab != DetailTab::Abilities {
+pub(super) fn output(ctx: Ctx<'_>, catalog: &[Equipment], export: Export) -> Option<Output> {
+    if ctx.tab != DetailTab::Abilities {
         return request(ctx).map(Output::Image);
     }
 
+    if export == Export::Graph {
+        return Some(Output::Image(Request::graph(statblock::graph(subject(&ctx), |_| ctx.foe)?, ctx.sheets, ctx.settings)));
+    }
+
+    let Some(format) = export.text() else {
+        return request(ctx).map(Output::Image);
+    };
     let spoken = ctx.global.vault.vds.names.book(&ctx.global.vault.vfs, ctx.global.localizable);
     let unit = statblock::loadout(&subject(&ctx), catalog, format, &spoken);
 
     Some(Output::Text(Written { body: loadout::text(&unit, format)?, file: loadout::file_name(&unit, format)? }))
 }
 
-pub(super) fn request(ctx: Ctx<'_>) -> Option<Request> {
+fn request(ctx: Ctx<'_>) -> Option<Request> {
     let subject = subject(&ctx);
 
     match ctx.tab {

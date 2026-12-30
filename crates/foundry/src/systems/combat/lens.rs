@@ -174,13 +174,17 @@ pub fn measure(stats: &StatContext<'_>, rules: &Rules, foe: Foe, terms: Terms, l
     let pace = Pace::of(stats);
     let exposure = unit.exposure(pace.cycle, pace.recharge, pace.length, settled(unit, lens.hits), rules);
     let attack = exposure.damage(unit, stats.strikes(), foe, terms, lens.mode, lens.switches);
+
+    Measure { attack, dps: attack * pulse(unit, pace) }
+}
+
+pub(crate) fn pulse(unit: &Entity, pace: Pace) -> f64 {
     let (period, swings) = match unit.cadence(pace.cycle, pace.recharge) {
         (period, swings) if period > 0 => (period, swings),
         _ => (pace.cycle, 1),
     };
-    let dps = if period > 0 { attack * f64::from(swings) * FRAMES_PER_SECOND / f64::from(period) } else { 0.0 };
 
-    Measure { attack, dps }
+    if period > 0 { f64::from(swings) * FRAMES_PER_SECOND / f64::from(period) } else { 0.0 }
 }
 
 pub fn rate(value: f64) -> String {

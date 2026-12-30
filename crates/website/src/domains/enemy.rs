@@ -14,6 +14,7 @@ use foundry::domains::settings::Settings;
 use foundry::domains::stage::peaks::Peaks;
 use foundry::systems::combat::RenderContext;
 use foundry::systems::combat::lens::{self, Lens, Pace};
+use foundry::systems::loadout::{Action, Export};
 use foundry::systems::combat::registry::{
     Magnification, STAT_ATK_CYCLE, STAT_ATTACK, STAT_CASH_DROP, STAT_DPS, STAT_HITPOINTS, STAT_KNOCKBACKS, STAT_RANGE, STAT_SPEED, StatContext, format_stat,
 };
@@ -39,6 +40,8 @@ pub(crate) use filter::FilterPopup;
 const EMPTY_ICON: &str = "uni.png";
 const LAST_ENEMY_KEY: &str = "last-enemy";
 const BLOCK_KEY: &str = "enemy-block";
+const EXPORT_ACTION_KEY: &str = "enemy-export-action";
+const EXPORT_FORMAT_KEY: &str = "enemy-export-format";
 const MAGNIFY_TITLE: &str = "Magnify";
 const MAGNIFY_HINT: &str = "100%";
 const MOST_LABEL: &str = "Max";
@@ -69,6 +72,8 @@ pub(crate) struct EnemyState {
     pub(crate) appearances: Signal<Option<u32>>,
     pub(crate) lens: Signal<Lens>,
     pub(crate) versus: Signal<bool>,
+    pub(crate) export_action: Signal<Action>,
+    pub(crate) export_format: Signal<Export>,
     pub(crate) peaks: Memo<Option<Rc<Peaks>>>,
 }
 
@@ -91,6 +96,8 @@ pub(crate) fn provide() -> EnemyState {
         appearances: Signal::new(None),
         lens: Signal::new(Lens::default()),
         versus: Signal::new(app::versus_block(&platform, BLOCK_KEY)),
+        export_action: Signal::new(platform.host().recall(EXPORT_ACTION_KEY).and_then(|held| Action::named(&held)).unwrap_or_default()),
+        export_format: Signal::new(platform.host().recall(EXPORT_FORMAT_KEY).and_then(|held| Export::named(&held)).filter(|held| Export::ENEMY.contains(held)).unwrap_or_default()),
         peaks,
     })
 }
@@ -314,7 +321,10 @@ fn Detail(enemy: SelectedEnemy, globals: Shared) -> Element {
                                     BlockToggle { versus: state.versus, store: BLOCK_KEY }
                                 }
                                 div { class: "vrule tall snug" }
-                                export::ExportButtons { request: shot }
+                                div { class: "export-buttons",
+                                    export::PageChoices { action: state.export_action, format: state.export_format, offered: &Export::ENEMY, action_key: EXPORT_ACTION_KEY, format_key: EXPORT_FORMAT_KEY }
+                                    export::Generate { request: shot, action: state.export_action, format: state.export_format }
+                                }
                             },
                             DetailTab::Animation => rsx! { crate::systems::animation::DebugToggles {} },
                             DetailTab::Details => rsx! {
@@ -365,16 +375,20 @@ fn shot_request(enemy: Rc<EnemyEntry>, globals: Shared, settings: Signal<Setting
             return Some(Shot::Details { data: enemy_statblock::details(&enemy, globals.0.context()), priority });
         }
 
-        let data = enemy_statblock::build(Subject {
+        let subject = Subject {
             enemy: &enemy,
             magnification: *state.magnification.peek(),
             show_invalid: settings.peek().show_invalid_enemies(),
             global: globals.0.context(),
             vault: globals.0.vault(),
             lens: lens::fitted(&enemy.stats, Lens { versus: *state.versus.peek(), ..*state.lens.peek() }),
-        });
+        };
+        let sheets = icons::sheets(&pictures, &globals, IMG015);
 
-        Some(Shot::Stats(Box::new(Statblock { data, sheets: icons::sheets(&pictures, &globals, IMG015), priority })))
+        Some(match *state.export_format.peek() {
+            Export::Graph => Shot::Graph { data: enemy_statblock::graph(subject), sheets, priority },
+            Export::Image | Export::Yaml | Export::WikiText => Shot::Stats(Box::new(Statblock { data: enemy_statblock::build(subject), sheets, priority })),
+        })
     })
 }
 

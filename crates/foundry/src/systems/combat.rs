@@ -1,5 +1,6 @@
 pub mod abilities;
 pub mod criteria;
+pub mod graph;
 pub mod lens;
 pub mod names;
 pub mod registry;

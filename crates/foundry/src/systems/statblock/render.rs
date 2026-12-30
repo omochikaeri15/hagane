@@ -168,7 +168,7 @@ pub fn build_statblock_image(
     let title = Title { faces: lettered, spoken: lettered.named(priority, &data.name), words: &faces, name: &data.name, id: &data.id_str, top: Some((&data.top_label, &data.top_value)) };
     let mut board = Board::open(max_needed_width, CANVAS_ROWS, &head, font, &title);
 
-    let room = board.tag(line_font(&data.tag), &data.tag);
+    let room = board.tag(line_font(&data.tag), &data.tag, 0);
 
     board.orbs(&data.orbs, room);
 

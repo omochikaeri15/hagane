@@ -7,7 +7,7 @@ use tracing::{error, info};
 
 use foundry::common::files::formats::SpriteSheet;
 use foundry::common::text::superscript::{Segment, segments};
-use foundry::systems::statblock::{self, DetailsData, Fonts, PageFonts, StatblockData, TalentsData};
+use foundry::systems::statblock::{self, DetailsData, Fonts, GraphData, PageFonts, StatblockData, TalentsData};
 
 use crate::pages::Context;
 use crate::{AppWindow, Line, Seg, Tone, Word, bridge, delivery};
@@ -17,6 +17,7 @@ pub const IMG015: &str = "img015";
 pub const IMG022: &str = "img022";
 const SYMBOLS: [char; 1] = ['\u{1F732}'];
 pub const EXPORT_IDLE: &str = "Export Image";
+pub const GENERATE: &str = "Generate";
 
 pub type Face = Rc<dyn Fn(&AppWindow, &str, Tone)>;
 
@@ -109,6 +110,15 @@ pub fn export_talents(ui: &AppWindow, context: &Rc<Context>, data: TalentsData, 
     let work = move || statblock::save_page_to_disk(&statblock::build_talents_image(&priority, &sheets, &coins, &data, &PageFonts::embedded())?, &data.file_name());
 
     export_image(ui, context, "talents", face, work, finished);
+}
+
+pub fn export_graph(ui: &AppWindow, context: &Rc<Context>, data: GraphData, face: Face, finished: impl FnOnce(&AppWindow) + 'static) {
+    let vault = context.engine.vault();
+    let sheets: Vec<SpriteSheet> = context.images.sheets(&vault, IMG015).iter().cloned().collect();
+    let priority = context.state.settings().general.language_priority.clone();
+    let work = move || statblock::save_page_to_disk(&statblock::build_graph_image(&priority, &sheets, &data, &PageFonts::embedded())?, &data.file_name());
+
+    export_image(ui, context, "graph", face, work, finished);
 }
 
 pub fn export_details(ui: &AppWindow, context: &Rc<Context>, data: DetailsData, face: Face, finished: impl FnOnce(&AppWindow) + 'static) {

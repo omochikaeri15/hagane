@@ -32,7 +32,7 @@ use foundry::systems::combat::registry::{
     STAT_RANGE, STAT_RARITY, STAT_SPEED, StatContext, StatsDef, format_stat, get_display_def,
 };
 use foundry::systems::combat::{AbilityItem, CustomIcon, Mark, NameBook, RenderContext, TalentIdentities, present_identities, talent_identities};
-use foundry::systems::loadout::{self, Format};
+use foundry::systems::loadout::{self, Export};
 use foundry::systems::statblock::mark_ring;
 use foundry::systems::treasure::Bonus;
 use foundry::Vault;
@@ -48,8 +48,7 @@ use crate::roster::{Entry, Roster};
 use crate::{AbilityIcon, AbilityLine, AppWindow, Cats, ComboCard, ComboEffect, ComboSlot, DialogKind, FilterIcon, FilterLabeled, HeaderBtn, Material, Page, RangeField, Sandbox, Shell, StatCell, TalentRow, Tone};
 
 const FORM_LABELS: [&str; 4] = ["Normal", "Evolved", "True", "Ultra"];
-const EXPORT_FORMATS: [Format; 3] = [Format::Image, Format::Yaml, Format::WikiText];
-const GENERATE: &str = "Generate";
+const EXPORT_FORMATS: [Export; 4] = Export::CAT;
 const TAB_LABELS: [&str; 4] = ["Abilities", "Talents", "Details", "Animation"];
 const EMPTY_CAT_ICON: &str = "uni.png";
 const TALENT_HISTORY_CAP: usize = 3;
@@ -1902,7 +1901,7 @@ fn export(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
     let face: detail::Face = Rc::new(set_export_face);
     let global = GlobalContext { treasure: &treasure, ..globals.context(&vault) };
     let picked = EXPORT_FORMATS.get(usize::from(context.memory.get().cat_export_format)).copied().unwrap_or_default();
-    let format = if tab == Tab::Abilities { picked } else { Format::Image };
+    let picked = if tab == Tab::Abilities { picked } else { Export::Image };
 
     if tab == Tab::Details {
         state.borrow_mut().exporting = true;
@@ -1926,7 +1925,7 @@ fn export(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
         orbs: &worn,
     };
 
-    if format != Format::Image {
+    if let Some(format) = picked.text() {
         let catalog = vault.vds.cats.orbs(&vault.vfs);
         let spoken = vault.vds.names.book(&vault.vfs, &globals.localizable);
         let unit = cat_statblock::loadout(&subject, &catalog, format, &spoken);
@@ -1957,6 +1956,17 @@ fn export(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
 
         if held.versus { held.foe } else { Foe::default() }
     };
+
+    if picked == Export::Graph {
+        let Some(data) = cat_statblock::graph(subject, |_| foe) else {
+            context.toast(ui, "The graph could not be built", true);
+            return;
+        };
+
+        state.borrow_mut().exporting = true;
+        return detail::export_graph(ui, context, data, face, finished);
+    }
+
     let Some(data) = cat_statblock::build_against(subject, |_| foe) else {
         context.toast(ui, "The statblock could not be built", true);
         return;
@@ -1982,7 +1992,7 @@ pub fn set_export_face(ui: &AppWindow, label: &str, tone: Tone) {
     let cats = ui.global::<Cats>();
     cats.set_image_label(label.into());
 
-    let label = if label == detail::EXPORT_IDLE { GENERATE } else { label };
+    let label = if label == detail::EXPORT_IDLE { detail::GENERATE } else { label };
 
     cats.set_export_label(label.into());
     cats.set_export_tone(tone);

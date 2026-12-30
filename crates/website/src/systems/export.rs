@@ -8,8 +8,8 @@ use tracing::error;
 
 use foundry::Source;
 use foundry::common::files::formats::SpriteSheet;
-use foundry::systems::loadout::{self, Format};
-use foundry::systems::statblock::{self, DetailsData, Fonts, LineupSheet, PageFonts, StageFonts, StageSheet, StatblockData, TalentsData};
+use foundry::systems::loadout::{self, Export, Format};
+use foundry::systems::statblock::{self, DetailsData, Fonts, GraphData, LineupSheet, PageFonts, StageFonts, StageSheet, StatblockData, TalentsData};
 
 use crate::platform::{Bytes, Fault, Platform, Script};
 use crate::systems::library::Library;
@@ -39,6 +39,7 @@ pub(crate) enum Shot {
     Stats(Box<Statblock>),
     Talents { data: TalentsData, sheets: Rc<Vec<SpriteSheet>>, coins: Rc<Vec<SpriteSheet>>, priority: Vec<String> },
     Details { data: DetailsData, priority: Vec<String> },
+    Graph { data: GraphData, sheets: Rc<Vec<SpriteSheet>>, priority: Vec<String> },
 }
 
 impl Shot {
@@ -47,6 +48,7 @@ impl Shot {
             Shot::Stats(held) => file_name(&held.data),
             Shot::Talents { data, .. } => data.file_name(),
             Shot::Details { data, .. } => data.file_name(),
+            Shot::Graph { data, .. } => data.file_name(),
         }
     }
 
@@ -60,6 +62,7 @@ impl Shot {
 
                 data.head.icon.iter().chain(evolved).chain(seated).collect()
             }
+            Shot::Graph { data, .. } => data.head.icon.iter().collect(),
         }
     }
 
@@ -72,6 +75,7 @@ impl Shot {
             Shot::Stats(held) => statblock::build_statblock_image(&held.priority, &held.sheets, held.data.clone(), &fonts),
             Shot::Talents { data, sheets, coins, priority } => statblock::build_talents_image(priority, sheets, coins, data, &PageFonts { text: fonts, bold }),
             Shot::Details { data, priority } => statblock::build_details_image(priority, data, &PageFonts { text: fonts, bold }),
+            Shot::Graph { data, sheets, priority } => statblock::build_graph_image(priority, sheets, data, &PageFonts { text: fonts, bold }),
         }
     }
 }
@@ -281,10 +285,50 @@ pub(crate) fn ExportButtons(request: Callback<(), Option<Shot>>) -> Element {
 #[component]
 pub(crate) fn ExportChoices(action: Signal<loadout::Action>, format: Signal<Format>, action_key: &'static str, format_key: &'static str) -> Element {
     let platform = use_context::<Platform>();
+    let shaped = format();
+
+    rsx! {
+        ActionChoice { action, action_key }
+        select { class: "combo dial", value: "{shaped}",
+            onchange: move |event| {
+                let next = Format::named(&event.value()).unwrap_or_default();
+
+                format.set(next);
+                platform.host().remember(format_key, next.label());
+            },
+            for choice in Format::ALL {
+                option { value: "{choice}", selected: choice == shaped, "{choice}" }
+            }
+        }
+    }
+}
+
+#[component]
+pub(crate) fn PageChoices(action: Signal<loadout::Action>, format: Signal<Export>, offered: &'static [Export], action_key: &'static str, format_key: &'static str) -> Element {
+    let platform = use_context::<Platform>();
+    let shaped = format();
+
+    rsx! {
+        ActionChoice { action, action_key }
+        select { class: "combo dial", value: "{shaped}",
+            onchange: move |event| {
+                let next = Export::named(&event.value()).filter(|next| offered.contains(next)).unwrap_or_default();
+
+                format.set(next);
+                platform.host().remember(format_key, next.label());
+            },
+            for choice in offered.iter().copied() {
+                option { value: "{choice}", selected: choice == shaped, "{choice}" }
+            }
+        }
+    }
+}
+
+#[component]
+fn ActionChoice(action: Signal<loadout::Action>, action_key: &'static str) -> Element {
+    let platform = use_context::<Platform>();
     let can_copy = platform.host().can_copy();
     let picked = action();
-    let shaped = format();
-    let remembered = platform.clone();
 
     rsx! {
         if can_copy {
@@ -301,17 +345,6 @@ pub(crate) fn ExportChoices(action: Signal<loadout::Action>, format: Signal<Form
             }
         } else {
             div { class: "combo dial idle", {loadout::Action::File.label()} }
-        }
-        select { class: "combo dial", value: "{shaped}",
-            onchange: move |event| {
-                let next = Format::named(&event.value()).unwrap_or_default();
-
-                format.set(next);
-                remembered.host().remember(format_key, next.label());
-            },
-            for choice in Format::ALL {
-                option { value: "{choice}", selected: choice == shaped, "{choice}" }
-            }
         }
     }
 }
@@ -470,7 +503,7 @@ pub(crate) fn TextButton(format: Format, action: loadout::Action, text: Callback
 }
 
 #[component]
-pub(crate) fn Generate(request: Callback<(), Option<Shot>>, text: Callback<Format, Option<Written>>, action: Signal<loadout::Action>, format: Signal<Format>) -> Element {
+pub(crate) fn Generate(request: Callback<(), Option<Shot>>, text: Option<Callback<Format, Option<Written>>>, action: Signal<loadout::Action>, format: Signal<Export>) -> Element {
     let platform = use_context::<Platform>();
     let typefaces = use_context::<Typefaces>();
     let library = use_context::<Library>();
@@ -487,11 +520,10 @@ pub(crate) fn Generate(request: Callback<(), Option<Shot>>, text: Callback<Forma
         }
 
         let chosen = if can_copy { *action.peek() } else { loadout::Action::File };
-        let shape = *format.peek();
 
         ran.set(chosen);
 
-        if shape != Format::Image {
+        if let Some((shape, text)) = format.peek().text().zip(text) {
             start_text(platform, library, phase, text, shape, chosen);
             return;
         }

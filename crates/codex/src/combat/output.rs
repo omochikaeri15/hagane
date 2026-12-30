@@ -328,20 +328,77 @@ impl Entity {
         self.swings().map_or((cycle, 1), |swings| (recharge, swings.clamp(0, MOST_SWINGS)))
     }
 
-    pub fn exposure(&self, cycle: i32, recharge: i32, length: Option<i32>, hits: Hits, rules: &Rules) -> Exposure {
-        let flags = [self.attack_1_abilities, self.attack_2_abilities, self.attack_3_abilities];
-        let strikes = self.strike_frames();
-        let fires = self.fires(length);
-        let bands: Vec<(i32, i32)> = (0..strikes.len())
+    fn bands(&self) -> Vec<(i32, i32)> {
+        (0..self.strike_frames().len())
             .map(|attack| self.strike_band(attack))
             .map(|(near, far)| (near.saturating_mul(RANGE_STEPS), far.saturating_mul(RANGE_STEPS)))
-            .collect();
+            .collect()
+    }
+
+    pub fn exposure(&self, cycle: i32, recharge: i32, length: Option<i32>, hits: Hits, rules: &Rules) -> Exposure {
+        let bands = self.bands();
         let standing = self.standing_range.saturating_mul(RANGE_STEPS);
         let (spot, counted, forced) = match hits {
             Hits::Only(attack) if attack < bands.len() => (standing.clamp(bands[attack].0, bands[attack].1.max(bands[attack].0)), vec![attack], true),
             Hits::All => (standing, (0..bands.len()).collect(), true),
             _ => (standing, (0..bands.len()).collect::<Vec<_>>(), false),
         };
+
+        self.exposed(spot, counted, forced, (cycle, recharge), length, rules)
+    }
+
+    pub fn exposure_at(&self, spot: i32, cycle: i32, recharge: i32, length: Option<i32>, rules: &Rules) -> Exposure {
+        self.exposed(spot, (0..self.bands().len()).collect(), false, (cycle, recharge), length, rules)
+    }
+
+    pub fn coverage(&self, length: Option<i32>, rules: &Rules) -> Option<(i32, i32)> {
+        let fires = self.fires(length);
+        let flags = [self.attack_1_abilities, self.attack_2_abilities, self.attack_3_abilities];
+        let live: Vec<usize> = (0..self.bands().len()).filter(|attack| self.attack_count_total != 0 && fires[*attack]).collect();
+        let mut marks: Vec<i32> = self.bands().iter().enumerate().filter(|(attack, _)| live.contains(attack)).flat_map(|(_, (near, far))| [*near, *far]).collect();
+
+        if live.iter().any(|attack| flags[*attack] != 0) {
+            let waves = self.wave_steps(rules).iter().map(|(index, _)| *index).max().unwrap_or(0);
+            let widest = rules.passes().iter().map(|(_, from, to)| from.saturating_abs().max(to.saturating_abs())).max().unwrap_or(0);
+            let surges = Spawns::of(self.surge_spawn_anchor, self.surge_spawn_span);
+            let blasts = Spawns::of(self.explosion_spawn_anchor, self.explosion_spawn_span);
+
+            if waves > 0 {
+                let far = waves.saturating_add(1).saturating_mul(WAVE_STRIDE).saturating_add(WAVE_LEAD);
+
+                marks.extend([-far, far]);
+            }
+
+            if self.surge_chance > 0 && self.surge_level > 0 {
+                marks.extend([surges.low.saturating_sub(SURGE_HALF + SURGE_SHIFT + 1), surges.high.saturating_add(SURGE_HALF + SURGE_SHIFT + 1)]);
+            }
+
+            if self.explosion_chance > 0 {
+                marks.extend([blasts.low.saturating_sub(widest + 1), blasts.high.saturating_add(widest + 1)]);
+            }
+        }
+
+        let (low, high) = (marks.iter().copied().min()?, marks.iter().copied().max()?);
+        let touched = |spot: &i32| self.exposure_at(*spot, 1, 1, length, rules).touched();
+
+        (low..=high).find(touched).zip((low..=high).rev().find(touched))
+    }
+
+    fn wave_steps(&self, rules: &Rules) -> Vec<(i32, i32)> {
+        if self.wave_chance <= 0 {
+            Vec::new()
+        } else if self.mini_wave_flag == 1 {
+            wave_steps(self.wave_level, rules.mini_wave_step, rules.mini_wave_start, rules.mini_wave_end, rules.mini_wave_frames)
+        } else {
+            wave_steps(self.wave_level, WAVE_STEP, WAVE_START, WAVE_END, rules.wave_frames)
+        }
+    }
+
+    fn exposed(&self, spot: i32, counted: Vec<usize>, forced: bool, (cycle, recharge): (i32, i32), length: Option<i32>, rules: &Rules) -> Exposure {
+        let flags = [self.attack_1_abilities, self.attack_2_abilities, self.attack_3_abilities];
+        let strikes = self.strike_frames();
+        let fires = self.fires(length);
+        let bands = self.bands();
         let counted: Vec<usize> = counted.into_iter().filter(|attack| self.attack_count_total != 0 && fires[*attack]).collect();
         let lands: [bool; HITS] = std::array::from_fn(|attack| counted.contains(&attack) && (forced || bands.get(attack).is_some_and(|(near, far)| (*near..=*far).contains(&spot))));
         let able: [bool; HITS] = std::array::from_fn(|attack| flags[attack] != 0);
@@ -351,13 +408,7 @@ impl Entity {
         let swings: Vec<(i32, usize)> = (0..swings).flat_map(|swing| counted.iter().map(move |attack| (frames[*attack] + swing * cycle, *attack))).collect();
 
         let mini = self.mini_wave_flag == 1;
-        let steps = if self.wave_chance <= 0 {
-            Vec::new()
-        } else if mini {
-            wave_steps(self.wave_level, rules.mini_wave_step, rules.mini_wave_start, rules.mini_wave_end, rules.mini_wave_frames)
-        } else {
-            wave_steps(self.wave_level, WAVE_STEP, WAVE_START, WAVE_END, rules.wave_frames)
-        };
+        let steps = self.wave_steps(rules);
         let wave = steps.iter().find(|(index, _)| wave_covers(self.faction, *index, spot)).map(|(_, delay)| *delay);
 
         let ticks: Vec<i32> = (0..self.surge_level.max(0)).map(|tick| SURGE_DELAY - 1 + SURGE_TICK * tick).collect();
@@ -402,6 +453,13 @@ impl Entity {
 }
 
 impl Exposure {
+    fn touched(&self) -> bool {
+        let counted = self.counted();
+        let carried = self.wave.is_some() || self.surge > 0.0 || !self.blasts.is_empty();
+
+        counted.iter().any(|attack| self.lands[*attack]) || carried && counted.iter().any(|attack| self.able[*attack])
+    }
+
     fn counted(&self) -> Vec<usize> {
         let mut counted: Vec<usize> = self.swings.iter().map(|(_, attack)| *attack).collect();
 
@@ -659,6 +717,27 @@ mod tests {
 
     // A switch only changes what the mode would have done with that ability: Strengthen joins an average,
     // a wave the foe shrugs off leaves it, and a proc switched on in the minimum counts at its real chance.
+    // Asked at a distance, a hit counts only inside its own band, a cat's wave starts behind it and an
+    // enemy's in front, and the coverage is every distance anything can land at.
+    #[test]
+    fn damage_follows_the_distance() {
+        let far = Entity { standing_range: 400, long_distance_1_anchor: 300, long_distance_1_span: 400, time_until_attack_1: 10, attack_1_abilities: 1, attack_count_total: -1, ..Entity::default() };
+        let dealt = |unit: &Entity, range: i32| unit.exposure_at(range * RANGE_STEPS, 100, 0, None, &RULES).damage(unit, [100, 0, 0], Foe::default(), Terms::default(), Mode::Average, Switches::default());
+
+        assert_eq!([299, 300, 700, 701].map(|range| dealt(&far, range)), [0.0, 100.0, 100.0, 0.0]);
+        assert_eq!(far.coverage(None, &RULES), Some((1200, 2800)));
+
+        let waver = Entity { standing_range: 150, wave_chance: 100, wave_level: 2, ..far.clone() };
+        let foe = Entity { faction: Faction::Enemy, ..waver.clone() };
+
+        assert_eq!(waver.coverage(None, &RULES), Some((-269, 2800)), "the band outreaches a level 2 wave");
+        assert_eq!(Entity { long_distance_1_anchor: 0, ..waver.clone() }.coverage(None, &RULES), Some((-269, 2130)));
+        assert_eq!(Entity { long_distance_1_anchor: 0, ..foe.clone() }.coverage(None, &RULES), Some((0, 2669)));
+        assert_eq!([-68, -67, 100, 299].map(|range| dealt(&waver, range)), [0.0, 100.0, 100.0, 100.0]);
+        assert_eq!([0, 67, 68, 300].map(|range| dealt(&foe, range)), [0.0, 0.0, 100.0, 200.0]);
+        assert_eq!(Entity { attack_count_total: 0, ..far }.coverage(None, &RULES), None);
+    }
+
     #[test]
     fn switches_override_the_mode() {
         let unit = Entity { attack_1_damage: 1000, strengthen_threshold: 50, strengthen_boost: 100, wave_chance: 50, wave_level: 1, ..freezer(100) };

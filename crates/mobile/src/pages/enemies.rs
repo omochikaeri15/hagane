@@ -19,6 +19,7 @@ use foundry::systems::combat::registry::{
     DisplayGroup, Magnification, STAT_ATK_CYCLE, STAT_ATTACK, STAT_CASH_DROP, STAT_DPS, STAT_HITPOINTS, STAT_KNOCKBACKS, STAT_RANGE, STAT_SPEED, StatContext, get_display_def,
 };
 use foundry::systems::combat::{RenderContext, present_identities};
+use foundry::systems::loadout::Export;
 use foundry::systems::treasure::Bonus;
 
 use crate::catalog::Load;
@@ -178,6 +179,7 @@ fn set_export_face(ui: &AppWindow, label: &str, tone: Tone) {
     let enemies = ui.global::<Enemies>();
 
     enemies.set_export_label(label.into());
+    enemies.set_generate_label(if label == EXPORT_IDLE { detail::GENERATE } else { label }.into());
     enemies.set_export_tone(tone);
 }
 
@@ -313,6 +315,15 @@ pub fn wire(window: &AppWindow, context: &Rc<Context>) -> Shared {
         if let Some(ui) = weak.upgrade() {
             export(&ui, &held, &ctx);
         }
+    });
+
+    enemies.set_export_format(i32::from(context.memory.get().enemy_export_format));
+
+    let ctx = Rc::clone(context);
+    enemies.on_export_format_set(move |index| {
+        let picked = u8::try_from(index).ok().filter(|index| usize::from(*index) < Export::ENEMY.len()).unwrap_or(0);
+
+        ctx.memory.update(|held| held.enemy_export_format = picked);
     });
 
     let (held, ctx, weak) = on(&state, context, window);
@@ -827,8 +838,12 @@ fn export(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
         Lens { versus: state.versus, ..state.lens }
     };
     let lens = lens::fitted(&enemy.stats, held);
-    let data = enemy_statblock::build(Subject { enemy: &enemy, magnification, show_invalid: context.state.settings().show_invalid_enemies(), global: globals.context(&vault), vault: &vault, lens });
+    let subject = Subject { enemy: &enemy, magnification, show_invalid: context.state.settings().show_invalid_enemies(), global: globals.context(&vault), vault: &vault, lens };
+    let picked = Export::ENEMY.get(usize::from(context.memory.get().enemy_export_format)).copied().unwrap_or_default();
 
-    detail::export_statblock(ui, context, data, Rc::new(set_export_face), finished);
+    match picked {
+        Export::Graph => detail::export_graph(ui, context, enemy_statblock::graph(subject), Rc::new(set_export_face), finished),
+        Export::Image | Export::Yaml | Export::WikiText => detail::export_statblock(ui, context, enemy_statblock::build(subject), Rc::new(set_export_face), finished),
+    }
 }
 

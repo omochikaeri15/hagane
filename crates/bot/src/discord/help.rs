@@ -142,8 +142,8 @@ pub(super) fn help_page(page_name: &str, section: &str, prefix: &str, prose: Pro
             .field("Name", NAMES, false)
             .field("`--search` (`-s`)", SEARCHING, false)
             .field("`--form` (`-f`)", "After an ID or a name: 1-4, n e t u, f c s u, or Normal, Evolved, True, Ultra, like `-f ultra`\nWithout it, and without a form on the ID, a level you give picks the furthest form that level has unlocked", false),
-        ("cat", "stats") => Voiced::new(prefix, "hg!cat (c) • Stats", "`hg!cat <unit> [s | t | d] ...`")
-            .field("Pages", "`stats` (`s`): the statblock, the default\n`talents` (`t`): every talent, its level and what it does; lifts Normal or Evolved to True. Words after it are talents: `t all`, `t 10 10 5`, `t attack buff 5`\n`details` (`d`): description, evolve costs and combos", false)
+        ("cat", "stats") => Voiced::new(prefix, "hg!cat (c) • Stats", "`hg!cat <unit> [s | g | t | d] ...`")
+            .field("Pages", "`stats` (`s`): the statblock, the default\n`graph` (`g`): DPS at every range, out past both ends of what the unit reaches. Level, talents, orbs and Versus count as they do on stats\n`talents` (`t`): every talent, its level and what it does; lifts Normal or Evolved to True. Words after it are talents: `t all`, `t 10 10 5`, `t attack buff 5`\n`details` (`d`): description, evolve costs and combos", false)
             .field("`--level` (`-l`)", "`-l 50` or `-l 50+70`. Without it, a typical level for its rarity", false)
             .field("`--talents` (`-t`)", "`all`, `standard`, `ultra`, `none`, levels in order (`10 10 5`) or names (`Attack Buff 5`). Lifts Normal or Evolved to True", false)
             .field("Orbs", "Go with the talents: `orb` (`o`, `o:`) starts one, a grade, a trait and an effect in any order, like `t all orb S Red Attack Up o:Cash Back`\nThey fill the slots in order; `o1` or `o2` picks one. No grade is S, no trait is the first one the unit can use. A second slot opens at Lv60. Lifts Normal or Evolved to True. They show on every block and count in Versus Mode", false)
@@ -159,25 +159,25 @@ pub(super) fn help_page(page_name: &str, section: &str, prefix: &str, prose: Pro
             .field("`--versus-off`", VERSUS_OFF_HELP, false)
             .field("Examples", "`hg!c 25 -v red relic hits all stats base strengthen`\n`hg!c bahamut cat -v teacher bear`\n`hg!c 25 -v ask red`", false),
         ("cat", "animation") => Voiced::new(prefix, "hg!cat (c) • Animation", "`hg!cat <unit> [a | anim] [type] ...`").field("Types", CLIPS, false).field("Flags", MOTION_FLAGS, false),
-        ("cat", "buttons") => Voiced::new(prefix, "hg!cat (c) • Buttons", "To start, one blue Customize Statblock button sits under the picture, and pressing it opens the rest. With Buttons on Interactive, or `-i`, they are there from the start. Three rows: the forms, the pages (Stats, Talents, Details), and Level, Build and Versus. Build and Versus open a panel only you can see: Build changes the talents and each orb's trait, effect and grade, Versus has an enemy search, the traits, the hits, the stats and which abilities and orbs count, and switches between Versus Mode and an Info Block. Green is what's set or shown, gray isn't available. Only you can press them"),
+        ("cat", "buttons") => Voiced::new(prefix, "hg!cat (c) • Buttons", "To start, one blue Customize Statblock button sits under the picture, and pressing it opens the rest. With Buttons on Interactive, or `-i`, they are there from the start. Three rows: the forms, the pages (Stats, Graph, Talents, Details), and Level, Build and Versus. Build and Versus open a panel only you can see: Build changes the talents and each orb's trait, effect and grade, Versus has an enemy search, the traits, the hits, the stats and which abilities and orbs count, and switches between Versus Mode and an Info Block. Green is what's set or shown, gray isn't available. Only you can press them"),
         ("cat", _) => Voiced::new(prefix, "hg!cat (c)", "`hg!cat <unit> [stats | animation] ...`")
-            .field("Stats or animation", "An animation name or flag means animation, `--level` or `--talents` stats, and `s` or `a` decides outright. `t` and `d` open Talents and Details, so the dig animation is `dig` or `a d`, and the soul is `soul` or `a s`", false)
-            .field("Examples", "`hg!c 137_u -l 50+70 -t all`\n`hg!c 44 t 10 5 -l 40`\n`hg!c bahamut cat d`\n`hg!c bahamut cat -f normal`\n`hg!c jamiera cat a showcase -x webp`\n`hg!c 008 a walk -e -r 10~120`", false),
+            .field("Stats or animation", "An animation name or flag means animation, `--level` or `--talents` stats, and `s` or `a` decides outright. `g`, `t` and `d` open Graph, Talents and Details, so the dig animation is `dig` or `a d`, and the soul is `soul` or `a s`", false)
+            .field("Examples", "`hg!c 137_u -l 50+70 -t all`\n`hg!c 44 t 10 5 -l 40`\n`hg!c bahamut cat d`\n`hg!c kasa jizo g -v targets`\n`hg!c bahamut cat -f normal`\n`hg!c jamiera cat a showcase -x webp`\n`hg!c 008 a walk -e -r 10~120`", false),
         ("enemy", "unit") => Voiced::new(prefix, "hg!enemy (e) • Unit", "What goes where `<unit>` is in `hg!enemy <unit> ...`")
             .field("ID", "`763`, `0763`, `763-e` or `763_E`. Without a command, the `e` says enemy", false)
             .field("Name", NAMES, false)
             .field("`--search` (`-s`)", SEARCHING, false),
-        ("enemy", "stats") => Voiced::new(prefix, "hg!enemy (e) • Stats", "`hg!enemy <unit> [s | d] ...`")
-            .field("Pages", "`stats` (`s`): the statblock, the default\n`details` (`d`): its description", false)
+        ("enemy", "stats") => Voiced::new(prefix, "hg!enemy (e) • Stats", "`hg!enemy <unit> [s | g | d] ...`")
+            .field("Pages", "`stats` (`s`): the statblock, the default\n`graph` (`g`): DPS at every range, out past both ends of what the enemy reaches. Magnification and Versus count as they do on stats\n`details` (`d`): its description", false)
             .field("`--magnification` (`-m`)", "`-m 400` or `-m 400%`, and `-m 400/200` for hitpoints and attack", false)
             .field("`--versus` (`-v`)", "Versus Mode. Alone it asks with a menu, with words it goes straight there: `-v hits all stats max crit`\n`hits` (`h`): `1`, `2`, `3`, `avg` or `all`\n`stats` (`s`): `base`, `avg` or `max` (`b`, `a`, `m`)\nAn ability with a toggle turns it on: crit, savage, wave, surge, explosion, strengthen, weaken\n`ask`: the menu, with the rest filled in", false)
             .field("`--versus-off`", VERSUS_OFF_HELP, false)
             .field("`--interactive` (`-i`), `--interactive-off`", BUTTONS_HELP, false),
         ("enemy", "animation") => Voiced::new(prefix, "hg!enemy (e) • Animation", "`hg!enemy <unit> [a | anim] [type] ...`").field("Types", CLIPS, false).field("Flags", MOTION_FLAGS, false),
-        ("enemy", "buttons") => Voiced::new(prefix, "hg!enemy (e) • Buttons", "To start, one blue Customize Statblock button sits under the picture, and pressing it opens the rest. With Buttons on Interactive, or `-i`, they are there from the start. Two rows: the pages (Stats, Details), and Magnification and Versus. Versus works as it does for cats, without the traits. Green is what's set or shown. Only you can press them"),
+        ("enemy", "buttons") => Voiced::new(prefix, "hg!enemy (e) • Buttons", "To start, one blue Customize Statblock button sits under the picture, and pressing it opens the rest. With Buttons on Interactive, or `-i`, they are there from the start. Two rows: the pages (Stats, Graph, Details), and Magnification and Versus. Versus works as it does for cats, without the traits. Green is what's set or shown. Only you can press them"),
         ("enemy", _) => Voiced::new(prefix, "hg!enemy (e)", "`hg!enemy <unit> [stats | animation] ...`")
-            .field("Stats or animation", "An animation name or flag means animation, `--magnification` stats, and `s` or `a` decides outright. `d` opens Details, so the dig animation is `dig` or `a d`, and the soul is `soul` or `a s`", false)
-            .field("Examples", "`hg!e akaza -m 400`\n`hg!e akaza d`\n`hg!e 763 a attack -c -w`", false),
+            .field("Stats or animation", "An animation name or flag means animation, `--magnification` stats, and `s` or `a` decides outright. `g` and `d` open Graph and Details, so the dig animation is `dig` or `a d`, and the soul is `soul` or `a s`", false)
+            .field("Examples", "`hg!e akaza -m 400`\n`hg!e akaza d`\n`hg!e kory g`\n`hg!e 763 a attack -c -w`", false),
         ("stage", _) => Voiced::new(prefix, "hg!stage (s)", "`hg!stage <name> ...`")
             .field("What you get", prose::PAGE_STAGE.said(prose), false)
             .field("Name", "Spaces are fine and close spellings match; a name several stages share lists them. `--search` (`-s`) lists the closest, 24 to a page, and a number after it, 1 to 100, sets how close", false)

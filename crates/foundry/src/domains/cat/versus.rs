@@ -20,7 +20,7 @@ pub struct Felt {
     pub hitpoints: Option<(String, Mark)>,
 }
 
-fn terms(ctx: &RenderContext<'_>, foe: Foe) -> Terms {
+pub(super) fn terms(ctx: &RenderContext<'_>, foe: Foe) -> Terms {
     let param = ctx.global.param;
 
     Terms {

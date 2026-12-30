@@ -33,7 +33,7 @@ const ANIMATION: [&str; 28] = [
     "../foundry/src/systems/raster",
 ];
 
-const STATBLOCK: [&str; 15] = [
+const STATBLOCK: [&str; 16] = [
     "src/export/statblock.rs",
     "../foundry/src/domains/cat/orbs.rs",
     "../foundry/src/systems/statblock.rs",
@@ -41,6 +41,7 @@ const STATBLOCK: [&str; 15] = [
     "../foundry/src/common/assets.rs",
     "../foundry/src/common/files/formats.rs",
     "../foundry/src/common/files/formats/imgcut.rs",
+    "../foundry/src/common/text/decimal.rs",
     "../foundry/src/common/text/frames.rs",
     "../foundry/src/common/layout/fit.rs",
     "../foundry/src/common/gfx.rs",

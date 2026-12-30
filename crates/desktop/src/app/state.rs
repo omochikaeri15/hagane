@@ -10,7 +10,7 @@ use codex::chapter::Category;
 use foundry::common::files::io::json;
 use foundry::common::game::region::Region;
 use foundry::systems::animation::export::ExportFormat;
-use foundry::systems::loadout::{Action, Format};
+use foundry::systems::loadout::{Action, Export, Format};
 use foundry::systems::animation::Placement;
 use foundry::domains::import::ImportSubTab;
 use foundry::domains::seedtrack::{Aim, Priority, Pull, Reserve, Resource, Shortfall};
@@ -419,7 +419,7 @@ pub(crate) struct CatListState {
     pub level_input: String,
     pub versus: bool,
     pub export_action: Action,
-    pub export_format: Format,
+    pub export_format: Export,
 }
 
 impl Default for CatListState {
@@ -435,7 +435,7 @@ impl Default for CatListState {
             level_input: String::from("1"),
             versus: false,
             export_action: Action::default(),
-            export_format: Format::default(),
+            export_format: Export::default(),
         }
     }
 }
@@ -447,6 +447,8 @@ pub(crate) struct EnemyListState {
     pub selected_enemy: Option<u32>,
     pub search_query: String,
     pub versus: bool,
+    pub export_action: Action,
+    pub export_format: Export,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]

@@ -531,6 +531,10 @@ fn a_page_word_opens_its_page() {
     assert_eq!(stats("25 details").page, Page::Details);
     assert_eq!(stats("25 s").page, Page::Stats);
     assert_eq!(stats("25 -l 30").page, Page::Stats);
+    assert_eq!((stats("25 g").page, stats("25 graph -l 30").page, stats("bahamut cat g").page), (Page::Graph, Page::Graph, Page::Graph));
+    assert_eq!((stats("25 g -t 10 5").page, stats("25 g -t 10 5").talents), (Page::Graph, Some(vec![Talent::Level(10), Talent::Level(5)])), "a graph takes the build like stats do");
+    assert!(matches!(parse("akaza graph -m 400", Kind::Enemy).map(|request| request.want), Ok(Want::Stats(Stats { page: Page::Graph, .. }))));
+    assert_eq!(Page::tagged(Page::Graph.tag()), Some(Page::Graph));
     assert!(matches!(parse("akaza d", Kind::Enemy).map(|request| request.want), Ok(Want::Stats(Stats { page: Page::Details, .. }))));
     assert!(matches!(parse("25 a d", Kind::Cat).map(|request| request.want), Ok(Want::Motion(Motion { clip: Clip::Dig, .. }))));
     assert!(matches!(parse("25 dig", Kind::Cat).map(|request| request.want), Ok(Want::Motion(Motion { clip: Clip::Dig, .. }))));

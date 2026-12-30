@@ -2,10 +2,11 @@ use codex::combat::{Foe, Terms};
 
 use crate::common::context::GlobalContext;
 use crate::domains::cat::files;
+use crate::systems::combat::graph;
 use crate::systems::combat::lens::{self, Lens, Pace};
 use crate::systems::combat::registry::{format_stat, Magnification, StatContext, STAT_ATK_CYCLE, STAT_ATTACK, STAT_CASH_DROP, STAT_DPS, STAT_HITPOINTS, STAT_KNOCKBACKS, STAT_RANGE, STAT_SPEED};
 use crate::systems::combat::RenderContext;
-use crate::systems::statblock::{DetailsData, SheetHead, StatCell, StatblockData};
+use crate::systems::statblock::{DetailsData, GraphData, SheetHead, StatCell, StatblockData};
 use crate::Vault;
 
 use super::scanner::{self, EnemyEntry};
@@ -55,14 +56,43 @@ pub fn build(subject: Subject<'_>) -> StatblockData {
     assemble(&ctx, enemy, lens::fitted(stats, subject.lens))
 }
 
+fn percent(magnification: Magnification) -> String {
+    let (hitpoints, attack) = magnification.shown(0);
+
+    if magnification.split() { format!("{hitpoints}%/{attack}%") } else { format!("{hitpoints}%") }
+}
+
+pub fn graph(subject: Subject<'_>) -> GraphData {
+    let enemy = subject.enemy;
+    let lens = graph::dialed(subject.lens);
+    let dynamic_entry = scanner::scan_single(enemy.id, subject.vault, subject.show_invalid);
+    let stats = dynamic_entry.as_ref().map_or(&enemy.stats, |entry| &entry.stats);
+    let ctx = RenderContext::enemy(subject.global, stats, subject.magnification);
+    let stat_ctx = StatContext::enemy(stats, enemy.atk_anim_frames, subject.magnification, subject.global.treasure);
+    let rows = graph::rows(stats, Foe::default(), lens::plain(&ctx, Pace::of(&stat_ctx), lens));
+
+    GraphData {
+        is_cat: false,
+        head: SheetHead {
+            id_str: enemy.id_str(),
+            name: enemy.display_name(),
+            icon: files::portrait(&subject.global.vault.vfs, enemy.icon_path.as_ref()),
+            top: Some((String::new(), percent(subject.magnification))),
+        },
+        tag: lens::mode_label(lens.mode).to_owned(),
+        orbs: Vec::new(),
+        curve: graph::curve(&stat_ctx, &lens::rules(&subject.global), Foe::default(), Terms::default(), lens),
+        rows: graph::Rows { targets: Vec::new(), ..rows },
+    }
+}
+
 fn assemble(ctx: &RenderContext<'_>, enemy_entry: &EnemyEntry, lens: Lens) -> StatblockData {
     let stat_ctx = StatContext::enemy(ctx.final_stats, enemy_entry.atk_anim_frames, ctx.magnification, ctx.global.treasure);
     let cycle = (STAT_ATK_CYCLE.get_value)(&stat_ctx);
     let (traits, h1, h2, b1, b2, footer) = lens::plain(ctx, Pace::of(&stat_ctx), lens);
     let measured = lens::measure(&stat_ctx, &lens::rules(&ctx.global), Foe::default(), Terms::default(), lens);
 
-    let (hitpoints, attack) = ctx.magnification.shown(0);
-    let top_val_str = if ctx.magnification.split() { format!("{hitpoints}%/{attack}%") } else { format!("{hitpoints}%") };
+    let top_val_str = percent(ctx.magnification);
 
     let headers_1 = vec![
         STAT_ATTACK.display_name.to_string(),
