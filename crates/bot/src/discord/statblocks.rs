@@ -30,7 +30,6 @@ pub(super) const CARD_SET: &str = "ev";
 pub(super) const CARD_VERSUS: &str = "ex";
 pub(super) const CARD_OPEN: &str = "eo";
 pub(super) const SHEET_OPEN: &str = "so";
-const CUSTOMIZE: &str = "Customize Statblock";
 pub(super) const BUILD: &str = "Build";
 pub(super) const LEVEL_LIMIT: u16 = 12;
 
@@ -191,7 +190,7 @@ pub(super) fn sheet_rows(library: &Library, sheet: &Sheet) -> Vec<serenity::Crea
 pub(super) fn card_face(card: &Card, buttons: Buttons) -> Vec<serenity::CreateActionRow> {
     match buttons {
         Buttons::Interactive => card_rows(card),
-        Buttons::Dormant => folded(card.turned(CARD_OPEN, card.page), CUSTOMIZE),
+        Buttons::Dormant => folded(card.turned(CARD_OPEN, card.page)),
         Buttons::Off => Vec::new(),
     }
 }
@@ -199,7 +198,7 @@ pub(super) fn card_face(card: &Card, buttons: Buttons) -> Vec<serenity::CreateAc
 pub(super) fn sheet_face(library: &Library, sheet: &Sheet, buttons: Buttons) -> Vec<serenity::CreateActionRow> {
     match buttons {
         Buttons::Interactive => sheet_rows(library, sheet),
-        Buttons::Dormant => folded(sheet.custom(SHEET_OPEN, sheet.form), CUSTOMIZE),
+        Buttons::Dormant => folded(sheet.custom(SHEET_OPEN, sheet.form)),
         Buttons::Off => Vec::new(),
     }
 }

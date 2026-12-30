@@ -64,14 +64,14 @@ fn favored(counts: &[(Topic, u64)]) -> usize {
 
 fn told(library: &Library, demand: &Demand, favorite: &Favorite, counts: &[(Topic, u64)], form: Option<usize>) -> Option<(String, String)> {
     let total = |label: &str, wanted: fn(&Topic) -> bool| format!("{label} {}", compact(counts.iter().filter(|(topic, _)| wanted(topic)).map(|(_, count)| count).sum()));
-    let asked = || format!("{} • {}", total("Statblocks", |topic| matches!(topic, Topic::Statblock(_))), total("Animations", |topic| matches!(topic, Topic::Motion(_))));
+    let asked = || format!("{} • {}", total("Cards", |topic| matches!(topic, Topic::Statblock(_))), total("Animations", |topic| matches!(topic, Topic::Motion(_))));
 
     match favorite {
         Favorite::Cat(id) => library.cat(*id).map(|cat| (cat.display_name(form.unwrap_or_else(|| prefs::form_at_most(favored(counts), &cat.forms))), asked())),
         Favorite::Enemy(id) => library.enemy(*id).map(|enemy| (enemy.display_name(), asked())),
         Favorite::Stage(code) => library.stage(code).map(|found| {
             let (map, variant) = lookup::stage_line(library, &found);
-            let drawn = total("Statblocks", |topic| matches!(topic, Topic::Stage(_)));
+            let drawn = total("Cards", |topic| matches!(topic, Topic::Stage(_)));
             let note: Vec<&str> = [Some(map).filter(|map| !map.is_empty()), variant, Some(drawn.as_str())].into_iter().flatten().collect();
 
             (if found.name().trim().is_empty() { code.clone() } else { found.name().to_owned() }, note.join(" • "))

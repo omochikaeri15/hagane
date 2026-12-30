@@ -2,6 +2,7 @@ use poise::serenity_prelude as serenity;
 
 const EMBED_COLOR: u32 = 0x2468A8;
 pub(super) const JUMP: &str = "jump";
+const CUSTOMIZE: &str = "Press to Customize This Card";
 pub(super) const PAGE_DIGITS: u16 = 2;
 
 pub(super) fn turns(shown: usize, pages: usize, turn: impl Fn(String) -> String) -> Vec<serenity::CreateButton> {
@@ -40,8 +41,8 @@ pub(super) fn caption(custom: String, label: &str) -> serenity::CreateButton {
     serenity::CreateButton::new(custom).label(label).style(serenity::ButtonStyle::Secondary).disabled(true)
 }
 
-pub(super) fn folded(custom: String, label: &str) -> Vec<serenity::CreateActionRow> {
-    vec![serenity::CreateActionRow::Buttons(vec![serenity::CreateButton::new(custom).label(label).style(serenity::ButtonStyle::Primary)])]
+pub(super) fn folded(custom: String) -> Vec<serenity::CreateActionRow> {
+    vec![serenity::CreateActionRow::Buttons(vec![serenity::CreateButton::new(custom).label(CUSTOMIZE).style(serenity::ButtonStyle::Primary)])]
 }
 
 pub(super) fn pick(current: bool, custom: String, label: &str) -> serenity::CreateButton {

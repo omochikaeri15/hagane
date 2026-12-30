@@ -237,19 +237,11 @@ fn stage_rows(owner: u64, library: &Library, found: &Staged<'_>, crown: u8) -> V
     rows
 }
 
-fn fold_label(crowned: bool, paged: bool) -> Option<&'static str> {
-    match (crowned, paged) {
-        (true, true) => Some("Change Stage or Crown"),
-        (true, false) => Some("Change Crown"),
-        (false, true) => Some("Change Stage"),
-        (false, false) => None,
-    }
-}
-
 fn stage_face(owner: u64, library: &Library, found: &Staged<'_>, crown: u8, buttons: Buttons) -> Vec<serenity::CreateActionRow> {
     match buttons {
         Buttons::Interactive => stage_rows(owner, library, found, crown),
-        Buttons::Dormant => fold_label(found.stage.max_crowns > 1, span(library, found, crown).is_some()).map_or_else(Vec::new, |label| folded(format!("{UNFOLD}{owner}|{}|{crown}", found.code()), label)),
+        Buttons::Dormant if found.stage.max_crowns > 1 || span(library, found, crown).is_some() => folded(format!("{UNFOLD}{owner}|{}|{crown}", found.code())),
+        Buttons::Dormant => Vec::new(),
         Buttons::Off => Vec::new(),
     }
 }
@@ -437,12 +429,6 @@ mod tests {
         let fixed = Stage { max_crowns: 3, target_crowns: 2, ..Stage::default() };
 
         assert_eq!((crown_near(&open, 3), crown_near(&fixed, 0), crown_near(&Stage { max_crowns: 1, ..Stage::default() }, 3)), (3, 2, 0));
-    }
-
-    // The folded button says what it opens, and there is none when there is nothing to open.
-    #[test]
-    fn the_folded_button_names_what_it_opens() {
-        assert_eq!([fold_label(true, true), fold_label(true, false), fold_label(false, true), fold_label(false, false)], [Some("Change Stage or Crown"), Some("Change Crown"), Some("Change Stage"), None]);
     }
 
     // A picker opened before a restart must not find a newer one's message.
