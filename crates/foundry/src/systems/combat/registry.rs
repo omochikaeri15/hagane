@@ -5,14 +5,14 @@ use codex::cat::unit::UnitBuy;
 use codex::chapter::Stage;
 use codex::chapter::stage::BattlegroundEntry;
 use codex::combat::orb::{MASSIVE_UP, STRONG_UP, TOUGH_UP};
-use codex::combat::{crowned, deploy_cost, knockback_reach, magnified, resisted, AttrValue, Entity, Faction, Foe, Identity, Mode, Rules, KNOCKBACK_FRAMES};
+use codex::combat::{crowned, deploy_cost, knockback_reach, magnified, resisted, AttrValue, Body, Entity, Faction, Foe, Identity, Mode, Rules, KNOCKBACK_FRAMES};
 use codex::chapter::treasure::TraitBonus;
 use codex::files::{img015, Param};
 use serde::{Deserialize, Serialize};
 
 use crate::common::text::{decimal::trimmed, frames};
 use crate::systems::combat::lens::Lens;
-use crate::systems::combat::{CustomIcon, NameBook};
+use crate::systems::combat::{Bodies, CustomIcon, NameBook};
 use crate::systems::treasure::Bonus;
 
 const WHOLE: i32 = 100;
@@ -139,6 +139,7 @@ pub struct FormatContext<'a> {
     pub against: Option<Against>,
     pub rhythm: Option<Rhythm>,
     pub lens: Lens,
+    pub targets: Bodies,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -398,7 +399,7 @@ fn fmt_attack_timing(stats: &Entity) -> String {
     format!("Attack cooldown {}\nTime before hit {}", attack_cooldown, fmt_time(stats.time_until_attack_1))
 }
 
-fn fmt_effective_range(stats: &Entity) -> String {
+fn fmt_effective_range(stats: &Entity, target: Body) -> String {
     let primary_anchor = if stats.long_distance_1_anchor != 0 {
         stats.long_distance_1_anchor
     } else {
@@ -432,8 +433,7 @@ fn fmt_effective_range(stats: &Entity) -> String {
                 let (min_r, max_r) = if start < end { (start, end) } else { (end, start) };
                 range_strings.push(fmt_compress(min_r, max_r));
             } else {
-                let near_bound = pick(stats.faction, -320, -stats.hitbox_width);
-                range_strings.push(fmt_compress(near_bound, stats.standing_range));
+                range_strings.push(plain_band(stats, target));
             }
         }
     }
@@ -557,7 +557,7 @@ fn fmt_sage_trait(ctx: &FormatContext<'_>) -> String {
 #[derive(Clone, Copy)]
 pub struct Figure {
     pub label: &'static str,
-    pub read: fn(&Entity) -> Option<String>,
+    pub read: fn(&Entity, Body) -> Option<String>,
     pub weigh: fn(&Entity) -> i32,
 }
 
@@ -604,7 +604,13 @@ fn reach_slots(stats: &Entity) -> [(bool, i32, i32); 3] {
     ]
 }
 
-fn read_band(stats: &Entity) -> Option<String> {
+fn plain_band(stats: &Entity, target: Body) -> String {
+    let (near, far) = target.reach(stats.standing_range);
+
+    fmt_compress(near, far)
+}
+
+fn read_band(stats: &Entity, target: Body) -> Option<String> {
     let reach: Vec<String> = reach_slots(stats)
         .into_iter()
         .filter(|(active, anchor, span)| *active && (*anchor != 0 || *span != 0))
@@ -616,9 +622,7 @@ fn read_band(stats: &Entity) -> Option<String> {
         .collect();
 
     if reach.is_empty() {
-        let near = pick(stats.faction, -320, -stats.hitbox_width);
-
-        return Some(fmt_compress(near, stats.standing_range));
+        return Some(plain_band(stats, target));
     }
 
     Some(reach.join(", "))
@@ -632,7 +636,7 @@ fn anchor_range(stats: &Entity) -> i32 {
     stats.standing_range
 }
 
-fn read_offset(stats: &Entity) -> Option<String> {
+fn read_offset(stats: &Entity, _: Body) -> Option<String> {
     Some(anchor_range(stats).to_string())
 }
 
@@ -652,7 +656,7 @@ fn joined(parts: Vec<String>) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(" / "))
 }
 
-fn read_damage(stats: &Entity) -> Option<String> {
+fn read_damage(stats: &Entity, _: Body) -> Option<String> {
     let damage = [stats.attack_1_damage, stats.attack_2_damage, stats.attack_3_damage];
 
     joined(hits(stats, |hit| damage[hit].to_string()))
@@ -662,7 +666,7 @@ fn weigh_damage(stats: &Entity) -> i32 {
     stats.attack_1_damage + stats.attack_2_damage + stats.attack_3_damage
 }
 
-fn read_timing(stats: &Entity) -> Option<String> {
+fn read_timing(stats: &Entity, _: Body) -> Option<String> {
     let timing = [stats.time_until_attack_1, stats.time_until_attack_2, stats.time_until_attack_3];
 
     joined(hits(stats, |hit| format!("{}f", timing[hit])))
@@ -672,7 +676,7 @@ fn weigh_timing(stats: &Entity) -> i32 {
     -(stats.time_until_attack_1 + stats.time_until_attack_2 + stats.time_until_attack_3)
 }
 
-fn read_carriers(stats: &Entity) -> Option<String> {
+fn read_carriers(stats: &Entity, _: Body) -> Option<String> {
     let carries = [stats.attack_1_abilities, stats.attack_2_abilities, stats.attack_3_abilities];
 
     joined(hits(stats, |hit| if carries[hit] > 0 { "True".to_string() } else { "False".to_string() }))
@@ -1024,14 +1028,14 @@ pub fn get_display_def(identity: Identity) -> AbilityDisplayDef {
             fallback: "LD",
             stock: AbilityIcon::None,
             group: DisplayGroup::Body1,
-            formatter: |ctx| fmt_effective_range(ctx.stats),
+            formatter: |ctx| fmt_effective_range(ctx.stats, ctx.targets.against(ctx.stats.faction)),
         },
         Identity::OmniStrike => AbilityDisplayDef {
             name: "Omni Strike",
             fallback: "Omni",
             stock: AbilityIcon::None,
             group: DisplayGroup::Body1,
-            formatter: |ctx| fmt_effective_range(ctx.stats),
+            formatter: |ctx| fmt_effective_range(ctx.stats, ctx.targets.against(ctx.stats.faction)),
         },
         Identity::Conjure => AbilityDisplayDef {
             name: "Conjure",
@@ -1819,17 +1823,30 @@ pub fn format_stat(definition: &StatsDef, ctx: &StatContext<'_>) -> String {
 #[cfg(test)]
 mod control_tests {
     use codex::chapter::treasure::{TraitBonus, TreasureData, TreasureEffect, TreasureGroup, Treasures, SLOTS, STAGES};
-    use codex::combat::{AttrValue, Entity, Foe, Identity, Mode};
+    use codex::combat::{AttrValue, Body, Entity, Faction, Foe, Identity, Mode};
     use codex::files::Param;
 
-    use super::{get_display_def, Against, FormatContext, Magnification, Rhythm};
+    use super::{fmt_effective_range, get_display_def, read_band, Against, FormatContext, Magnification, Rhythm};
     use crate::systems::combat::lens::Lens;
-    use crate::systems::combat::NameBook;
+    use crate::systems::combat::{Bodies, NameBook};
     use crate::systems::tech::TechCaps;
     use crate::systems::treasure::{Bonus, Catalog};
 
     fn said(identity: Identity, stats: &Entity, against: Option<Against>) -> String {
         paced(identity, stats, against, None)
+    }
+
+    // A plain hit among long-distance ones reaches back by the other side's narrowest body, never a fixed 320
+    // and never the unit's own width.
+    #[test]
+    fn a_plain_hit_in_a_range_split_reads_the_other_sides_body() {
+        let unit = Entity { standing_range: 200, hitbox_width: 999, time_until_attack_1: 5, time_until_attack_2: 9, long_distance_2_flag: 1, long_distance_2_anchor: 300, long_distance_2_span: 100, ..Entity::default() };
+        let foe = Entity { faction: Faction::Enemy, ..unit.clone() };
+
+        assert!(fmt_effective_range(&unit, Body { position: 0, width: 320 }).starts_with("Range split -320~200 / 300~400"));
+        assert!(fmt_effective_range(&unit, Body { position: 40, width: 100 }).starts_with("Range split -100~190 / 300~400"));
+        assert!(fmt_effective_range(&foe, Body { position: 0, width: 100 }).starts_with("Range split -100~200 / 300~400"));
+        assert_eq!(read_band(&Entity { long_distance_2_flag: 0, ..unit }, Body { position: 0, width: 64 }), Some("-64~200".to_owned()));
     }
 
     fn paced(identity: Identity, stats: &Entity, against: Option<Against>, rhythm: Option<Rhythm>) -> String {
@@ -1840,7 +1857,7 @@ mod control_tests {
         let param = Param { sage_type_resist_freeze: Some(50), sage_type_resist_knockback: Some(50), ..Param::default() };
         let names = NameBook::default();
         let duration = stats.freeze_duration;
-        let ctx = FormatContext { value: AttrValue::Finite(100), stats, target: "Red", duration, magnification: Magnification::default(), param: &param, treasure, names: &names, against, rhythm, lens };
+        let ctx = FormatContext { value: AttrValue::Finite(100), stats, target: "Red", duration, magnification: Magnification::default(), param: &param, treasure, names: &names, against, rhythm, lens, targets: Bodies::default() };
 
         (get_display_def(identity).formatter)(&ctx)
     }

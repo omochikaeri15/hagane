@@ -328,7 +328,6 @@ pub fn graph(subject: Subject<'_>, versus: impl FnOnce(&Entity) -> Foe) -> Optio
         is_conjure_unit: false,
     };
     let stat_ctx = StatContext::cat(&final_stats, cat.atk_anim_frames[subject.form], Some(&cat.unitbuy), subject.global.treasure);
-    let target = graph::typical(subject.global.vault.vds.enemies.stats(&subject.global.vault.vfs).iter());
     let mut rows = graph::rows(&final_stats, foe, versus::abilities(&ctx, foe, false, Pace::of(&stat_ctx), subject.lens));
 
     rows.raises.extend(unraised(&subject));
@@ -338,7 +337,7 @@ pub fn graph(subject: Subject<'_>, versus: impl FnOnce(&Entity) -> Foe) -> Optio
         head: head(cat, subject.form, subject.global, Some((LEVEL_LABEL.to_owned(), subject.level_input.to_owned()))),
         tag: lens::mode_label(subject.lens.mode).to_owned(),
         orbs: faces(&subject, &final_stats, foe),
-        curve: graph::curve(&stat_ctx, &lens::rules(&subject.global), target, foe, versus::terms(&ctx, foe), subject.lens),
+        curve: graph::curve(&stat_ctx, &lens::rules(&subject.global), subject.global.bodies.enemy, foe, versus::terms(&ctx, foe), subject.lens),
         rows,
     })
 }
@@ -448,7 +447,7 @@ mod tests {
     use codex::cat::unit::{Talent, TalentGroup, UnitBuy, UnitEvolve};
     use codex::files::{Localizable, Param};
 
-    use crate::systems::combat::NameBook;
+    use crate::systems::combat::{Bodies, NameBook};
     use crate::systems::treasure::Bonus;
     use crate::{Memory, Vault};
 
@@ -497,7 +496,7 @@ mod tests {
             level_input: "50",
             talent_levels: Some(&levels),
             is_conjure_expanded: false,
-            global: GlobalContext { param: &param, localizable: &localizable, vault: &vault, treasure: &treasure, names: &names },
+            global: GlobalContext { param: &param, localizable: &localizable, vault: &vault, treasure: &treasure, names: &names, bodies: Bodies::default() },
             grants: None,
             lens: Lens::default(),
             orbs: &[],

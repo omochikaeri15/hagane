@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use codex::combat::{Entity, Faction, Span};
+use codex::combat::{Body, Entity, Faction, Span};
 use codex::graphics::animate;
 use codex::graphics::rig::{Animation, Rig};
 
@@ -30,26 +30,32 @@ pub struct Profile {
     hurtbox: Span,
     range: f32,
     strikes: Vec<(i32, Span)>,
+    plain: Vec<bool>,
 }
 
 impl Profile {
     pub fn of(stats: &Entity) -> Self {
-        let strikes = stats
-            .strike_frames()
-            .into_iter()
-            .enumerate()
-            .map(|(attack, frame)| (frame, stats.strike_reach(attack)))
-            .collect();
+        let frames = stats.strike_frames();
+        let plain = (0..frames.len()).map(|attack| stats.strike_plain(attack)).collect();
+        let strikes = frames.into_iter().enumerate().map(|(attack, frame)| (frame, stats.strike_reach(attack))).collect();
 
-        Self { faction: stats.faction, hurtbox: stats.hurtbox(), range: stats.standing_reach(), strikes }
+        Self { faction: stats.faction, hurtbox: stats.hurtbox(), range: stats.standing_reach(), strikes, plain }
     }
 
-    pub fn measured(faction: Faction, hurtbox: Span, range: f32, strikes: Vec<(i32, Span)>) -> Self {
-        Self { faction, hurtbox, range, strikes }
+    pub fn measured(faction: Faction, hurtbox: Span, range: f32, strikes: Vec<(i32, Span)>, plain: Vec<bool>) -> Self {
+        Self { faction, hurtbox, range, strikes, plain }
     }
 
     pub fn strikes(&self) -> &[(i32, Span)] {
         &self.strikes
+    }
+
+    fn reached(&self, target: Body) -> Vec<(i32, Span)> {
+        self.strikes
+            .iter()
+            .enumerate()
+            .map(|(attack, (frame, reach))| (*frame, if self.plain.get(attack).is_some_and(|plain| *plain) { target.stretch(self.range) } else { *reach }))
+            .collect()
     }
 
     pub fn landed(&self, before: Option<Swing>, now: Swing) -> Vec<(usize, i32)> {
@@ -204,7 +210,7 @@ pub fn posed(
 
     let crest = pose.crest.map_or(ground.1 - LINE_RISE * pose.zoom, |crest| to_screen(0.0, crest).1);
 
-    let seat = Seat { ground, zoom: pose.zoom, bound: None, crest: crest.min(ground.1), hurt: 1.0 };
+    let seat = Seat { ground, zoom: pose.zoom, bound: None, crest: crest.min(ground.1), hurt: 0.0 };
 
     arranged(profile, look, &seat, lit)
 }
@@ -224,9 +230,10 @@ pub fn arranged(profile: &Profile, look: CombatLook, seat: &Seat, lit: impl Fn(u
     };
     let rising = |x: f32, color: Color| Mark::Line { from: (x, ground.1.max(top)), to: (x, seat.crest), color };
 
+    let strikes = profile.reached(look.targets.against(profile.faction));
     let (left, right) = [ground.0, ahead(-profile.hurtbox.near), ahead(-profile.hurtbox.far), ahead(profile.range)]
         .into_iter()
-        .chain(profile.strikes.iter().flat_map(|(_, reach)| [ahead(reach.near), ahead(reach.far)]))
+        .chain(strikes.iter().flat_map(|(_, reach)| [ahead(reach.near), ahead(reach.far)]))
         .fold((ground.0, ground.0), |(left, right), x| (left.min(x), right.max(x)));
 
     let mut marks = Vec::new();
@@ -249,16 +256,20 @@ pub fn arranged(profile: &Profile, look: CombatLook, seat: &Seat, lit: impl Fn(u
         marks.push(rising(ground.0, ORIGIN_COLOR));
     }
 
-    let rows = rows(&profile.strikes, look.positions);
+    let rows = rows(&strikes, look.positions);
 
     for (attack, (((landed, reach), color), (row, share))) in
-        profile.strikes.iter().zip(STRIKE_COLORS).zip(rows).enumerate().rev()
+        strikes.iter().zip(STRIKE_COLORS).zip(rows).enumerate().rev()
     {
         if !look.hits.get(attack).is_some_and(|shown| *shown) {
             continue;
         }
 
         marks.push(boxed(ahead(reach.near), ahead(reach.far), row, share, color, lit(attack, *landed)));
+    }
+
+    if look.width {
+        marks.push(boxed(ahead(-profile.hurtbox.near), ahead(-profile.hurtbox.far), 0.0, 1.0, HURTBOX_COLOR, 0.0));
     }
 
     marks
@@ -304,7 +315,48 @@ pub fn slabs(marks: impl IntoIterator<Item = Mark>, stroke: f32) -> Vec<Slab> {
 
 #[cfg(test)]
 mod tests {
+    use crate::domains::settings::AnimSettings;
+    use crate::systems::combat::Bodies;
+
     use super::*;
+
+    fn boxes(marks: &[Mark], tint: Color) -> Vec<(f32, f32, f32)> {
+        marks
+            .iter()
+            .filter_map(|mark| match mark {
+                Mark::Box { corner, size, color, fill } if *color == tint => Some((corner.0, corner.0 + size.0, *fill)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    // A plain hit is drawn from the back of the body it lands on, so it reads like a long-distance box: a target
+    // whose origin is inside is hit. The body is the other side's, never the unit's own, and its outline goes
+    // on last so a lit hit never hides it.
+    #[test]
+    fn a_plain_hit_covers_the_body_and_a_long_one_does_not() {
+        let plain = Entity { standing_range: 200, hitbox_width: 320, time_until_attack_1: 10, ..Entity::default() };
+        let long = Entity { long_distance_1_anchor: 5, long_distance_1_span: 195, ..plain.clone() };
+        let narrow = Bodies { cat: Body::default(), enemy: Body { position: 40, width: 100 } };
+        let seat = Seat { ground: (0.0, 0.0), zoom: 1.0, bound: None, crest: -10.0, hurt: 0.0 };
+        let drawn = |unit: &Entity, targets: Bodies| arranged(&Profile::of(unit), AnimSettings::default().combat_look(targets), &seat, |_, _| 1.0);
+        let wide = Bodies { cat: Body::default(), enemy: unit_body(&plain) };
+
+        assert_eq!(boxes(&drawn(&plain, wide), STRIKE_COLORS[0]).iter().map(|held| (held.0, held.1)).collect::<Vec<_>>(), [(-80.0, 128.0)]);
+        assert_eq!(boxes(&drawn(&long, wide), STRIKE_COLORS[0]).iter().map(|held| (held.0, held.1)).collect::<Vec<_>>(), [(-80.0, -2.0)]);
+        assert_eq!(boxes(&drawn(&plain, narrow), STRIKE_COLORS[0]).iter().map(|held| (held.0, held.1)).collect::<Vec<_>>(), [(-76.0, 40.0)], "the other side's body, not the unit's own 320");
+
+        let marks = drawn(&plain, wide);
+        let body = boxes(&marks, HURTBOX_COLOR);
+
+        assert_eq!(body.iter().map(|held| (held.0, held.1)).collect::<Vec<_>>(), [(0.0, 128.0), (0.0, 128.0)]);
+        assert!(body.iter().all(|held| held.2 == 0.0), "a unit nobody is hitting has an outline and no fill");
+        assert!(matches!(marks.last(), Some(Mark::Box { color, .. }) if *color == HURTBOX_COLOR));
+    }
+
+    fn unit_body(stats: &Entity) -> Body {
+        stats.body()
+    }
 
     // A fade that outlives the animation carries into the next pass, and along the
     // way the fill may only ever jump up on the frame its hit lands.
@@ -346,8 +398,8 @@ mod tests {
     fn a_cooldown_that_starts_over_proves_the_last_hit_even_after_the_swing_is_gone() {
         let hitbox = Span { near: 0.0, far: 10.0 };
         let reach = Span { near: 0.0, far: 100.0 };
-        let twice = Profile::measured(Faction::Cat, hitbox, 100.0, vec![(10, reach), (20, reach)]);
-        let quick = Profile::measured(Faction::Cat, hitbox, 100.0, vec![(1, reach), (2, reach)]);
+        let twice = Profile::measured(Faction::Cat, hitbox, 100.0, vec![(10, reach), (20, reach)], vec![false; 2]);
+        let quick = Profile::measured(Faction::Cat, hitbox, 100.0, vec![(1, reach), (2, reach)], vec![false; 2]);
 
         assert_eq!(twice.landed(Some(swing(Some(19), 0)), swing(None, 59)), vec![(1, 1)]);
         assert_eq!(quick.landed(Some(swing(None, 0)), swing(None, 59)), vec![(0, 2), (1, 1)], "earlier hits came first");

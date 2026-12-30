@@ -22,6 +22,7 @@ use foundry::common::nav;
 use foundry::common::system::architecture;
 use foundry::domains::mods::{NOTICE, NOTICE_TITLE, barred};
 use foundry::domains::sandbox::purpose;
+use foundry::systems::combat::Bodies;
 use foundry::systems::treasure::Bonus;
 
 use crate::catalog::Catalogs;
@@ -116,7 +117,19 @@ impl Context {
     }
 
     pub fn globals(&self) -> Option<Rc<Globals>> {
-        self.globals.borrow().clone()
+        let held = self.globals.borrow().clone();
+
+        if let Some(globals) = &held {
+            globals.aim(self.bodies());
+        }
+
+        held
+    }
+
+    pub fn bodies(&self) -> Bodies {
+        let (cats, enemies) = (self.catalogs.cats().ready(), self.catalogs.enemies().ready());
+
+        Bodies::over(cats.iter().flat_map(|cats| cats.iter()).flat_map(|cat| cat.stats.iter().flatten()), enemies.iter().flat_map(|enemies| enemies.iter()).map(|enemy| &enemy.stats))
     }
 
     pub fn treasure(&self) -> Bonus {

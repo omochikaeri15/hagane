@@ -8,6 +8,7 @@ use emulator::engine::{
 
 use codex::combat::{Faction, Span};
 use foundry::domains::settings::CombatLook;
+use foundry::systems::combat::Bodies;
 use foundry::systems::animation::collision::{
     self as layout, Color, Mark, Point, Profile, Seat, Slab, Swing, BLAST_COLORS, CANNON_COLOR, LINE_RISE, SWEEP_COLOR,
 };
@@ -37,6 +38,7 @@ type Pin = (u8, i32, i32, i32);
 #[derive(Default)]
 pub(super) struct Overlay {
     look: Option<CombatLook>,
+    targets: Option<Bodies>,
     lit: BTreeMap<(i32, i32, usize), i32>,
     hurt: BTreeMap<(i32, i32), i32>,
     health: BTreeMap<(i32, i32), Vital>,
@@ -77,6 +79,14 @@ impl Overlay {
         self.look = look;
     }
 
+    pub(super) fn aim(&mut self, targets: Option<Bodies>) {
+        self.targets = targets;
+    }
+
+    pub(super) fn unaimed(&self) -> bool {
+        self.look.is_some() && self.targets.is_none()
+    }
+
     pub(super) fn paint(&mut self, ctx: &mut AppContext, frame: &mut Frame) {
         let Some(look) = self.look else {
             self.lit.clear();
@@ -88,6 +98,7 @@ impl Overlay {
             return;
         };
 
+        let look = CombatLook { targets: self.targets.unwrap_or(look.targets), ..look };
         let Some((lens, layer)) = lens(ctx, frame) else {
             return;
         };
@@ -460,11 +471,15 @@ fn read(ctx: &mut AppContext, faction: i32, side: Faction, slot: i32) -> Option<
     let frame = emulator::engine::get_entity_frame(ctx, faction, slot).ok()?;
 
     let mut strikes = Vec::new();
+    let mut plain = Vec::new();
 
     for attack in 0..count {
         let foreswing = emulator::engine::get_attack_foreswing(ctx, faction, slot, attack).ok()?;
+        let long = emulator::engine::is_attack_long_range(ctx, faction, slot, attack).ok()?;
 
-        let reach = if emulator::engine::is_attack_long_range(ctx, faction, slot, attack).ok()? {
+        plain.push(!long);
+
+        let reach = if long {
             let anchor = pixels(emulator::engine::get_ld_anchor(ctx, faction, slot, attack).ok()?);
             let edge = anchor + pixels(emulator::engine::get_ld_span(ctx, faction, slot, attack).ok()?);
 
@@ -492,5 +507,5 @@ fn read(ctx: &mut AppContext, faction: i32, side: Faction, slot: i32) -> Option<
         guard: (field(Entity::SHIELD_VFX)?, field(Entity::SHIELD_VFX_FRAME)?),
     };
 
-    Some(Unit { profile: Profile::measured(side, hurtbox, pixels(field(Entity::STANDING_RANGE)?), strikes), ground, bound, vital, swing })
+    Some(Unit { profile: Profile::measured(side, hurtbox, pixels(field(Entity::STANDING_RANGE)?), strikes, plain), ground, bound, vital, swing })
 }

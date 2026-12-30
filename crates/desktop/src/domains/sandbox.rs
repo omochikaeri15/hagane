@@ -1035,7 +1035,7 @@ impl State {
                             app_state.sandbox.show_collision
                         };
 
-                        session.set_collision(shown.then(|| settings.animation.combat_look()));
+                        session.set_collision(shown.then(|| settings.animation.combat_look(ctx.bodies)));
                         self.quality_notice = match shown {
                             true => "Collision On".to_owned(),
                             false => "Collision Off".to_owned(),

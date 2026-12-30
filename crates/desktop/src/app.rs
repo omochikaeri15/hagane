@@ -17,8 +17,7 @@ use smol::Timer;
 use tracing::{debug, info, trace, warn};
 
 use foundry::common::context::GlobalContext;
-use foundry::systems::combat::graph;
-use foundry::systems::combat::NameBook;
+use foundry::systems::combat::{Bodies, NameBook};
 use foundry::common::game::{localizable, param};
 use foundry::common::files::io::json;
 use foundry::common::layout::{SIDEBAR_BAR_MARGIN, SIDEBAR_BAR_WIDTH, SIDEBAR_PADDING, SIDEBAR_WIDTH, TAB_HEIGHT, TAB_RULE_GAP, TAB_RULE_HEIGHT, TAB_SPACING, TAB_TEXT_SIZE};
@@ -753,7 +752,7 @@ impl HaganeApp {
                 task.map(Message::Files)
             }
             Page::Cats => {
-                let global_ctx = GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names };
+                let global_ctx = GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names, bodies: self.bodies() };
                 let sheets_task = self.cat_state.update(cat::Message::SheetsCheck, &mut self.settings, &mut self.app_state, global_ctx).map(Message::Cat);
                 let scroll_task = operation::scroll_to(
                     cat::State::list_scrollable_id(),
@@ -762,7 +761,7 @@ impl HaganeApp {
                 Task::batch([sheets_task, scroll_task, self.cat_state.filter_scroll_task(), self.cat_state.export_scroll_task()])
             }
             Page::Enemies => {
-                let global_ctx = GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names };
+                let global_ctx = GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names, bodies: self.bodies() };
                 let sheets_task = self.enemy_state.update(enemy::Message::SheetsCheck, &mut self.settings, &mut self.app_state, global_ctx).map(Message::Enemy);
                 let scroll_task = operation::scroll_to(
                     enemy::EnemyState::list_scrollable_id(),
@@ -778,7 +777,7 @@ impl HaganeApp {
             Page::Prototype => self.prototype_state.enter(&self.vault).map(Message::Prototype),
             Page::Studio => self.studio_state.export_scroll_task(),
             Page::Sandbox => {
-                let global_ctx = GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.sandbox_treasure, names: &self.names };
+                let global_ctx = GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.sandbox_treasure, names: &self.names, bodies: self.bodies() };
 
                 self.stage_state.enter();
                 self.sandbox_state.set_invadable(&self.stage_state.data.registry);
@@ -794,7 +793,7 @@ impl HaganeApp {
                     cats: &self.cat_state.data.cats,
                     foes: &self.enemy_state.data.enemies,
                     registry: &self.stage_state.data.registry,
-                    global: GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names },
+                    global: GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names, bodies: self.bodies() },
                     settings: &self.settings,
                 };
 
@@ -1023,7 +1022,7 @@ impl HaganeApp {
             self.stage_state.sync_enemies(&self.enemy_state.data.enemies, &self.vault);
         }
         self.refresh_treasure();
-        self.stage_state.refresh_summary(GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names });
+        self.stage_state.refresh_summary(GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names, bodies: self.bodies() });
 
         self.stage_state.invalidate_assets(&items, &enemies, stage_coarse, &self.vault);
         self.editor.forget_enemies(enemies.union(&enemy_data));
@@ -1073,6 +1072,10 @@ impl HaganeApp {
         self.share_peaks();
 
         Task::batch([files_task, stage_rescan, finder_task, sandbox_task])
+    }
+
+    fn bodies(&self) -> Bodies {
+        Bodies::over(self.cat_state.data.cats.iter().flat_map(|cat| cat.stats.iter().flatten()), self.enemy_state.data.enemies.iter().map(|enemy| &enemy.stats))
     }
 
     fn share_peaks(&mut self) {
@@ -1185,7 +1188,7 @@ impl HaganeApp {
             cats: &self.cat_state.data.cats,
             foes: &self.enemy_state.data.enemies,
             registry: &self.stage_state.data.registry,
-            global: GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names },
+            global: GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names, bodies: self.bodies() },
             settings: &self.settings,
         };
 
@@ -1781,7 +1784,7 @@ impl HaganeApp {
                 self.param = param;
                 self.localizable = localizable;
                 self.refresh_treasure();
-                self.stage_state.refresh_summary(GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names });
+                self.stage_state.refresh_summary(GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names, bodies: self.bodies() });
                 Task::none()
             }
             Message::VaultValidated { vault, key, mounted } => self.finish_validation(vault, key, mounted),
@@ -1838,7 +1841,7 @@ impl HaganeApp {
                 task
             }
             Message::Cat(msg) => {
-                let global_ctx = GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names };
+                let global_ctx = GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names, bodies: self.bodies() };
                 let loaded = matches!(msg, cat::Message::Loaded(..));
                 let retabbed = matches!(msg, cat::Message::SelectTab(..));
                 let task = self.cat_state.update(msg, &mut self.settings, &mut self.app_state, global_ctx).map(Message::Cat);
@@ -1882,13 +1885,9 @@ impl HaganeApp {
                 self.update(Message::Stage(stage::Message::ShowEnemyAppearances(id))),
             ]),
             Message::Enemy(msg) => {
-                let global_ctx = GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names };
+                let global_ctx = GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names, bodies: self.bodies() };
                 let enemies_loaded = matches!(msg, enemy::Message::Loaded(..));
                 let retabbed = matches!(msg, enemy::Message::SelectTab(..));
-
-                if matches!(msg, enemy::Message::Export(..)) {
-                    self.enemy_state.aim(graph::typical(self.cat_state.data.cats.iter().flat_map(|cat| cat.stats.iter().flatten())));
-                }
 
                 let task = self.enemy_state.update(msg, &mut self.settings, &mut self.app_state, global_ctx).map(Message::Enemy);
                 if enemies_loaded {
@@ -1928,7 +1927,7 @@ impl HaganeApp {
             ]),
             Message::Stage(msg) => {
                 let stages_loaded = matches!(msg, stage::Message::Loaded(..));
-                let global_ctx = GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names };
+                let global_ctx = GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names, bodies: self.bodies() };
                 let task = self.stage_state.update(msg, global_ctx).map(Message::Stage);
 
                 self.share_peaks();
@@ -2055,7 +2054,7 @@ impl HaganeApp {
                     cats: &self.cat_state.data.cats,
                     foes: &self.enemy_state.data.enemies,
                     registry: &self.stage_state.data.registry,
-                    global: GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names },
+                    global: GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names, bodies: self.bodies() },
                     settings: &self.settings,
                 };
 
@@ -2066,7 +2065,7 @@ impl HaganeApp {
                     cats: &self.cat_state.data.cats,
                     foes: &self.enemy_state.data.enemies,
                     registry: &self.stage_state.data.registry,
-                    global: GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names },
+                    global: GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names, bodies: self.bodies() },
                     settings: &self.settings,
                 };
 
@@ -2217,7 +2216,7 @@ impl HaganeApp {
                 if let sandbox::Message::Watch(checked) = msg {
                     let source = self.settings.sandbox.replay_source;
 
-                    let look = self.sandbox_state.replay_collision().then(|| self.settings.animation.combat_look());
+                    let look = self.sandbox_state.replay_collision().then(|| self.settings.animation.combat_look(self.bodies()));
 
                     self.sandbox_state.set_collision(look);
                     self.sandbox_state.watch(self.window_size.width, self.window_size.height, &self.app_state.sandbox, source, checked);
@@ -2241,7 +2240,7 @@ impl HaganeApp {
 
                     let auto_save = self.settings.sandbox.auto_save_bcv.then_some(self.settings.sandbox.saved_bcv_name);
 
-                    let look = self.app_state.sandbox.show_collision.then(|| self.settings.animation.combat_look());
+                    let look = self.app_state.sandbox.show_collision.then(|| self.settings.animation.combat_look(self.bodies()));
                     let guard = (self.app_state.sandbox.purpose != purpose::agreement()).then(|| self.mods_state.active_mod().map_or(host::Guard::Unmodded, host::Guard::Mod));
 
                     self.sandbox_state.set_collision(look);
@@ -2257,7 +2256,7 @@ impl HaganeApp {
 
                 let retuned = msg.retunes_treasure();
                 let resurfaced = msg.resurfaces_editor();
-                let global_ctx = GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.sandbox_treasure, names: &self.names };
+                let global_ctx = GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.sandbox_treasure, names: &self.names, bodies: self.bodies() };
 
                 self.sandbox_state.set_settled(self.vault_ready && !self.rebuild_running && !self.rebuild_queued && !self.mods_state.mounting());
 
@@ -2467,21 +2466,21 @@ impl HaganeApp {
 
         let content = match self.current_page {
             Page::Home => self.home_state.view(self.settings.general.enable_nightly).map(Message::Home),
-            Page::Cats => self.cat_state.view(&self.settings, &self.app_state, GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names }).map(Message::Cat),
-            Page::Enemies => self.enemy_state.view(&self.settings, &self.app_state, GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names }).map(Message::Enemy),
-            Page::Stages => self.stage_state.view(&self.settings, GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names }, false).map(Message::Stage),
+            Page::Cats => self.cat_state.view(&self.settings, &self.app_state, GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names, bodies: self.bodies() }).map(Message::Cat),
+            Page::Enemies => self.enemy_state.view(&self.settings, &self.app_state, GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names, bodies: self.bodies() }).map(Message::Enemy),
+            Page::Stages => self.stage_state.view(&self.settings, GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names, bodies: self.bodies() }, false).map(Message::Stage),
             Page::Mods => self.mods_state.view().map(Message::Mod),
             Page::Files => self.files_state.view().map(Message::Files),
             Page::Import => self.import_state.view(&self.app_state).map(Message::Import),
             Page::Seedtrack => self.seedtrack_state.view().map(Message::Seedtrack),
-            Page::Mining => self.mining_state.view(&self.cat_state.data.cats, &self.enemy_state.data.enemies, &self.stage_state.data.registry, GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names }, &self.settings, self.window_size).map(Message::Mining),
+            Page::Mining => self.mining_state.view(&self.cat_state.data.cats, &self.enemy_state.data.enemies, &self.stage_state.data.registry, GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names, bodies: self.bodies() }, &self.settings, self.window_size).map(Message::Mining),
             Page::Studio => self
                 .studio_state
                 .view(&self.settings, &self.app_state.animation)
                 .map(Message::Studio),
             Page::Sandbox => {
                 let staged = (self.app_state.sandbox.tab == crate::app::state::SandboxTab::Stage).then(|| {
-                    self.stage_state.view(&self.settings, GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.sandbox_treasure, names: &self.names }, true)
+                    self.stage_state.view(&self.settings, GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.sandbox_treasure, names: &self.names, bodies: self.bodies() }, true)
                 });
                 let playable = self.sandbox_state.playable(&self.app_state, self.staged_entry().is_some());
 
@@ -2579,7 +2578,7 @@ impl HaganeApp {
     fn sync_sandbox_rules(&mut self) -> Task<Message> {
         let savings = self.app_state.sandbox.config.savings();
 
-        self.stage_state.set_savings(savings, GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names });
+        self.stage_state.set_savings(savings, GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names, bodies: self.bodies() });
 
         let data = &self.stage_state.data;
         let rules = data.selected_stage.as_ref().and_then(|picked| {
@@ -2628,7 +2627,7 @@ impl HaganeApp {
         let run = if self.sandbox_state.jailbreak_key() == jailbreak {
             Task::none()
         } else {
-            let global_ctx = GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.sandbox_treasure, names: &self.names };
+            let global_ctx = GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.sandbox_treasure, names: &self.names, bodies: self.bodies() };
             let board = jailbreak.filter(|_| !self.cat_state.data.cats.is_empty()).and_then(|(map_id, crown, ..)| foundry::domains::sandbox::jailbreak::Board::load(global_ctx, &self.cat_state.data.cats, map_id, crown));
 
             self.sandbox_state.set_jailbreak(jailbreak, board, &self.app_state, global_ctx).map(Message::Sandbox)
@@ -2747,13 +2746,13 @@ impl HaganeApp {
     }
 
     fn retable_sandbox(&mut self) -> Task<Message> {
-        let global_ctx = GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.sandbox_treasure, names: &self.names };
+        let global_ctx = GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.sandbox_treasure, names: &self.names, bodies: self.bodies() };
 
         self.sandbox_state.retable(&self.app_state, global_ctx).map(Message::Sandbox)
     }
 
     fn adopt_sandbox_cats(&mut self) -> Task<Message> {
-        let global_ctx = GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.sandbox_treasure, names: &self.names };
+        let global_ctx = GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.sandbox_treasure, names: &self.names, bodies: self.bodies() };
 
         self.sandbox_state.adopt_cats(&self.cat_state.data.cats, &mut self.app_state, global_ctx).map(Message::Sandbox)
     }
@@ -2777,7 +2776,7 @@ impl HaganeApp {
             cats: &self.cat_state.data.cats,
             foes: &self.enemy_state.data.enemies,
             registry: &self.stage_state.data.registry,
-            global: GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names },
+            global: GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names, bodies: self.bodies() },
             settings: &self.settings,
         };
 
@@ -3135,7 +3134,7 @@ impl HaganeApp {
                                 self.window_size,
                                 &self.settings,
                                 &self.app_state,
-                                GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.sandbox_treasure, names: &self.names },
+                                GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.sandbox_treasure, names: &self.names, bodies: self.bodies() },
                             )
                             .map(|view| view.map(Message::Sandbox))
                     }
@@ -3185,7 +3184,7 @@ impl HaganeApp {
                                 self.window_size,
                                 &self.settings,
                                 &self.app_state,
-                                GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.sandbox_treasure, names: &self.names },
+                                GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.sandbox_treasure, names: &self.names, bodies: self.bodies() },
                             )
                             .map(|view| view.map(Message::Sandbox))
                     }
@@ -3225,7 +3224,7 @@ impl HaganeApp {
                                 self.window_size,
                                 &self.settings,
                                 &self.app_state,
-                                GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.sandbox_treasure, names: &self.names },
+                                GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.sandbox_treasure, names: &self.names, bodies: self.bodies() },
                             )
                             .map(|view| view.map(Message::Sandbox))
                     }

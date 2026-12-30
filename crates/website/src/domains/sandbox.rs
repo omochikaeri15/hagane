@@ -28,6 +28,7 @@ use foundry::domains::sandbox::snag;
 use foundry::domains::sandbox::{TECHS, TERMS, scored};
 use foundry::domains::stage::lottery::Lottery;
 use foundry::domains::stage::scanner::StageBundle;
+use foundry::systems::combat::Bodies;
 use foundry::domains::stage::{GlobalMapId, GlobalStageId, StageRegistry, navigate};
 
 use crate::app::Route;
@@ -482,7 +483,7 @@ pub(crate) fn Sandbox() -> Element {
             app: modding.app(),
             map,
             stage,
-            collision: held.show_collision.then(|| held_settings.animation.combat_look()),
+            collision: held.show_collision.then(|| held_settings.animation.combat_look(catalogs.bodies())),
             guarded: held.purpose != purpose::agreement(),
             auto_save: (!held_settings.sandbox.disable_replays && held_settings.sandbox.auto_save_bcv).then_some(held_settings.sandbox.saved_bcv_name),
         })));
@@ -536,7 +537,7 @@ pub(crate) fn Sandbox() -> Element {
                     button {
                         class: "btn btn-primary sandbox-play-btn",
                         disabled: !watchable || launching,
-                        onclick: move |_| watch(&watch_platform, battle, sandbox, settings, watch_size(), reel.clone(), false),
+                        onclick: move |_| watch(&watch_platform, battle, sandbox, settings, watch_size(), (reel.clone(), false), catalogs.bodies()),
                         if launching { "{LOADING}" } else { "Watch" }
                     }
                 } else {
@@ -595,12 +596,12 @@ pub(super) fn Dialog(title: String, width: f32, #[props(default)] modal: bool, #
     }
 }
 
-fn watch(platform: &Platform, battle: Battle, sandbox: Signal<SandboxState>, settings: Signal<foundry::domains::settings::Settings>, size: (f32, f32), reel: ReelWire, checked: bool) {
+fn watch(platform: &Platform, battle: Battle, sandbox: Signal<SandboxState>, settings: Signal<foundry::domains::settings::Settings>, size: (f32, f32), (reel, checked): (ReelWire, bool), targets: Bodies) {
     let phone = sandbox.peek().device == Device::Phone;
     let held = settings.peek();
     let priority = held.general.language_priority.clone();
     let source = held.sandbox.replay_source;
-    let collision = sandbox.peek().replay_collision.then(|| held.animation.combat_look());
+    let collision = sandbox.peek().replay_collision.then(|| held.animation.combat_look(targets));
     let ratio = platform.host().pixel_ratio();
 
     platform.host().battle(BattleCommand::Watch { reel, checked, source, phone, width: (size.0 * ratio).round(), height: (size.1 * ratio).round(), priority, collision });
@@ -609,6 +610,7 @@ fn watch(platform: &Platform, battle: Battle, sandbox: Signal<SandboxState>, set
 
 #[component]
 fn VersionDialog(battle: Battle, size: Signal<(f32, f32)>) -> Element {
+    let catalogs = catalog::catalogs();
     let platform = use_context::<Platform>();
     let sandbox = state::state();
     let settings = context::settings();
@@ -629,7 +631,7 @@ fn VersionDialog(battle: Battle, size: Signal<(f32, f32)>) -> Element {
                 button { class: "btn btn-success btn-popup-action",
                     onclick: move |_| {
                         foreign.set(None);
-                        watch(&platform, battle, sandbox, settings, size(), ReelWire::Held, true);
+                        watch(&platform, battle, sandbox, settings, size(), (ReelWire::Held, true), catalogs.bodies());
                     },
                     "Continue"
                 }

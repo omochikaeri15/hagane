@@ -1,4 +1,4 @@
-use codex::combat::{Body, Foe, Terms};
+use codex::combat::{Foe, Terms};
 
 use crate::common::context::GlobalContext;
 use crate::domains::cat::files;
@@ -62,7 +62,7 @@ fn percent(magnification: Magnification) -> String {
     if magnification.split() { format!("{hitpoints}%/{attack}%") } else { format!("{hitpoints}%") }
 }
 
-pub fn graph(subject: Subject<'_>, target: Body) -> GraphData {
+pub fn graph(subject: Subject<'_>) -> GraphData {
     let enemy = subject.enemy;
     let lens = graph::dialed(subject.lens);
     let dynamic_entry = scanner::scan_single(enemy.id, subject.vault, subject.show_invalid);
@@ -81,7 +81,7 @@ pub fn graph(subject: Subject<'_>, target: Body) -> GraphData {
         },
         tag: lens::mode_label(lens.mode).to_owned(),
         orbs: Vec::new(),
-        curve: graph::curve(&stat_ctx, &lens::rules(&subject.global), target, Foe::default(), Terms::default(), lens),
+        curve: graph::curve(&stat_ctx, &lens::rules(&subject.global), subject.global.bodies.cat, Foe::default(), Terms::default(), lens),
         rows: graph::Rows { targets: Vec::new(), ..rows },
     }
 }

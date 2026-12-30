@@ -245,7 +245,7 @@ mod tests {
 
     use crate::domains::cat::files;
     use crate::systems::combat::registry::Magnification;
-    use crate::systems::combat::NameBook;
+    use crate::systems::combat::{Bodies, NameBook};
     use crate::systems::treasure::Bonus;
     use crate::{Memory, Vault};
 
@@ -274,7 +274,7 @@ mod tests {
         vault.vfs.create(Memory { key: "game", files: vec![(files::stats_file(0).into(), held(conjurer)), (files::stats_file(1).into(), held(spirit))] }).unwrap();
 
         let (param, localizable, treasure, names) = (Param::default(), Localizable::default(), Bonus::default(), NameBook::default());
-        let global = GlobalContext { param: &param, localizable: &localizable, vault: &vault, treasure: &treasure, names: &names };
+        let global = GlobalContext { param: &param, localizable: &localizable, vault: &vault, treasure: &treasure, names: &names, bodies: Bodies::default() };
         let base = unitid(&vault.vfs, 0).unwrap().remove(0);
         let stats = get_final_stats(&base, None, 1, None, None, &treasure);
         let ctx = RenderContext { global, base_stats: &base, final_stats: &stats, magnification: Magnification::default(), current_level: 1, level_curve: None, talent_data: None, talent_levels: None, is_conjure_unit: false };

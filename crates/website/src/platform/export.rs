@@ -4,6 +4,7 @@ use foundry::domains::cat::scanner::CatEntry;
 use foundry::domains::enemy::scanner::EnemyEntry;
 use foundry::domains::settings::AnimSettings;
 use foundry::systems::animation::export::{ExportRequest, ShowcaseLengths};
+use foundry::systems::combat::Bodies;
 
 use super::{Bytes, bulk};
 
@@ -21,6 +22,7 @@ pub struct Reel {
     pub files: Vec<(Box<str>, Bytes)>,
     pub motion: Option<u32>,
     pub offset: Option<u32>,
+    pub targets: Bodies,
 }
 
 #[derive(Clone, Serialize, Deserialize)]

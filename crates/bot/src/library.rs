@@ -25,7 +25,7 @@ use foundry::domains::enemy::scanner::{self as enemy_scanner, EnemyEntry};
 use foundry::domains::stage::scanner::{self as stage_scanner, StageBundle};
 use foundry::domains::stage::{self as stage_domain, GlobalMapId, GlobalStageId, Map, Stage, StageRegistry, navigate};
 use foundry::domains::settings::{Settings, Stamp, lang, source};
-use foundry::systems::combat::NameBook;
+use foundry::systems::combat::{Bodies, NameBook};
 use foundry::systems::treasure::Bonus;
 
 use crate::people::prefs::{ENGLISH, Prefs};
@@ -84,6 +84,7 @@ pub(crate) struct Library {
     localizable: Localizable,
     names: NameBook,
     treasure: Bonus,
+    pub(crate) bodies: Bodies,
     wiki: Arc<Wiki>,
 }
 
@@ -97,7 +98,7 @@ fn named<const HELD: usize>(wanted: &str, held: [Option<&str>; HELD]) -> bool {
 
 impl Library {
     pub(crate) fn context(&self) -> GlobalContext<'_> {
-        GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names }
+        GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.treasure, names: &self.names, bodies: self.bodies }
     }
 
     pub(crate) fn level_for(&self, cat: &CatEntry, form: usize, talents: Option<&HashMap<u8, u8>>) -> String {
@@ -507,10 +508,11 @@ fn load(language: &str, wiki: Arc<Wiki>) -> Library {
     let icons = drawn_from(&sheets);
     let coins = formats::sheets(&vault.vfs, COINS);
     let coin_mark = drawn_from(&coins);
+    let bodies = Bodies::over(cats.iter().flat_map(|cat| cat.stats.iter().flatten()), enemies.iter().map(|enemy| &enemy.stats));
 
     info!(language, cats = cats.len(), enemies = enemies.len(), stages = stages.registry.stages.len(), hidden = hidden.len(), ms = started.elapsed().as_millis(), "Game data loaded");
 
-    Library { language: language.to_owned(), vault, settings, cats, enemies, foes, stages, hosts, filibusters, hidden, concealed, sheets, icons, coins, coin_mark, param, localizable, names, treasure, wiki }
+    Library { language: language.to_owned(), vault, settings, cats, enemies, foes, stages, hosts, filibusters, hidden, concealed, sheets, icons, coins, coin_mark, param, localizable, names, treasure, bodies, wiki }
 }
 
 fn drawn_from(sheets: &[SpriteSheet]) -> [u8; 32] {

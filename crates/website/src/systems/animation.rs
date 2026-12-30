@@ -26,6 +26,7 @@ use foundry::domains::settings::{CombatLayer, Overlays, Scope, ScrubBehavior, Se
 use foundry::{Source, Vfs};
 use foundry::systems::animation::collision::{self, Combatant};
 use foundry::systems::animation::{Loop, MotionSet, NO_OFFSET, Placement, Rigging, cycle, loop_frame};
+use foundry::systems::combat::Bodies;
 
 use crate::app::remember_settings;
 use crate::domains::cat::{self, SelectedCat};
@@ -119,6 +120,7 @@ pub(crate) struct ViewerState {
     selection: Signal<Option<Drag>>,
     region: Signal<Option<Region>>,
     last_set: Signal<Option<String>>,
+    tables: Memo<Option<Shared>>,
 }
 
 fn unit_of(set: &str) -> &str {
@@ -137,6 +139,8 @@ pub(super) struct Region {
 
 pub(crate) fn provide() -> ViewerState {
     export::provide();
+
+    let tables = context::shared();
 
     use_context_provider(|| ViewerState {
         selected_label: Signal::new(None),
@@ -159,6 +163,7 @@ pub(crate) fn provide() -> ViewerState {
         selection: Signal::new(None),
         region: Signal::new(None),
         last_set: Signal::new(None),
+        tables,
     })
 }
 
@@ -1352,7 +1357,7 @@ async fn run(
         let overlays: Option<Overlays> = studio.as_ref().map(StudioSettings::overlays);
         let world = overlays.map_or(show.show_world, |shown| shown.world.on());
         let marked = staged.as_ref().zip(studio.as_ref()).map(|(staged, studio)| authored(staged, studio, played));
-        let look = show.combat_look();
+        let look = show.combat_look(state.tables.peek().as_ref().map_or_else(Bodies::default, |globals| globals.0.bodies()));
         let lit: Lit = (
             combat.is_some(),
             if combat.is_some() { played.to_bits() } else { 0 },

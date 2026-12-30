@@ -131,7 +131,7 @@ fn film(job: &VideoJob, work: &Path, emit: &dyn Fn(VideoEvent)) -> Result<bool, 
 
     driver.set_collision(job.collision);
 
-    driver.arm_playback(&save, frames, faults, index.clone());
+    driver.arm_playback(&save, frames, faults, index.clone(), job.source != ReplaySource::Vfs);
 
     driver.boot().map_err(|reason| format!("the replay's game data could not be loaded: {reason}"))?;
     driver.enter_battle().map_err(|reason| format!("the replay's battle could not be entered: {reason}"))?;

@@ -918,7 +918,7 @@ fn tick(ui: &AppWindow, context: &Rc<Context>) {
     let anim_key = anim.as_ref().map_or(0, |anim| Arc::as_ptr(anim) as usize);
     let offset = state.offset();
     let combat = state.motion().and_then(|motion| motion.combat.clone()).filter(|_| show.show_combat);
-    let look = show.combat_look();
+    let look = show.combat_look(context.bodies());
     let played = state.frame;
     let stamp: Stamp = (
         rig_key,

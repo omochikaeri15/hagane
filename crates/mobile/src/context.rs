@@ -1,10 +1,11 @@
+use std::cell::Cell;
 use std::sync::Arc;
 
 use codex::files::{Localizable, Param};
 use foundry::common::context::GlobalContext;
 use foundry::common::game;
 use foundry::domains::settings::Settings;
-use foundry::systems::combat::NameBook;
+use foundry::systems::combat::{Bodies, NameBook};
 use foundry::systems::treasure::{Bonus, Catalog};
 use foundry::Vault;
 
@@ -14,6 +15,7 @@ pub struct Globals {
     pub names: Arc<NameBook>,
     pub catalog: Arc<Catalog>,
     pub treasure: Bonus,
+    bodies: Cell<Bodies>,
 }
 
 impl Globals {
@@ -24,10 +26,14 @@ impl Globals {
         let catalog = vault.vds.treasures.catalog(&vault.vfs);
         let treasure = Bonus::resolve(&catalog, &settings.general.treasures);
 
-        Self { param, localizable, names, catalog, treasure }
+        Self { param, localizable, names, catalog, treasure, bodies: Cell::default() }
+    }
+
+    pub fn aim(&self, bodies: Bodies) {
+        self.bodies.set(bodies);
     }
 
     pub fn context<'a>(&'a self, vault: &'a Vault) -> GlobalContext<'a> {
-        GlobalContext { param: &self.param, localizable: &self.localizable, vault, treasure: &self.treasure, names: &self.names }
+        GlobalContext { param: &self.param, localizable: &self.localizable, vault, treasure: &self.treasure, names: &self.names, bodies: self.bodies.get() }
     }
 }

@@ -12,6 +12,7 @@ use codex::graphics::rig::Animation;
 use foundry::domains::settings::Settings;
 use foundry::systems::animation::export::{ExportFormat, ExportMode, ExportRequest, FrameTiming, ShowcaseLengths, process};
 use foundry::systems::animation::{Loop, MotionSet, Role, name_prefix};
+use foundry::systems::combat::Bodies;
 use foundry::Vfs;
 
 use crate::platform::export::{Event, Job, Reel, Subject, Take};
@@ -425,6 +426,7 @@ fn wanted(motions: &Motions, vfs: &Vfs) -> Vec<Box<str>> {
 }
 
 struct Aim {
+    targets: Bodies,
     motions: Motions,
     names: Option<Vec<Box<str>>>,
     index: Option<usize>,
@@ -432,14 +434,14 @@ struct Aim {
 }
 
 async fn reel(platform: &Platform, aim: &Aim, priority: Vec<String>) -> Option<Reel> {
-    let Aim { motions, names, index, offset } = aim;
+    let Aim { targets, motions, names, index, offset } = aim;
     let subject = match motions.recipe.as_ref()? {
         Recipe::Cat(cat, form) => Subject::Cat(Box::new((**cat).clone()), *form as u32),
         Recipe::Enemy(enemy) => Subject::Enemy(Box::new((**enemy).clone())),
     };
     let files = platform.host().fetch(names.clone()?, Box::new(|_| {})).await.inspect_err(|fault| warn!("The files of an export could not be fetched: {fault}")).ok()?;
 
-    Some(Reel { subject, priority, files, motion: index.map(|at| at as u32), offset: offset.map(|row| row as u32) })
+    Some(Reel { subject, priority, files, motion: index.map(|at| at as u32), offset: offset.map(|row| row as u32), targets: *targets })
 }
 
 impl Exports {
@@ -912,7 +914,7 @@ pub(super) fn Exporter(motions: Memo<Motions>, loaded: Memo<Held>) -> Element {
         _ => ("No Camera Set", "btn btn-neutral export-wide", false),
     };
     let opaque = forced_opaque(&held.format);
-    let aimed = move || Aim { motions: motions.peek().clone(), names: tables.peek().as_ref().map(|globals| wanted(&motions.peek(), &globals.0.vault().vfs)), index: *chosen.peek(), offset: offset_of(loaded.peek().0.rig.as_deref(), *viewer.placement.peek()) };
+    let aimed = move || Aim { targets: tables.peek().as_ref().map_or_else(Bodies::default, |globals| globals.0.bodies()), motions: motions.peek().clone(), names: tables.peek().as_ref().map(|globals| wanted(&motions.peek(), &globals.0.vault().vfs)), index: *chosen.peek(), offset: offset_of(loaded.peek().0.rig.as_deref(), *viewer.placement.peek()) };
     let kb_hint = settings.read().animation.default_showcase_kb;
     let hints = [held.detected[WALK], held.detected[IDLE], held.detected[ATTACK], kb_hint];
     let (looper, bounder, starter, culler, rememberer) = (platform.clone(), platform.clone(), platform.clone(), platform.clone(), platform.clone());

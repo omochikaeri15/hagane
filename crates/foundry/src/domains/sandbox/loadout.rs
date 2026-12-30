@@ -16,7 +16,7 @@ use crate::domains::cat::scanner::{self, CatEntry};
 use crate::domains::cat::statblock::{self, Subject};
 use crate::domains::cat::{files, level, orbs, waiter};
 use crate::domains::settings::{lang, ScannerConfig, Settings};
-use crate::systems::combat::NameBook;
+use crate::systems::combat::{Bodies, NameBook};
 use crate::systems::combat::lens::Lens;
 use crate::systems::loadout::{self, folded, Format, ENGLISH};
 use crate::systems::statblock::{LineupExtra, LineupPart, LineupSeat, LineupSheet, LineupTalent, LineupTreasure, LineupTreasures, OrbFace};
@@ -196,7 +196,7 @@ pub fn rehearse(staged: &replay::Staged, castle_part: i32) {
     let (held, config) = recorded(&save.setup, &staged.cats, UNNAMED, castle_part);
     let parts = Parts::load(&vault.vfs);
     let treasures = vault.vds.treasures.catalog(&vault.vfs);
-    let global = GlobalContext { param: &param, localizable: &localizable, vault, treasure: &treasure, names: &names };
+    let global = GlobalContext { param: &param, localizable: &localizable, vault, treasure: &treasure, names: &names, bodies: Bodies::default() };
     let sources = Sources { cats: &staged.cats, config: &config, parts: &parts, treasures: &treasures, global, version: &save.version };
 
     drop(lineup(&held, &sources, Format::WikiText));

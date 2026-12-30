@@ -8,9 +8,15 @@ mod disk;
 #[cfg(all(feature = "disk", feature = "mods"))]
 mod shelf;
 
+use codex::cat::unitid;
+use codex::enemy::t_unit;
+
 use crate::common::system::architecture;
+use crate::domains::cat::files as cat_files;
 use crate::domains::cat::scanner::{self, CatEntry};
+use crate::domains::enemy::files as enemy_files;
 use crate::domains::settings::ScannerConfig;
+use crate::systems::combat::Bodies;
 use crate::Vault;
 
 #[cfg(all(feature = "disk", feature = "mods"))]
@@ -138,6 +144,24 @@ fn requests(manifest: &str) -> impl Iterator<Item = (&str, &str)> {
     manifest.lines().filter_map(|line| line.split_once('\t'))
 }
 
+pub fn stat_file(name: &str) -> bool {
+    name == enemy_files::STATS || cat_files::stats_id(name).is_some()
+}
+
+pub fn bodies<B: AsRef<[u8]>>(files: impl IntoIterator<Item = (Box<str>, B)>) -> Bodies {
+    let (mut cats, mut enemies) = (Vec::new(), Vec::new());
+
+    for (name, bytes) in files {
+        if name.as_ref() == enemy_files::STATS {
+            enemies.extend(t_unit::parse(bytes.as_ref(), None).unwrap_or_default());
+        } else if cat_files::stats_id(&name).is_some() {
+            cats.extend(unitid::parse(bytes.as_ref(), None).unwrap_or_default());
+        }
+    }
+
+    Bodies::over(&cats, &enemies)
+}
+
 pub fn unit_file(name: &str) -> Option<u32> {
     let number = name.strip_prefix(UNIT_FILE_PREFIX).and_then(|rest| rest.strip_suffix(UNIT_FILE_SUFFIX)).or_else(|| {
         name.strip_prefix(EXPLANATION_PREFIX)?.split_once(LANGUAGE_SEPARATOR).filter(|(_, language)| language.ends_with(UNIT_FILE_SUFFIX)).map(|(number, _)| number)
@@ -193,6 +217,30 @@ fn frames_in(text: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A replay's narrowest body comes from the stat files it plays with, whatever else sits beside them.
+    #[test]
+    fn a_replays_bodies_are_read_from_its_own_stat_files() {
+        let row = |position: i32, width: i32| format!("100,1,10,50,20,300,75,60,{position},{width}");
+        let cat_file = |id: u32| Box::<str>::from(cat_files::stats_file(id));
+        let table = format!("{}\n{}\n{}\n{}", row(1, 1), row(1, 1), row(0, 320), row(0, 64));
+        let files = vec![
+            (cat_file(0), format!("{}\n{}", row(0, 320), row(8, 320))),
+            (cat_file(1), row(0, 100)),
+            (Box::from(enemy_files::STATS), table.clone()),
+            (Box::from("unitbuy.csv"), row(900, 1)),
+            (Box::from("stage00.csv"), row(900, 1)),
+        ];
+        let narrow = |files: Vec<(Box<str>, String)>| bodies(files);
+        let cats = unitid::parse(format!("{}\n{}\n{}", row(0, 320), row(8, 320), row(0, 100)), None).unwrap();
+        let enemies = t_unit::parse(&table, None).unwrap();
+
+        assert_eq!(narrow(files), Bodies::over(&cats, &enemies));
+        assert!(!enemies.is_empty());
+        assert_eq!(Bodies::over(&cats, &enemies).cat.width, cats.iter().map(|cat| cat.hitbox_width).min().unwrap());
+        assert_eq!(narrow(Vec::new()), Bodies::default());
+        assert!(stat_file("t_unit.csv") && stat_file(&cat_files::stats_file(7)) && !stat_file("unitbuy.csv") && !stat_file("Unit_Explanation8_en.csv"));
+    }
 
     // A forgiven fault's reason can hold newlines and tabs; the fault file keeps one record per line.
     #[test]

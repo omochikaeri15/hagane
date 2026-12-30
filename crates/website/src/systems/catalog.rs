@@ -8,6 +8,7 @@ use foundry::domains::cat::scanner::CatEntry;
 use foundry::domains::enemy::scanner::EnemyEntry;
 use foundry::domains::settings::ScannerConfig;
 use foundry::domains::stage::scanner::StageBundle;
+use foundry::systems::combat::Bodies;
 
 use crate::platform::edit::Patch;
 use crate::platform::{Fault, Pending, Platform, Progress, Report};
@@ -135,6 +136,17 @@ impl Catalogs {
         renew(self.cats, self.generation, cats, || platform.host().cats(config.clone(), Box::new(|_| {})));
         renew(self.enemies, self.generation, enemies, || platform.host().enemies(config.clone(), Box::new(|_| {})));
         renew(self.stages, self.generation, stages, || platform.host().stages(config.clone(), Box::new(|_| {})));
+    }
+
+    pub(crate) fn bodies(&self) -> Bodies {
+        let held = |cats: &[CatEntry], enemies: &[EnemyEntry]| Bodies::over(cats.iter().flat_map(|cat| cat.stats.iter().flatten()), enemies.iter().map(|enemy| &enemy.stats));
+
+        match (self.cats(), self.enemies()) {
+            (Load::Ready(cats), Load::Ready(enemies)) => held(&cats, &enemies),
+            (Load::Ready(cats), _) => held(&cats, &[]),
+            (_, Load::Ready(enemies)) => held(&[], &enemies),
+            _ => Bodies::default(),
+        }
     }
 
     pub(crate) fn cats(&self) -> Load<Vec<CatEntry>> {

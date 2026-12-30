@@ -718,7 +718,7 @@ impl State {
             }
             Message::Manage(msg) => {
                 let title = self.title();
-                let (task, effect) = self.manage.update(msg, self.picked.as_ref(), &title, settings, &ctx.vault.vfs);
+                let (task, effect) = self.manage.update(msg, self.picked.as_ref(), &title, settings, &ctx.vault.vfs, ctx.bodies);
                 let task = task.map(Message::Manage);
 
                 match effect {

@@ -800,7 +800,7 @@ impl Session {
             }
         };
 
-        self.driver.arm_playback(&opened.save, opened.frames, opened.faults, index);
+        self.driver.arm_playback(&opened.save, opened.frames, opened.faults, index, source != ReplaySource::Vfs);
 
         if source == ReplaySource::Vfs {
             self.driver.stock(vfs, settled);

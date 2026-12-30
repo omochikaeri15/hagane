@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use codex::cat::unit::{LevelCurve, UnitBuy};
-use codex::combat::{range_of, AttrUnit, Attribute, Entity, Faction, Identity, REGISTRY};
+use codex::combat::{range_of, AttrUnit, Attribute, Body, Entity, Faction, Identity, REGISTRY};
 
 use crate::common::context::GlobalContext;
 use crate::domains::cat::game::stats;
@@ -249,7 +249,7 @@ fn sort_abilities(subject: &Subject<'_>, before: &Entity, after: &Entity, diff: 
         let display = registry::get_display_def(pure.identity);
 
         let (mut better, mut worse) = diverged(&held, &carried);
-        let (gained, lost) = figured(pure.identity, before, after);
+        let (gained, lost) = figured(pure.identity, before, after, subject.global.bodies.against(after.faction));
 
         better.extend(gained);
         worse.extend(lost);
@@ -280,13 +280,13 @@ fn sort_abilities(subject: &Subject<'_>, before: &Entity, after: &Entity, diff: 
     }
 }
 
-fn figured(identity: Identity, before: &Entity, after: &Entity) -> (Vec<Change>, Vec<Change>) {
+fn figured(identity: Identity, before: &Entity, after: &Entity, target: Body) -> (Vec<Change>, Vec<Change>) {
     let mut better = Vec::new();
     let mut worse = Vec::new();
 
     for figure in registry::get_figures(identity) {
-        let was = (figure.read)(before);
-        let now = (figure.read)(after);
+        let was = (figure.read)(before, target);
+        let now = (figure.read)(after, target);
 
         if was == now {
             continue;
@@ -433,6 +433,8 @@ mod tests {
     use super::super::{RowDelta, Status};
     use super::*;
 
+    const WIDE: Body = Body { position: 0, width: 320 };
+
     // Mining reads in frames throughout, so no stat value may carry a superscript the
     // dense diff lines would have to render inline.
     #[test]
@@ -479,7 +481,7 @@ mod tests {
         let before = Entity { long_distance_1_anchor: 200, long_distance_1_span: 400, ..Default::default() };
         let after = Entity { long_distance_1_span: 600, ..before.clone() };
 
-        let (better, worse) = figured(Identity::OmniStrike, &before, &after);
+        let (better, worse) = figured(Identity::OmniStrike, &before, &after, WIDE);
         let band = better.iter().find(|change| change.label == "Effective Range").expect("the band");
 
         assert_eq!((band.before.as_str(), band.after.as_str()), ("200~600", "200~800"));
@@ -493,7 +495,7 @@ mod tests {
         let before = Entity { standing_range: 350, long_distance_1_anchor: 200, long_distance_1_span: 400, ..Default::default() };
         let after = Entity { long_distance_1_anchor: 300, ..before.clone() };
 
-        let (better, _) = figured(Identity::OmniStrike, &before, &after);
+        let (better, _) = figured(Identity::OmniStrike, &before, &after, WIDE);
         let stands = better.iter().find(|change| change.label == "VS Base").expect("the base reading");
 
         assert_eq!((stands.before.as_str(), stands.after.as_str()), ("200", "300"));
@@ -505,7 +507,7 @@ mod tests {
         let before = Entity { standing_range: 350, long_distance_1_span: 400, ..Default::default() };
         let after = Entity { standing_range: 450, ..before.clone() };
 
-        let (better, _) = figured(Identity::LongDistance, &before, &after);
+        let (better, _) = figured(Identity::LongDistance, &before, &after, WIDE);
         let stands = better.iter().find(|change| change.label == "VS Base").expect("the base reading");
 
         assert_eq!((stands.before.as_str(), stands.after.as_str()), ("350", "450"));
@@ -517,7 +519,7 @@ mod tests {
         let before = Entity { standing_range: 350, ..Default::default() };
         let after = Entity { long_distance_1_anchor: 200, long_distance_1_span: -400, ..before.clone() };
 
-        let (better, _) = figured(Identity::OmniStrike, &before, &after);
+        let (better, _) = figured(Identity::OmniStrike, &before, &after, WIDE);
         let band = better.iter().find(|change| change.label == "Effective Range").expect("the band");
 
         assert_eq!((band.before.as_str(), band.after.as_str()), ("-320~350", "-200~200"));
@@ -537,7 +539,7 @@ mod tests {
         };
         let after = Entity { attack_1_damage: 1400, attack_2_damage: 0, time_until_attack_2: 0, attack_2_abilities: 0, ..before.clone() };
 
-        let (_, worse) = figured(Identity::MultiHit, &before, &after);
+        let (_, worse) = figured(Identity::MultiHit, &before, &after, WIDE);
         let damage = worse.iter().find(|change| change.label == "Damage split").expect("the damage split");
         let carriers = worse.iter().find(|change| change.label == "Ability split").expect("the ability split");
 
@@ -550,7 +552,7 @@ mod tests {
         let before = Entity { attack_1_damage: 800, attack_2_damage: 1200, time_until_attack_1: 10, time_until_attack_2: 20, ..Default::default() };
         let after = Entity { attack_3_damage: 600, time_until_attack_3: 30, ..before.clone() };
 
-        let (better, _) = figured(Identity::MultiHit, &before, &after);
+        let (better, _) = figured(Identity::MultiHit, &before, &after, WIDE);
         let damage = better.iter().find(|change| change.label == "Damage split").expect("the damage split");
 
         assert_eq!((damage.before.as_str(), damage.after.as_str()), ("800 / 1200", "800 / 1200 / 600"));
@@ -569,7 +571,7 @@ mod tests {
         };
         let after = Entity { attack_2_abilities: 1, time_until_attack_2: 30, ..before.clone() };
 
-        let (better, worse) = figured(Identity::MultiHit, &before, &after);
+        let (better, worse) = figured(Identity::MultiHit, &before, &after, WIDE);
         let labels: Vec<&str> = better.iter().chain(worse.iter()).map(|change| change.label).collect();
 
         assert!(!labels.contains(&"Damage split"), "the damage never moved");
@@ -583,7 +585,7 @@ mod tests {
         let before = Entity { attack_1_damage: 800, attack_2_damage: 1200, time_until_attack_1: 10, time_until_attack_2: 40, ..Default::default() };
         let after = Entity { time_until_attack_2: 30, ..before.clone() };
 
-        let (better, worse) = figured(Identity::MultiHit, &before, &after);
+        let (better, worse) = figured(Identity::MultiHit, &before, &after, WIDE);
 
         assert!(better.iter().any(|change| change.label == "Timing split"));
         assert!(worse.is_empty());
@@ -592,7 +594,7 @@ mod tests {
     // Everything else says all it has to say through its attributes.
     #[test]
     fn an_ordinary_ability_publishes_no_extra_figures() {
-        let (better, worse) = figured(Identity::Weaken, &Entity::default(), &Entity::default());
+        let (better, worse) = figured(Identity::Weaken, &Entity::default(), &Entity::default(), WIDE);
 
         assert!(better.is_empty() && worse.is_empty());
     }

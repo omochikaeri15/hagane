@@ -16,7 +16,7 @@ use iced::widget::{
     text, text_input, Id, Space,
 };
 use iced::{Element, Length, Size, Subscription, Task, Theme};
-use codex::combat::{Body, Entity, Foe, Identity, Terms};
+use codex::combat::{Entity, Foe, Identity, Terms};
 use tracing::info;
 
 use foundry::common::context::GlobalContext;
@@ -136,7 +136,6 @@ pub struct EnemyState {
     pub mag_input: String,
     pub magnification: Magnification,
     peaks: Peaks,
-    target: Body,
     surveyed: bool,
     peak: Option<Tag>,
     peaked: Option<u32>,
@@ -175,7 +174,6 @@ impl Default for EnemyState {
             mag_input: Magnification::default().marked(),
             magnification: Magnification::default(),
             peaks: Peaks::default(),
-            target: Body::default(),
             surveyed: false,
             peak: None,
             peaked: None,
@@ -311,10 +309,6 @@ impl EnemyState {
         self.write_peak();
     }
 
-    pub(crate) fn aim(&mut self, target: Body) {
-        self.target = target;
-    }
-
     pub(crate) fn adopt_peaks(&mut self, peaks: &Peaks) {
         self.peaks.clone_from(peaks);
         self.surveyed = true;
@@ -428,6 +422,8 @@ impl EnemyState {
     }
 
     pub fn update(&mut self, message: Message, settings: &mut Settings, app_state: &mut AppState, global_ctx: GlobalContext<'_>) -> Task<Message> {
+        self.animation.aim(global_ctx.bodies);
+
         let task = self.update_inner(message, settings, app_state, global_ctx);
 
         if self.peaked != self.selected_enemy {
@@ -584,7 +580,6 @@ impl EnemyState {
                     settings,
                     vault: global_ctx.vault,
                     lens: sighted(&self.dials, self.versus, &enemy.stats),
-                    target: self.target,
                 });
 
                 self.export.update_output(msg, |picked| ctx.and_then(|ctx| export::output(ctx, picked))).map(Message::Export)

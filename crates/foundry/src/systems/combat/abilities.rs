@@ -69,6 +69,7 @@ pub fn collect_ability_data_against(ctx: &RenderContext<'_>, against: Option<Aga
             against,
             rhythm,
             lens,
+            targets: ctx.global.bodies,
         };
 
         groups[slot].push(AbilityItem {
@@ -124,6 +125,7 @@ pub fn collect_ability_data_against(ctx: &RenderContext<'_>, against: Option<Aga
                         against,
                         rhythm: None,
                         lens,
+                        targets: ctx.global.bodies,
                     };
 
                     let text = (display_def.formatter)(&format_ctx);

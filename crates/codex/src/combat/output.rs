@@ -205,6 +205,13 @@ impl Spawns {
     }
 }
 
+struct Stand {
+    spot: i32,
+    bands: Vec<(i32, i32)>,
+    counted: Vec<usize>,
+    forced: bool,
+}
+
 struct Outcome {
     chance: f64,
     delays: Vec<i32>,
@@ -348,14 +355,14 @@ impl Entity {
             _ => (standing, (0..bands.len()).collect::<Vec<_>>(), false),
         };
 
-        self.exposed(spot, bands, counted, forced, (cycle, recharge), length, rules)
+        self.exposed(Stand { spot, bands, counted, forced }, (cycle, recharge), length, rules)
     }
 
     pub fn exposure_at(&self, spot: i32, target: Body, cycle: i32, recharge: i32, length: Option<i32>, rules: &Rules) -> Exposure {
-        let spans = self.spans(target);
-        let counted = (0..spans.len()).collect();
+        let bands = self.spans(target);
+        let counted = (0..bands.len()).collect();
 
-        self.exposed(spot, spans, counted, false, (cycle, recharge), length, rules)
+        self.exposed(Stand { spot, bands, counted, forced: false }, (cycle, recharge), length, rules)
     }
 
     pub fn coverage(&self, target: Body, length: Option<i32>, rules: &Rules) -> Option<(i32, i32)> {
@@ -402,7 +409,7 @@ impl Entity {
         }
     }
 
-    fn exposed(&self, spot: i32, bands: Vec<(i32, i32)>, counted: Vec<usize>, forced: bool, (cycle, recharge): (i32, i32), length: Option<i32>, rules: &Rules) -> Exposure {
+    fn exposed(&self, Stand { spot, bands, counted, forced }: Stand, (cycle, recharge): (i32, i32), length: Option<i32>, rules: &Rules) -> Exposure {
         let flags = [self.attack_1_abilities, self.attack_2_abilities, self.attack_3_abilities];
         let strikes = self.strike_frames();
         let fires = self.fires(length);

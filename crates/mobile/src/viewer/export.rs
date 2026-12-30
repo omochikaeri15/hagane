@@ -15,6 +15,7 @@ use foundry::systems::animation::collision::Combatant;
 use foundry::systems::animation::export::shoot::{Marks, Shoot, Showcase};
 use foundry::systems::animation::export::{BoundsOutcome, EncoderMessage, EncoderStatus, ExportFormat, ExportMode, ExportRequest, FrameTiming, LoopStatus, ShowcaseLengths, find_bounds, find_loop, leader, process};
 use foundry::systems::animation::{Loop, Role, name_prefix};
+use foundry::systems::combat::Bodies;
 
 use crate::pages::Context;
 use crate::{AppWindow, DialogKind, Export, Shell, Tone, bridge, delivery};
@@ -1024,7 +1025,7 @@ struct RenderJob {
     height: u32,
     fps: i32,
     background: bool,
-    marks: Option<(AnimSettings, Option<Combatant>)>,
+    marks: Option<(AnimSettings, Bodies, Option<Combatant>)>,
     tx: mpsc::Sender<EncoderMessage>,
     abort: Arc<AtomicBool>,
     progress: Arc<AtomicI32>,
@@ -1057,7 +1058,7 @@ fn render(job: RenderJob) {
         width: job.width,
         height: job.height,
         background: job.background,
-        marks: job.marks.as_ref().map(|(show, combat)| Marks { show, combat: combat.as_ref() }),
+        marks: job.marks.as_ref().map(|(show, targets, combat)| Marks { show, targets: *targets, combat: combat.as_ref() }),
     };
     let frame_count = shoot.length();
     let reach = shoot.reach();
@@ -1158,7 +1159,7 @@ fn begin(ui: &AppWindow, context: &Rc<Context>) {
             height: request.height.max(1),
             fps: state.export.fps,
             background: state.export.background,
-            marks: state.export.debug.then(|| (context.state.settings().animation.clone(), state.motion().and_then(|motion| motion.combat.clone()))),
+            marks: state.export.debug.then(|| (context.state.settings().animation.clone(), context.bodies(), state.motion().and_then(|motion| motion.combat.clone()))),
             tx: frame_tx,
             abort: Arc::clone(&abort),
             progress: Arc::clone(&progress),

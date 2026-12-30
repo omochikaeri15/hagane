@@ -6,7 +6,7 @@ use codex::files::{Localizable, Param};
 
 use emulator::runtime::CASTLE_PART;
 use foundry::common::context::GlobalContext;
-use foundry::systems::combat::NameBook;
+use foundry::systems::combat::{Bodies, NameBook};
 use foundry::domains::sandbox::loadout as sheet;
 use foundry::domains::sandbox::replay::{self as tape, Save, Summary};
 use foundry::domains::settings::{ScannerConfig, Settings};
@@ -33,7 +33,7 @@ pub(crate) fn gather(vault: &Vault, save: Save, config: &ScannerConfig) -> Vec<(
     drop(page.view(0.0, Default::default(), Default::default()));
 
     for slot in 0..page.tiles.len() {
-        let ctx = GlobalContext { param: &param, localizable: &localizable, vault: &staged.vault, treasure: &treasure, names: &names };
+        let ctx = GlobalContext { param: &param, localizable: &localizable, vault: &staged.vault, treasure: &treasure, names: &names, bodies: Bodies::default() };
 
         page.open_unit(slot, ctx);
         drop(page.unit_popup_view(WINDOW, &settings, &app_state, ctx));

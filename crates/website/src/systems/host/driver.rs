@@ -476,6 +476,8 @@ impl Driver {
             self.filmed = Some(*footage);
         }
 
+        self.collision.aim(None);
+
         self.pending.clear();
         self.finished = false;
         self.leaving = None;
@@ -1282,6 +1284,7 @@ impl Driver {
             let redrawn = self.frame.borrow_mut().shed(held.0, held.1);
 
             if redrawn {
+                self.aim_overlay();
                 self.collision.paint(&mut self.ctx, &mut self.frame.borrow_mut());
                 self.stamp_frame();
             }
@@ -1305,10 +1308,22 @@ impl Driver {
 
         self.frame.borrow_mut().clear();
         emulator::engine::app_on_draw(&mut self.ctx).map_err(|fault| (fault.site(), format!("app_on_draw::{fault}")))?;
+        self.aim_overlay();
         self.collision.paint(&mut self.ctx, &mut self.frame.borrow_mut());
         self.stamp_frame();
 
         Ok(())
+    }
+
+    fn aim_overlay(&mut self) {
+        if !matches!(self.tape, Tape::Playing { .. }) || !self.collision.unaimed() {
+            return;
+        }
+
+        let files = &self.equipment.files;
+        let held = files.names().into_iter().filter(|name| tape::stat_file(name)).filter_map(|name| files.read(&name).map(|bytes| (name, bytes)));
+
+        self.collision.aim(Some(tape::bodies(held)));
     }
 
     fn stamp_frame(&self) {

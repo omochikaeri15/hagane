@@ -25,6 +25,7 @@ use codex::graphics::tools::part;
 use foundry::domains::settings::{Overlays, Scope, ScrubBehavior, Settings};
 use foundry::systems::animation::collision::Combatant;
 use foundry::systems::animation::MotionSet;
+use foundry::systems::combat::Bodies;
 
 use crate::app::state::AnimState;
 use crate::app::theme;
@@ -132,6 +133,7 @@ fn midpoint(corners: &[iced::Point; 4]) -> (f32, f32) {
 }
 
 pub struct State {
+    targets: Bodies,
     data: data::State,
     canvas: canvas::State,
     controls: controls::State,
@@ -160,6 +162,10 @@ pub enum Message {
 }
 
 impl State {
+    pub(crate) fn aim(&mut self, targets: Bodies) {
+        self.targets = targets;
+    }
+
     pub fn authoring(mut self) -> Self {
         self.authoring = true;
         self
@@ -167,6 +173,7 @@ impl State {
 
     pub fn with_popup(kind: crate::widget::popup::Kind) -> Self {
         Self {
+            targets: Bodies::default(),
             data: data::State::default(),
             canvas: canvas::State::default(),
             controls: controls::State::default(),
@@ -631,7 +638,7 @@ impl State {
             onion: self.authoring.then(|| settings.studio.clone()),
             combat: self.staged(settings).map(|combatant| combat::Staged {
                 combatant: combatant.clone(),
-                look: settings.animation.combat_look(),
+                look: settings.animation.combat_look(self.targets),
                 crest: self.data.bounds().map(|reach| reach.min_y),
             }),
         }
@@ -679,7 +686,7 @@ impl State {
 
         stack![
             viewport,
-            combat::view(&self.data, &self.canvas, self.staged(settings), settings.animation.combat_look(), self.combat_clock),
+            combat::view(&self.data, &self.canvas, self.staged(settings), settings.animation.combat_look(self.targets), self.combat_clock),
             diagnostics::view(&self.data, &self.canvas, self.overlays(settings), self.highlight),
             selection_overlay,
             self.overlay.hint_view(),

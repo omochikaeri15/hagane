@@ -6,6 +6,7 @@ use codex::graphics::tools::{joint, part};
 use image::RgbaImage;
 
 use crate::domains::settings::AnimSettings;
+use crate::systems::combat::Bodies;
 use crate::systems::raster::{self, Alpha, Batch, Texture, Vertex};
 
 use super::collision::{self, Combatant, Mark, LINE_WIDTH, OUTLINE_WIDTH};
@@ -49,6 +50,7 @@ pub struct Pose<'a> {
 
 pub struct Marking<'a> {
     pub show: &'a AnimSettings,
+    pub targets: Bodies,
     pub combat: Option<&'a Combatant>,
     pub attacking: bool,
     pub reach: Option<BoundingBox>,
@@ -87,7 +89,7 @@ pub fn combat(marks: Vec<Mark>) -> impl Iterator<Item = Shape> {
 }
 
 pub fn marked(pose: &Pose<'_>, view: &View, marking: &Marking<'_>) -> Vec<Shape> {
-    let look = marking.show.combat_look();
+    let look = marking.show.combat_look(marking.targets);
     let mut held = Vec::new();
 
     if let Some(combatant) = marking.combat.filter(|_| marking.show.show_combat) {

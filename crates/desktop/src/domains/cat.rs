@@ -874,6 +874,8 @@ impl State {
     }
 
     pub fn update(&mut self, message: Message, settings: &mut Settings, app_state: &mut AppState, global_ctx: GlobalContext<'_>) -> Task<Message> {
+        self.animation.aim(global_ctx.bodies);
+
         let task = self.update_inner(message, settings, app_state, global_ctx);
 
         let cat = self.selected_cat.and_then(|id| self.data.cats.iter().find(|c| c.id == id));

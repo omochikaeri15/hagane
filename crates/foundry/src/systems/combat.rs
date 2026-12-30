@@ -10,7 +10,8 @@ pub use names::NameBook;
 use std::collections::{HashMap, HashSet};
 
 use codex::cat::unit::{LevelCurve, Talent};
-use codex::combat::{range_of, AttrUnit, AttrValue, Entity, Identity, REGISTRY};
+use codex::combat::{range_of, AttrUnit, AttrValue, Body, Entity, Faction, Identity, REGISTRY};
+use serde::{Deserialize, Serialize};
 
 use crate::common::context::GlobalContext;
 use crate::systems::combat::registry::Magnification;
@@ -105,6 +106,33 @@ impl<'a> RenderContext<'a> {
             is_conjure_unit: false,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Bodies {
+    pub cat: Body,
+    pub enemy: Body,
+}
+
+impl Bodies {
+    pub fn over<'a>(cats: impl IntoIterator<Item = &'a Entity>, enemies: impl IntoIterator<Item = &'a Entity>) -> Self {
+        Self { cat: shared_body(cats), enemy: shared_body(enemies) }
+    }
+
+    pub fn against(self, attacker: Faction) -> Body {
+        match attacker {
+            Faction::Cat => self.enemy,
+            Faction::Enemy => self.cat,
+        }
+    }
+}
+
+pub fn shared_body<'a>(units: impl IntoIterator<Item = &'a Entity>) -> Body {
+    units
+        .into_iter()
+        .map(Entity::body)
+        .reduce(|held, body| Body { position: held.position.max(body.position), width: held.width.min(body.width) })
+        .unwrap_or_default()
 }
 
 pub fn present_identities<'a>(entities: impl Iterator<Item = &'a Entity>) -> HashSet<Identity> {

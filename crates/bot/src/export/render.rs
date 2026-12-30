@@ -15,6 +15,7 @@ use foundry::systems::animation::export::process::{self, calculate_export_time};
 use foundry::systems::animation::export::{BACKGROUND, BoundsOutcome, ExportConfig, ExportFormat, ExportMode, FrameTiming, ShowcaseLengths, find_bounds};
 use foundry::systems::animation::collision::{self, Combatant, Mark};
 use foundry::systems::animation::{Loop, Motion, MotionSet, Placement, Role, name_prefix, overlay, paint};
+use foundry::systems::combat::Bodies;
 
 use crate::library::Library;
 use crate::prose::Trouble;
@@ -246,7 +247,10 @@ pub(crate) fn draft<T>(library: &Library, cache: &Cache, set: &MotionSet, option
 
     recipe.add(set.name.as_bytes());
     recipe.add(&serde_json::to_vec(defaults).map_err(|err| format!("the animation settings could not be read: {err}"))?);
-    recipe.add(format!("{:?}", defaults.combat_look()).as_bytes());
+    let targets = if options.overlays.combat { library.bodies } else { Bodies::default() };
+    let look = defaults.combat_look(targets);
+
+    recipe.add(format!("{look:?}").as_bytes());
 
     for motion in &motions {
         let anim = match motion.file.as_ref() {
@@ -323,7 +327,7 @@ pub(crate) fn draft<T>(library: &Library, cache: &Cache, set: &MotionSet, option
         quality,
         compression,
         tolerance: tolerance as f32 / 100.0,
-        look: defaults.combat_look(),
+        look,
         show,
     };
 

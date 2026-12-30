@@ -1,7 +1,7 @@
 use codex::files::Localizable;
 use codex::files::Param;
 
-use crate::systems::combat::NameBook;
+use crate::systems::combat::{Bodies, NameBook};
 use crate::systems::treasure::Bonus;
 use crate::Vault;
 
@@ -12,4 +12,5 @@ pub struct GlobalContext<'a> {
     pub vault: &'a Vault,
     pub treasure: &'a Bonus,
     pub names: &'a NameBook,
+    pub bodies: Bodies,
 }

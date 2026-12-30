@@ -178,7 +178,15 @@ pub fn App() -> Element {
             fonts_due.set(true);
         }
     });
-    catalog::provide();
+    let catalogs = catalog::provide();
+
+    use_effect(move || {
+        let bodies = catalogs.bodies();
+
+        if let Some(shared) = globals() {
+            shared.0.aim(bodies);
+        }
+    });
     export::provide();
     cat::provide();
     animation::provide();

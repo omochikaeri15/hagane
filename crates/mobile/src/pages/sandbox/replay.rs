@@ -325,7 +325,7 @@ pub fn watch(ui: &AppWindow, state: &Shared, context: &Rc<Context>, checked: boo
             arena.send(Command::Density(density));
             arena.send(Command::Insets(battle::device_insets(saved.fullscreen, width, height, density)));
             arena.send(Command::Volumes(Volume::nearest(saved.music_volume).percent(), Volume::nearest(saved.effects_volume).percent()));
-            arena.send(Command::Collision(held.replay.collision.then(|| settings.animation.combat_look())));
+            arena.send(Command::Collision(held.replay.collision.then(|| settings.animation.combat_look(context.bodies()))));
             arena.send(Command::Watch { reel, source: settings.sandbox.replay_source, phone: saved.device() == Device::Phone, lag: saved.lag, width, height });
         }
     }

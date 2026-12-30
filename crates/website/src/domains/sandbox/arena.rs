@@ -12,6 +12,7 @@ use foundry::domains::sandbox::keybind::Bind;
 use foundry::domains::sandbox::replay::Rack;
 use foundry::domains::sandbox::snag::Snag;
 use foundry::domains::settings::SavedBcvName;
+use foundry::systems::combat::Bodies;
 
 use crate::systems::host::{Action, Bounds, Canvas, Diagnostics, Phase, Touch};
 use crate::platform::Platform;
@@ -486,6 +487,7 @@ fn key_name(key: &Key) -> Option<String> {
 pub(crate) fn Arena() -> Element {
     let platform = use_context::<Platform>();
     let settings = context::settings();
+    let tables = context::shared();
     let sandbox = state::state();
     let battle = battle();
     let mut size = use_signal(|| (0f32, 0f32));
@@ -648,7 +650,7 @@ pub(crate) fn Arena() -> Element {
 
                     let shown = if watching { sandbox.peek().replay_collision } else { sandbox.peek().show_collision };
 
-                    keyer.host().battle(BattleCommand::Collision(shown.then(|| settings.peek().animation.combat_look())));
+                    keyer.host().battle(BattleCommand::Collision(shown.then(|| settings.peek().animation.combat_look(tables.peek().as_ref().map_or_else(Bodies::default, |globals| globals.0.bodies())))));
                     battle.notify(&keyer, if shown { "Collision On".to_owned() } else { "Collision Off".to_owned() });
                 }
 

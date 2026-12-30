@@ -15,6 +15,7 @@ use foundry::common::job::JobOutcome;
 use foundry::domains::sandbox::replay as tape;
 use foundry::domains::settings::Settings;
 use foundry::systems::addons::ffmpeg::{self, video::{Quality, VideoFormat}};
+use foundry::systems::combat::Bodies;
 use foundry::Vfs;
 
 use crate::app::theme;
@@ -274,7 +275,7 @@ impl State {
         self.jobs.get(pick).is_some_and(|job| job.running.is_some())
     }
 
-    pub fn update(&mut self, message: Message, picked: Option<&Pick>, title: &str, settings: &mut Settings, vfs: &Vfs) -> (Task<Message>, Effect) {
+    pub fn update(&mut self, message: Message, picked: Option<&Pick>, title: &str, settings: &mut Settings, vfs: &Vfs, targets: Bodies) -> (Task<Message>, Effect) {
         match message {
             Message::Save => {
                 if picked != Some(&Pick::Latest) || self.busy(&Pick::Latest) {
@@ -322,7 +323,7 @@ impl State {
                     compression: settings.sandbox.video_compression.unwrap_or(Quality::DEFAULT_COMPRESSION),
                 };
                 let job = VideoJob::new(reel_of(&key), settings.sandbox.replay_source, vfs, settings.sandbox.video_format, quality, title.to_owned(), abort)
-                    .with_collision(self.collision.then(|| settings.animation.combat_look()));
+                    .with_collision(self.collision.then(|| settings.animation.combat_look(targets)));
                 let task = Task::stream(export_video(job)).map(move |event| {
                     let update = match event {
                         VideoEvent::Rendered(done, total) => Update::Progress("Rendering", done as f32 / total.max(1) as f32),

@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -7,7 +8,7 @@ use codex::files::{Localizable, Param};
 use foundry::common::context::GlobalContext;
 use foundry::common::game;
 use foundry::domains::settings::Settings;
-use foundry::systems::combat::NameBook;
+use foundry::systems::combat::{Bodies, NameBook};
 use foundry::systems::treasure::{Bonus, Catalog};
 use foundry::Vault;
 
@@ -20,6 +21,7 @@ pub(crate) struct Globals {
     pub(crate) names: Arc<NameBook>,
     pub(crate) catalog: Arc<Catalog>,
     pub(crate) treasure: Bonus,
+    bodies: Cell<Bodies>,
 }
 
 #[derive(Clone)]
@@ -40,15 +42,23 @@ impl Globals {
         let catalog = vault.vds.treasures.catalog(&vault.vfs);
         let treasure = Bonus::resolve(&catalog, &settings.general.treasures);
 
-        Self { core, param, localizable, names, catalog, treasure }
+        Self { core, param, localizable, names, catalog, treasure, bodies: Cell::default() }
     }
 
     pub(crate) fn vault(&self) -> &Vault {
         self.core.vault()
     }
 
+    pub(crate) fn aim(&self, bodies: Bodies) {
+        self.bodies.set(bodies);
+    }
+
+    pub(crate) fn bodies(&self) -> Bodies {
+        self.bodies.get()
+    }
+
     pub(crate) fn context(&self) -> GlobalContext<'_> {
-        GlobalContext { param: &self.param, localizable: &self.localizable, vault: self.core.vault(), treasure: &self.treasure, names: &self.names }
+        GlobalContext { param: &self.param, localizable: &self.localizable, vault: self.core.vault(), treasure: &self.treasure, names: &self.names, bodies: self.bodies.get() }
     }
 }
 

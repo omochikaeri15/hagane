@@ -142,6 +142,7 @@ pub(super) struct Driver {
     leaving: Option<u16>,
     needed: Option<BTreeSet<u32>>,
     cut: bool,
+    own: bool,
     collision: collision::Overlay,
 }
 
@@ -234,6 +235,7 @@ impl Driver {
             leaving: None,
             needed: None,
             cut: false,
+            own: false,
             collision: collision::Overlay::default(),
         };
 
@@ -309,6 +311,8 @@ impl Driver {
         }
 
         self.tape = Tape::Off;
+        self.collision.aim(None);
+        self.own = false;
         self.recorded = None;
         self.pending.clear();
         self.finished = false;
@@ -423,8 +427,9 @@ impl Driver {
         self.label = label;
     }
 
-    pub(super) fn arm_playback(&mut self, save: &tape::Save, frames: Vec<Vec<Cue>>, faults: Vec<Forgiven>, index: FileIndex) {
+    pub(super) fn arm_playback(&mut self, save: &tape::Save, frames: Vec<Vec<Cue>>, faults: Vec<Forgiven>, index: FileIndex, own: bool) {
         self.close_tape();
+        self.own = own;
         self.stash.borrow_mut().close();
         self.set_setup(replay::setup_from(&save.setup));
         self.phone = save.screen.phone;
@@ -1192,6 +1197,7 @@ impl Driver {
             let redrawn = self.frame.borrow_mut().shed(held.0, held.1);
 
             if redrawn {
+                self.aim_overlay();
                 self.collision.paint(&mut self.ctx, &mut self.frame.borrow_mut());
                 self.stamp_frame();
             }
@@ -1215,10 +1221,25 @@ impl Driver {
 
         self.frame.borrow_mut().clear();
         emulator::engine::app_on_draw(&mut self.ctx).map_err(|fault| (fault.site(), format!("app_on_draw::{fault}")))?;
+        self.aim_overlay();
         self.collision.paint(&mut self.ctx, &mut self.frame.borrow_mut());
         self.stamp_frame();
 
         Ok(())
+    }
+
+    fn aim_overlay(&mut self) {
+        if !self.own || !self.collision.unaimed() {
+            return;
+        }
+
+        let targets = {
+            let files = self.files.borrow();
+
+            tape::bodies(files.iter().filter(|(name, _)| tape::stat_file(name)).filter_map(|(name, source)| Some((name.clone(), source.read().ok()?))))
+        };
+
+        self.collision.aim(Some(targets));
     }
 
     fn stamp_frame(&self) {

@@ -251,7 +251,7 @@ async fn export(take: Take) -> Result<(), String> {
         width,
         height,
         background: request.background || video,
-        marks: marks.as_ref().map(|show| Marks { show, combat: combat.as_ref() }),
+        marks: marks.as_ref().map(|show| Marks { show, targets: take.reel.targets, combat: combat.as_ref() }),
     };
     let total = shoot.length();
     let reach = shoot.reach();

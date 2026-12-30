@@ -64,19 +64,6 @@ pub(crate) fn dialed(lens: Lens) -> Lens {
     Lens { versus: true, ..held }
 }
 
-pub fn typical<'a>(units: impl IntoIterator<Item = &'a Entity>) -> Body {
-    let mut held: Vec<(Body, usize)> = Vec::new();
-
-    for body in units.into_iter().map(Entity::body) {
-        match held.iter_mut().find(|(seen, _)| *seen == body) {
-            Some((_, count)) => *count += 1,
-            None => held.push((body, 1)),
-        }
-    }
-
-    held.into_iter().rev().max_by_key(|(_, count)| *count).map_or_else(Body::default, |(body, _)| body)
-}
-
 pub(crate) fn curve(stats: &StatContext<'_>, rules: &Rules, target: Body, foe: Foe, terms: Terms, lens: Lens) -> Curve {
     let unit = stats.stats;
     let pace = Pace::of(stats);
@@ -179,18 +166,5 @@ mod tests {
 
         assert_eq!(curve(&StatContext::cat(&plain, Some(30), None, &treasure), &Rules::default(), wide, Foe::default(), Terms::default(), seen).reach(), (-320.0, 400.0));
         assert_eq!(curve(&StatContext::cat(&plain, Some(30), None, &treasure), &Rules::default(), Body::default(), Foe::default(), Terms::default(), seen).reach(), (0.0, 400.0));
-    }
-
-    // The body a line is measured against is the one most units of the other side have, so a mod that changes
-    // them all moves it and one odd unit does not.
-    #[test]
-    fn the_typical_body_is_the_most_common_one() {
-        let sized = |position: i32, width: i32| Entity { hitbox_position: position, hitbox_width: width, ..Entity::default() };
-        let units = [sized(0, 320), sized(0, 100), sized(0, 320), sized(8, 320)];
-
-        assert_eq!(typical(&units), Body { position: 0, width: 320 });
-        assert_eq!(typical(&units[1..2]), Body { position: 0, width: 100 });
-        assert_eq!(typical(&[sized(0, 100), sized(0, 320)]), Body { position: 0, width: 100 }, "a tie goes to the first seen");
-        assert_eq!(typical(&[]), Body::default());
     }
 }

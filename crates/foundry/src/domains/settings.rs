@@ -25,6 +25,7 @@ use tracing::{info, warn};
 use crate::common::files::io::json;
 use crate::common::text::keys::sanitize;
 use crate::systems::animation::Loop;
+use crate::systems::combat::Bodies;
 use crate::systems::treasure;
 
 const EXPECTED_HASHES: [(&str, &str); 4] = [
@@ -1046,6 +1047,7 @@ pub struct CombatLook {
     pub wave: bool,
     pub explosion: bool,
     pub cannon: bool,
+    pub targets: Bodies,
 }
 
 impl AnimSettings {
@@ -1085,8 +1087,9 @@ impl AnimSettings {
         *slot = shown;
     }
 
-    pub fn combat_look(&self) -> CombatLook {
+    pub fn combat_look(&self, targets: Bodies) -> CombatLook {
         CombatLook {
+            targets,
             fade: self.combat_hit_fade.max(0),
             height: self.combat_height.max(COMBAT_HEIGHT_FLOOR) as f32,
             offset: self.combat_offset as f32,

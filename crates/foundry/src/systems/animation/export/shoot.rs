@@ -5,6 +5,7 @@ use crate::domains::settings::AnimSettings;
 use crate::systems::animation::collision::Combatant;
 use crate::systems::animation::overlay::{self, Marking, Pose, View};
 use crate::systems::animation::{paint, Loop, Role};
+use crate::systems::combat::Bodies;
 
 use super::process::calculate_export_time;
 use super::{ExportMode, FrameTiming, ShowcaseLengths, BACKGROUND};
@@ -39,6 +40,7 @@ impl Showcase {
 
 pub struct Marks<'a> {
     pub show: &'a AnimSettings,
+    pub targets: Bodies,
     pub combat: Option<&'a Combatant>,
 }
 
@@ -120,7 +122,7 @@ impl Shoot<'_> {
             .map(|anim| self.looping.period(anim))
             .filter(|period| self.timing.frame_start + progress >= *period);
         let pose = Pose { rig: self.rig, anim: animation, frame, offset: self.offset, frames: &parts };
-        let shapes = overlay::marked(&pose, &view, &Marking { show: marks.show, combat: marks.combat, attacking, reach, period, played: time });
+        let shapes = overlay::marked(&pose, &view, &Marking { show: marks.show, targets: marks.targets, combat: marks.combat, attacking, reach, period, played: time });
 
         overlay::render(sheet, &parts, &view, &shapes, background, self.width, self.height)
     }

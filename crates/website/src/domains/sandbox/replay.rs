@@ -356,6 +356,7 @@ fn Field(label: String, children: Element) -> Element {
 
 #[component]
 pub(crate) fn Replays(globals: Shared, cats: Option<Cats>) -> Element {
+    let targets = globals.0.bodies();
     let platform = use_context::<Platform>();
     let battle = arena::battle();
     let mut cat_state = cat::provide_locked();
@@ -821,7 +822,7 @@ pub(crate) fn Replays(globals: Shared, cats: Option<Cats>) -> Element {
                                             priority: held.general.language_priority.clone(),
                                             quality: held.sandbox.video_quality.unwrap_or(DEFAULT_QUALITY),
                                             compression: held.sandbox.video_compression.unwrap_or(DEFAULT_COMPRESSION),
-                                            collision: sandbox.peek().replay_collision.then(|| held.animation.combat_look()),
+                                            collision: sandbox.peek().replay_collision.then(|| held.animation.combat_look(targets)),
                                         };
 
                                         drop(held);

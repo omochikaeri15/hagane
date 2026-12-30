@@ -470,7 +470,8 @@ fn Browser(selected: Option<u32>, form: Option<usize>) -> Element {
     use_hook(move || {
         let config = settings.read().scanner_config(None);
 
-        catalogs.load_cats(&platform, config);
+        catalogs.load_cats(&platform, config.clone());
+        catalogs.load_enemies(&platform, config);
     });
 
     let globals = context::globals();

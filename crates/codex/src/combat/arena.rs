@@ -1,3 +1,5 @@
+use serde::{Deserialize, Serialize};
+
 use super::{Entity, Faction};
 
 pub(super) const RANGE_STEPS: i32 = 4;
@@ -20,10 +22,20 @@ impl Span {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Body {
     pub position: i32,
     pub width: i32,
+}
+
+impl Body {
+    pub fn reach(self, range: i32) -> (i32, i32) {
+        (self.width.saturating_neg(), range.saturating_sub(self.position / RANGE_STEPS))
+    }
+
+    pub fn stretch(self, standing: f32) -> Span {
+        Span { near: -pixels(self.width), far: standing - self.position as f32 / STEPS_PER_PIXEL }
+    }
 }
 
 impl Entity {
@@ -57,6 +69,10 @@ impl Entity {
         let end = anchor.wrapping_add(span);
 
         (anchor != 0).then_some((anchor.min(end), anchor.max(end)))
+    }
+
+    pub fn strike_plain(&self, attack: usize) -> bool {
+        self.long_band(attack).is_none()
     }
 
     pub(super) fn strike_band(&self, attack: usize) -> (i32, i32) {
@@ -135,6 +151,8 @@ mod tests {
         let stats = Entity { standing_range: 140, time_until_attack_1: 8, ..Entity::default() };
 
         assert_eq!(stats.strike_reach(0), Span { near: 0.0, far: 56.0 });
+        assert!(stats.strike_plain(0));
+        assert_eq!(Body { position: 20, width: 320 }.stretch(stats.standing_reach()), Span { near: -128.0, far: 54.0 }, "a plain hit starts at the back of the body it lands on");
         assert_eq!(stats.strike_frames(), vec![8]);
     }
 
@@ -149,6 +167,7 @@ mod tests {
         };
 
         assert_eq!(stats.strike_reach(1), Span { near: 40.0, far: 120.0 });
+        assert!(!stats.strike_plain(1));
 
         stats.long_distance_2_flag = 1;
 
@@ -167,6 +186,7 @@ mod tests {
         };
 
         assert_eq!(stats.strike_reach(2), Span { near: 0.0, far: 20.0 });
+        assert!(stats.strike_plain(2), "a flagged hit with no anchor is a plain one");
     }
 
     // The engine steps a wave 800 positions at a time, and a range unit is four positions,
