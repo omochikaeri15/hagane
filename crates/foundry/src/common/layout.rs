@@ -75,6 +75,31 @@ pub const PLAYER_TIME_PAD_Y: f32 = 2.0;
 pub const PLAYER_SCRUB_GAP: f32 = 10.0;
 pub const PLAYER_LOOP_SIZE: f32 = 23.0;
 
+pub const GALLERY_GAP: f32 = 8.0;
+pub const GALLERY_PADDING: f32 = 12.0;
+pub const GALLERY_RADIUS: f32 = 6.0;
+pub const GALLERY_RING: f32 = 2.0;
+pub const GALLERY_BAR: f32 = 12.0;
+pub const GALLERY_FRAME: f32 = 3.0;
+pub const GALLERY_TAG_INSET: f32 = 4.0;
+pub const GALLERY_TAG_SIZE: f32 = 12.0;
+pub const GALLERY_HEIGHT: f32 = 440.0;
+pub const GALLERY_BACKGROUND_WIDTH: f32 = 150.0;
+pub const GALLERY_BACKGROUND_HEIGHT: f32 = 100.0;
+pub const GALLERY_BACKGROUND_ACROSS: f32 = 3.0;
+pub const GALLERY_CASTLE_WIDTH: f32 = 84.0;
+pub const GALLERY_CASTLE_HEIGHT: f32 = 164.0;
+pub const GALLERY_CASTLE_INSET: f32 = 2.0;
+pub const GALLERY_CASTLE_ACROSS: f32 = 5.0;
+
+pub const JUKEBOX_WIDTH: f32 = 480.0;
+pub const JUKEBOX_HEIGHT: f32 = 440.0;
+pub const JUKEBOX_PADDING: f32 = 12.0;
+pub const JUKEBOX_ROW_PADDING: f32 = 6.0;
+pub const JUKEBOX_ROW_GAP: f32 = 6.0;
+pub const JUKEBOX_ID_WIDTH: f32 = 56.0;
+pub const JUKEBOX_ID_SIZE: f32 = 15.0;
+
 pub const BADGE_HEIGHT: f32 = 24.0;
 pub const BADGE_TEXT_SIZE: f32 = 11.0;
 pub const BADGE_PAD: f32 = 6.0;

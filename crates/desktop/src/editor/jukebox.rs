@@ -8,7 +8,7 @@ use iced::widget::{button, container, row, scrollable, space, Column};
 use iced::{Element, Length, Padding, Size, Subscription, Task, Theme};
 use tracing::warn;
 
-use foundry::common::files::player::{self as tape, Song, Transport};
+use foundry::common::files::player::{self as tape, Song, Transport, UNMEASURED};
 use foundry::common::layout;
 use foundry::{Vault, Vfs};
 
@@ -20,18 +20,16 @@ use crate::widget::{hover_hint, popup, smooth_scroll};
 use super::figures::Subject;
 use super::Seat;
 
-const SIZE: Size = Size::new(480.0, 440.0);
+const SIZE: Size = Size::new(layout::JUKEBOX_WIDTH, layout::JUKEBOX_HEIGHT);
 const POPUP: popup::Spec = popup::Spec::new(popup::Kind::MusicPick, SIZE);
 
-const BODY_PADDING: f32 = 12.0;
-const ROW_PADDING: f32 = 6.0;
-const ROW_GAP: f32 = 6.0;
+const BODY_PADDING: f32 = layout::JUKEBOX_PADDING;
+const ROW_PADDING: f32 = layout::JUKEBOX_ROW_PADDING;
+const ROW_GAP: f32 = layout::JUKEBOX_ROW_GAP;
 const ROW_HEIGHT: f32 = layout::PLAYER_HEIGHT + ROW_PADDING * 2.0;
 const ROW_PITCH: f32 = ROW_HEIGHT + ROW_GAP;
-const ID_WIDTH: f32 = 56.0;
-const ID_SIZE: f32 = 15.0;
-const ID_DIGITS: usize = 3;
-const UNMEASURED: &str = "-:--";
+const ID_WIDTH: f32 = layout::JUKEBOX_ID_WIDTH;
+const ID_SIZE: f32 = layout::JUKEBOX_ID_SIZE;
 
 pub(super) fn kind() -> popup::Kind {
     POPUP.kind()
@@ -102,7 +100,7 @@ impl State {
         self.entries = tape::songs(vfs)
             .into_iter()
             .map(|song| Entry {
-                label: format!("{:0ID_DIGITS$}", song.id),
+                label: song.label(),
                 start: Transport::default().elapsed(),
                 total: UNMEASURED.to_owned(),
                 measured: false,

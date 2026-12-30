@@ -10,10 +10,11 @@ use crate::common::files::saving::Stamp;
 use crate::domains::mods;
 use crate::domains::settings::EditorMode;
 use crate::domains::stage::{GlobalMapId, GlobalStageId};
+use crate::domains::utilities::{background, castle as bases};
 use crate::Vfs;
 
 use super::figures::resolved::{Face, Rule, Toggle};
-use super::panel::{Action, Guard, Node, Paint, Panel, Tone, View, SYNC_LABEL};
+use super::panel::{Action, Guard, Node, Paint, Panel, Scene, Tone, View, SYNC_LABEL};
 use super::{Mark, Pick, Reader, Sources};
 
 pub const SETTING_BAND: usize = 6;
@@ -1020,6 +1021,9 @@ pub struct Bench {
     digits: usize,
     picking: Option<usize>,
     hunt: String,
+    gallery: Option<(usize, usize, Picture)>,
+    shelf: Vec<u32>,
+    variant: i32,
 }
 
 struct Foe {
@@ -1033,19 +1037,21 @@ pub fn panel(sources: &Sources<'_>, plan: Plan, vfs: &Vfs) -> Option<Box<dyn Pan
     let enemies = sources.enemies.iter().map(|enemy| Foe { id: enemy.id, name: enemy.name.clone(), icon: enemy.icon_path.as_deref().and_then(icon) }).collect();
     let digits = sources.enemies.first().map_or(0, |enemy| enemy.id_width);
 
-    Draft::load(plan, vfs).map(|draft| Box::new(Bench { draft, enemies, digits, picking: None, hunt: String::new() }) as Box<dyn Panel>)
+    Draft::load(plan, vfs).map(|draft| Box::new(Bench { draft, enemies, digits, picking: None, hunt: String::new(), gallery: None, shelf: Vec::new(), variant: 0 }) as Box<dyn Panel>)
 }
 
 const ROW: u32 = 8;
 const ACT: u32 = 28;
 const DROP: u32 = 1;
 const PICK: u32 = 2;
+const SHOW: u32 = 3;
 const ADD: u32 = u32::MAX;
 const HUNT: u32 = u32::MAX - 1;
 const CONFIRM: u32 = u32::MAX - 2;
 const SHUT: u32 = u32::MAX - 3;
 const HAUL: u32 = u32::MAX - 4;
 const IDLE: u32 = u32::MAX - 5;
+const CHOOSE: u32 = u32::MAX - 6;
 const RANGE_MARK: &str = "~";
 const CLOSE_MARK: &str = "\u{00d7}";
 const GRIP_MARK: &str = "\u{2630}";
@@ -1200,6 +1206,7 @@ impl Bench {
                 .map(|seat| {
                     let held = seat.map(|column| match rule(kind, column) {
                         Rule::Flag if draft.values() != EditorMode::Raw => self.chosen(row, column, &FLAGS),
+                        _ if draft.pictured(row, column).is_some() => Node::button((SHOW << ACT) | Self::id(row, column), draft.shown(row, column), Paint::Neutral).tag("cell fill"),
                         _ => self.field(row, column),
                     });
 
@@ -1231,6 +1238,31 @@ impl Bench {
         ]);
 
         View { title: PICK_TITLE.to_owned(), family: "enemy-pick".to_owned(), body: Some(body.tag("hunt")), ..View::default() }
+    }
+
+    fn shelved(&self, (row, column, picture): (usize, usize, Picture)) -> View {
+        let (title, family, scene) = match picture {
+            Picture::Background => (BACKGROUND_TITLE, "backdrops", Scene::Backdrop),
+            Picture::Castle => (CASTLE_TITLE, "castles", Scene::Castle(self.variant)),
+        };
+        let held = self.draft.shown(row, column).parse().ok();
+
+        View { title: title.to_owned(), family: family.to_owned(), body: Some(Node::gallery(CHOOSE, scene, self.shelf.clone(), held)), ..View::default() }
+    }
+
+    fn shelve(&mut self, vfs: &Vfs, row: usize, column: usize) {
+        let Some(picture) = self.draft.pictured(row, column) else {
+            return;
+        };
+
+        self.shelf = match picture {
+            Picture::Background => background::Catalog::scan(vfs).ids,
+            Picture::Castle => bases::ids(vfs),
+        };
+        self.variant = self.draft.plan.castle.map_or(0, |place| bases::variant(vfs, place));
+        self.gallery = Some((row, column, picture));
+        self.picking = None;
+        self.hunt.clear();
     }
 }
 
@@ -1270,7 +1302,7 @@ impl Panel for Bench {
             family: "ground".to_owned(),
             failed: draft.failed,
             body: Some(Node::column(stack).tag("stack")),
-            over: self.picking.map(|_| Box::new(self.picker())),
+            over: self.picking.map(|_| Box::new(self.picker())).or_else(|| self.gallery.map(|held| Box::new(self.shelved(held)))),
             shut: Some(SHUT),
             lapse: None,
         }
@@ -1287,13 +1319,31 @@ impl Panel for Bench {
             }
             Action::Pressed(SHUT) => {
                 self.picking = None;
+                self.gallery = None;
                 self.hunt.clear();
 
                 return;
             }
             Action::Pressed(id) if id >> ACT == PICK && *id < IDLE => {
                 self.picking = Some((id & ((1 << ACT) - 1)) as usize);
+                self.gallery = None;
                 self.hunt.clear();
+
+                return;
+            }
+            Action::Pressed(id) if id >> ACT == SHOW && *id < IDLE => {
+                let (row, column) = located(id & ((1 << ACT) - 1));
+
+                self.shelve(vfs, row, column);
+
+                return;
+            }
+            Action::Picked(CHOOSE, at) => {
+                if let (Some((row, column, _)), Some(id)) = (self.gallery, self.shelf.get(*at)) {
+                    self.draft.resolve_buffer();
+                    self.draft.edit(row, column, &id.to_string());
+                    self.draft.persist_now(vfs);
+                }
 
                 return;
             }

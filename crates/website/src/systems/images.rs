@@ -13,9 +13,12 @@ use tracing::{debug, warn};
 
 use foundry::common::files::formats::{self, SpriteSheet};
 use foundry::common::gfx;
+use foundry::common::layout;
+use foundry::systems::editor::panel::Scene;
 use foundry::Vfs;
 
 use crate::platform::{Picture, Platform};
+use crate::theme;
 
 const PACE_MS: u32 = 40;
 const PER_PACE: usize = 6;
@@ -55,7 +58,7 @@ pub(crate) fn epoch_of(payload: &str) -> String {
 }
 
 fn lasting(kind: &Picture) -> bool {
-    !matches!(kind, Picture::Cut { .. })
+    !matches!(kind, Picture::Cut { .. } | Picture::Backdrop(_) | Picture::Castle { .. })
 }
 
 pub(crate) struct Sized {
@@ -348,6 +351,23 @@ impl Pictures {
         let name = file_name(path)?;
 
         self.remote(format!("box{canvas}:{name}"), Picture::Boxed(canvas), name, format!("boxed{canvas}"))
+    }
+
+    pub(crate) fn still(&self, scene: Scene, id: u32, ratio: f32) -> Option<Rc<str>> {
+        let name: Box<str> = id.to_string().into();
+
+        match scene {
+            Scene::Backdrop => {
+                let width = (theme::px(layout::GALLERY_BACKGROUND_WIDTH) * ratio).ceil() as u32;
+
+                self.remote(format!("backdrop{width}:{id}"), Picture::Backdrop(width), name, "backdrop".to_owned())
+            }
+            Scene::Castle(variant) => {
+                let height = (theme::px(layout::GALLERY_CASTLE_HEIGHT - layout::GALLERY_CASTLE_INSET * 2.0) * ratio).ceil() as u32;
+
+                self.remote(format!("castle{variant}x{height}:{id}"), Picture::Castle { variant, height }, name, "castle".to_owned())
+            }
+        }
     }
 
     pub(crate) fn cut(&self, sheet: &str, icon: usize) -> Option<Rc<str>> {

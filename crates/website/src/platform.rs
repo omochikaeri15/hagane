@@ -39,6 +39,25 @@ pub enum Picture {
     Trimmed,
     Boxed(u32),
     Cut { sheet: Box<str>, icon: u32 },
+    Backdrop(u32),
+    Castle { variant: i32, height: u32 },
+}
+
+pub enum Tune {
+    Load(Bytes, String),
+    Play,
+    Pause,
+    Seek(f64),
+    Loop(bool),
+    Volume(f32),
+    Stop,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Playhead {
+    pub at: f64,
+    pub length: f64,
+    pub ended: bool,
 }
 
 pub struct Prepared {
@@ -169,6 +188,8 @@ pub trait Host {
     fn download(&self, name: &str, mime: &str, bytes: Bytes);
     fn loop_track(&self, bytes: Bytes, mime: &str) -> Pending<bool>;
     fn hush_track(&self);
+    fn tune(&self, command: Tune) -> Pending<bool>;
+    fn heard(&self) -> Option<Playhead>;
     fn export(&self, job: export::Job, watch: Rc<dyn Fn(export::Event)>) -> Result<u32, Fault>;
     fn abort_export(&self, id: u32);
     fn spare_export(&self, kept: bool);

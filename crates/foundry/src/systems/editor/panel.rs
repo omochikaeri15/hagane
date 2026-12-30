@@ -57,6 +57,12 @@ pub enum Guard {
     Mark,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Scene {
+    Backdrop,
+    Castle(i32),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Piece {
     Column(Vec<Node>),
@@ -81,6 +87,8 @@ pub enum Piece {
     Tile { id: u32, file: Option<String>, label: String, paint: Paint },
     Haul { id: u32, grip: String, rows: Vec<Node> },
     Player { bytes: Option<Blob>, kind: String, play: String, stop: String },
+    Gallery { id: u32, scene: Scene, shots: Vec<u32>, held: Option<u32> },
+    Deck { song: u32, file: String },
     Space,
 }
 
@@ -245,6 +253,14 @@ impl Node {
 
     pub fn player(bytes: Option<Vec<u8>>, kind: impl Into<String>, play: impl Into<String>, stop: impl Into<String>) -> Self {
         Piece::Player { bytes: bytes.map(Blob), kind: kind.into(), play: play.into(), stop: stop.into() }.into()
+    }
+
+    pub fn gallery(id: u32, scene: Scene, shots: Vec<u32>, held: Option<u32>) -> Self {
+        Piece::Gallery { id, scene, shots, held }.into()
+    }
+
+    pub fn deck(song: u32, file: impl Into<String>) -> Self {
+        Piece::Deck { song, file: file.into() }.into()
     }
 
     pub fn icon(id: u32, file: impl Into<String>) -> Self {

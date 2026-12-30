@@ -5,15 +5,23 @@ use std::rc::Rc;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use dioxus::html::geometry::WheelDelta;
+use dioxus::core::spawn_forever;
 use dioxus::html::input_data::MouseButton;
 use dioxus::prelude::*;
 
-use foundry::systems::editor::panel::{CONFIRM_LABEL, CONFIRM_MARK, CONFIRM_SHORT_LABEL, Entry, FAILURE_LABEL, Guard, Lens, Node, Paint, Piece, STAGE_GRAIN, SYNC_LABEL, Shell, Tone, View};
+use std::time::Duration;
 
-use crate::platform::Platform;
+use codex::files::sound;
+use foundry::common::files::player::{self as tape, Loudness, Repeat, STEPS, Transport, UNMEASURED};
+use foundry::common::layout;
+use foundry::systems::editor::panel::{CONFIRM_LABEL, CONFIRM_MARK, CONFIRM_SHORT_LABEL, Entry, FAILURE_LABEL, Guard, Lens, Node, Paint, Piece, STAGE_GRAIN, SYNC_LABEL, Scene, Shell, Tone, View};
+use tracing::warn;
+
 use crate::platform::edit::EditCommand;
+use crate::platform::{Platform, Tune};
 use crate::systems::images;
-use crate::widget::{Tip, Toggle};
+use crate::theme;
+use crate::widget::{Slider, Tip, Toggle};
 
 const SYNC_ID: u32 = u32::MAX;
 
@@ -33,6 +41,147 @@ const HOLD_DELAY_MS: f64 = 200.0;
 const STEP_MS: f64 = 1000.0 / 30.0;
 const SHROUD_REACH: i32 = 100_000;
 const LENS_GRAIN: f32 = 1_000_000.0;
+const GALLERY_BUFFER: usize = 2;
+const SONG_KIND: &str = "audio/ogg";
+const PLAY_GLYPH: &str = "\u{25B6}";
+const PAUSE_GLYPH: &str = "\u{25AE}\u{25AE}";
+const VOLUMES: [(Loudness, i32); 3] = [(Loudness::Low, 20), (Loudness::Medium, 50), (Loudness::High, 100)];
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Tunes {
+    pub(super) live: Signal<Option<u32>>,
+    pub(super) transport: Signal<Transport>,
+    pub(super) repeat: Signal<Repeat>,
+    pub(super) loudness: Signal<Loudness>,
+    pub(super) refused: Signal<bool>,
+}
+
+fn gain(loudness: Loudness) -> f32 {
+    sound::gain(VOLUMES.iter().find(|(held, _)| *held == loudness).map_or(sound::STARTING_VOLUME, |(_, percent)| *percent))
+}
+
+pub(super) fn order(platform: &Platform, command: Tune) {
+    let pending = platform.host().tune(command);
+
+    spawn_forever(async move {
+        pending.await;
+    });
+}
+
+impl Tunes {
+    pub(super) fn stop(mut self, platform: &Platform) {
+        if self.live.peek().is_none() {
+            return;
+        }
+
+        self.live.set(None);
+        self.transport.set(Transport::default());
+        self.refused.set(false);
+        order(platform, Tune::Stop);
+    }
+
+    pub(super) fn follow(mut self, platform: &Platform) {
+        let Some(heard) = platform.host().heard() else {
+            return;
+        };
+        let mut next = self.transport.peek().clone();
+
+        match heard.ended {
+            true => next.finish(),
+            false => next.follow(Duration::try_from_secs_f64(heard.at).unwrap_or_default()),
+        }
+
+        let held = self.transport.peek().clone();
+
+        if next.playing() != held.playing() || next.step() != held.step() || next.elapsed() != held.elapsed() {
+            self.transport.set(next);
+        }
+    }
+
+    async fn cue(mut self, platform: &Platform, song: u32, file: &str) -> bool {
+        if *self.live.peek() == Some(song) {
+            return true;
+        }
+
+        let fetched = platform.host().fetch(vec![Box::from(file)], Box::new(|_| {})).await;
+        let bytes = match fetched {
+            Ok(files) => files.into_iter().find(|(name, _)| name.as_ref() == file).map(|(_, bytes)| bytes),
+            Err(fault) => {
+                warn!("A song could not be fetched: {fault}");
+
+                None
+            }
+        };
+        let Some(bytes) = bytes else {
+            return false;
+        };
+        let length = tape::length(&bytes);
+
+        if !platform.host().tune(Tune::Load(bytes, SONG_KIND.to_owned())).await {
+            return false;
+        }
+
+        platform.host().tune(Tune::Loop(self.repeat.peek().looped())).await;
+        platform.host().tune(Tune::Volume(gain(*self.loudness.peek()))).await;
+        self.transport.set(Transport::new(length));
+        self.refused.set(false);
+        self.live.set(Some(song));
+
+        true
+    }
+
+    async fn toggle(mut self, platform: Platform, song: u32, file: String) {
+        if !self.cue(&platform, song, &file).await {
+            return;
+        }
+
+        if self.transport.peek().playing() {
+            platform.host().tune(Tune::Pause).await;
+            self.transport.write().pause();
+
+            return;
+        }
+
+        let started = platform.host().tune(Tune::Play).await;
+
+        self.refused.set(!started);
+
+        if started {
+            self.transport.write().play();
+        }
+    }
+
+    async fn scrub(mut self, platform: Platform, song: u32, file: String, step: i32) {
+        if !self.cue(&platform, song, &file).await {
+            return;
+        }
+
+        let target = {
+            let mut transport = self.transport.write();
+
+            transport.drag_step(step);
+            transport.release()
+        };
+
+        if let Some(target) = target {
+            platform.host().tune(Tune::Seek(target.as_secs_f64())).await;
+        }
+    }
+
+    fn repeat(mut self, platform: &Platform) {
+        let next = self.repeat.peek().toggled();
+
+        self.repeat.set(next);
+        order(platform, Tune::Loop(next.looped()));
+    }
+
+    fn louder(mut self, platform: &Platform) {
+        let next = self.loudness.peek().louder();
+
+        self.loudness.set(next);
+        order(platform, Tune::Volume(gain(next)));
+    }
+}
 
 #[derive(Clone, PartialEq)]
 pub(super) enum Deed {
@@ -50,6 +199,7 @@ pub(super) struct Brush {
     pub(super) send: Callback<EditCommand>,
     pub(super) keep: Callback<(u32, String)>,
     pub(super) press: Callback<(u32, Guard, Deed)>,
+    pub(super) tunes: Tunes,
     pub(super) over: bool,
 }
 
@@ -57,9 +207,16 @@ pub(super) fn over_extent(family: &str) -> (f32, f32) {
     match family {
         "enemy-pick" => (288.0, 168.0),
         "nameplate" => (580.0, 300.0),
+        "backdrops" => (gallery_width(layout::GALLERY_BACKGROUND_WIDTH, layout::GALLERY_BACKGROUND_ACROSS), theme::px(layout::GALLERY_HEIGHT)),
+        "castles" => (gallery_width(layout::GALLERY_CASTLE_WIDTH, layout::GALLERY_CASTLE_ACROSS), theme::px(layout::GALLERY_HEIGHT)),
+        "jukebox" => (theme::px(layout::JUKEBOX_WIDTH), theme::px(layout::JUKEBOX_HEIGHT)),
         "portrait" => (700.0, 580.0),
         _ => (420.0, 300.0),
     }
+}
+
+fn gallery_width(card: f32, across: f32) -> f32 {
+    theme::px(card * across + layout::GALLERY_GAP * (across - 1.0) + layout::GALLERY_PADDING * 2.0 + layout::GALLERY_BAR + layout::GALLERY_FRAME * 2.0)
 }
 
 fn classes(base: &str, tag: &str) -> String {
@@ -319,7 +476,120 @@ fn plain(node: &Node, path: &mut Vec<usize>, brush: Brush) -> Element {
         Piece::Player { bytes, kind, play, stop } => rsx! {
             Player { source: bytes.as_ref().map(|held| format!("data:{kind};base64,{}", STANDARD.encode(&held.0))), play: play.clone(), stop: stop.clone(), tag: node.tag.clone() }
         },
+        Piece::Gallery { id, scene, shots, held } => rsx! { Gallery { id: *id, scene: *scene, shots: shots.clone(), held: *held, tag: node.tag.clone(), brush } },
+        Piece::Deck { song, file } => rsx! { Deck { song: *song, file: file.clone(), tag: node.tag.clone(), brush } },
         Piece::Space => rsx! { div { class: classes("n-space", &node.tag) } },
+    }
+}
+
+#[component]
+fn Gallery(id: u32, scene: Scene, shots: Vec<u32>, held: Option<u32>, tag: String, brush: Brush) -> Element {
+    let platform = use_context::<Platform>();
+    let pictures = images::pictures();
+    let _ = pictures.watch();
+    let mut top = use_signal(|| 0.0f64);
+    let mut room = use_signal(|| (0.0f64, 0.0f64));
+    let (wide, tall, look) = match scene {
+        Scene::Backdrop => (layout::GALLERY_BACKGROUND_WIDTH, layout::GALLERY_BACKGROUND_HEIGHT, "n-gallery n-backdrops scroll"),
+        Scene::Castle(_) => (layout::GALLERY_CASTLE_WIDTH, layout::GALLERY_CASTLE_HEIGHT, "n-gallery n-castles scroll"),
+    };
+    let (wide, tall, gap) = (f64::from(theme::px(wide)), f64::from(theme::px(tall)), f64::from(theme::px(layout::GALLERY_GAP)));
+    let (across_room, down_room) = room();
+    let across = (((across_room + gap) / (wide + gap)).floor() as usize).max(1);
+    let lines = shots.len().div_ceil(across);
+    let pitch = tall + gap;
+    let first = ((top() / pitch).floor().max(0.0) as usize).saturating_sub(GALLERY_BUFFER).min(lines);
+    let last = (first + (down_room / pitch).ceil() as usize + GALLERY_BUFFER * 2).min(lines);
+    let ratio = platform.host().pixel_ratio().ceil().max(1.0);
+    let spread = across as f64 * wide + across.saturating_sub(1) as f64 * gap;
+
+    rsx! {
+        div {
+            class: classes(look, &tag),
+            onscroll: move |event| {
+                let above = event.data().scroll_top();
+
+                if (*top.peek() - above).abs() >= pitch {
+                    top.set(above);
+                }
+            },
+            onresize: move |event| {
+                if let Ok(size) = event.data().get_content_box_size()
+                    && *room.peek() != (size.width, size.height)
+                {
+                    room.set((size.width, size.height));
+                }
+            },
+            div { class: "n-gallery-spacer", style: "height: {lines as f64 * pitch}px;",
+                div { class: "n-gallery-rows", style: "top: {first as f64 * pitch}px; width: {spread}px;",
+                    for line in first..last {
+                        div { key: "{line}", class: "n-gallery-row",
+                            for (at, shot) in shots.iter().copied().enumerate().skip(line * across).take(across) {
+                                button {
+                                    key: "{shot}",
+                                    class: if held == Some(shot) { "n-shot n-held" } else { "n-shot" },
+                                    onclick: move |_| brush.send.call(EditCommand::Picked { id, at: at as u32 }),
+                                    match pictures.still(scene, shot, ratio) {
+                                        Some(url) => rsx! { img { class: "n-shot-picture", draggable: false, src: "{url}" } },
+                                        None => rsx! { div { class: "n-shot-blank" } },
+                                    }
+                                    span { class: "n-shot-tag", "{shot}" }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn Deck(song: u32, file: String, tag: String, brush: Brush) -> Element {
+    let platform = use_context::<Platform>();
+    let tunes = brush.tunes;
+    let live = (tunes.live)() == Some(song);
+    let (playing, step, elapsed, total) = match live {
+        true => {
+            let transport = tunes.transport.read();
+
+            (transport.playing(), transport.step(), transport.elapsed(), if transport.seekable() { transport.total() } else { UNMEASURED.to_owned() })
+        }
+        false => (false, 0, Transport::default().elapsed(), UNMEASURED.to_owned()),
+    };
+    let refused = live && (tunes.refused)();
+    let repeat = (tunes.repeat)();
+    let loudness = (tunes.loudness)();
+    let (toggler, scrubber) = (platform.clone(), platform.clone());
+    let (toggled, scrubbed) = (file.clone(), file);
+    let (repeater, louder) = (platform.clone(), platform);
+
+    rsx! {
+        div { class: classes("tune-bar", &tag),
+            button {
+                class: "btn btn-toggle tune-btn symbols",
+                disabled: refused,
+                onclick: move |_| {
+                    spawn(tunes.toggle(toggler.clone(), song, toggled.clone()));
+                },
+                if playing { "{PAUSE_GLYPH}" } else { "{PLAY_GLYPH}" }
+            }
+            div { class: "tune-scrub",
+                span { class: "tune-time", "{elapsed}" }
+                Slider {
+                    class: "tune-slider",
+                    min: 0,
+                    max: STEPS,
+                    value: step,
+                    oninput: move |step| {
+                        spawn(tunes.scrub(scrubber.clone(), song, scrubbed.clone(), step));
+                    },
+                }
+                span { class: "tune-time", "{total}" }
+            }
+            button { class: if repeat.symbol() { "btn btn-toggle tune-btn tune-loop symbols" } else { "btn btn-toggle tune-btn tune-single" }, onclick: move |_| tunes.repeat(&repeater), "{repeat.label()}" }
+            button { class: "btn btn-toggle tune-btn tune-volume", onclick: move |_| tunes.louder(&louder), "{loudness.label()}" }
+        }
     }
 }
 

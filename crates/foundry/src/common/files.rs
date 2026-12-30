@@ -4,7 +4,7 @@ pub mod formats;
 pub mod io;
 pub mod junk;
 pub mod payload;
-#[cfg(feature = "disk")]
+#[cfg(any(feature = "disk", feature = "editing"))]
 pub mod player;
 #[cfg(feature = "disk")]
 pub mod preview;

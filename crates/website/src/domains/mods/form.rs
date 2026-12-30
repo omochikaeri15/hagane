@@ -5,14 +5,16 @@ use tracing::warn;
 
 use foundry::systems::editor::panel::Guard;
 
-use crate::platform::Platform;
 use crate::platform::edit::EditCommand;
+use crate::platform::{Platform, Tune};
 use crate::systems::context;
 use crate::widget::Popup;
 
 use super::{Caches, state};
 
-use tree::{Brush, Deed};
+use foundry::common::files::player::{Loudness, Repeat, Transport};
+
+use tree::{Brush, Deed, Tunes};
 
 const GUARD_MS: u32 = 2000;
 const HEADER_HEIGHT: f32 = 28.0;
@@ -31,6 +33,13 @@ pub(super) fn Form(caches: Caches) -> Element {
     let mut over_open = use_signal(|| false);
     let mut failing = use_signal(|| false);
     let mut retry = use_signal(|| 0u32);
+    let tunes = Tunes {
+        live: use_signal(|| None),
+        transport: use_signal(Transport::default),
+        repeat: use_signal(Repeat::default),
+        loudness: use_signal(Loudness::default),
+        refused: use_signal(|| false),
+    };
     let open = (editing.form_open)();
     let view = (editing.form)();
     let sender = Callback::new({
@@ -95,7 +104,7 @@ pub(super) fn Form(caches: Caches) -> Element {
             }
         }
     });
-    let brush = Brush { form: editing.form, typed, armed, failing, query, send: quiet, keep: keeper, press, over: false };
+    let brush = Brush { form: editing.form, typed, armed, failing, query, send: quiet, keep: keeper, press, tunes, over: false };
     let lapse = view.as_ref().and_then(|view| view.lapse);
     let failed = view.as_ref().is_some_and(|view| view.failed);
     let retried = retry();
@@ -136,6 +145,40 @@ pub(super) fn Form(caches: Caches) -> Element {
     }));
     let over = view.as_ref().is_some_and(|view| view.over.is_some());
     let shut = view.as_ref().and_then(|view| view.shut);
+    let playing = tunes.transport.read().playing();
+    let mut ticking = use_signal(|| false);
+    let (hushing, pacing, parting) = (platform.clone(), platform.clone(), platform.clone());
+
+    use_effect(use_reactive!(|(open, over)| {
+        if !open || !over {
+            tunes.stop(&hushing);
+        }
+    }));
+    use_effect(use_reactive!(|playing| {
+        if !playing {
+            return;
+        }
+
+        if ticking.replace(true) {
+            return;
+        }
+
+        let pacer = pacing.clone();
+
+        spawn(async move {
+            while tunes.transport.peek().playing() {
+                pacer.host().frame().await;
+                tunes.follow(&pacer);
+            }
+
+            ticking.set(false);
+        });
+    }));
+    use_drop(move || {
+        if tunes.live.peek().is_some() {
+            tree::order(&parting, Tune::Stop);
+        }
+    });
 
     use_effect(use_reactive!(|open| {
         if !open && editing.form.peek().is_some() {

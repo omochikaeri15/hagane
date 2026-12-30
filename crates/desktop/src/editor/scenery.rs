@@ -9,32 +9,33 @@ use iced::widget::image::Handle;
 use iced::widget::{button, container, image as iced_image, scrollable, space, stack, Column, Row};
 use iced::{Border, ContentFit, Element, Length, Padding, Size, Task, Theme};
 
+use foundry::common::layout;
 use foundry::domains::utilities::background::{self as builder, Catalog};
 use foundry::domains::utilities::castle;
 use foundry::{Vault, Vfs};
 
 use crate::app::theme;
 use crate::common::row_window::{self, RowWindow};
-use crate::widget::{chip, popup, smooth_scroll, CHIP_SIZE};
+use crate::widget::{chip, popup, smooth_scroll};
 
 use super::ground::{BACKGROUND_TITLE, CASTLE_TITLE};
 use super::Seat;
 
-const CARD_GAP: f32 = 8.0;
-const CARD_RADIUS: f32 = 6.0;
-const CARD_RING: f32 = 2.0;
-const BODY_PADDING: f32 = 12.0;
-const BAR_RESERVE: f32 = 12.0;
-const TAG_INSET: f32 = 4.0;
-const POPUP_HEIGHT: f32 = 440.0;
-const BACKGROUND_CARD: Size = Size::new(150.0, 100.0);
-const BACKGROUND_ACROSS: f32 = 3.0;
-const CASTLE_CARD: Size = Size::new(84.0, 164.0);
-const CASTLE_INSET: f32 = 2.0;
-const CASTLE_ACROSS: f32 = 5.0;
+const CARD_GAP: f32 = layout::GALLERY_GAP;
+const CARD_RADIUS: f32 = layout::GALLERY_RADIUS;
+const CARD_RING: f32 = layout::GALLERY_RING;
+const BODY_PADDING: f32 = layout::GALLERY_PADDING;
+const BAR_RESERVE: f32 = layout::GALLERY_BAR;
+const TAG_INSET: f32 = layout::GALLERY_TAG_INSET;
+const POPUP_HEIGHT: f32 = layout::GALLERY_HEIGHT;
+const BACKGROUND_CARD: Size = Size::new(layout::GALLERY_BACKGROUND_WIDTH, layout::GALLERY_BACKGROUND_HEIGHT);
+const BACKGROUND_ACROSS: f32 = layout::GALLERY_BACKGROUND_ACROSS;
+const CASTLE_CARD: Size = Size::new(layout::GALLERY_CASTLE_WIDTH, layout::GALLERY_CASTLE_HEIGHT);
+const CASTLE_INSET: f32 = layout::GALLERY_CASTLE_INSET;
+const CASTLE_ACROSS: f32 = layout::GALLERY_CASTLE_ACROSS;
 
 const fn sized(card: Size, across: f32) -> Size {
-    Size::new(card.width * across + CARD_GAP * (across - 1.0) + BODY_PADDING * 2.0 + BAR_RESERVE + popup::FRAME_BORDER * 2.0, POPUP_HEIGHT)
+    Size::new(card.width * across + CARD_GAP * (across - 1.0) + BODY_PADDING * 2.0 + BAR_RESERVE + layout::GALLERY_FRAME * 2.0, POPUP_HEIGHT)
 }
 
 const BACKGROUND_POPUP: popup::Spec = popup::Spec::new(popup::Kind::BackgroundPick, sized(BACKGROUND_CARD, BACKGROUND_ACROSS));
@@ -270,7 +271,7 @@ impl State {
             (None, _) => container(space()).width(wide).height(tall).style(theme::placeholder_box).into(),
         };
 
-        let tag = container(chip(id.to_string(), CHIP_SIZE))
+        let tag = container(chip(id.to_string(), layout::GALLERY_TAG_SIZE))
             .width(Length::Fill)
             .height(Length::Fill)
             .padding(TAG_INSET)

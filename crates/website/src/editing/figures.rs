@@ -6,6 +6,7 @@ use codex::cat::unit::ComboStrength;
 use codex::combat::{Faction, Identity, get_ability};
 
 use foundry::Vfs;
+use foundry::common::files::player::{self as tape, Song};
 use foundry::domains::cat::scanner as roster;
 use foundry::domains::cat::files;
 use foundry::systems::editor::figures::cards::{DISABLED_LABEL, OPAQUE_HINT, WIDE_SPAN};
@@ -34,12 +35,15 @@ const SLOT: u32 = 4;
 const BIT: u32 = 5;
 const ULTRA: u32 = 6;
 const WORD: u32 = 7;
+const TRACK: u32 = 8;
+const SONG: u32 = 9;
 const QUERY: u32 = u32::MAX - 1;
 const HUNT: u32 = u32::MAX - 2;
 const COMMENT: u32 = u32::MAX - 3;
 const BACK: u32 = u32::MAX - 4;
 const REMOVE: u32 = u32::MAX - 5;
 const IDLE: u32 = u32::MAX - 6;
+const SHUT: u32 = u32::MAX - 7;
 const CLEAR: u32 = (SLOT << KIND) | LOW;
 
 const ATTRIBUTE_HINT: &str = "Search Attribute...";
@@ -60,6 +64,8 @@ pub(super) struct Figured {
     hunt: String,
     offers: RefCell<HashMap<u32, Vec<i32>>>,
     tiles: RefCell<Vec<(i32, i32)>>,
+    tuning: Option<usize>,
+    songs: Vec<Song>,
 }
 
 fn stripe(index: usize) -> &'static str {
@@ -110,7 +116,7 @@ fn wide(face: &Face) -> bool {
 
 impl Figured {
     pub(super) fn new(draft: figures::Draft, cat: Option<u32>) -> Self {
-        Self { draft, cat, query: String::new(), picker: None, hunt: String::new(), offers: RefCell::new(HashMap::new()), tiles: RefCell::new(Vec::new()) }
+        Self { draft, cat, query: String::new(), picker: None, hunt: String::new(), offers: RefCell::new(HashMap::new()), tiles: RefCell::new(Vec::new()), tuning: None, songs: Vec::new() }
     }
 
     fn offered(&self, id: u32, raws: Vec<i32>) {
@@ -140,6 +146,7 @@ impl Figured {
         let opaque = face == Face::Danger;
         let broad = wide(&face);
         let field = match face {
+            Face::Number if draft.tuned(index) => Node::button((TRACK << KIND) | index as u32, draft.held(index), Paint::Neutral).tag("fill field"),
             Face::Toggle(current) => Node::button(index as u32, current.to_string(), if current.raw() != 0 { Paint::Success } else { Paint::Neutral }).tag("fill field"),
             Face::Choice(options, current) => Node::pick(index as u32, options.iter().map(|choice| choice.label().to_owned()).collect(), options.iter().position(|choice| *choice == current)).tag("fill field"),
             Face::Disabled(reason) => Node::button(IDLE, DISABLED_LABEL, Paint::Inert).noted(reason).tag("fill field"),
@@ -528,7 +535,32 @@ impl Figured {
     pub(super) fn view(&self, sources: &Sources<'_>) -> View {
         self.offers.borrow_mut().clear();
 
-        View { title: self.draft.plan.label.clone(), family: "figures".to_owned(), failed: self.draft.failed, body: Some(self.body(sources)), ..View::default() }
+        View {
+            title: self.draft.plan.label.clone(),
+            family: "figures".to_owned(),
+            failed: self.draft.failed,
+            body: Some(self.body(sources)),
+            over: self.tuning.map(|index| Box::new(self.jukebox(index))),
+            shut: self.tuning.map(|_| SHUT),
+            ..View::default()
+        }
+    }
+
+    fn jukebox(&self, index: usize) -> View {
+        let held: Option<u32> = self.draft.held(index).parse().ok();
+        let entries = self
+            .songs
+            .iter()
+            .enumerate()
+            .map(|(at, song)| {
+                let paint = if held == Some(song.id) { Paint::Primary } else { Paint::Neutral };
+                let badge = Node::button((SONG << KIND) | at as u32, song.label(), paint).noted(song.file.clone()).tag("songid");
+
+                Entry::of(song.label(), Node::row(vec![badge, Node::deck(song.id, song.file.clone())]).tag("song"))
+            })
+            .collect();
+
+        View { title: self.draft.label(index).into_owned(), family: "jukebox".to_owned(), body: Some(Node::list(entries, tape::SONGLESS).tag("songs")), ..View::default() }
     }
 
     fn settle(&mut self) {
@@ -581,6 +613,7 @@ impl Figured {
                 self.picker = None;
                 self.hunt.clear();
             }
+            Action::Pressed(SHUT) => self.tuning = None,
             Action::Pressed(REMOVE) => {
                 if self.draft.remove() {
                     self.draft.persist_now(vfs);
@@ -613,6 +646,15 @@ impl Figured {
                     WORD => {
                         if let Some(index) = self.picker {
                             self.pick(index, low as i32);
+                        }
+                    }
+                    TRACK => {
+                        self.tuning = Some(low);
+                        self.songs = tape::songs(vfs);
+                    }
+                    SONG => {
+                        if let (Some(index), Some(song)) = (self.tuning, self.songs.get(low)) {
+                            self.draft.edit(index, &song.id.to_string());
                         }
                     }
                     SLOT => {

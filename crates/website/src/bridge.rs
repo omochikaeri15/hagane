@@ -28,7 +28,7 @@ use crate::platform::export::{Event as ExportEvent, Job as ExportJob};
 use crate::platform::studio::{StudioCommand, StudioShelf};
 use crate::platform::mods::{ModCommand, ModState};
 use crate::platform::{LOGGING_KEY, LOGGING_ON};
-use crate::platform::{Bytes, Chosen, Fault, Fetched, Host, Kept, Listing, Pending, Phase, Picked, Picture, Prepared, Progress, Report, RigParts, Script, Surface, Watch};
+use crate::platform::{Bytes, Chosen, Fault, Fetched, Host, Kept, Listing, Pending, Phase, Picked, Picture, Playhead, Prepared, Progress, Report, RigParts, Script, Surface, Tune, Watch};
 
 use crate::battle::{self, Screen, SharedScreen};
 use crate::crash;
@@ -753,6 +753,55 @@ fn hush() {
     }
 }
 
+thread_local! {
+    static SONG: RefCell<Option<(HtmlAudioElement, String)>> = const { RefCell::new(None) };
+}
+
+fn silence() {
+    if let Some((player, url)) = SONG.with(|held| held.borrow_mut().take()) {
+        let _ = player.pause();
+        let _ = Url::revoke_object_url(&url);
+    }
+}
+
+async fn tuned(command: Tune) -> Result<(), JsValue> {
+    if let Tune::Load(bytes, mime) = &command {
+        silence();
+
+        let url = Url::create_object_url_with_blob(&blob(bytes, mime)?)?;
+        let player = HtmlAudioElement::new_with_src(&url).inspect_err(|_| {
+            let _ = Url::revoke_object_url(&url);
+        })?;
+
+        SONG.with(|held| *held.borrow_mut() = Some((player, url)));
+
+        return Ok(());
+    }
+
+    if matches!(command, Tune::Stop) {
+        silence();
+
+        return Ok(());
+    }
+
+    let Some(player) = SONG.with(|held| held.borrow().as_ref().map(|(player, _)| player.clone())) else {
+        return Err(JsValue::from_str("no song is loaded"));
+    };
+
+    match command {
+        Tune::Play => {
+            JsFuture::from(player.play()?).await?;
+        }
+        Tune::Pause => player.pause()?,
+        Tune::Seek(to) => player.set_current_time(to),
+        Tune::Loop(looped) => player.set_loop(looped),
+        Tune::Volume(level) => player.set_volume(f64::from(level.clamp(0.0, 1.0))),
+        Tune::Load(..) | Tune::Stop => {}
+    }
+
+    Ok(())
+}
+
 async fn croon(bytes: Bytes, mime: String) -> Result<(), JsValue> {
     let url = Url::create_object_url_with_blob(&blob(&bytes, &mime)?)?;
     let player = HtmlAudioElement::new_with_src(&url).inspect_err(|_| {
@@ -1064,6 +1113,24 @@ impl Host for WebHost {
         hush();
     }
 
+    fn tune(&self, command: Tune) -> Pending<bool> {
+        Box::pin(async move {
+            let done = tuned(command).await.inspect_err(|err| warn!("The song player refused a command: {}", describe(err.clone())));
+
+            done.is_ok()
+        })
+    }
+
+    fn heard(&self) -> Option<Playhead> {
+        SONG.with(|held| {
+            held.borrow().as_ref().map(|(player, _)| {
+                let length = player.duration();
+
+                Playhead { at: player.current_time(), length: if length.is_finite() { length } else { 0.0 }, ended: player.ended() }
+            })
+        })
+    }
+
     fn export(&self, job: ExportJob, watch: Rc<dyn Fn(ExportEvent)>) -> Result<u32, Fault> {
         exporting(&job, watch)
     }
@@ -1343,6 +1410,8 @@ impl Host for WebHost {
             Picture::Trimmed => PictureKind::Trimmed,
             Picture::Boxed(canvas) => PictureKind::Boxed(canvas),
             Picture::Cut { sheet, icon } => PictureKind::Cut { sheet, icon },
+            Picture::Backdrop(width) => PictureKind::Backdrop(width),
+            Picture::Castle { variant, height } => PictureKind::Castle { variant, height },
         };
         let pending = self.call(Request::Picture { kind, name }, None);
 

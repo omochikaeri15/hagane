@@ -21,6 +21,7 @@ use web_sys::{
     XmlHttpRequest, XmlHttpRequestResponseType,
 };
 
+use codex::chapter::stage::castle;
 use codex::graphics::rig::SpriteSheet as SheetRig;
 use foundry::common::files::formats::{self, SpriteSheet};
 use foundry::common::gfx;
@@ -30,6 +31,7 @@ use foundry::domains::cat::scanner::CatEntry;
 use foundry::domains::enemy::scanner::EnemyEntry;
 use foundry::domains::settings::ScannerConfig;
 use foundry::domains::stage::scanner::StageBundle;
+use foundry::domains::utilities::{background, castle as bases};
 use foundry::domains::{cat, enemy, stage};
 use foundry::{Evicted, Lazy, Loader, Scribe, Vault};
 
@@ -972,6 +974,11 @@ fn needs(engine: &Engine, request: &Request) -> Needs {
         Request::Picture { kind, name } => Needs {
             frames: match kind {
                 PictureKind::Cut { sheet, .. } => loader.frames_of([name.as_ref(), sheet.as_ref()]),
+                PictureKind::Backdrop(_) => name.parse().map_or_else(|_| Vec::new(), |id| loader.frames_of(background::wanted(&engine.vault.vfs, id).iter().map(String::as_str))),
+                PictureKind::Castle { variant, .. } => name.parse().map_or_else(
+                    |_| Vec::new(),
+                    |id| loader.frames_of([castle::sheet_name(id).as_str(), castle::cuts_name(*variant).as_str(), castle::TABLE]),
+                ),
                 _ => loader.frames_of([name.as_ref()]),
             },
             sides: Vec::new(),
@@ -1627,6 +1634,12 @@ fn sheets(engine: &Engine, name: &str) -> Rc<Vec<SpriteSheet>> {
     layers
 }
 
+fn drawn(still: Result<background::Still, String>) -> Option<RgbaImage> {
+    let still = still.inspect_err(|err| warn!("A still could not be drawn: {}", err)).ok()?;
+
+    RgbaImage::from_raw(still.width, still.height, still.pixels)
+}
+
 fn picture(engine: &Engine, kind: PictureKind, name: &str) -> Option<Prepared> {
     let decode = |name: &str| -> Option<RgbaImage> {
         let bytes = engine.loader.load(name)?;
@@ -1647,6 +1660,8 @@ fn picture(engine: &Engine, kind: PictureKind, name: &str) -> Option<Prepared> {
         PictureKind::Trimmed => gfx::trimmed(decode(name)?)?,
         PictureKind::Boxed(canvas) => gfx::boxed(decode(name)?, canvas)?,
         PictureKind::Cut { sheet, icon } => sheets(engine, &sheet).iter().find_map(|layer| layer.crop(icon as usize))?,
+        PictureKind::Backdrop(width) => drawn(background::still(&engine.vault.vfs, name.parse().ok()?, width))?,
+        PictureKind::Castle { variant, height } => drawn(bases::still(&engine.vault.vfs, name.parse().ok()?, variant, height))?,
     };
     let mut png = Vec::new();
 

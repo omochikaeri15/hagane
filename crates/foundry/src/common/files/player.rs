@@ -8,6 +8,8 @@ use codex::files::{sound, Caf};
 use crate::Vfs;
 
 pub const TICK: Duration = Duration::from_millis(33);
+pub const UNMEASURED: &str = "-:--";
+pub const SONGLESS: &str = "No music found";
 pub const STEPS: i32 = 1000;
 
 const LOOP_GLYPH: &str = "\u{1F5D8}";
@@ -87,6 +89,14 @@ pub fn plays(path: &Path) -> bool {
 pub struct Song {
     pub id: u32,
     pub file: String,
+}
+
+const SONG_DIGITS: usize = 3;
+
+impl Song {
+    pub fn label(&self) -> String {
+        format!("{:0SONG_DIGITS$}", self.id)
+    }
 }
 
 const SONG_LEADS: [&str; 11] = ["snd", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];

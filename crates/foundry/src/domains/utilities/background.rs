@@ -354,6 +354,43 @@ impl Reader<'_> {
     }
 }
 
+pub fn wanted(vfs: &Vfs, id: u32) -> Vec<String> {
+    let overrides = Overrides::default();
+    let mut reader = Reader { vfs, overrides: &overrides, watched: BTreeSet::new(), files: Vec::new() };
+    let mut names = vec![TABLE.to_owned()];
+    let entry = reader.table().and_then(|(bytes, _)| Background::parse(bytes.as_ref(), None).ok()).and_then(|table| table.get(id).cloned());
+
+    let Some(entry) = entry else {
+        return names;
+    };
+
+    names.extend([backdrop::sheet_name(&entry), backdrop::cuts_name(&entry)]);
+    names.extend(backdrop::bubble_name(id).map(str::to_owned));
+
+    if backdrop::uses_sparkles(id) {
+        names.extend([backdrop::SPARKLE_SHEET.to_owned(), backdrop::SPARKLE_CUTS.to_owned()]);
+    }
+
+    for file in reader.effects(id).into_iter().filter_map(|def| def.file) {
+        names.extend([file.image, file.imgcut, file.model, file.anime]);
+    }
+
+    for index in 0.. {
+        let (model, anime) = (backdrop::model_name(&entry, index), backdrop::animation_name(&entry, index));
+
+        if vfs.find(model.as_str()).is_none() || vfs.find(anime.as_str()).is_none() {
+            break;
+        }
+
+        names.extend([model, anime]);
+    }
+
+    names.extend(reader.files);
+    names.sort_unstable();
+    names.dedup();
+    names
+}
+
 pub fn load(vfs: &Vfs, id: u32, overrides: &Overrides) -> Result<Loaded, String> {
     let mut reader = Reader { vfs, overrides, watched: BTreeSet::new(), files: Vec::new() };
 
