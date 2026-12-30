@@ -1,8 +1,9 @@
 use crate::{
     Fault,
     engine::{
-        AppContext, get_bottom_inset_logical, get_design_height2, get_drawable_width, get_left_inset_logical,
-        get_right_inset_logical, get_top_inset_offset, option_window_build_alt, powerup_available,
+        AppContext, Rect, get_battle_status, get_bottom_inset_logical, get_design_height2, get_drawable_width,
+        get_left_inset_logical, get_right_inset_logical, get_top_inset_offset, option_window_build_alt,
+        powerup_available,
     },
     ops,
 };
@@ -14,6 +15,9 @@ const ITEM_PITCH: i32 = 0x58;
 const ITEM_LEFT: i32 = -0x210;
 const ITEM_TOP: i32 = 0x2b;
 const BATTLE_OPTION_WINDOW: i32 = 1;
+const LOST: i32 = 2;
+const TRIAL: i32 = 4;
+const CONTINUE_PHASE: i32 = 3;
 
 #[derive(Clone, Copy)]
 enum Across {
@@ -21,6 +25,7 @@ enum Across {
     Edge(i32),
     Left(i32),
     Center(i32),
+    Half(i32),
 }
 
 #[derive(Clone, Copy)]
@@ -83,9 +88,17 @@ pub fn forget_insets(ctx: &mut AppContext) {
     metrics.inset_bottom = 0;
 }
 
-const LATCHED: [(usize, Across, Down); 26] = [
+const DECK: [(usize, Across, Down); 2] = [
     (AppContext::CANNON_RECT, Across::Inset(-0x92), Down::Corner(0x1fe)),
     (AppContext::WORKER_RECT, Across::Left(-0x30), Down::Corner(0x207)),
+];
+
+const CONTINUE: [(usize, Across, Down); 2] = [
+    (AppContext::CANNON_RECT, Across::Half(-0xe5), Down::Kept),
+    (AppContext::WORKER_RECT, Across::Half(0x3d), Down::Kept),
+];
+
+const LATCHED: [(usize, Across, Down); 24] = [
     (AppContext::COMBO_SKIP_RECT, Across::Edge(-0x5c), Down::Kept),
     (AppContext::PAUSE_RECT, Across::Left(0), Down::Raised),
     (AppContext::HUD_RECTS, Across::Center(0x118), Down::Kept),
@@ -119,8 +132,13 @@ pub fn relatch_battle_rects(ctx: &mut AppContext, before: Layout) -> Result<(), 
     let top = get_top_inset_offset(ctx);
     let bottom = get_bottom_inset_logical(ctx)?;
     let shift = ctx.i32_at(AppContext::LETTERBOX_SHIFT)?;
+    let status = get_battle_status(ctx)?;
+    let asked = status == LOST
+        && ctx.i32_at(AppContext::OUTRO_PHASE)? == CONTINUE_PHASE
+        && ctx.i32_at(AppContext::REWARD_POP_COUNTER)? > 0;
+    let borrowed = if asked { CONTINUE } else { DECK };
 
-    for (rect, across, down) in LATCHED {
+    for (rect, across, down) in borrowed.into_iter().chain(LATCHED) {
         let x = match across {
             Across::Inset(offset) => drawable.wrapping_sub(right).wrapping_add(offset),
             Across::Edge(offset) => drawable.wrapping_add(offset),
@@ -128,6 +146,7 @@ pub fn relatch_battle_rects(ctx: &mut AppContext, before: Layout) -> Result<(), 
             Across::Center(offset) => {
                 ops::div_2(drawable.wrapping_sub(DESIGN_WIDTH)).wrapping_add(offset)
             }
+            Across::Half(offset) => ops::div_2(drawable).wrapping_add(offset),
         };
 
         ctx.set_i32_at(rect, x)?;
@@ -139,7 +158,7 @@ pub fn relatch_battle_rects(ctx: &mut AppContext, before: Layout) -> Result<(), 
             Down::Footer(offset) => shift.wrapping_sub(bottom).wrapping_add(offset),
         };
 
-        ctx.set_i32_at(rect + 4, y)?;
+        ctx.set_i32_at(rect + Rect::Y, y)?;
     }
 
     let mut column = ITEM_COLUMNS - 1;
@@ -156,7 +175,7 @@ pub fn relatch_battle_rects(ctx: &mut AppContext, before: Layout) -> Result<(), 
             .wrapping_add(ITEM_LEFT);
 
         ctx.set_i32_at(rect, x)?;
-        ctx.set_i32_at(rect + 4, ITEM_TOP.wrapping_sub(shift))?;
+        ctx.set_i32_at(rect + Rect::Y, ITEM_TOP.wrapping_sub(shift))?;
         column -= 1;
     }
 
@@ -183,6 +202,13 @@ pub fn relatch_battle_rects(ctx: &mut AppContext, before: Layout) -> Result<(), 
         .shift
         .wrapping_sub(after.bottom)
         .wrapping_sub(before.shift.wrapping_sub(before.bottom));
+
+    let settled = if status == TRIAL { raised.wrapping_neg() } else { footed };
+    let x = ctx.i32_at(AppContext::OUTRO_OK_RECT)?;
+    let y = ctx.i32_at(AppContext::OUTRO_OK_RECT + Rect::Y)?;
+
+    ctx.set_i32_at(AppContext::OUTRO_OK_RECT, x.wrapping_add(centered))?;
+    ctx.set_i32_at(AppContext::OUTRO_OK_RECT + Rect::Y, y.wrapping_add(settled))?;
 
     for dialog in ctx.dialogs.objects.values_mut() {
         if dialog.flags & 2 != 0 {
