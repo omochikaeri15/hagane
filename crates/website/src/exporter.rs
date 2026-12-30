@@ -28,6 +28,7 @@ use crate::platform::export::{Event, Job, Reel, Subject, Take};
 
 pub(crate) const NAME: &str = "export";
 pub(crate) const GAME: &str = "game";
+pub(crate) const BOOT: &str = include_str!("exporter/boot.js");
 const UNREADABLE: &str = "The export could not be read by the worker";
 const NO_RIG: &str = "The unit's sprite could not be loaded";
 const NO_LOOP: &str = "No loop found within limits";

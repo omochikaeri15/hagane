@@ -463,34 +463,60 @@ fn start() -> Result<Worker, JsValue> {
     hired(if logging() { worker::LOGGED_NAME } else { worker::NAME })
 }
 
-fn hired(name: &str) -> Result<Worker, JsValue> {
+fn glue() -> Result<String, JsValue> {
     let document = web_sys::window().and_then(|window| window.document()).ok_or_else(|| JsValue::from_str("no document"))?;
     let script: HtmlScriptElement = document
         .query_selector("script[type=module]")?
         .ok_or_else(|| JsValue::from_str("the page has no module script"))?
         .dyn_into()?;
-    let glue = script.src();
+
+    Ok(script.src())
+}
+
+fn staffed(source: &str, name: &str) -> Result<Worker, JsValue> {
     let worker_options = WorkerOptions::new();
 
     worker_options.set_type(WorkerType::Module);
     worker_options.set_name(name);
 
-    Worker::new_with_options(&glue, &worker_options)
+    Worker::new_with_options(source, &worker_options)
 }
+
+fn hired(name: &str) -> Result<Worker, JsValue> {
+    staffed(&glue()?, name)
+}
+
+type Heard = Closure<dyn FnMut(MessageEvent)>;
+type Broken = Closure<dyn FnMut(ErrorEvent)>;
 
 struct Exporting {
     worker: Worker,
-    message: Closure<dyn FnMut(MessageEvent)>,
-    error: Closure<dyn FnMut(ErrorEvent)>,
+    message: Heard,
+    error: Broken,
+}
+
+struct Spare {
+    worker: Worker,
+    ready: Rc<Cell<bool>>,
+    message: Heard,
+    error: Broken,
 }
 
 thread_local! {
     static EXPORTS: RefCell<HashMap<u32, Exporting>> = RefCell::new(HashMap::new());
     static EXPORT_ROUND: Cell<u32> = const { Cell::new(0) };
+    static EXPORT_BOOT: RefCell<Option<String>> = const { RefCell::new(None) };
+    static SPARE: RefCell<Option<Spare>> = const { RefCell::new(None) };
+    static SPARING: Cell<bool> = const { Cell::new(false) };
 }
 
 const EXPORT_STOPPED: &str = "The export worker stopped";
 const EXPORT_UNREAD: &str = "The export worker sent something unreadable";
+const BOOT_TYPE: &str = "text/javascript";
+
+fn shed(message: Heard, error: Broken) {
+    wasm_bindgen_futures::spawn_local(async move { drop((message, error)) });
+}
 
 fn dismiss(id: u32) {
     let Some(held) = EXPORTS.with(|exports| exports.borrow_mut().remove(&id)) else {
@@ -500,7 +526,82 @@ fn dismiss(id: u32) {
     held.worker.terminate();
     held.worker.set_onmessage(None);
     held.worker.set_onerror(None);
-    wasm_bindgen_futures::spawn_local(async move { drop((held.message, held.error)) });
+    shed(held.message, held.error);
+}
+
+fn booted() -> Result<Worker, JsValue> {
+    EXPORT_BOOT.with(|held| {
+        let mut held = held.borrow_mut();
+        let boot = held.take().map_or_else(|| Url::create_object_url_with_blob(&blob(exporter::BOOT.as_bytes(), BOOT_TYPE)?), Ok)?;
+        let worker = staffed(&boot, exporter::NAME);
+
+        *held = Some(boot);
+        worker
+    })
+}
+
+fn enlisted() -> Result<Worker, JsValue> {
+    let glue = JsValue::from_str(&glue()?);
+    let worker = booted()?;
+
+    if worker.post_message(&Array::of2(&glue, &wasm_bindgen::module())).is_err() {
+        debug!("An export worker compiles its own module");
+        worker.post_message(&Array::of2(&glue, &JsValue::NULL)).inspect_err(|_| worker.terminate())?;
+    }
+
+    Ok(worker)
+}
+
+fn rest() {
+    let Some(spare) = SPARE.with(|held| held.borrow_mut().take()) else {
+        return;
+    };
+
+    spare.worker.terminate();
+    spare.worker.set_onmessage(None);
+    spare.worker.set_onerror(None);
+    shed(spare.message, spare.error);
+}
+
+fn spare() {
+    if SPARE.with(|held| held.borrow().is_some()) {
+        return;
+    }
+
+    let Ok(worker) = enlisted().map_err(describe).inspect_err(|fault| warn!("A spare export worker could not be started: {fault}")) else {
+        return;
+    };
+    let ready = Rc::new(Cell::new(false));
+    let heard = Rc::clone(&ready);
+    let message = Heard::new(move |event: MessageEvent| {
+        if matches!(told(event.data()), Some(ExportEvent::Ready)) {
+            heard.set(true);
+        }
+    });
+    let error = Broken::new(move |event: ErrorEvent| {
+        warn!("A spare export worker failed: {}", event.message());
+        rest();
+    });
+
+    worker.set_onmessage(Some(message.as_ref().unchecked_ref()));
+    worker.set_onerror(Some(error.as_ref().unchecked_ref()));
+    SPARE.with(|held| *held.borrow_mut() = Some(Spare { worker, ready, message, error }));
+}
+
+fn spared() -> Option<(Worker, bool)> {
+    let Spare { worker, ready, message, error } = SPARE.with(|held| held.borrow_mut().take())?;
+
+    worker.set_onmessage(None);
+    worker.set_onerror(None);
+    shed(message, error);
+
+    Some((worker, ready.get()))
+}
+
+fn handed(worker: &Worker, packed: &[u8]) -> Result<(), Fault> {
+    let buffer = Uint8Array::from(packed).buffer();
+
+    worker.post_message_with_transfer(&buffer, &Array::of1(&buffer)).map_err(describe)
 }
 
 fn told(data: JsValue) -> Option<ExportEvent> {
@@ -524,14 +625,19 @@ fn told(data: JsValue) -> Option<ExportEvent> {
 
 fn exporting(job: &ExportJob, watch: Rc<dyn Fn(ExportEvent)>) -> Result<u32, Fault> {
     let packed = postcard::to_stdvec(job).map_err(|err| Fault(format!("the export could not be packed: {err}")))?;
-    let worker = hired(exporter::NAME).map_err(describe)?;
+    let (worker, ready) = spared().map_or_else(|| enlisted().map(|worker| (worker, false)).map_err(describe), Ok)?;
+
+    if ready {
+        handed(&worker, &packed).inspect_err(|_| worker.terminate())?;
+    }
+
     let id = EXPORT_ROUND.with(|round| {
         round.set(round.get().wrapping_add(1));
         round.get()
     });
     let (sender, heard) = (worker.clone(), Rc::clone(&watch));
-    let waiting = RefCell::new(Some(packed));
-    let message = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
+    let waiting = RefCell::new((!ready).then_some(packed));
+    let message = Heard::new(move |event: MessageEvent| {
         let Some(event) = told(event.data()) else {
             warn!("{EXPORT_UNREAD}");
             dismiss(id);
@@ -543,11 +649,8 @@ fn exporting(job: &ExportJob, watch: Rc<dyn Fn(ExportEvent)>) -> Result<u32, Fau
             let Some(packed) = waiting.borrow_mut().take() else {
                 return;
             };
-            let buffer = Uint8Array::from(&packed[..]).buffer();
 
-            if let Err(err) = sender.post_message_with_transfer(&buffer, &Array::of1(&buffer)) {
-                let fault = describe(err);
-
+            if let Err(fault) = handed(&sender, &packed) {
                 warn!("An export could not be handed to its worker: {fault}");
                 dismiss(id);
                 heard(ExportEvent::Failed(fault.0));
@@ -562,7 +665,7 @@ fn exporting(job: &ExportJob, watch: Rc<dyn Fn(ExportEvent)>) -> Result<u32, Fau
 
         heard(event);
     });
-    let error = Closure::<dyn FnMut(ErrorEvent)>::new(move |event: ErrorEvent| {
+    let error = Broken::new(move |event: ErrorEvent| {
         warn!("An export worker failed: {}", event.message());
         dismiss(id);
         watch(ExportEvent::Failed(EXPORT_STOPPED.to_owned()));
@@ -571,6 +674,10 @@ fn exporting(job: &ExportJob, watch: Rc<dyn Fn(ExportEvent)>) -> Result<u32, Fau
     worker.set_onmessage(Some(message.as_ref().unchecked_ref()));
     worker.set_onerror(Some(error.as_ref().unchecked_ref()));
     EXPORTS.with(|exports| exports.borrow_mut().insert(id, Exporting { worker, message, error }));
+
+    if SPARING.with(Cell::get) {
+        spare();
+    }
 
     Ok(id)
 }
@@ -963,6 +1070,16 @@ impl Host for WebHost {
 
     fn abort_export(&self, id: u32) {
         dismiss(id);
+    }
+
+    fn spare_export(&self, kept: bool) {
+        SPARING.with(|sparing| sparing.set(kept));
+
+        if kept {
+            spare();
+        } else {
+            rest();
+        }
     }
 
     fn films(&self) -> bool {

@@ -894,6 +894,11 @@ pub(super) fn Exporter(motions: Memo<Motions>, loaded: Memo<Held>) -> Element {
         }
     });
 
+    let (sparer, idler) = (platform.clone(), platform.clone());
+
+    use_effect(move || sparer.host().spare_export(open() && motions.read().recipe.is_some()));
+    use_drop(move || idler.host().spare_export(false));
+
     if motions.read().recipe.is_none() {
         return rsx! {};
     }

@@ -171,6 +171,7 @@ pub trait Host {
     fn hush_track(&self);
     fn export(&self, job: export::Job, watch: Rc<dyn Fn(export::Event)>) -> Result<u32, Fault>;
     fn abort_export(&self, id: u32);
+    fn spare_export(&self, kept: bool);
     fn films(&self) -> bool;
     fn logged(&self) -> bool;
     fn log(&self) -> Option<String>;
