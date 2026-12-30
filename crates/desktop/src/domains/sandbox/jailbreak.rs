@@ -26,7 +26,7 @@ use crate::common::feedback::{Slot as Confirm, CONFIRM_SHORT_LABEL};
 use crate::common::header_icon;
 use crate::domains::cat::{self, Picked};
 use crate::editor;
-use crate::widget::{chip, fallback_icon, hover_hint, list_row, popup, smooth_scroll};
+use crate::widget::{chip, fallback_icon, hover_hint, list_row, popup, released, smooth_scroll};
 
 use super::combos;
 use crate::common::glyphs::Clipper;
@@ -99,6 +99,7 @@ pub enum Message {
     PressCell(Cell),
     DragMove(Point),
     DragEnd,
+    Released,
     DragCancel,
     Held,
     Raise(i32, i32),
@@ -736,6 +737,13 @@ impl State {
 
                 Task::none()
             }
+            Message::Released => {
+                if self.drag == Drag::Idle {
+                    return Task::none();
+                }
+
+                self.update_inner(Message::DragEnd, settings, app_state, ctx)
+            }
             Message::DragEnd => {
                 let settled = std::mem::take(&mut self.drag);
                 let plan = self.plan.take();
@@ -893,7 +901,7 @@ impl State {
             layers = layers.push(mouse_area(ghost).interaction(mouse::Interaction::Grabbing).on_move(Message::DragMove).on_release(Message::DragEnd));
         }
 
-        editor::suppress(layers, true)
+        released(editor::suppress(layers, true), Message::Released)
     }
 
     pub fn global_view(&self, window: Size) -> Option<Element<'_, Message>> {

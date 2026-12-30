@@ -38,7 +38,7 @@ use crate::common::SpriteSheet;
 use crate::domains::cat::{self, Picked};
 use crate::editor;
 use crate::widget::statblock_export::copy_to_clipboard;
-use crate::widget::{chip, list_row, popup, roster_list, scrim, smooth_scroll, subsection, CHIP_FILL, CHIP_SIZE};
+use crate::widget::{chip, list_row, popup, released, roster_list, scrim, smooth_scroll, subsection, CHIP_FILL, CHIP_SIZE};
 
 use super::combos;
 
@@ -255,6 +255,7 @@ pub enum Message {
     PressCell(Cell),
     DragMove(Point),
     DragEnd,
+    Released,
     DragCancel,
     UnitPopup(popup::Message),
     Drop(Cell),
@@ -540,6 +541,10 @@ impl State {
 
     pub fn unit_open(&self) -> bool {
         self.editing.is_some()
+    }
+
+    pub fn dragging(&self) -> bool {
+        self.drag != Drag::Idle
     }
 
     pub fn unit_expanded(&self) -> bool {
@@ -892,6 +897,13 @@ impl State {
                 }
 
                 Task::none()
+            }
+            Message::Released => {
+                if self.drag == Drag::Idle {
+                    return Task::none();
+                }
+
+                self.update_inner(Message::DragEnd, settings, app_state, ctx)
             }
             Message::UnitPopup(msg) => {
                 if self.unit_popup.update(msg, UNIT_POPUP) {
@@ -1325,7 +1337,7 @@ impl State {
             layers = layers.push(scrim()).push(container(told).center(Length::Fill));
         }
 
-        editor::suppress(layers, self.drag != Drag::Idle || unused.is_some())
+        released(editor::suppress(layers, self.drag != Drag::Idle || unused.is_some()), Message::Released)
     }
 
     fn ghost<'a>(&'a self, cargo: Cargo, at: Point, lineup: Option<&'a Lineup>, roster: &Roster) -> Element<'a, Message> {

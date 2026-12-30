@@ -2257,7 +2257,7 @@ impl HaganeApp {
                 }
 
                 let retuned = msg.retunes_treasure();
-                let resurfaced = msg.resurfaces_editor();
+                let resurfaced = msg.resurfaces_editor() || self.sandbox_state.ends_drag(&msg);
                 let global_ctx = GlobalContext { param: &self.param, localizable: &self.localizable, vault: &self.vault, treasure: &self.sandbox_treasure, names: &self.names, bodies: self.bodies() };
 
                 self.sandbox_state.set_settled(self.vault_ready && !self.rebuild_running && !self.rebuild_queued && !self.mods_state.mounting());

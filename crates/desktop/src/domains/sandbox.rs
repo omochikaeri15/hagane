@@ -479,6 +479,10 @@ impl State {
         }
     }
 
+    pub(crate) fn ends_drag(&self, message: &Message) -> bool {
+        matches!(message, Message::Lineup(lineup::Message::Released)) && self.lineup.dragging()
+    }
+
     pub(crate) fn unit_popup_open(&self) -> bool {
         self.lineup.unit_open()
     }
