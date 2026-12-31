@@ -21,7 +21,7 @@ const TENTHS: f64 = 1000.0;
 const SPLITS: [char; 3] = ['/', '|', '\\'];
 const CROWNS: [char; 4] = ['x', 'X', '*', '\u{d7}'];
 const PERCENT: char = '%';
-const CONTROL: &str = "Crowd Control";
+const CONTROL: &str = "all CC";
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Magnification {
@@ -511,11 +511,12 @@ fn fmt_intensity(ctx: &FormatContext<'_>) -> String {
         return format!("{gate}\nImproves an effect the game does not have");
     };
     let name = reach.only.map_or(CONTROL, |effect| named(ctx, effect));
-    let chance = (stats.intensity_chance != 0).then(|| format!("{:+}% chance", stats.intensity_chance));
-    let lasting = (reach.timed && stats.intensity_duration != 0).then(|| format!("+{} duration", fmt_time(stats.intensity_duration)));
+    let sign = if stats.intensity_duration > 0 { "+" } else { "" };
+    let chance = (stats.intensity_chance != 0).then(|| format!("Adds {:+}% Chance to {name}", stats.intensity_chance));
+    let lasting = (reach.timed && stats.intensity_duration != 0).then(|| format!("Adds {sign}{} Duration to {name}", fmt_time(stats.intensity_duration)));
     let gains: Vec<String> = [chance, lasting].into_iter().flatten().collect();
 
-    if gains.is_empty() { format!("{gate}\nImproves nothing") } else { format!("{gate}\nImproves {name} by {}", gains.join(" and ")) }
+    if gains.is_empty() { format!("{gate}\nAdds nothing") } else { format!("{gate}\n{}", gains.join("\n")) }
 }
 
 fn fmt_sage_slayer(ctx: &FormatContext<'_>) -> String {
@@ -1889,19 +1890,24 @@ mod control_tests {
         assert!(told(Identity::Knockback, &cat, None, None, &treasure, versus(Mode::Base)).ends_with("165 Range for 0.40s^12f"));
     }
 
-    // Intensity names the effect it targets, and speaks of crowd control only when it targets all of it.
+    // Intensity gives each gain its own line and leaves out the one it does not have, so a gain is always on the
+    // line after the HP gate. It names the effect it targets, and says all CC only when it targets all of it.
     #[test]
-    fn intensity_says_what_it_improves() {
+    fn intensity_says_what_it_adds() {
         let slow = Entity { intensity_threshold: 50, intensity_effect: 3, intensity_chance: 25, slow_chance: 25, slow_duration: 50, ..Entity::default() };
         let every = Entity { intensity_effect: -1, intensity_duration: 30, ..slow.clone() };
+        let longer = Entity { intensity_chance: 0, intensity_duration: 30, ..slow.clone() };
+        let worse = Entity { intensity_chance: -30, intensity_duration: -15, ..every.clone() };
         let mixed = Entity { freeze_chance: 10, ..slow.clone() };
         let push = Entity { intensity_effect: 12, intensity_chance: 0, intensity_duration: 30, ..slow.clone() };
-        let second = |stats: &Entity| said(Identity::Intensity, stats, None).lines().nth(1).map(str::to_owned);
+        let after = |stats: &Entity| said(Identity::Intensity, stats, None).lines().skip(1).map(str::to_owned).collect::<Vec<_>>();
 
-        assert_eq!(second(&slow).as_deref(), Some("Improves Slow by +25% chance"));
-        assert_eq!(second(&every).as_deref(), Some("Improves Crowd Control by +25% chance and +1.00s^30f duration"));
-        assert_eq!(second(&mixed).as_deref(), Some("Improves Slow by +25% chance"));
-        assert_eq!(second(&push).as_deref(), Some("Improves nothing"), "a knockback has no duration to add to");
+        assert_eq!(after(&slow), ["Adds +25% Chance to Slow"]);
+        assert_eq!(after(&longer), ["Adds +1.00s^30f Duration to Slow"]);
+        assert_eq!(after(&every), ["Adds +25% Chance to all CC", "Adds +1.00s^30f Duration to all CC"]);
+        assert_eq!(after(&worse), ["Adds -30% Chance to all CC", "Adds -0.50s^-15f Duration to all CC"]);
+        assert_eq!(after(&mixed), ["Adds +25% Chance to Slow"]);
+        assert_eq!(after(&push), ["Adds nothing"], "a knockback has no duration to add to");
     }
 
     // Knockback says how far and how long; a Sage cuts how far unless the cat has Sage Slayer.
