@@ -508,7 +508,7 @@ fn fmt_intensity(ctx: &FormatContext<'_>) -> String {
     let stats = ctx.stats;
     let gate = format!("When reduced to or below {}% HP", finite(ctx.value));
     let Some(reach) = stats.intensity_reach() else {
-        return format!("{gate}\nImproves an effect the game does not have");
+        return format!("{gate}\nImproves an unknown ability");
     };
     let name = reach.only.map_or(CONTROL, |effect| named(ctx, effect));
     let sign = if stats.intensity_duration > 0 { "+" } else { "" };
