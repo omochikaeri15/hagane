@@ -322,6 +322,8 @@ export component Combo inherits Rectangle {
             vertical-alignment: center;
         }
     }
+    property <bool> battling: Shell.battling;
+    changed battling => { if self.battling { menu.close(); } }
     property <length> list-height: min(root.options.length * 36px, 300px) + 2px;
     property <bool> opens-upward: root.absolute-position.y + root.height + root.list-height + 2px > Shell.app-height;
 
@@ -741,6 +743,8 @@ export component TapTip inherits Rectangle {
 
 export component PopTip inherits Rectangle {
     in property <string> text;
+    property <bool> battling: Shell.battling;
+    changed battling => { if self.battling { tip.close(); } }
     Tap { enabled: !Shell.swiping; tapped => { tip.show(); } }
     tip := PopupWindow {
         close-policy: close-on-click;

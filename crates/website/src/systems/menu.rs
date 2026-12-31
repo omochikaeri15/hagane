@@ -378,6 +378,12 @@ pub(crate) fn page() -> Callback<MouseEvent> {
     })
 }
 
+pub(crate) fn dismissal() -> Callback<()> {
+    let menu = menu();
+
+    use_callback(move |()| menu.shut())
+}
+
 impl Menu {
     fn shut(self) {
         let (mut shown, mut opened, mut armed) = (self.shown, self.opened, self.armed);

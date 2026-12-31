@@ -10,7 +10,7 @@ const KEPT_ACROSS: f64 = 50.0;
 const KEPT_DOWN: f64 = 30.0;
 const BASE_LAYER: usize = 50;
 const TOP_LAYER: usize = 59;
-const BATTLE_CLEARANCE: usize = 12;
+const BATTLE_CLEARANCE: usize = 52;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Popups {

@@ -24,6 +24,7 @@ use super::{Shared, refresh};
 const LEAVE_HOLD_MS: u64 = 2000;
 const LEAVE_HINT: &str = "Hold to Exit";
 const REPLAY_TERMINATED: &str = "Replay Terminated!";
+const CUT_LIFETIME: Duration = Duration::from_secs(3);
 const PINCH_SPREAD: f32 = 300.0;
 const TOUCH_DOWN: i32 = 0;
 const TOUCH_MOVE: i32 = 1;
@@ -47,6 +48,7 @@ pub struct Part {
     pub probe: Option<Diagnostics>,
     widths: IdWidths,
     pub hold: Timer,
+    notice: Timer,
     pub blackout: bool,
     pub tapped: Option<Instant>,
     pub turning: Option<bool>,
@@ -71,6 +73,7 @@ impl Default for Part {
             probe: None,
             widths: IdWidths::default(),
             hold: Timer::default(),
+            notice: Timer::default(),
             blackout: false,
             tapped: None,
             turning: None,
@@ -608,7 +611,18 @@ pub fn event(ui: &AppWindow, state: &Shared, context: &Rc<Context>, event: Event
             held.battle.widths = widths;
             refresh(ui, state, context);
         }
-        Event::Cut => context.toast(ui, REPLAY_TERMINATED, true),
+        Event::Cut => {
+            let sandbox = ui.global::<Sandbox>();
+            let weak = ui.as_weak();
+
+            sandbox.set_notice(REPLAY_TERMINATED.into());
+            sandbox.set_notice_shown(true);
+            state.borrow().battle.notice.start(TimerMode::SingleShot, CUT_LIFETIME, move || {
+                if let Some(ui) = weak.upgrade() {
+                    ui.global::<Sandbox>().set_notice_shown(false);
+                }
+            });
+        }
         Event::Shelved => {
             if state.borrow().saved().tab == super::state::Tab::Replay {
                 super::replay::relist(ui, state, context);
@@ -659,6 +673,7 @@ pub fn sync(ui: &AppWindow, state: &Shared) {
     let standing = battle.standing;
 
     sandbox.set_active(standing.phase != Phase::Idle);
+    ui.global::<Shell>().set_battling(standing.phase != Phase::Idle);
     sandbox.set_surfaced(standing.surfaced);
     sandbox.set_blackout(battle.blackout);
     sandbox.set_immersed(battle.immersed);

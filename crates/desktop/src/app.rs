@@ -2567,6 +2567,7 @@ impl HaganeApp {
                 frame: self.sandbox_state.curtain_frame(),
                 sheets: self.sandbox_state.curtain_sheets(),
                 touches: self.sandbox_state.curtain_touches(),
+                engaged: self.sandbox_state.transitioning(),
                 covered: self.sandbox_state.curtain_covered(),
                 frozen: self.sandbox_state.frozen(),
                 aspect: self.sandbox_state.aspect(),

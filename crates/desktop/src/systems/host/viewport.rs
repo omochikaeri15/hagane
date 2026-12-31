@@ -10,7 +10,7 @@ use iced::{Element, Rectangle, mouse};
 use tracing::{debug, trace};
 
 use crate::app::timing::{self, Span};
-use crate::widget::{cpu, unseen};
+use crate::widget::{cpu, unseen, Stance};
 
 use super::assets::{Sheet, SheetCache};
 use super::input::{Touch, TouchQueue};
@@ -449,6 +449,7 @@ pub struct Feed<'a> {
     pub frame: Option<&'a Rc<RefCell<EmuFrame>>>,
     pub sheets: Option<&'a Rc<RefCell<SheetCache>>>,
     pub touches: Option<&'a TouchQueue>,
+    pub engaged: bool,
     pub covered: bool,
     pub frozen: bool,
     pub aspect: Option<f32>,
@@ -466,6 +467,7 @@ pub fn overlay<'a, Message: 'a>(
         frame,
         sheets,
         touches,
+        engaged,
         covered,
         frozen,
         aspect,
@@ -474,6 +476,11 @@ pub fn overlay<'a, Message: 'a>(
         padded,
     } = feed;
     let active = frame.is_some_and(|frame| !frame.borrow().quads.is_empty());
+    let stance = match (active && surfaced, engaged) {
+        (true, _) => Stance::Hidden,
+        (false, true) => Stance::Dormant,
+        (false, false) => Stance::Live,
+    };
     let frame = frame.cloned().unwrap_or_default();
     let sheets = sheets.cloned().unwrap_or_default();
     let touches = touches.cloned().unwrap_or_else(super::input::queue);
@@ -487,5 +494,5 @@ pub fn overlay<'a, Message: 'a>(
         frozen,
     });
 
-    iced::widget::stack![unseen(base, active && surfaced), painted, above].into()
+    iced::widget::stack![unseen(base, stance), painted, above].into()
 }

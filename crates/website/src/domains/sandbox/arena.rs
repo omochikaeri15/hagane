@@ -17,8 +17,8 @@ use foundry::systems::combat::Bodies;
 use crate::systems::host::{Action, Bounds, Canvas, Diagnostics, Phase, Touch};
 use crate::platform::Platform;
 use crate::platform::battle::{BattleCommand, BattleEvent, Filmed, Filming, Pick, Recorded, ShelfCommand, Standing};
-use crate::systems::{context, turn};
-use crate::widget::drawer;
+use crate::systems::{context, menu, turn};
+use crate::widget::{drawer, tip};
 
 use super::state::{self, Device, Volume};
 
@@ -524,13 +524,20 @@ pub(crate) fn Arena() -> Element {
     let standing = (battle.standing)();
     let idle = standing.phase == Phase::Idle;
     let mut layer: Signal<Option<MountedEvent>> = use_signal(|| None);
+    let tips = tip::tips();
+    let unmenu = menu::dismissal();
 
     use_effect(move || {
         let phase = (battle.standing)().phase;
 
-        if phase == Phase::Covering
-            && let Some(mounted) = layer.peek().clone()
-        {
+        if phase != Phase::Covering {
+            return;
+        }
+
+        tips.dismiss();
+        unmenu.call(());
+
+        if let Some(mounted) = layer.peek().clone() {
             spawn(async move {
                 let _ = mounted.set_focus(true).await;
             });

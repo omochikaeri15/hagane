@@ -71,4 +71,4 @@ pub(crate) use stat_grid::{grid_frames, grid_header, grid_pair, grid_value};
 pub(crate) use status::status;
 pub(crate) use superscript::{strong_superscript, text_with_superscript, tinted_superscript};
 pub(crate) use uniform_grid::uniform_grid;
-pub(crate) use unseen::unseen;
+pub(crate) use unseen::{unseen, Stance};
