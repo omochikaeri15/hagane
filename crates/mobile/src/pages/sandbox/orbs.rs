@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use image::imageops;
+use image::RgbaImage;
 use slint::{Image, SharedString};
 
 use codex::cat::unit::Equipment;
@@ -16,11 +16,7 @@ use crate::{OrbSlot, layout};
 
 const EXPLANATION: &str = "equipment_explonation.tsv";
 const PLACEHOLDER: &str = "%@";
-const UNIVERSAL: i32 = 12;
 pub const BEST_GRADE: usize = 4;
-const ATTRIBUTE_SHEET: &str = "equipment_attribute";
-const EFFECT_SHEET: &str = "equipment_effect";
-const GRADE_SHEET: &str = "equipment_grade";
 const TRAITS: [Identity; 12] = [
     Identity::TraitRed,
     Identity::TraitFloating,
@@ -139,32 +135,38 @@ impl Book {
 
     fn drawn(&self, images: &Images, vault: &Vault, orb: u32, dim: bool) -> Option<Image> {
         let held = self.orbs.get(orb as usize)?;
-        let index = |value: Option<i32>| value.and_then(|value| usize::try_from(value).ok());
 
-        compose(images, vault, index(Some(held.attribute.unwrap_or(UNIVERSAL)))?, index(held.content), index(held.grade_id), dim)
+        images.local(&format!("{}:{dim}", key(held)), || {
+            let mut face = composed(images, vault, held)?;
+
+            if dim {
+                gfx::darken(&mut face);
+            }
+
+            Some(face)
+        })
     }
 }
 
-fn compose(images: &Images, vault: &Vault, attribute: usize, content: Option<usize>, grade: Option<usize>, dim: bool) -> Option<Image> {
-    let key = format!("orb:{attribute}:{}:{}:{dim}", content.map_or(-1, |value| value as i64), grade.map_or(-1, |value| value as i64));
-    let layers = [(ATTRIBUTE_SHEET, Some(attribute)), (EFFECT_SHEET, content), (GRADE_SHEET, grade)];
-    let sheets: Vec<_> = layers.iter().map(|(sheet, index)| (images.sheets(vault, sheet), *index)).collect();
+fn key(held: &Equipment) -> String {
+    let [attribute, effect, _, grade] = orb::cuts(held);
 
-    images.local(&key, move || {
-        let mut face = sheets[0].1.and_then(|index| sheets[0].0.iter().find_map(|layer| layer.crop(index)))?;
+    format!("orb:{attribute}:{effect}:{grade}")
+}
 
-        for (sheet, index) in &sheets[1..] {
-            if let Some(over) = index.and_then(|index| sheet.iter().find_map(|layer| layer.crop(index))) {
-                let (across, down) = (face.width().saturating_sub(over.width()) / 2, face.height().saturating_sub(over.height()) / 2);
+fn composed(images: &Images, vault: &Vault, held: &Equipment) -> Option<RgbaImage> {
+    let sheets = orb::LAYERS.map(|sheet| images.sheets(vault, sheet));
 
-                imageops::overlay(&mut face, &over, i64::from(across), i64::from(down));
-            }
-        }
+    orb::composed(held, |layer, index| {
+        let index = usize::try_from(index).ok()?;
 
-        if dim {
-            gfx::darken(&mut face);
-        }
-
-        Some(face)
+        sheets.get(layer)?.iter().find_map(|sheet| sheet.crop(index))
     })
+}
+
+pub fn dropped(images: &Images, vault: &Vault, orb: u32, canvas: u32) -> Option<Image> {
+    let list = vault.vds.cats.orbs(&vault.vfs);
+    let held = list.get(orb as usize)?;
+
+    images.local(&format!("{}:box{canvas}", key(held)), || composed(images, vault, held).and_then(|face| gfx::boxed(face, canvas)))
 }

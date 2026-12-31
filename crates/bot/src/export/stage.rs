@@ -6,7 +6,7 @@ use tracing::warn;
 use foundry::Source;
 use foundry::domains::stage::sheet::{self, Subject};
 use foundry::domains::stage::Stage;
-use foundry::systems::statblock::{StageFonts, StagePlate, StageSheet, build_stage_pages, stage_file_name};
+use foundry::systems::statblock::{StageFonts, StageIcon, StagePlate, StageSheet, build_stage_pages, stage_file_name};
 
 use crate::library::{Library, Staged};
 use crate::prose::Trouble;
@@ -22,7 +22,10 @@ pub(crate) const MAX_PAGES: usize = 10;
 pub(crate) type Page = (Vec<u8>, String);
 
 fn pictures(sheet: &StageSheet) -> Vec<&Source> {
-    let drops = sheet.tables.iter().flat_map(|table| table.rows.iter().filter_map(|row| row.icon.as_ref()));
+    let drops = sheet.tables.iter().flat_map(|table| table.rows.iter()).filter_map(|row| match row.icon.as_ref()? {
+        StageIcon::File(source) => Some(source),
+        StageIcon::Drawn(_) => None,
+    });
     let materials = sheet.materials.iter().flat_map(|held| held.chunks.iter().flatten().filter_map(|material| material.icon.as_ref()));
     let spawns = sheet.ground.spawns.iter().filter_map(|spawn| spawn.icon.as_ref());
     let leads = sheet.continuations.iter().filter_map(|lead| lead.plate.image.as_ref());

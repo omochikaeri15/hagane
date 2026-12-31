@@ -725,7 +725,6 @@ img { user-select: none; -webkit-user-select: none; }
 .export-btn.wide { width: 154px; height: 32px; min-height: 32px; font-size: 14px; }
 .orb-stack { position: relative; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .orb-face { position: absolute; inset: 0; width: 100%; height: 100%; }
-.orb-layer { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
 .orb-picker { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 10px; }
 .orb-row { display: flex; align-items: center; gap: 8px; }
 .orb-label { width: 44px; font-size: 12px; }

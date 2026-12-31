@@ -11,7 +11,7 @@ use iced::{Background, Border, Color, Element, Length, Padding, Task, Theme};
 use foundry::common::files::formats::SpriteSheet as CoreSpriteSheet;
 use foundry::common::layout;
 use foundry::systems::combat::{Mark, NameBook};
-use foundry::domains::cat::orbs::{self as orb, effect_names, Allowance, Kind, GRADES, LAYERS, PLAIN_FACE};
+use foundry::domains::cat::orbs::{self as orb, effect_names, Allowance, Kind, GRADES, LAYERS};
 use foundry::Vault;
 use image::{imageops, RgbaImage};
 use codex::cat::unit::Equipment;
@@ -44,11 +44,12 @@ pub struct Face {
 pub enum Layer {
     Attribute,
     Effect,
+    Shadow,
     Grade,
 }
 
 impl Layer {
-    const ALL: [Self; 3] = [Self::Attribute, Self::Effect, Self::Grade];
+    const ALL: [Self; 4] = [Self::Attribute, Self::Effect, Self::Shadow, Self::Grade];
 
     fn sheet(self) -> &'static str {
         LAYERS[self as usize]
@@ -119,7 +120,7 @@ pub struct State {
     orbs: Arc<Vec<Equipment>>,
     kinds: Vec<Kind>,
     choices: Vec<Choice>,
-    sheets: [Vec<SpriteSheet>; 3],
+    sheets: [Vec<SpriteSheet>; 4],
     drawn: RefCell<HashMap<(u32, u32, bool), Handle>>,
 }
 
@@ -215,10 +216,14 @@ impl State {
         Aim { attribute, label }
     }
 
-    fn cut(&self, layer: Layer, index: i32) -> Option<RgbaImage> {
+    fn cut(&self, layer: usize, index: i32) -> Option<RgbaImage> {
         let index = usize::try_from(index).ok()?;
 
-        self.sheets[layer as usize].iter().find_map(|sheet| sheet.core.crop(index))
+        self.sheets.get(layer)?.iter().find_map(|sheet| sheet.core.crop(index))
+    }
+
+    pub fn face(&self, orb: u32) -> Option<RgbaImage> {
+        orb::composed(self.orbs.get(orb as usize)?, |layer, index| self.cut(layer, index))
     }
 
     fn drawn(&self, orb: u32, edge: u32, dim: bool) -> Option<Handle> {
@@ -226,17 +231,7 @@ impl State {
             return Some(held.clone());
         }
 
-        let held = self.orbs.get(orb as usize)?;
-        let mut face = self.cut(Layer::Attribute, held.attribute.unwrap_or(PLAIN_FACE))?;
-
-        for (layer, index) in [(Layer::Effect, held.content), (Layer::Grade, held.grade_id)] {
-            if let Some(over) = index.and_then(|index| self.cut(layer, index)) {
-                let (across, down) = (face.width().saturating_sub(over.width()) / 2, face.height().saturating_sub(over.height()) / 2);
-
-                imageops::overlay(&mut face, &over, i64::from(across), i64::from(down));
-            }
-        }
-
+        let face = self.face(orb)?;
         let mut scaled = imageops::resize(&face, edge, edge, imageops::FilterType::Lanczos3);
 
         if dim {

@@ -29,6 +29,7 @@ pub(crate) enum PictureKind {
     Trimmed,
     Boxed(u32),
     Cut { sheet: Box<str>, icon: u32 },
+    Orb { attribute: i32, effect: i32, grade: i32 },
     Backdrop(u32),
     Castle { variant: i32, height: u32 },
 }

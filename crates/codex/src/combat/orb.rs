@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use serde::{Deserialize, Serialize};
 
 use super::abilities::Identity;
@@ -67,6 +69,34 @@ pub const RESISTS: [(i32, Identity); 8] = [
 pub const TOGGLED: [i32; 4] = [COST_DOWN, CASH_BACK, COOLDOWN, BERSERKER];
 
 const SLOT_SWITCHES: [Switch; 2] = [Switch::Orb1, Switch::Orb2];
+
+pub const PLAIN: i32 = 12;
+pub const TINT_ALPHA: u8 = 75;
+
+const DROPS: Range<u32> = 30000..40000;
+const TINTS: [[u8; 3]; 13] = [
+    [210, 72, 40],
+    [62, 205, 44],
+    [28, 31, 22],
+    [117, 119, 118],
+    [240, 221, 107],
+    [114, 236, 213],
+    [198, 105, 238],
+    [129, 154, 100],
+    [255, 255, 255],
+    [0, 0, 0],
+    [0, 0, 0],
+    [38, 161, 234],
+    [255, 255, 255],
+];
+
+pub fn tint(attribute: i32) -> [u8; 3] {
+    usize::try_from(attribute).ok().and_then(|row| TINTS.get(row)).copied().unwrap_or_default()
+}
+
+pub fn dropped(item: u32) -> Option<u32> {
+    DROPS.contains(&item).then(|| item - DROPS.start)
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Terms {
@@ -237,6 +267,24 @@ mod tests {
         assert!(held.toggled(held.flipped(none, Mode::Average), Mode::Average));
         assert!(!held.toggled(held.flipped(held.flipped(none, Mode::Average), Mode::Average), Mode::Average));
         assert!(!held.toggled(held.flipped(none, Mode::Maximum), Mode::Maximum));
+    }
+
+    // A stage reward from 30000 up to 39999 is an orb, numbered from the first.
+    #[test]
+    fn a_reward_in_the_orb_range_names_its_orb() {
+        assert_eq!(dropped(29999), None);
+        assert_eq!(dropped(30000), Some(0));
+        assert_eq!(dropped(39999), Some(9999));
+        assert_eq!(dropped(40000), None);
+    }
+
+    // A trait the table does not hold tints black, as a row past its end does in the game.
+    #[test]
+    fn a_trait_past_the_table_tints_black() {
+        assert_eq!(tint(0), [210, 72, 40]);
+        assert_eq!(tint(PLAIN), [255, 255, 255]);
+        assert_eq!(tint(13), [0, 0, 0]);
+        assert_eq!(tint(-1), [0, 0, 0]);
     }
 
     // A slot marked 1 waits for level 60; any other mark, or none, is open from the start.

@@ -8,6 +8,7 @@ use codex::cat::unit::{
 use serde::{Deserialize, Serialize};
 
 use crate::domains::cat::files::{self, SKILL_DESCRIPTIONS, UNIT_EVOLVE};
+use crate::domains::cat::orbs::Titles;
 use crate::domains::cat::waiter::{self, ComboText};
 use crate::Vfs;
 
@@ -33,6 +34,8 @@ pub struct CatStore {
     orb_gates: Slot<HashMap<u32, Vec<i32>>>,
     orb_masks: Slot<Vec<u32>>,
     #[serde(skip)]
+    orb_titles: Slot<Titles>,
+    #[serde(skip)]
     explanations: RwLock<HashMap<u32, Arc<UnitExplanation>>>,
 }
 
@@ -55,6 +58,7 @@ impl Clone for CatStore {
             orb_slots: super::snapshot(&self.orb_slots),
             orb_gates: super::snapshot(&self.orb_gates),
             orb_masks: super::snapshot(&self.orb_masks),
+            orb_titles: super::snapshot(&self.orb_titles),
             explanations: RwLock::new(self.explanations.read().map(|held| held.clone()).unwrap_or_default()),
         }
     }
@@ -177,6 +181,10 @@ impl CatStore {
         super::cached(&self.orb_masks, || waiter::equipmentattribute(vfs))
     }
 
+    pub fn orb_titles(&self, vfs: &Vfs) -> Arc<Titles> {
+        super::cached(&self.orb_titles, || Titles::load(vfs))
+    }
+
     pub fn explanation(&self, vfs: &Vfs, id: u32) -> Arc<UnitExplanation> {
         if let Ok(held) = self.explanations.read()
             && let Some(found) = held.get(&id)
@@ -198,6 +206,10 @@ impl CatStore {
             && let Ok(mut held) = self.explanations.write()
         {
             held.remove(&id);
+        }
+
+        if Titles::reads(filename) {
+            super::reset(&self.orb_titles);
         }
 
         match filename {
@@ -242,6 +254,7 @@ impl CatStore {
         super::reset(&self.orb_slots);
         super::reset(&self.orb_gates);
         super::reset(&self.orb_masks);
+        super::reset(&self.orb_titles);
 
         if let Ok(mut held) = self.explanations.write() {
             held.clear();

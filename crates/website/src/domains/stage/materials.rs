@@ -63,7 +63,7 @@ fn chunks(drops: &DropItemEntry, chances: &[u32], offset: usize, globals: &Share
                                 div { class: "zebra-cell",
                                     {
                                         let _ = MATERIAL_BASE_ID + (chunk_offset + index) as u32;
-                                        let icon = drop.image_path.as_ref().and_then(|path| pictures.boxed(path, MAX_ICON_SIZE));
+                                        let icon = drop.art.file().and_then(|path| pictures.boxed(path, MAX_ICON_SIZE));
 
                                         match icon {
                                             Some(url) => rsx! { Tip { text: drop.name.clone(), Pic { url, class: "drop-icon", alt: drop.name.clone() } } },

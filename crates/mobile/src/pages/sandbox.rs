@@ -3,7 +3,7 @@ mod config;
 mod jailbreak;
 mod lineup;
 mod manage;
-mod orbs;
+pub(super) mod orbs;
 mod replay;
 mod state;
 

@@ -1,13 +1,15 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use codex::cat::unit::UnitBuy;
 use codex::chapter::stage::DropOdds;
+use codex::combat::orb;
 use tracing::{debug, trace};
 
 use crate::common::text::glyphs::ARROW;
 use crate::domains::cat::waiter::unitexplanation;
-use crate::{ItemStore, Vfs};
+use crate::systems::combat::NameBook;
+use crate::{Vault, Vfs};
 
 use super::files;
 
@@ -29,9 +31,29 @@ pub fn odds(odds: DropOdds) -> String {
     if first == repeat { first } else { format!("{first} {ARROW} {repeat}") }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DropArt {
+    Missing,
+    File(PathBuf),
+    Orb(u32),
+}
+
+impl DropArt {
+    pub fn found(path: Option<PathBuf>) -> Self {
+        path.map_or(Self::Missing, Self::File)
+    }
+
+    pub fn file(&self) -> Option<&Path> {
+        match self {
+            Self::File(path) => Some(path),
+            Self::Missing | Self::Orb(_) => None,
+        }
+    }
+}
+
 pub struct ResolvedDrop {
     pub name: String,
-    pub image_path: Option<PathBuf>,
+    pub art: DropArt,
     pub amount_display: String,
 }
 
@@ -74,20 +96,21 @@ fn resolve_cat_icon(
 }
 
 pub fn resolve_drop(
-    vfs: &Vfs,
+    vault: &Vault,
+    names: &NameBook,
     target_item_id: u32,
     raw_amount: u32,
-    items: &ItemStore,
     drop_chara_registry: &HashMap<u32, u32>,
     unit_buy_registry: &HashMap<u32, UnitBuy>
 ) -> ResolvedDrop {
+    let (vfs, items) = (&vault.vfs, &vault.vds.items);
 
     if let Some(icon_index) = items.icon_index(vfs, target_item_id) {
         debug!(target_item_id, "Resolving regular item drop");
 
         return ResolvedDrop {
             name: items.name(vfs, target_item_id).unwrap_or_else(|| target_item_id.to_string()),
-            image_path: vfs.find(&files::gatya_item_img(icon_index)),
+            art: DropArt::found(vfs.find(&files::gatya_item_img(icon_index))),
             amount_display: raw_amount.to_string(),
         };
     }
@@ -101,12 +124,22 @@ pub fn resolve_drop(
             name = first_form.clone();
         }
 
-        let image_path = resolve_cat_icon(vfs, chara_id, 0, unit_buy_registry);
-
         return ResolvedDrop {
             name,
-            image_path,
+            art: DropArt::found(resolve_cat_icon(vfs, chara_id, 0, unit_buy_registry)),
             amount_display: "-".to_string(),
+        };
+    }
+
+    if let Some(orb_id) = orb::dropped(target_item_id)
+        && let Some(held) = vault.vds.cats.orbs(vfs).get(orb_id as usize)
+    {
+        debug!(orb_id, target_item_id, "Resolving talent orb drop");
+
+        return ResolvedDrop {
+            name: vault.vds.cats.orb_titles(vfs).title(names, held),
+            art: DropArt::Orb(orb_id),
+            amount_display: raw_amount.to_string(),
         };
     }
 
@@ -119,11 +152,9 @@ pub fn resolve_drop(
             name = true_form.clone();
         }
 
-        let image_path = resolve_cat_icon(vfs, unit_id, 2, unit_buy_registry);
-
         return ResolvedDrop {
             name,
-            image_path,
+            art: DropArt::found(resolve_cat_icon(vfs, unit_id, 2, unit_buy_registry)),
             amount_display: "-".to_string(),
         };
     }
@@ -131,7 +162,7 @@ pub fn resolve_drop(
     debug!(target_item_id, "Fallback for unresolved drop");
     ResolvedDrop {
         name: target_item_id.to_string(),
-        image_path: None,
+        art: DropArt::Missing,
         amount_display: raw_amount.to_string(),
     }
 }

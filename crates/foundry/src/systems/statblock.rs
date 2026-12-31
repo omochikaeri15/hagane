@@ -287,9 +287,15 @@ pub struct StageMaterials {
 }
 
 #[derive(Clone, Debug)]
+pub enum StageIcon {
+    File(Source),
+    Drawn(RgbaImage),
+}
+
+#[derive(Clone, Debug)]
 pub struct StageDrop {
     pub left: String,
-    pub icon: Option<Source>,
+    pub icon: Option<StageIcon>,
     pub name: String,
     pub amount: String,
 }

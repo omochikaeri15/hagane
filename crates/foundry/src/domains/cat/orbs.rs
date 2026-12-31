@@ -20,10 +20,12 @@ use super::scanner::CatEntry;
 pub use rules::TRAITS;
 
 pub const GRADES: [&str; 5] = ["D", "C", "B", "A", "S"];
-pub const LAYERS: [&str; 3] = ["equipment_attribute", "equipment_effect", "equipment_grade"];
-pub const PLAIN_FACE: i32 = 12;
+pub const LAYERS: [&str; 4] = ["equipment_attribute", "equipment_effect", "equipment_shadow", "equipment_grade"];
+
+const TINTED: usize = 2;
 
 const EXPLANATION: &str = "equipment_explonation.tsv";
+const EXPLANATION_STEM: &str = "equipment_explonation";
 const PLACEHOLDER: &str = "%@";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -156,6 +158,10 @@ impl Titles {
         Self { heads: heads(vfs) }
     }
 
+    pub(crate) fn reads(filename: &str) -> bool {
+        filename.starts_with(EXPLANATION_STEM)
+    }
+
     pub fn pinned(vfs: &Vfs, code: &str) -> Self {
         Self { heads: heads_at(vfs, region::pinned(vfs, EXPLANATION, code)) }
     }
@@ -258,9 +264,47 @@ pub fn toggles(worn: &[Worn]) -> Vec<(Switch, &Worn)> {
     worn.iter().filter_map(|held| Some((held.switch()?, held))).collect()
 }
 
+pub fn cuts(held: &Equipment) -> [i32; 4] {
+    let effect = held.content.unwrap_or(0);
+
+    [held.attribute.unwrap_or(rules::PLAIN), effect, effect, held.grade_id.unwrap_or(0)]
+}
+
+fn tinted(art: &mut RgbaImage, tint: [u8; 3]) {
+    let scaled = |value: u8, by: u8| ((u16::from(value) * u16::from(by) + 127) / 255) as u8;
+
+    for pixel in art.pixels_mut() {
+        let [red, green, blue, alpha] = pixel.0;
+
+        pixel.0 = [scaled(red, tint[0]), scaled(green, tint[1]), scaled(blue, tint[2]), scaled(alpha, rules::TINT_ALPHA)];
+    }
+}
+
+pub fn composed(held: &Equipment, cut: impl Fn(usize, i32) -> Option<RgbaImage>) -> Option<RgbaImage> {
+    let picked = cuts(held);
+    let layers: Vec<(usize, RgbaImage)> = picked.into_iter().enumerate().filter_map(|(layer, index)| Some((layer, cut(layer, index)?))).collect();
+    let (wide, tall) = layers.iter().fold((0, 0), |(wide, tall), (_, art)| (wide.max(art.width()), tall.max(art.height())));
+
+    if layers.is_empty() {
+        return None;
+    }
+
+    let mut face = RgbaImage::new(wide, tall);
+
+    for (layer, mut art) in layers {
+        if layer == TINTED {
+            tinted(&mut art, rules::tint(picked[0]));
+        }
+
+        imageops::overlay(&mut face, &art, i64::from((wide - art.width()) / 2), i64::from((tall - art.height()) / 2));
+    }
+
+    Some(face)
+}
+
 #[derive(Default)]
 pub struct Faces {
-    layers: [Vec<SpriteSheet>; 3],
+    layers: [Vec<SpriteSheet>; 4],
 }
 
 impl Faces {
@@ -275,17 +319,7 @@ impl Faces {
     }
 
     pub fn face(&self, held: &Equipment) -> Option<RgbaImage> {
-        let mut face = self.cut(0, held.attribute.unwrap_or(PLAIN_FACE))?;
-
-        for (layer, index) in [(1, held.content), (2, held.grade_id)] {
-            if let Some(over) = index.and_then(|index| self.cut(layer, index)) {
-                let (across, down) = (face.width().saturating_sub(over.width()) / 2, face.height().saturating_sub(over.height()) / 2);
-
-                imageops::overlay(&mut face, &over, i64::from(across), i64::from(down));
-            }
-        }
-
-        Some(face)
+        composed(held, |layer, index| self.cut(layer, index))
     }
 }
 
@@ -310,6 +344,28 @@ mod tests {
         let early = Allowance::over([Entity::default()], masks);
 
         assert!(!early.permits(Kind { content: STRONG_UP, attribute: Some(0) }), "only True and Ultra forms count");
+    }
+
+    // The game draws four pictures on one center: the ball, the icon, the icon's fill in the trait's
+    // color at 75 of 255, and the grade. An orb that names no trait takes the plain ball and a white fill.
+    #[test]
+    fn an_orb_is_four_layers_with_a_tinted_fill() {
+        let flat = |color: [u8; 4]| RgbaImage::from_pixel(2, 2, image::Rgba(color));
+        let red = Equipment { grade_id: Some(4), content: Some(3), value: vec![], attribute: Some(0) };
+        let asked = std::cell::RefCell::new(Vec::new());
+        let face = composed(&red, |layer, index| {
+            asked.borrow_mut().push((layer, index));
+
+            match layer {
+                0 => Some(flat([0, 0, 0, 255])),
+                TINTED => Some(flat([255, 255, 255, 255])),
+                _ => None,
+            }
+        });
+
+        assert_eq!(asked.into_inner(), [(0, 0), (1, 3), (2, 3), (3, 4)]);
+        assert_eq!(face.map(|face| face.get_pixel(0, 0).0), Some([61, 21, 11, 255]));
+        assert_eq!(cuts(&Equipment::default()), [rules::PLAIN, 0, 0, 0]);
     }
 
     #[test]

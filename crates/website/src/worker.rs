@@ -21,11 +21,13 @@ use web_sys::{
     XmlHttpRequest, XmlHttpRequestResponseType,
 };
 
+use codex::cat::unit::Equipment;
 use codex::chapter::stage::castle;
 use codex::graphics::rig::SpriteSheet as SheetRig;
 use foundry::common::files::formats::{self, SpriteSheet};
 use foundry::common::gfx;
 use foundry::common::files::payload::{MANIFEST, Manifest};
+use foundry::domains::cat::orbs;
 use foundry::domains::mods::store::Entry;
 use foundry::domains::cat::scanner::CatEntry;
 use foundry::domains::enemy::scanner::EnemyEntry;
@@ -974,6 +976,11 @@ fn needs(engine: &Engine, request: &Request) -> Needs {
         Request::Picture { kind, name } => Needs {
             frames: match kind {
                 PictureKind::Cut { sheet, .. } => loader.frames_of([name.as_ref(), sheet.as_ref()]),
+                PictureKind::Orb { .. } => {
+                    let wanted: Vec<String> = orbs::LAYERS.iter().flat_map(|sheet| [format!("{sheet}.png"), format!("{sheet}.imgcut")]).collect();
+
+                    loader.frames_of(wanted.iter().map(String::as_str))
+                }
                 PictureKind::Backdrop(_) => name.parse().map_or_else(|_| Vec::new(), |id| loader.frames_of(background::wanted(&engine.vault.vfs, id).iter().map(String::as_str))),
                 PictureKind::Castle { variant, .. } => name.parse().map_or_else(
                     |_| Vec::new(),
@@ -1660,6 +1667,16 @@ fn picture(engine: &Engine, kind: PictureKind, name: &str) -> Option<Prepared> {
         PictureKind::Trimmed => gfx::trimmed(decode(name)?)?,
         PictureKind::Boxed(canvas) => gfx::boxed(decode(name)?, canvas)?,
         PictureKind::Cut { sheet, icon } => sheets(engine, &sheet).iter().find_map(|layer| layer.crop(icon as usize))?,
+        PictureKind::Orb { attribute, effect, grade } => {
+            let layers = orbs::LAYERS.map(|sheet| sheets(engine, sheet));
+            let held = Equipment { grade_id: Some(grade), content: Some(effect), value: Vec::new(), attribute: Some(attribute) };
+
+            orbs::composed(&held, |layer, index| {
+                let index = usize::try_from(index).ok()?;
+
+                layers.get(layer)?.iter().find_map(|sheet| sheet.crop(index))
+            })?
+        }
         PictureKind::Backdrop(width) => drawn(background::still(&engine.vault.vfs, name.parse().ok()?, width))?,
         PictureKind::Castle { variant, height } => drawn(bases::still(&engine.vault.vfs, name.parse().ok()?, variant, height))?,
     };

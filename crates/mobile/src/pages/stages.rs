@@ -28,6 +28,7 @@ use foundry::domains::stage::filter::{StageFilterState, StageLookupContext};
 use foundry::domains::stage::fixedlineup::{self as core_fixedlineup, ResolvedSlot};
 use foundry::domains::stage::scanner::StageBundle;
 use foundry::domains::stage::sheet::{self, Savings, Subject};
+use foundry::domains::stage::treasure::DropArt;
 use foundry::domains::stage::{GlobalMapId, GlobalStageId, Map, Stage, StageDataState, continuation, cost, files as stage_files, materials, names, navigate, restrictions, treasure as stage_treasure};
 use foundry::systems::combat::registry::Magnification;
 use foundry::systems::combat::{NameBook, present_identities};
@@ -38,6 +39,7 @@ use crate::catalog::Load;
 use crate::context::Globals;
 use crate::images::{self, Images};
 use crate::pages::cats::text_cell;
+use crate::pages::sandbox::orbs;
 use crate::pages::{Context, detail, enemies};
 use crate::{AppWindow, DialogKind, Tone, Crown, DropRow, FilterCard, FlagRow, GroundRow, LeadRow, LineupSlot, MaterialCell, Page, Pair, PickRow, RangeField, Shell, Stages};
 
@@ -1472,7 +1474,7 @@ fn refresh(ui: &AppWindow, state: &Shared, context: &Rc<Context>) {
     ])));
 
     refresh_materials(ui, images, &vault, stage, map, crown);
-    refresh_treasure(ui, images, &vault, stage, &data);
+    refresh_treasure(ui, images, &vault, &globals.names, stage, &data);
     refresh_continuation(ui, images, &vault, stage, &data);
     refresh_lineup(ui, images, &vault, &globals, stage, crown);
     refresh_battleground(ui, images, &vault, &globals, &ctx, stage, map, crown, &data);
@@ -1525,7 +1527,7 @@ fn refresh_materials(ui: &AppWindow, images: &Images, vault: &Arc<Vault>, stage:
                 .enumerate()
                 .map(|(index, &chance)| {
                     let drop = materials::resolve(&vault.vfs, chunk_offset + index, chance, &vault.vds.items);
-                    let icon = drop.image_path.as_ref().and_then(|path| images.boxed(vault, path, MAX_ICON_SIZE));
+                    let icon = drop.art.file().and_then(|path| images.boxed(vault, path, MAX_ICON_SIZE));
 
                     MaterialCell {
                         name: drop.name.as_str().into(),
@@ -1547,12 +1549,16 @@ fn refresh_materials(ui: &AppWindow, images: &Images, vault: &Arc<Vault>, stage:
     stages.set_material_chunks(ModelRc::new(VecModel::from(chunks)));
 }
 
-fn drop_rows(images: &Images, vault: &Arc<Vault>, data: &StageDataState, rows: Vec<(String, u32, u32)>) -> ModelRc<DropRow> {
+fn drop_rows(images: &Images, vault: &Arc<Vault>, names: &NameBook, data: &StageDataState, rows: Vec<(String, u32, u32)>) -> ModelRc<DropRow> {
     let built: Vec<DropRow> = rows
         .into_iter()
         .map(|(left, item_id, amount)| {
-            let resolved = stage_treasure::resolve_drop(&vault.vfs, item_id, amount, &vault.vds.items, &data.drop_chara_registry, &data.unit_buy_registry);
-            let icon = resolved.image_path.as_ref().and_then(|path| images.boxed(vault, path, MAX_ICON_SIZE));
+            let resolved = stage_treasure::resolve_drop(vault, names, item_id, amount, &data.drop_chara_registry, &data.unit_buy_registry);
+            let icon = match &resolved.art {
+                DropArt::Missing => None,
+                DropArt::File(path) => images.boxed(vault, path, MAX_ICON_SIZE),
+                DropArt::Orb(orb) => orbs::dropped(images, vault, *orb, MAX_ICON_SIZE),
+            };
 
             DropRow { left: left.into(), has_icon: icon.is_some(), icon: icon.unwrap_or_default(), name: resolved.name.as_str().into(), amount: resolved.amount_display.as_str().into() }
         })
@@ -1561,7 +1567,7 @@ fn drop_rows(images: &Images, vault: &Arc<Vault>, data: &StageDataState, rows: V
     ModelRc::new(VecModel::from(built))
 }
 
-fn refresh_treasure(ui: &AppWindow, images: &Images, vault: &Arc<Vault>, stage: &Stage, data: &StageDataState) {
+fn refresh_treasure(ui: &AppWindow, images: &Images, vault: &Arc<Vault>, names: &NameBook, stage: &Stage, data: &StageDataState) {
     let stages = ui.global::<Stages>();
     let table = |rewards: &RewardStructure, rule: &str| {
         let rows: Vec<(String, u32, u32)> = rewards
@@ -1589,7 +1595,7 @@ fn refresh_treasure(ui: &AppWindow, images: &Images, vault: &Arc<Vault>, stage: 
             stages.set_has_treasure(true);
             stages.set_treasure_title(title.into());
             stages.set_treasure_first("Chance".into());
-            stages.set_treasure_rows(drop_rows(images, vault, data, rows));
+            stages.set_treasure_rows(drop_rows(images, vault, names, data, rows));
         }
         None => stages.set_has_treasure(false),
     }
@@ -1597,7 +1603,7 @@ fn refresh_treasure(ui: &AppWindow, images: &Images, vault: &Arc<Vault>, stage: 
     match timed {
         Some(rows) => {
             stages.set_has_timed(true);
-            stages.set_timed_rows(drop_rows(images, vault, data, rows));
+            stages.set_timed_rows(drop_rows(images, vault, names, data, rows));
         }
         None => stages.set_has_timed(false),
     }

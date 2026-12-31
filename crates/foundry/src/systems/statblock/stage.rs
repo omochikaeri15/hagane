@@ -16,7 +16,7 @@ use crate::common::layout::ruler::LEAD;
 
 use super::board::{RULER, back, face, px};
 use super::draw::{CellShape, draw_bordered_rect_mut, draw_centered_text, line_offset, wrap_text};
-use super::{StageContinuation, StageCrown, StageDropTable, StageGround, StageMaterials, StageNote, StagePlate, StageSheet};
+use super::{StageContinuation, StageCrown, StageDropTable, StageGround, StageIcon, StageMaterials, StageNote, StagePlate, StageSheet};
 
 const COLOR_BACKGROUND: Rgba<u8> = Rgba([33, 33, 33, 255]);
 const COLOR_TEXT: Rgba<u8> = Rgba([230, 230, 230, 255]);
@@ -287,7 +287,10 @@ impl<'a> Page<'a> {
     }
 
     fn icon(&mut self, source: Option<&Source>, fallback: &str, frame: (f32, f32, f32, f32), seat: Seat) -> bool {
-        let found = source.and_then(picture);
+        self.pictured(source.and_then(picture), fallback, frame, seat)
+    }
+
+    fn pictured(&mut self, found: Option<RgbaImage>, fallback: &str, frame: (f32, f32, f32, f32), seat: Seat) -> bool {
         let drawn = found.is_some();
 
         match found {
@@ -474,7 +477,12 @@ impl<'a> Page<'a> {
         for (index, drop) in held.rows.iter().enumerate() {
             self.fill((left, at, DROP_WIDTH, row), Self::stripe(index));
             self.label(place(0, at, row), Weight::Regular, TEXT_SIZE, COLOR_TEXT, &drop.left);
-            self.icon(drop.icon.as_ref(), &drop.name, place(1, at, row), Seat::Middle);
+            let found = drop.icon.as_ref().and_then(|icon| match icon {
+                StageIcon::File(source) => picture(source),
+                StageIcon::Drawn(art) => Some(art.clone()),
+            });
+
+            self.pictured(found, &drop.name, place(1, at, row), Seat::Middle);
             self.label(place(2, at, row), Weight::Regular, TEXT_SIZE, COLOR_TEXT, &drop.amount);
             at += row;
         }

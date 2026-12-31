@@ -119,8 +119,8 @@ impl State {
                 name_row = name_row.push(theme::table_cell_text(drop.name.clone(), Length::Fixed(column_width)).size(LABEL_TEXT_SIZE));
 
                 let icon_element: Element<'a, super::Message> = drop
-                    .image_path
-                    .as_ref()
+                    .art
+                    .file()
                     .and_then(|path| self.icon(material_id, path))
                     .map_or_else(
                         || text(drop.name.clone()).size(FALLBACK_TEXT_SIZE).into(),

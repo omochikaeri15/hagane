@@ -3,7 +3,7 @@ use codex::chapter::map::DropItemEntry;
 use crate::{common::text::decimal::trimmed, ItemStore, Vfs};
 
 use super::files;
-use super::treasure::ResolvedDrop;
+use super::treasure::{DropArt, ResolvedDrop};
 use super::Stage;
 
 pub const MAT_IDS: [u32; 16] = [
@@ -42,16 +42,14 @@ pub fn resolve(vfs: &Vfs, idx: usize, amt: u32, items: &ItemStore) -> ResolvedDr
     let Some(&item_id) = MAT_IDS.get(idx) else {
         return ResolvedDrop {
             name: format!("ID {}", idx),
-            image_path: None,
+            art: DropArt::Missing,
             amount_display: amt.to_string(),
         };
     };
 
     ResolvedDrop {
         name: items.name(vfs, item_id).unwrap_or_else(|| format!("ID {}", item_id)),
-        image_path: items
-            .icon_index(vfs, item_id)
-            .and_then(|index| vfs.find(&files::gatya_item_img(index))),
+        art: DropArt::found(items.icon_index(vfs, item_id).and_then(|index| vfs.find(&files::gatya_item_img(index)))),
         amount_display: amt.to_string(),
     }
 }

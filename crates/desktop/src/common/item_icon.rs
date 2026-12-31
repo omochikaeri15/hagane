@@ -1,12 +1,15 @@
 use iced::widget::image::Handle;
-use image::imageops;
+use image::{imageops, RgbaImage};
 
 use foundry::common::gfx::{autocrop, open_image};
 use foundry::Source;
 
 pub fn load_scaled(source: &Source, max_size: u32) -> Option<Handle> {
-    let raw = open_image(source)?;
-    let cropped = autocrop(raw.to_rgba8());
+    scaled(open_image(source)?.to_rgba8(), max_size)
+}
+
+pub fn scaled(image: RgbaImage, max_size: u32) -> Option<Handle> {
+    let cropped = autocrop(image);
     let (width, height) = cropped.dimensions();
     if width == 0 || height == 0 {
         return None;
@@ -38,7 +41,7 @@ pub fn load_boxed(source: &Source, canvas: u32) -> Option<Handle> {
         cropped
     };
 
-    let mut boxed = image::RgbaImage::new(canvas, canvas);
+    let mut boxed = RgbaImage::new(canvas, canvas);
     let x = ((canvas - fitted.width()) / 2) as i64;
     let y = ((canvas - fitted.height()) / 2) as i64;
     imageops::overlay(&mut boxed, &fitted, x, y);

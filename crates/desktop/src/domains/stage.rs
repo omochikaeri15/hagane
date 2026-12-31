@@ -157,6 +157,7 @@ impl State {
         }
 
         if coarse {
+            self.treasure.clear_orbs();
             self.info.clear_icons();
             self.continuation.clear_icons();
             self.fixedlineup.clear_icons();
@@ -620,6 +621,7 @@ impl State {
             });
 
         let items = &global_ctx.vault.vds.items;
+        let drops = treasure::Tables { vault: global_ctx.vault, names: global_ctx.names, drop_charas: &self.data.drop_chara_registry, unit_buys: &self.data.unit_buy_registry };
 
         content = content.push(self.info.view(stage, map, global_ctx.vault, &self.data, self.selected_crown, self.export.view_row().map(Message::Export)));
 
@@ -627,13 +629,13 @@ impl State {
             content = content.push(
                 row![
                     self.materials.view(stage, map, self.selected_crown, items, vfs),
-                    self.treasure.view(stage, items, &self.data.drop_chara_registry, &self.data.unit_buy_registry, vfs),
+                    self.treasure.view(stage, drops),
                 ]
                     .spacing(DROP_TABLE_GAP)
                     .align_y(Alignment::Start)
             );
         } else {
-            content = content.push(self.treasure.view(stage, items, &self.data.drop_chara_registry, &self.data.unit_buy_registry, vfs));
+            content = content.push(self.treasure.view(stage, drops));
         }
 
         if let Some(continued) = self.continuation.view() {

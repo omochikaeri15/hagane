@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
 
 use codex::chapter::stage::RewardStructure;
-use foundry::domains::stage::treasure;
+use foundry::domains::stage::treasure::{self, DropArt};
 use foundry::domains::stage::{Stage, StageDataState};
 
 use crate::systems::context::Shared;
@@ -66,7 +66,7 @@ fn drop_table(rewards: &RewardStructure, rule: &str, data: &StageDataState, glob
 fn table(title: String, first_column: &str, rows: &[Row], data: &StageDataState, globals: &Shared) -> Element {
     let pictures = images::pictures();
     let vault = globals.0.vault();
-    let vfs = &vault.vfs;
+    let orbs = vault.vds.cats.orbs(&vault.vfs);
 
     rsx! {
         div { class: "section drop-table treasure-table",
@@ -80,8 +80,12 @@ fn table(title: String, first_column: &str, rows: &[Row], data: &StageDataState,
                 }
                 for (index, row) in rows.iter().enumerate() {
                     {
-                        let resolved = treasure::resolve_drop(vfs, row.item_id, row.amount, &vault.vds.items, &data.drop_chara_registry, &data.unit_buy_registry);
-                        let icon = resolved.image_path.as_ref().and_then(|path| pictures.boxed(path, MAX_ICON_SIZE));
+                        let resolved = treasure::resolve_drop(vault, &globals.0.names, row.item_id, row.amount, &data.drop_chara_registry, &data.unit_buy_registry);
+                        let icon = match &resolved.art {
+                            DropArt::Missing => None,
+                            DropArt::File(path) => pictures.boxed(path, MAX_ICON_SIZE),
+                            DropArt::Orb(orb) => orbs.get(*orb as usize).and_then(|held| pictures.orb(held)),
+                        };
                         let class = if index % 2 == 0 { "zebra-row-even zebra-cells three" } else { "zebra-row-odd zebra-cells three" };
 
                         rsx! {

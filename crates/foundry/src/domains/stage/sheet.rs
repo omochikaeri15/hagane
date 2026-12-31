@@ -1,3 +1,4 @@
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
@@ -10,12 +11,14 @@ use tracing::warn;
 
 use crate::Vfs;
 use crate::common::context::GlobalContext;
+use crate::domains::cat::orbs;
 use crate::domains::enemy::scanner::{self as enemy_scanner, EnemyEntry};
 use crate::systems::combat::registry::Magnification;
-use crate::systems::statblock::{StageContinuation, StageCrown, StageDrop, StageDropTable, StageGround, StageMaterial, StageMaterials, StageNote, StagePlate, StageSheet, StageSpawn};
+use crate::systems::statblock::{StageContinuation, StageCrown, StageDrop, StageDropTable, StageGround, StageIcon, StageMaterial, StageMaterials, StageNote, StagePlate, StageSheet, StageSpawn};
 use crate::systems::treasure;
 
 use super::continuation;
+use super::treasure::DropArt;
 use super::{GlobalStageId, Map, Stage, cost, files, materials, restrictions, treasure as drops};
 
 const ENEMY_COLUMN: u16 = 4;
@@ -322,7 +325,7 @@ fn material_drops(subject: &Subject<'_>) -> Option<StageMaterials> {
                     .map(|(slot, chance)| {
                         let drop = materials::resolve(vfs, offset + slot, *chance, items);
 
-                        StageMaterial { name: drop.name, icon: drop.image_path.as_deref().map(|path| vfs.source(path)), odds: materials::odds(held, offset + slot), empty: *chance == 0 }
+                        StageMaterial { name: drop.name, icon: drop.art.file().map(|path| vfs.source(path)), odds: materials::odds(held, offset + slot), empty: *chance == 0 }
                     })
                     .collect(),
             );
@@ -332,11 +335,17 @@ fn material_drops(subject: &Subject<'_>) -> Option<StageMaterials> {
     Some(StageMaterials { heading: materials::heading(held, subject.stage, subject.crown), chunks })
 }
 
-fn drop_row(subject: &Subject<'_>, left: String, item: u32, amount: u32) -> StageDrop {
-    let vfs = &subject.ctx.vault.vfs;
-    let resolved = drops::resolve_drop(vfs, item, amount, &subject.ctx.vault.vds.items, subject.drop_charas, subject.unit_buys);
+fn drop_row(subject: &Subject<'_>, faces: &OnceCell<orbs::Faces>, left: String, item: u32, amount: u32) -> StageDrop {
+    let vault = subject.ctx.vault;
+    let vfs = &vault.vfs;
+    let resolved = drops::resolve_drop(vault, subject.ctx.names, item, amount, subject.drop_charas, subject.unit_buys);
+    let icon = match &resolved.art {
+        DropArt::Missing => None,
+        DropArt::File(path) => Some(StageIcon::File(vfs.source(path))),
+        DropArt::Orb(orb) => vault.vds.cats.orbs(vfs).get(*orb as usize).and_then(|held| faces.get_or_init(|| orbs::Faces::load(vfs)).face(held)).map(StageIcon::Drawn),
+    };
 
-    StageDrop { left, icon: resolved.image_path.as_deref().map(|path| vfs.source(path)), name: resolved.name, amount: resolved.amount_display }
+    StageDrop { left, icon, name: resolved.name, amount: resolved.amount_display }
 }
 
 fn drop_tables(subject: &Subject<'_>) -> Vec<StageDropTable> {
@@ -346,12 +355,13 @@ fn drop_tables(subject: &Subject<'_>) -> Vec<StageDropTable> {
         RewardStructure::Timed { .. } => UNLIMITED_RULE,
         RewardStructure::None => return Vec::new(),
     };
+    let faces = OnceCell::new();
     let rolled: Vec<StageDrop> = rewards
         .drops()
         .iter()
         .zip(rewards.odds())
         .filter(|(_, held)| held.first > 0.0 || held.repeat > 0.0)
-        .map(|(drop, held)| drop_row(subject, drops::odds(held), drop.item_id, drop.amount))
+        .map(|(drop, held)| drop_row(subject, &faces, drops::odds(held), drop.item_id, drop.amount))
         .collect();
     let mut tables = Vec::new();
 
@@ -362,7 +372,7 @@ fn drop_tables(subject: &Subject<'_>) -> Vec<StageDropTable> {
     if let RewardStructure::Timed { scores, .. } = rewards
         && !scores.is_empty()
     {
-        let rows = scores.iter().map(|score| drop_row(subject, score.score.to_string(), score.item_id, score.amount)).collect();
+        let rows = scores.iter().map(|score| drop_row(subject, &faces, score.score.to_string(), score.item_id, score.amount)).collect();
 
         tables.push(StageDropTable { title: "Timed Score Rewards".to_owned(), first_header: "Score".to_owned(), rows });
     }

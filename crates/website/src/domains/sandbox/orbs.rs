@@ -21,11 +21,7 @@ use crate::theme;
 
 const EXPLANATION: &str = "equipment_explonation.tsv";
 const PLACEHOLDER: &str = "%@";
-const UNIVERSAL: i32 = 12;
 const BEST_GRADE: usize = 4;
-const ATTRIBUTE_SHEET: &str = "equipment_attribute";
-const EFFECT_SHEET: &str = "equipment_effect";
-const GRADE_SHEET: &str = "equipment_grade";
 const NONE: &str = "None";
 const HOLD_MS: u32 = orb::HOLD_MS as u32;
 
@@ -258,28 +254,14 @@ pub(crate) fn picture(pictures: &Pictures, orbs: &[Equipment], orb: u32, size: f
 }
 
 fn shaded(pictures: &Pictures, orbs: &[Equipment], orb: u32, size: f32, dim: bool) -> Element {
-    let Some(held) = orbs.get(orb as usize) else {
-        return rsx! { div { class: "orb-stack", style: "width: {size}px; height: {size}px;" } };
-    };
     let class = if dim { "orb-stack dim" } else { "orb-stack" };
-    let face = pictures.cut_sized(ATTRIBUTE_SHEET, usize::try_from(held.attribute.unwrap_or(UNIVERSAL)).unwrap_or(UNIVERSAL as usize));
-    let layers = [(EFFECT_SHEET, held.content), (GRADE_SHEET, held.grade_id)];
-    let scale = face.as_ref().map_or(1.0, |face| if face.width > 0 { size / face.width as f32 } else { 1.0 });
+    let face = orbs.get(orb as usize).and_then(|held| pictures.orb(held));
 
     rsx! {
         div {
             div { class: "{class}", style: "width: {size}px; height: {size}px;",
-                if let Some(face) = face.as_ref() {
-                    Pic { url: Rc::clone(&face.url), class: "orb-face" }
-                }
-                for (sheet, index) in layers {
-                    if let Some(over) = index.and_then(|index| usize::try_from(index).ok()).and_then(|index| pictures.cut_sized(sheet, index)) {
-                        Pic {
-                            url: over.url,
-                            class: "orb-layer",
-                            style: format!("width: {}px; height: {}px;", over.width as f32 * scale, over.height as f32 * scale),
-                        }
-                    }
+                if let Some(url) = face {
+                    Pic { url, class: "orb-face" }
                 }
             }
         }

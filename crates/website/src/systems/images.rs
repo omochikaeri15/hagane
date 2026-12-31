@@ -11,9 +11,11 @@ use dioxus::prelude::*;
 use image::{ImageFormat, RgbaImage};
 use tracing::{debug, warn};
 
+use codex::cat::unit::Equipment;
 use foundry::common::files::formats::{self, SpriteSheet};
 use foundry::common::gfx;
 use foundry::common::layout;
+use foundry::domains::cat::orbs;
 use foundry::systems::editor::panel::Scene;
 use foundry::Vfs;
 
@@ -58,7 +60,7 @@ pub(crate) fn epoch_of(payload: &str) -> String {
 }
 
 fn lasting(kind: &Picture) -> bool {
-    !matches!(kind, Picture::Cut { .. } | Picture::Backdrop(_) | Picture::Castle { .. })
+    !matches!(kind, Picture::Cut { .. } | Picture::Orb { .. } | Picture::Backdrop(_) | Picture::Castle { .. })
 }
 
 pub(crate) struct Sized {
@@ -376,11 +378,12 @@ impl Pictures {
         self.remote(format!("cut:{sheet}:{icon}"), Picture::Cut { sheet: Box::from(sheet), icon: icon as u32 }, name, "cut".to_owned())
     }
 
-    pub(crate) fn cut_sized(&self, sheet: &str, icon: usize) -> Option<Sized> {
-        let url = self.cut(sheet, icon)?;
-        let (width, height) = *self.sizes.borrow().get(&format!("cut:{sheet}:{icon}"))?;
+    pub(crate) fn orb(&self, held: &Equipment) -> Option<Rc<str>> {
+        let [attribute, effect, _, grade] = orbs::cuts(held);
+        let key = format!("orb:{attribute}:{effect}:{grade}");
+        let name: Box<str> = format!("orb_{attribute}_{effect}_{grade}.png").into();
 
-        Some(Sized { url, width, height })
+        self.remote(key, Picture::Orb { attribute, effect, grade }, name, "orb".to_owned())
     }
 
     pub(crate) fn banner_key(kind: &Picture, path: &Path) -> Option<String> {

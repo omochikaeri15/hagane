@@ -33,7 +33,7 @@ const ANIMATION: [&str; 28] = [
     "../foundry/src/systems/raster",
 ];
 
-const STATBLOCK: [&str; 16] = [
+const STATBLOCK: [&str; 17] = [
     "src/export/statblock.rs",
     "../foundry/src/domains/cat/orbs.rs",
     "../foundry/src/systems/statblock.rs",
@@ -50,6 +50,7 @@ const STATBLOCK: [&str; 16] = [
     "../foundry/src/common/layout/ruler.rs",
     "../foundry/src/common/text/superscript.rs",
     "../codex/src/files/img015.rs",
+    "../codex/src/combat/orb.rs",
 ];
 
 const BACKDROP: [&str; 29] = [
@@ -86,9 +87,14 @@ const BACKDROP: [&str; 29] = [
 
 const AUDIO: [&str; 2] = ["src/export/audio.rs", "../codex/src/files/sound.rs"];
 
-const STAGE: [&str; 10] = [
+const STAGE: [&str; 15] = [
     "src/export/stage.rs",
     "../foundry/src/domains/stage/sheet.rs",
+    "../foundry/src/domains/stage/treasure.rs",
+    "../foundry/src/domains/cat/orbs.rs",
+    "../foundry/src/common/files/formats.rs",
+    "../foundry/src/common/files/formats/imgcut.rs",
+    "../codex/src/combat/orb.rs",
     "../foundry/src/domains/enemy/twins.rs",
     "../foundry/src/systems/statblock.rs",
     "../foundry/src/systems/statblock",

@@ -1410,6 +1410,7 @@ impl Host for WebHost {
             Picture::Trimmed => PictureKind::Trimmed,
             Picture::Boxed(canvas) => PictureKind::Boxed(canvas),
             Picture::Cut { sheet, icon } => PictureKind::Cut { sheet, icon },
+            Picture::Orb { attribute, effect, grade } => PictureKind::Orb { attribute, effect, grade },
             Picture::Backdrop(width) => PictureKind::Backdrop(width),
             Picture::Castle { variant, height } => PictureKind::Castle { variant, height },
         };
