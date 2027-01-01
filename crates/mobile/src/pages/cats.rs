@@ -15,6 +15,7 @@ use codex::combat::{Entity, Faction, Foe, Identity, Switch, Switches, Worn, REGI
 use codex::files::img022;
 use foundry::common::context::GlobalContext;
 use foundry::common::files::io;
+use foundry::common::text::table;
 use foundry::domains::cat::combo::{self, ComboEffects};
 use foundry::domains::cat::filter::evaluation::entity_passes_filter;
 use foundry::domains::cat::filter::{ATTACK_TYPES, CatFilterState, Rule, TalentFilterMode};
@@ -255,11 +256,12 @@ pub fn icon_row(images: &Images, vault: &Vault, items: &[AbilityItem]) -> ModelR
 }
 
 pub fn ability_rows(images: &Images, vault: &Vault, items: &[AbilityItem]) -> ModelRc<AbilityLine> {
+    let peers = table::peers(items.iter().filter(|item| item.columns.is_some()).map(AbilityItem::laid));
     let rows: Vec<AbilityLine> = items
         .iter()
         .map(|item| AbilityLine {
             icon: item_icon(images, vault, item),
-            lines: detail::lines(&item.text),
+            lines: detail::laid(item.laid(), &peers),
             conjure: item.identity == Identity::Conjure,
             switch: lens::switch_key(item.identity).filter(|_| item.switchable).map_or(-1, |key| key as i32),
         })

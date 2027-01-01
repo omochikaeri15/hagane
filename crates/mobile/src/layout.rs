@@ -91,6 +91,8 @@ pub(crate) fn dress(window: &AppWindow) {
     theme.set_orb_tag_height(px(layout::ORB_TAG_HEIGHT));
     theme.set_raised_shrink(px(layout::RAISED_SHRINK));
     theme.set_raised_alpha(layout::RAISED_ALPHA);
+    theme.set_table_lead(px(layout::TABLE_LEAD));
+    theme.set_table_gap(px(layout::TABLE_GAP));
 }
 
 fn faces() -> &'static [FontRef<'static>] {

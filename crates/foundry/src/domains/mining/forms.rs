@@ -489,7 +489,7 @@ mod tests {
     }
 
     // "VS Base" is where the unit stands relative to the opposing base, the same figure
-    // fmt_effective_range prints as "Stands at N Range relative to Enemy Base".
+    // fmt_effective_range prints as "Stands at N Range from Enemy Base".
     #[test]
     fn the_base_reading_is_where_the_unit_stands() {
         let before = Entity { standing_range: 350, long_distance_1_anchor: 200, long_distance_1_span: 400, ..Default::default() };

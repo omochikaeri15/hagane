@@ -6,6 +6,8 @@ use iced::widget::{button, column, container, image as iced_image, responsive, r
 use iced::{Alignment, Element, Length, Size};
 
 use codex::combat::{Faction, Identity};
+use foundry::common::layout;
+use foundry::common::text::table::Stops;
 use foundry::systems::combat::registry::{get_display_def, AbilityIcon};
 use foundry::systems::combat::{AbilityGroups, AbilityItem, CustomIcon, Mark, ABILITY_X, ABILITY_Y, TRAITS_PER_ROW, TRAIT_Y};
 use foundry::systems::statblock::mark_ring;
@@ -13,8 +15,7 @@ use foundry::systems::statblock::mark_ring;
 use crate::common::ability_icon;
 use crate::editor;
 use crate::common::{CustomAssets, SpriteSheet};
-use crate::widget::text_with_superscript;
-use crate::widget::{ability_spacer, fallback_icon, icons_per_row, smooth_scroll, Shades, ICON_SIZE};
+use crate::widget::{ability_spacer, fallback_icon, icons_per_row, smooth_scroll, tabled_superscript, text_with_superscript, Measure, Shades, ICON_SIZE};
 
 pub(crate) const DESCRIPTION_TEXT_SIZE: f32 = 13.0;
 
@@ -37,6 +38,7 @@ pub(crate) struct State {
     icons: ability_icon::Cache,
     rings: RefCell<HashMap<Mark, Handle>>,
     shades: Shades,
+    measure: RefCell<Option<Measure>>,
 }
 
 impl State {
@@ -144,6 +146,17 @@ impl State {
         col.into()
     }
 
+    pub(crate) fn stops(&self, items: &[AbilityItem]) -> Stops {
+        if items.iter().all(|item| item.columns.is_none()) {
+            return Stops::default();
+        }
+
+        let mut held = self.measure.borrow_mut();
+        let measure = held.get_or_insert_with(|| Measure::new(DESCRIPTION_TEXT_SIZE));
+
+        Stops::over(items.iter().map(AbilityItem::laid), layout::TABLE_LEAD, layout::TABLE_GAP, |cell| measure.width(cell))
+    }
+
     pub(crate) fn ability_row<'a, Message: 'a>(
         &self,
         item: &AbilityItem,
@@ -151,9 +164,10 @@ impl State {
         assets: &CustomAssets,
         layout: ListLayout,
         faction: Faction,
+        stops: &Stops,
     ) -> Element<'a, Message> {
         let icon = self.icon_element(item, sheets, assets);
-        let description = container(text_with_superscript(&item.text, DESCRIPTION_TEXT_SIZE)).width(layout.width());
+        let description = container(tabled_superscript(item.laid(), DESCRIPTION_TEXT_SIZE, stops)).width(layout.width());
 
         editor::target(
             row![icon, description].spacing(8).align_y(Alignment::Center).width(layout.width()),
@@ -170,9 +184,10 @@ impl State {
         faction: Faction,
     ) -> Element<'a, Message> {
         let mut col = column![].spacing(0).width(layout.width());
+        let stops = self.stops(items);
 
         for (index, item) in items.iter().enumerate() {
-            col = col.push(self.ability_row(item, sheets, assets, layout, faction));
+            col = col.push(self.ability_row(item, sheets, assets, layout, faction, &stops));
 
             if index + 1 < items.len() {
                 col = col.push(ability_spacer(ABILITY_Y));

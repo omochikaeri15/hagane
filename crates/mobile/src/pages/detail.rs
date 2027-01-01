@@ -7,10 +7,11 @@ use tracing::{error, info};
 
 use foundry::common::files::formats::SpriteSheet;
 use foundry::common::text::superscript::{Segment, segments};
+use foundry::common::text::table;
 use foundry::systems::statblock::{self, DetailsData, Fonts, GraphData, PageFonts, StatblockData, TalentsData};
 
 use crate::pages::Context;
-use crate::{AppWindow, Line, Seg, Tone, Word, bridge, delivery};
+use crate::{AppWindow, Cell, Line, Peer, Seg, Tone, Word, bridge, delivery};
 
 const FEEDBACK_MS: u64 = 2000;
 pub const IMG015: &str = "img015";
@@ -71,18 +72,42 @@ fn words(parts: &[Segment<'_>]) -> Vec<Vec<Seg>> {
     out
 }
 
-pub fn lines(text: &str) -> ModelRc<Line> {
-    let rows: Vec<Line> = text
-        .split('\n')
-        .map(|line| {
-            let parts = segments(line);
-            let raised = parts.iter().any(|part| matches!(part, Segment::Raised(_)));
-            let words: Vec<Word> = if raised { words(&parts).into_iter().map(|segs| Word { segs: ModelRc::new(VecModel::from(segs)) }).collect() } else { Vec::new() };
-            let segs: Vec<Seg> = parts.iter().flat_map(|part| symbolized(part.body(), matches!(part, Segment::Raised(_)))).collect();
+fn spelled(cell: &str) -> ModelRc<Seg> {
+    let segs: Vec<Seg> = segments(cell).iter().flat_map(|part| symbolized(part.body(), matches!(part, Segment::Raised(_)))).collect();
 
-            Line { segs: ModelRc::new(VecModel::from(segs)), words: ModelRc::new(VecModel::from(words)) }
+    ModelRc::new(VecModel::from(segs))
+}
+
+fn line(line: &str) -> Line {
+    let parts = segments(line);
+    let raised = parts.iter().any(|part| matches!(part, Segment::Raised(_)));
+    let words: Vec<Word> = if raised { words(&parts).into_iter().map(|segs| Word { segs: ModelRc::new(VecModel::from(segs)) }).collect() } else { Vec::new() };
+    let segs: Vec<Seg> = parts.iter().flat_map(|part| symbolized(part.body(), matches!(part, Segment::Raised(_)))).collect();
+
+    Line { segs: ModelRc::new(VecModel::from(segs)), words: ModelRc::new(VecModel::from(words)), cells: ModelRc::default() }
+}
+
+fn tabled(held: &[&str], peers: &[Vec<&str>]) -> Line {
+    let last = held.len().saturating_sub(1);
+    let cells: Vec<Cell> = held
+        .iter()
+        .enumerate()
+        .map(|(at, cell)| {
+            let column: Vec<Peer> = peers.get(at).into_iter().flatten().map(|peer| Peer { segs: spelled(peer) }).collect();
+
+            Cell { segs: spelled(cell), peers: ModelRc::new(VecModel::from(column)), lead: at == 0, last: at == last }
         })
         .collect();
+
+    Line { segs: ModelRc::default(), words: ModelRc::default(), cells: ModelRc::new(VecModel::from(cells)) }
+}
+
+pub fn lines(text: &str) -> ModelRc<Line> {
+    ModelRc::new(VecModel::from(text.split('\n').map(line).collect::<Vec<_>>()))
+}
+
+pub fn laid(text: &str, peers: &[Vec<&str>]) -> ModelRc<Line> {
+    let rows: Vec<Line> = text.split('\n').map(|held| table::cells(held).map_or_else(|| line(held), |cells| tabled(&cells, peers))).collect();
 
     ModelRc::new(VecModel::from(rows))
 }

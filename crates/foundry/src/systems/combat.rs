@@ -70,11 +70,18 @@ pub struct AbilityItem {
     pub identity: Identity,
     pub icon_id: Option<usize>,
     pub text: String,
+    pub columns: Option<String>,
     pub custom_icon: CustomIcon,
     pub border_id: Option<usize>,
     pub mark: Mark,
     pub dimmed: bool,
     pub switchable: bool,
+}
+
+impl AbilityItem {
+    pub fn laid(&self) -> &str {
+        self.columns.as_deref().unwrap_or(&self.text)
+    }
 }
 
 pub type AbilityGroups = (Vec<AbilityItem>, Vec<AbilityItem>, Vec<AbilityItem>, Vec<AbilityItem>, Vec<AbilityItem>, Vec<AbilityItem>);

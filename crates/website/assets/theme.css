@@ -238,6 +238,11 @@ img { user-select: none; -webkit-user-select: none; }
 .sup-text { display: inline-block; }
 .sup-line { display: flex; align-items: flex-start; flex-wrap: wrap; }
 .sup-raised { opacity: var(--raised-alpha); margin-left: var(--raised-gap); }
+.sup-table { flex-wrap: nowrap; }
+.sup-cell { display: inline-grid; padding-right: var(--table-gap); }
+.sup-cell.lead { padding-right: var(--table-lead); }
+.sup-part { grid-area: 1 / 1; display: flex; align-items: flex-start; white-space: nowrap; }
+.sup-ghost { visibility: hidden; }
 .white { color: #fff; }
 .conjure-toggle { font-size: 11px; min-height: 24px; padding: 2px 8px; }
 .spirit-card { border-radius: 0 0 8px 8px; padding: 8px; display: inline-flex; flex-direction: column; gap: 5px; align-self: flex-start; }

@@ -410,6 +410,7 @@ fn abilities_tab(enemy: &EnemyEntry, stats: &Entity, globals: &Shared, pictures:
     let cycle = (STAT_ATK_CYCLE.get_value)(&stat_ctx);
     let lens = lens::fitted(stats, held);
     let (traits, headline_1, headline_2, body_1, body_2, footer) = lens::plain(&ctx, Pace::of(&stat_ctx), lens);
+    let columns = [abilities::shared(&body_1), abilities::shared(&body_2)];
     let measured = lens::measure(&stat_ctx, &lens::rules(&ctx.global), Foe::default(), Terms::default(), lens);
 
     rsx! {
@@ -451,11 +452,11 @@ fn abilities_tab(enemy: &EnemyEntry, stats: &Entity, globals: &Shared, pictures:
                 if !headline_2.is_empty() {
                     {abilities::icon_row(pictures, &headline_2)}
                 }
-                for items in [&body_1, &body_2] {
+                for (items, columns) in [&body_1, &body_2].into_iter().zip(&columns) {
                     if !items.is_empty() {
                         div { class: "ability-list",
                             for item in items.iter() {
-                                {abilities::ability_row(pictures, item)}
+                                {abilities::ability_row(pictures, item, columns)}
                             }
                         }
                     }

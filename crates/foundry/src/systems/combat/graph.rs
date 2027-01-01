@@ -106,7 +106,7 @@ mod tests {
     use super::*;
 
     fn item(identity: Identity) -> AbilityItem {
-        AbilityItem { identity, icon_id: None, text: String::new(), custom_icon: CustomIcon::None, border_id: None, mark: Mark::None, dimmed: false, switchable: false }
+        AbilityItem { identity, icon_id: None, text: String::new(), columns: None, custom_icon: CustomIcon::None, border_id: None, mark: Mark::None, dimmed: false, switchable: false }
     }
 
     // Only what moves the line is kept, in four groups, and a boost tied to a trait is dim until

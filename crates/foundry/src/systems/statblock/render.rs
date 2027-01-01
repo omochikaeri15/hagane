@@ -10,6 +10,7 @@ use codex::combat::Identity;
 #[cfg(feature = "disk")]
 use crate::common::assets;
 use crate::common::text::frames;
+use crate::common::text::table::{self, Stops};
 use crate::common::layout;
 use crate::common::files::formats::SpriteSheet;
 use crate::systems::combat::{AbilityItem, CustomIcon, Mark, TRAITS_PER_ROW};
@@ -110,6 +111,16 @@ pub fn build_statblock_image(
     let ability_style = SuperscriptStyle::new(ABILITY_TEXT_SIZE, COLOR_SUPERSCRIPT);
     let cell_style = SuperscriptStyle::new(CELL_TEXT_SIZE, COLOR_SUPERSCRIPT);
 
+    let tabled = data.b1.iter().chain(&data.b2).chain(data.spirit_data.iter().flat_map(|spirit| spirit.b1.iter().chain(&spirit.b2))).map(AbilityItem::laid);
+    let desk_stops = Stops::over(tabled.clone(), layout::TABLE_LEAD, layout::TABLE_GAP, |cell| measure_style.measure(line_font(cell), cell) as f32);
+    let drawn_stops = Stops::over(tabled, px(layout::TABLE_LEAD) as f32, px(layout::TABLE_GAP) as f32, |cell| ability_style.measure(line_font(cell), cell) as f32);
+    let line_width = |line: &str| -> f32 {
+        match table::cells(line) {
+            Some(held) => desk_stops.span(held.len(), held.last().map_or(0.0, |cell| measure_style.measure(line_font(cell), cell) as f32)),
+            None => measure_style.measure(line_font(line), line) as f32,
+        }
+    };
+
     let icon_row_width = |held: usize| -> f32 {
         if held == 0 { return 0.0; }
         (CONTENT_PADDING * 2.0) + (held as f32 * (ABILITY_ICON_SIZE + ICON_GAP_X)) - ICON_GAP_X
@@ -126,8 +137,8 @@ pub fn build_statblock_image(
         }
 
         for spirit_item in spirit.b1.iter().chain(spirit.b2.iter()) {
-            for line in spirit_item.text.split('\n') {
-                spirit_max = spirit_max.max(text_x + measure_style.measure(line_font(line), line) as f32);
+            for line in spirit_item.laid().split('\n') {
+                spirit_max = spirit_max.max(text_x + line_width(line));
             }
         }
 
@@ -142,8 +153,8 @@ pub fn build_statblock_image(
     let mut list_max_width = 0.0_f32;
     for item in data.b1.iter().chain(data.b2.iter()) {
         let mut max_line_width = 0.0_f32;
-        for line in item.text.split('\n') {
-            max_line_width = max_line_width.max(measure_style.measure(line_font(line), line) as f32);
+        for line in item.laid().split('\n') {
+            max_line_width = max_line_width.max(line_width(line));
         }
 
         let mut container_width =
@@ -248,7 +259,17 @@ pub fn build_statblock_image(
         let mut line_y = icon_y + (icon_size - block_height) / 2;
 
         for line in lines {
-            ability_style.draw(canvas_image, COLOR_TEXT, icon_x + icon_size + text_gap_x, line_y + ability_offset, line_font(line), line);
+            let (left, top) = (icon_x + icon_size + text_gap_x, line_y + ability_offset);
+
+            match table::cells(line) {
+                Some(held) => {
+                    for (column, cell) in held.into_iter().enumerate() {
+                        ability_style.draw(canvas_image, COLOR_TEXT, left + drawn_stops.left(column).round() as i32, top, line_font(cell), cell);
+                    }
+                }
+                None => ability_style.draw(canvas_image, COLOR_TEXT, left, top, line_font(line), line),
+            }
+
             line_y += ability_line_height;
         }
     };
@@ -269,11 +290,11 @@ pub fn build_statblock_image(
         let mut current_y = start_y;
         for (index, spirit_item) in spirit_items.iter().enumerate() {
             let icon_surface = get_icon_image(spirit_item, layers, &custom_assets, icon_size as u32);
-            let icon_y = current_y + overflow_padding(&spirit_item.text);
+            let icon_y = current_y + overflow_padding(spirit_item.laid());
             image::imageops::overlay(spirit_image, &icon_surface, start_x_absolute as i64, icon_y as i64);
 
-            draw_text_block(spirit_image, &spirit_item.text, start_x_absolute, icon_y);
-            current_y += row_height(&spirit_item.text);
+            draw_text_block(spirit_image, spirit_item.laid(), start_x_absolute, icon_y);
+            current_y += row_height(spirit_item.laid());
             if index < spirit_items.len() - 1 { current_y += icon_gap_y; }
         }
         current_y
@@ -305,7 +326,7 @@ pub fn build_statblock_image(
             let calc_list_height = |items: &[AbilityItem]| -> i32 {
                 let gaps = (items.len() as i32 - 1).max(0) * icon_gap_y;
 
-                items.iter().map(|list_item| row_height(&list_item.text)).sum::<i32>() + gaps
+                items.iter().map(|list_item| row_height(list_item.laid())).sum::<i32>() + gaps
             };
             if !spirit.b1.is_empty() { final_panel_height += calc_list_height(&spirit.b1); }
             if !spirit.b1.is_empty() && !spirit.b2.is_empty() { final_panel_height += icon_gap_y; }
@@ -319,7 +340,7 @@ pub fn build_statblock_image(
         draw_bottom_rounded_rect_mut(canvas_image, spirit_rect, px(RADIUS_LG), COLOR_CARD);
 
         let mut current_y_offset = card_inner_y + card_padding;
-        let area_item = AbilityItem { identity: Identity::AreaAttack, icon_id: spirit.area_icon, border_id: None, custom_icon: CustomIcon::None, text: String::new(), mark: Mark::None, dimmed: false, switchable: false };
+        let area_item = AbilityItem { identity: Identity::AreaAttack, icon_id: spirit.area_icon, border_id: None, columns: None, custom_icon: CustomIcon::None, text: String::new(), mark: Mark::None, dimmed: false, switchable: false };
         let area_icon = get_icon_image(&area_item, layers, &custom_assets, icon_size as u32);
         let area_icon_y = current_y_offset + overflow_padding(&spirit.dmg_text);
         image::imageops::overlay(canvas_image, &area_icon, start_x_absolute as i64, area_icon_y as i64);
@@ -351,11 +372,11 @@ pub fn build_statblock_image(
         let mut current_y = start_y;
         for (index, item) in items.iter().enumerate() {
             let icon_surface = get_icon_image(item, layers, &custom_assets, icon_size as u32);
-            let icon_y = current_y + overflow_padding(&item.text);
+            let icon_y = current_y + overflow_padding(item.laid());
             image::imageops::overlay(canvas_image, &icon_surface, padding as i64, icon_y as i64);
 
-            draw_text_block(canvas_image, &item.text, padding, icon_y);
-            current_y += row_height(&item.text);
+            draw_text_block(canvas_image, item.laid(), padding, icon_y);
+            current_y += row_height(item.laid());
 
             if item.identity == Identity::Conjure
                 && let Some(spirit) = &data.spirit_data {

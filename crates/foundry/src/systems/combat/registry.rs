@@ -10,7 +10,7 @@ use codex::chapter::treasure::TraitBonus;
 use codex::files::{img015, Param};
 use serde::{Deserialize, Serialize};
 
-use crate::common::text::{decimal::trimmed, frames};
+use crate::common::text::{decimal::trimmed, frames, table};
 use crate::systems::combat::lens::Lens;
 use crate::systems::combat::{Bodies, CustomIcon, NameBook};
 use crate::systems::treasure::Bonus;
@@ -444,39 +444,19 @@ fn fmt_effective_range(stats: &Entity, target: Body) -> String {
         range_strings.truncate(1);
     }
 
-    let label_prefix = if range_strings.len() > 1 { "Range split" } else { "Effective Range" };
+    let reach = if range_strings.len() > 1 { table::row("Range", &range_strings) } else { format!("Effective Range {}", range_strings.join(" / ")) };
     let opposing_base = pick(stats.faction, "Enemy Base", "Cat Base");
 
-    format!("{} {}\nStands at {} Range relative to {}", label_prefix, range_strings.join(" / "), primary_anchor, opposing_base)
+    format!("{reach}\nStands at {primary_anchor} Range from {opposing_base}")
 }
 
 fn fmt_multihit(stats: &Entity, magnification: Magnification, treasure: &Bonus) -> String {
-    let scale = |damage: i32| treasure.scaled(stats, damage, magnification.attack, magnification.crown);
+    let hits = if stats.strike_frames().len() > 2 { 3 } else { 2 };
+    let damages: Vec<String> = [stats.attack_1_damage, stats.attack_2_damage, stats.attack_3_damage].into_iter().take(hits).map(|damage| treasure.scaled(stats, damage, magnification.attack, magnification.crown).to_string()).collect();
+    let timings: Vec<String> = [stats.time_until_attack_1, stats.time_until_attack_2, stats.time_until_attack_3].into_iter().take(hits).map(fmt_time).collect();
+    let flags: Vec<&str> = [stats.attack_1_abilities, stats.attack_2_abilities, stats.attack_3_abilities].into_iter().take(hits).map(|held| if held > 0 { "True" } else { "False" }).collect();
 
-    let ability_flag_1 = if stats.attack_1_abilities > 0 { "True" } else { "False" };
-    let ability_flag_2 = if stats.attack_2_abilities > 0 { "True" } else { "False" };
-    let triple = stats.strike_frames().len() > 2;
-    let ability_flag_3 = if !triple {
-        ""
-    } else if stats.attack_3_abilities > 0 {
-        " / True"
-    } else {
-        " / False"
-    };
-
-    let damage_string = if triple {
-        format!("{} / {} / {}", scale(stats.attack_1_damage), scale(stats.attack_2_damage), scale(stats.attack_3_damage))
-    } else {
-        format!("{} / {}", scale(stats.attack_1_damage), scale(stats.attack_2_damage))
-    };
-
-    let timing_string = if triple {
-        format!("{} / {} / {}", fmt_time(stats.time_until_attack_1), fmt_time(stats.time_until_attack_2), fmt_time(stats.time_until_attack_3))
-    } else {
-        format!("{} / {}", fmt_time(stats.time_until_attack_1), fmt_time(stats.time_until_attack_2))
-    };
-
-    format!("Damage split {}\nTiming split {}\nAbility split {} / {}{}", damage_string, timing_string, ability_flag_1, ability_flag_2, ability_flag_3)
+    format!("{}\n{}\n{}", table::row("Damage", &damages), table::row("Timing", &timings), table::row("Ability", &flags))
 }
 
 fn fmt_resistance_groups(base_description: &str, groups: HashMap<i32, Vec<&str>>) -> String {
@@ -1057,14 +1037,14 @@ pub fn get_display_def(identity: Identity) -> AbilityDisplayDef {
             fallback: "Wave",
             stock: AbilityIcon::None,
             group: DisplayGroup::Body1,
-            formatter: |ctx| format!("{}% Chance to create a Level {} {}\nReaches {} Range", finite(ctx.value), ctx.stats.wave_level, named(ctx, Identity::WaveAttack), ctx.stats.wave_reach()),
+            formatter: |ctx| format!("{}% Chance to create a {}\nLevel {} reaching {} Range", finite(ctx.value), named(ctx, Identity::WaveAttack), ctx.stats.wave_level, ctx.stats.wave_reach()),
         },
         Identity::MiniWave => AbilityDisplayDef {
             name: "Mini-Wave",
             fallback: "MiniW",
             stock: AbilityIcon::None,
             group: DisplayGroup::Body1,
-            formatter: |ctx| format!("{}% Chance to create a Level {} {}\nReaches {} Range", finite(ctx.value), ctx.stats.wave_level, named(ctx, Identity::MiniWave), ctx.stats.wave_reach()),
+            formatter: |ctx| format!("{}% Chance to create a {}\nLevel {} reaching {} Range", finite(ctx.value), named(ctx, Identity::MiniWave), ctx.stats.wave_level, ctx.stats.wave_reach()),
         },
         Identity::SurgeAttack => AbilityDisplayDef {
             name: "Surge Attack",
@@ -1072,10 +1052,10 @@ pub fn get_display_def(identity: Identity) -> AbilityDisplayDef {
             stock: AbilityIcon::None,
             group: DisplayGroup::Body1,
             formatter: |ctx| format!(
-                "{}% Chance to create a Level {} {}\n{} Range",
+                "{}% Chance to create a {}\nLevel {} {} Range",
                 finite(ctx.value),
-                ctx.stats.surge_level,
                 named(ctx, Identity::SurgeAttack),
+                ctx.stats.surge_level,
                 fmt_spawn_range(ctx.stats.surge_spawn_anchor, ctx.stats.surge_spawn_span)
             ),
         },
@@ -1085,10 +1065,10 @@ pub fn get_display_def(identity: Identity) -> AbilityDisplayDef {
             stock: AbilityIcon::None,
             group: DisplayGroup::Body1,
             formatter: |ctx| format!(
-                "{}% Chance to create a Level {} {}\n{} Range",
+                "{}% Chance to create a {}\nLevel {} {} Range",
                 finite(ctx.value),
-                ctx.stats.surge_level,
                 named(ctx, Identity::MiniSurge),
+                ctx.stats.surge_level,
                 fmt_spawn_range(ctx.stats.surge_spawn_anchor, ctx.stats.surge_spawn_span)
             ),
         },
@@ -1098,10 +1078,10 @@ pub fn get_display_def(identity: Identity) -> AbilityDisplayDef {
             stock: AbilityIcon::None,
             group: DisplayGroup::Body1,
             formatter: |ctx| format!(
-                "{}% Chance to create a Level {} {}\n{} Range upon death",
+                "{}% Chance to create a {}\nLevel {} {} Range",
                 finite(ctx.value),
-                ctx.stats.death_surge_level,
                 named(ctx, Identity::DeathSurge),
+                ctx.stats.death_surge_level,
                 fmt_spawn_range(ctx.stats.death_surge_spawn_anchor, ctx.stats.death_surge_spawn_span)
             ),
         },
@@ -1129,7 +1109,7 @@ pub fn get_display_def(identity: Identity) -> AbilityDisplayDef {
             fallback: "Crit",
             stock: AbilityIcon::None,
             group: DisplayGroup::Body1,
-            formatter: |ctx| format!("{}% Chance to {} dealing +100% Damage\nBypasses {} resistance", finite(ctx.value), named(ctx, Identity::CriticalHit), trait_of(ctx, Identity::TraitMetal)),
+            formatter: |ctx| format!("{}% Chance to {}\ndealing +100% Damage", finite(ctx.value), named(ctx, Identity::CriticalHit)),
         },
         Identity::Strengthen => AbilityDisplayDef {
             name: "Strengthen",
@@ -1184,9 +1164,9 @@ pub fn get_display_def(identity: Identity) -> AbilityDisplayDef {
                 let shield = named(ctx, Identity::AkuShield);
 
                 if ctx.stats.shield_regen > 0 {
-                    format!("Has a {} with {} HP\n{} regenerates {}% HP when knocked back", shield, scaled_hp, shield, ctx.stats.shield_regen)
+                    format!("Has an {} with {} HP\nRegenerates {}% HP when knocked back", shield, scaled_hp, ctx.stats.shield_regen)
                 } else {
-                    format!("Has a {} with {} HP", shield, scaled_hp)
+                    format!("Has an {} with {} HP", shield, scaled_hp)
                 }
             },
         },
@@ -1203,7 +1183,7 @@ pub fn get_display_def(identity: Identity) -> AbilityDisplayDef {
             stock: AbilityIcon::Custom(CustomIcon::Revive),
             group: DisplayGroup::Body2,
             formatter: |ctx| format!(
-                "Revives {} with {}% HP after {} \nDoesn't revive after {}",
+                "Revives {} with {}% HP after {}\nStays dead when killed by {}",
                 fmt_count(ctx.value),
                 ctx.stats.revive_hp,
                 fmt_time(ctx.stats.revive_time),
@@ -1215,14 +1195,14 @@ pub fn get_display_def(identity: Identity) -> AbilityDisplayDef {
             fallback: "Toxic",
             stock: AbilityIcon::None,
             group: DisplayGroup::Body2,
-            formatter: |ctx| format!("{}% Chance to deal {}% of a\nCat's Max HP in additional damage", finite(ctx.value), ctx.stats.toxic_damage),
+            formatter: |ctx| format!("{}% Chance to remove {}% of a Cat's Max HP", finite(ctx.value), ctx.stats.toxic_damage),
         },
         Identity::Drain => AbilityDisplayDef {
             name: "Drain",
             fallback: "Drain",
             stock: AbilityIcon::None,
             group: DisplayGroup::Body2,
-            formatter: |ctx| format!("{}% Chance to extend\nongoing Cat cooldown by {}%", finite(ctx.value), ctx.stats.drain_percent),
+            formatter: |ctx| format!("{}% Chance to remove {}% of a Cat's cooldown progress", finite(ctx.value), ctx.stats.drain_percent),
         },
         Identity::Dodge => AbilityDisplayDef {
             name: "Dodge",
@@ -1230,8 +1210,8 @@ pub fn get_display_def(identity: Identity) -> AbilityDisplayDef {
             stock: AbilityIcon::None,
             group: DisplayGroup::Body2,
             formatter: |ctx| {
-                let dodged = pick(ctx.stats.faction, ctx.target, "attacks");
-                format!("{}% Chance to {} against {}\nfor {}", finite(ctx.value), named(ctx, Identity::Dodge), dodged, fruit_time(ctx, Identity::Dodge))
+                let dodged = pick(ctx.stats.faction, ctx.target, "any attack");
+                format!("{}% Chance to {}\nagainst {} for {}", finite(ctx.value), named(ctx, Identity::Dodge), dodged, fruit_time(ctx, Identity::Dodge))
             },
         },
         Identity::BehemothDodge => AbilityDisplayDef {
@@ -1239,7 +1219,7 @@ pub fn get_display_def(identity: Identity) -> AbilityDisplayDef {
             fallback: "BDodge",
             stock: AbilityIcon::Custom(CustomIcon::BehemothDodge),
             group: DisplayGroup::Body2,
-            formatter: |ctx| format!("{}% Chance to {} against {}\nfor {}", finite(ctx.value), named(ctx, Identity::Dodge), ctx.names.trait_plural(Identity::TraitBehemoth), fmt_time(ctx.duration)),
+            formatter: |ctx| format!("{}% Chance to {}\nagainst {} for {}", finite(ctx.value), named(ctx, Identity::Dodge), ctx.names.trait_plural(Identity::TraitBehemoth), fmt_time(ctx.duration)),
         },
         Identity::RechargeCut => AbilityDisplayDef {
             name: "Shortened Cooldown",
@@ -1324,13 +1304,13 @@ pub fn get_display_def(identity: Identity) -> AbilityDisplayDef {
             stock: AbilityIcon::None,
             group: DisplayGroup::Body2,
             formatter: |ctx| format!(
-                "{}% Chance to {} {}\nto {}% Attack Power for {}{}",
+                "{}% Chance to {} {} to {}%\nfor {}{}",
                 finite(ctx.value),
                 named(ctx, Identity::Weaken),
                 ctx.target,
                 ctx.stats.weaken_to,
                 fruit_time(ctx, Identity::Weaken),
-                uptime(ctx, Identity::Weaken, "\n")
+                uptime(ctx, Identity::Weaken, " ")
             ),
         },
         Identity::Freeze => AbilityDisplayDef {
@@ -1844,9 +1824,9 @@ mod control_tests {
         let unit = Entity { standing_range: 200, hitbox_width: 999, time_until_attack_1: 5, time_until_attack_2: 9, long_distance_2_flag: 1, long_distance_2_anchor: 300, long_distance_2_span: 100, ..Entity::default() };
         let foe = Entity { faction: Faction::Enemy, ..unit.clone() };
 
-        assert!(fmt_effective_range(&unit, Body { position: 0, width: 320 }).starts_with("Range split -320~200 / 300~400"));
-        assert!(fmt_effective_range(&unit, Body { position: 40, width: 100 }).starts_with("Range split -100~190 / 300~400"));
-        assert!(fmt_effective_range(&foe, Body { position: 0, width: 100 }).starts_with("Range split -100~200 / 300~400"));
+        assert!(super::table::parted(fmt_effective_range(&unit, Body { position: 0, width: 320 })).0.starts_with("Range split -320~200 / 300~400"));
+        assert!(super::table::parted(fmt_effective_range(&unit, Body { position: 40, width: 100 })).0.starts_with("Range split -100~190 / 300~400"));
+        assert!(super::table::parted(fmt_effective_range(&foe, Body { position: 0, width: 100 })).0.starts_with("Range split -100~200 / 300~400"));
         assert_eq!(read_band(&Entity { long_distance_2_flag: 0, ..unit }, Body { position: 0, width: 64 }), Some("-64~200".to_owned()));
     }
 
@@ -1962,7 +1942,7 @@ mod control_tests {
         assert!(said(Identity::Freeze, &cat, None).ends_with("for 3.00s^90f"));
 
         let weakener = Entity { weaken_chance: 100, freeze_duration: 90, weaken_to: 50, ..cat.clone() };
-        assert!(paced(Identity::Weaken, &weakener, None, rhythm(300)).ends_with("to 50% Attack Power for 3.00s^90f\nwith 29.7% uptime"), "Weaken's line is long enough already");
+        assert!(paced(Identity::Weaken, &weakener, None, rhythm(300)).ends_with("Red to 50%\nfor 3.00s^90f with 29.7% uptime"), "Weaken names its percent on the first line, so its second reads like Freeze's");
         assert_eq!((super::percent(0.9996), super::percent(0.0004), super::percent(0.0)), ("99.9%".to_owned(), "0.1%".to_owned(), "0%".to_owned()));
     }
 }

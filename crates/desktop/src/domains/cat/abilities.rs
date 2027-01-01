@@ -143,6 +143,7 @@ impl State {
         layout: ListLayout,
     ) -> Element<'a, Message> {
         let mut col = column![].spacing(0).width(layout.width());
+        let stops = self.shared.stops(items);
 
         for (index, item) in items.iter().enumerate() {
             let is_conjure = item.identity == Identity::Conjure;
@@ -150,7 +151,7 @@ impl State {
             let item_row = if is_conjure {
                 self.conjure_row(item, spirit, sheets, assets, settings)
             } else {
-                let row = self.shared.ability_row(item, sheets, assets, layout, Faction::Cat);
+                let row = self.shared.ability_row(item, sheets, assets, layout, Faction::Cat, &stops);
 
                 if item.switchable { button(row).padding(0).style(button::text).on_press((spirit.pick)(item.identity)).into() } else { row }
             };

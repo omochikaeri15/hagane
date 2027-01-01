@@ -420,7 +420,7 @@ mod tests {
     // Groups share a line with a rule between them, and a group that does not fit moves down whole.
     #[test]
     fn a_group_that_does_not_fit_wraps_whole() {
-        let item = AbilityItem { identity: Identity::CriticalHit, icon_id: None, text: String::new(), custom_icon: CustomIcon::None, border_id: None, mark: Mark::None, dimmed: false, switchable: false };
+        let item = AbilityItem { identity: Identity::CriticalHit, icon_id: None, text: String::new(), columns: None, custom_icon: CustomIcon::None, border_id: None, mark: Mark::None, dimmed: false, switchable: false };
         let (short, long) = (vec![item.clone(); 3], vec![item.clone(); 6]);
         let read = |rack: &Rack<'_>| rack.lines(Rack::run(TRAITS_PER_ROW)).iter().map(|line| (line.iter().filter(|(_, held)| held.is_some()).count(), line.iter().filter(|(_, held)| held.is_none()).count())).collect::<Vec<_>>();
 

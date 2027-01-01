@@ -40,7 +40,7 @@ pub(crate) use sideways::Sideways;
 pub(crate) use slider::Slider;
 pub(crate) use stat_grid::{StatFrames, StatHeader, StatValue, span};
 pub(crate) use status::{HALTED, Halted, Status};
-pub(crate) use superscript::Superscript;
+pub(crate) use superscript::{Peers, Superscript, peers};
 pub(crate) use tip::Tip;
 pub(crate) use toggle::Toggle;
 

@@ -126,3 +126,6 @@ pub const ORB_TAG_HEIGHT: f32 = 16.0;
 pub const RAISED_SHRINK: f32 = 3.0;
 pub const RAISED_GAP: f32 = 1.25;
 pub const RAISED_ALPHA: f32 = 0.7;
+
+pub const TABLE_LEAD: f32 = 11.0;
+pub const TABLE_GAP: f32 = 13.0;

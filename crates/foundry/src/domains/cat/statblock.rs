@@ -128,7 +128,7 @@ pub fn talents(subject: Subject<'_>) -> Option<TalentsData> {
             let picture = group.name_image();
 
             TalentCard {
-                item: AbilityItem { identity: known.map_or(Identity::Unknown, |def| def.identity), icon_id, text: name, custom_icon, border_id: None, mark: Mark::None, dimmed: false, switchable: false },
+                item: AbilityItem { identity: known.map_or(Identity::Unknown, |def| def.identity), icon_id, text: name, columns: None, custom_icon, border_id: None, mark: Mark::None, dimmed: false, switchable: false },
                 plate: (picture > 0).then(|| vfs.find(&format!("Skill_name_{picture:03}.png"))).flatten().map(|path| vfs.source(&path)),
                 description: talent_logic::describe(group, &descriptions, &combo_names),
                 ultra: group.is_ultra(),
@@ -302,7 +302,7 @@ fn unraised(subject: &Subject<'_>) -> Vec<AbilityItem> {
                 AbilityIcon::None => (None, CustomIcon::None),
             };
 
-            AbilityItem { identity, icon_id, text: subject.global.names.ability(identity, Faction::Cat).to_owned(), custom_icon, border_id: None, mark: Mark::None, dimmed: true, switchable: false }
+            AbilityItem { identity, icon_id, text: subject.global.names.ability(identity, Faction::Cat).to_owned(), columns: None, custom_icon, border_id: None, mark: Mark::None, dimmed: true, switchable: false }
         })
         .collect()
 }

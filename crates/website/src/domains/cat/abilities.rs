@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use dioxus::prelude::*;
 
 use codex::combat::{Foe, Identity, Mode, Switches};
@@ -16,7 +18,7 @@ use foundry::systems::treasure::Bonus;
 
 use crate::systems::context::{self, Shared};
 use crate::systems::images::{self, Pictures};
-use crate::widget::{FitWidth, StatFrames, StatHeader, StatValue, Superscript, Tip, span};
+use crate::widget::{FitWidth, Peers, StatFrames, StatHeader, StatValue, Superscript, Tip, peers, span};
 
 use super::icons::{self, ICON_SIZE, IMG015};
 use super::{Picked, state};
@@ -68,6 +70,7 @@ pub(crate) fn Abilities(selected: Picked, globals: Shared) -> Element {
     let conjure_open = state.conjure_expanded.read().get(&cat.id).copied().unwrap_or(settings.read().cat_data.expand_spirit_details);
     let felt = versus::felt(&ctx, &stat_ctx, versus.unwrap_or_default(), lens, conjure_open);
     let cat_id = cat.id;
+    let columns = [shared(&body_1), shared(&body_2)];
 
     rsx! {
         FitWidth { natural: span(STAT_COLUMNS),
@@ -85,7 +88,7 @@ pub(crate) fn Abilities(selected: Picked, globals: Shared) -> Element {
                 if !headline_2.is_empty() {
                     {icon_row(&pictures, &headline_2)}
                 }
-                for items in [&body_1, &body_2] {
+                for (items, columns) in [&body_1, &body_2].into_iter().zip(&columns) {
                     if !items.is_empty() {
                         div { class: "ability-list",
                             for item in items.iter() {
@@ -106,9 +109,9 @@ pub(crate) fn Abilities(selected: Picked, globals: Shared) -> Element {
                                         {spirit_card(&pictures, &globals, Spirited { treasure: &treasure, conjure_id, curve: cat.curve.as_ref(), level, foe: versus, lens, switches: state.spirit })}
                                     }
                                 } else if item.switchable {
-                                    {switch_row(&pictures, item, state.switches, lens.mode)}
+                                    {switch_row(&pictures, item, columns, state.switches, lens.mode)}
                                 } else {
-                                    {ability_row(&pictures, item)}
+                                    {ability_row(&pictures, item, columns)}
                                 }
                             }
                         }
@@ -233,7 +236,7 @@ fn pick_chunk(pictures: &Pictures, items: &[AbilityItem], mut foe: Signal<Foe>) 
     }
 }
 
-fn switch_row(pictures: &Pictures, item: &AbilityItem, mut switches: Signal<Switches>, mode: Mode) -> Element {
+fn switch_row(pictures: &Pictures, item: &AbilityItem, columns: &Peers, mut switches: Signal<Switches>, mode: Mode) -> Element {
     let switch = lens::switch_of(item.identity);
 
     rsx! {
@@ -246,16 +249,20 @@ fn switch_row(pictures: &Pictures, item: &AbilityItem, mut switches: Signal<Swit
                     switches.set(flipped);
                 }
             },
-            {ability_row(pictures, item)}
+            {ability_row(pictures, item, columns)}
         }
     }
 }
 
-pub(crate) fn ability_row(pictures: &Pictures, item: &AbilityItem) -> Element {
+pub(crate) fn shared(items: &[AbilityItem]) -> Peers {
+    peers(items.iter().filter(|item| item.columns.is_some()).map(AbilityItem::laid))
+}
+
+pub(crate) fn ability_row(pictures: &Pictures, item: &AbilityItem, columns: &Peers) -> Element {
     rsx! {
         div { class: "ability-row",
             {shown_icon(pictures, item)}
-            Superscript { text: item.text.clone(), size: DESCRIPTION_TEXT_SIZE }
+            Superscript { text: item.laid().to_owned(), size: DESCRIPTION_TEXT_SIZE, peers: Rc::clone(columns) }
         }
     }
 }
@@ -289,6 +296,7 @@ fn spirit_card(pictures: &Pictures, globals: &Shared, spirited: Spirited<'_>) ->
         is_conjure_unit: true,
     };
     let (traits, headline_1, headline_2, body_1, body_2, footer) = versus::spirit_abilities(&ctx, foe, lens);
+    let columns = [shared(&body_1), shared(&body_2)];
     let area = match globals.0.names.icon(Identity::AreaAttack) {
         AbilityIcon::Standard(cut) => icons::sheet_url(pictures, IMG015, cut),
         AbilityIcon::Custom(_) | AbilityIcon::None => None,
@@ -310,14 +318,14 @@ fn spirit_card(pictures: &Pictures, globals: &Shared, spirited: Spirited<'_>) ->
             if !headline_2.is_empty() {
                 {icon_row(pictures, &headline_2)}
             }
-            for items in [&body_1, &body_2] {
+            for (items, columns) in [&body_1, &body_2].into_iter().zip(&columns) {
                 if !items.is_empty() {
                     div { class: "ability-list",
                         for item in items.iter() {
                             if item.switchable {
-                                {switch_row(pictures, item, switches, lens.mode)}
+                                {switch_row(pictures, item, columns, switches, lens.mode)}
                             } else {
-                                {ability_row(pictures, item)}
+                                {ability_row(pictures, item, columns)}
                             }
                         }
                     }
