@@ -4,4 +4,4 @@ Changes:
 
 Bug Fixes:
 - Fixed a minor visual bug where some UI elements persist and overlay ontop of a battle.
-- Fixed a big that caused talent orbs to render without a tint.
+- Fixed a bug that caused talent orbs to render without a tint.
