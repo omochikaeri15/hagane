@@ -243,7 +243,7 @@ mod tests {
 
         assert_eq!(said(7, true), "<#7> isn't a text channel in this server");
         assert_eq!(said(2, true), "You need Manage Webhooks in <#2> to change its notices");
-        assert_eq!(said(3, true), "I can't post in <#3>. I need View Channel, Send Messages and Embed Links there");
+        assert_eq!(said(3, true), "I can't post in <#3>. I need View Channel, Send Messages, and Embed Links there");
         assert!(board.of(9).is_empty(), "nothing above was allowed to change anything");
         assert_eq!(matching(spots.iter().collect(), "read").iter().map(|spot| spot.id).collect::<Vec<u64>>(), [3]);
         assert_eq!(brief(&["a".repeat(1000), "b".repeat(1000), "c".to_owned()]), format!("{}\n…and 2 more", "a".repeat(1000)));

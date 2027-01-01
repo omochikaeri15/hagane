@@ -33,9 +33,9 @@ pub(crate) struct Stats {
     pub(crate) orbs: Vec<OrbAsk>,
 }
 
-pub(super) const STATS_HINT: &str = "`stats` (`s`) takes base, avg or max, or b, a or m";
+pub(super) const STATS_HINT: &str = "`stats` (`s`) takes base, avg, or max, or b, a, or m";
 pub(super) const LEVEL_HINT: &str = "`--level` (`-l`) takes a level like `50` or `50+70`, or `max`";
-pub(super) const MAGNIFICATION_HINT: &str = "`--magnification` (`-m`) takes a percentage like `400`, `400%` or `400%/200%`, or `max`";
+pub(super) const MAGNIFICATION_HINT: &str = "`--magnification` (`-m`) takes a percentage like `400`, `400%`, or `400%/200%`, or `max`";
 pub(crate) const MAX: &str = "max";
 
 fn orb_token(token: &str, next: Option<&&str>) -> Option<(Option<usize>, usize)> {

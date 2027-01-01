@@ -3,13 +3,13 @@ use crate::store::update::Line;
 use super::{Page, crown_flag, form_flag, form_value, is_flag, level_of, lower, magnification_of, spelled};
 use super::stats::MAX;
 
-const UPDATE_HINT: &str = "`update` takes `cats` (`c`), `forms` (`f`), `talents` (`t`), `enemies` (`e`), `story` (`s`) or `all` (`a`)";
+const UPDATE_HINT: &str = "`update` takes `cats` (`c`), `forms` (`f`), `talents` (`t`), `enemies` (`e`), `story` (`s`), or `all` (`a`)";
 const FORM_HINT: &str = "`--form` (`-f`) takes 1-4, n e t u, f c s u, or Normal, Evolved, True, Ultra";
 const LEVEL_HINT: &str = "`--level` (`-l`) takes a level like `50` or `50+70`, or `max`";
-const PAGE_HINT: &str = "`--page` (`-p`) takes `abilities` (`a`), `graph` (`g`), `talents` (`t`) or `details` (`d`)";
-const ENEMY_PAGE_HINT: &str = "`--page` (`-p`) takes `abilities` (`a`), `graph` (`g`) or `description` (`d`)";
-const TALENTS_HINT: &str = "`--talents` (`-t`) takes `all` (`a`), `standard` (`s`), `ultra` (`u`) or `none` (`n`)";
-const MAGNIFICATION_HINT: &str = "`--magnification` (`-m`) takes a percentage like `400`, `400%` or `400%/200%`, or `max`";
+const PAGE_HINT: &str = "`--page` (`-p`) takes `abilities` (`a`), `graph` (`g`), `talents` (`t`), or `details` (`d`)";
+const ENEMY_PAGE_HINT: &str = "`--page` (`-p`) takes `abilities` (`a`), `graph` (`g`), or `description` (`d`)";
+const TALENTS_HINT: &str = "`--talents` (`-t`) takes `all` (`a`), `standard` (`s`), `ultra` (`u`), or `none` (`n`)";
+const MAGNIFICATION_HINT: &str = "`--magnification` (`-m`) takes a percentage like `400`, `400%`, or `400%/200%`, or `max`";
 const CROWN_HINT: &str = "`--crown` (`-c`) takes 1 to 4, or nothing for the highest new crown";
 const REGION_HINT: &str = "`--region` (`-r`) takes `jp` (`ja`, `japan`) or `global` (`gl`, `en`, `kr`, `tw`)";
 const ALL_HINT: &str = "`all` only takes `--region` (`-r`)";

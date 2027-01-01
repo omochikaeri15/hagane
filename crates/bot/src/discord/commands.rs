@@ -121,7 +121,7 @@ pub(super) async fn map(ctx: Context<'_>, #[description = "A map's name or ID li
 }
 
 #[poise::command(slash_command, prefix_command, install_context = "Guild|User", interaction_context = "Guild|BotDm|PrivateChannel", aliases("bg", "b"))]
-pub(super) async fn background(ctx: Context<'_>, #[description = "ID or stage name, then --seed, --range, --offset, --dimensions or --format"] #[rest] request: Option<String>) -> Result<(), Error> {
+pub(super) async fn background(ctx: Context<'_>, #[description = "ID or stage name, then --seed, --range, --offset, --dimensions, or --format"] #[rest] request: Option<String>) -> Result<(), Error> {
     asked(Voice::Command(ctx), Scope::Backdrop, request.as_deref().unwrap_or_default()).await
 }
 
@@ -131,17 +131,17 @@ pub(super) async fn audio(ctx: Context<'_>, #[description = "A track's ID like 5
 }
 
 #[poise::command(slash_command, prefix_command, install_context = "Guild|User", interaction_context = "Guild|BotDm|PrivateChannel", aliases("t"))]
-pub(super) async fn transmute(ctx: Context<'_>, #[description = "A lineup's PNG, YAML or WikiText file"] file: Option<serenity::Attachment>, #[description = "png, yaml or wikitext, then --text to get it as a message"] #[rest] request: Option<String>) -> Result<(), Error> {
+pub(super) async fn transmute(ctx: Context<'_>, #[description = "A lineup's PNG, YAML, or WikiText file"] file: Option<serenity::Attachment>, #[description = "png, yaml, or wikitext, then --text to get it as a message"] #[rest] request: Option<String>) -> Result<(), Error> {
     transmuted(ctx, file.as_ref(), request.as_deref().unwrap_or_default()).await
 }
 
 #[poise::command(slash_command, prefix_command, install_context = "Guild|User", interaction_context = "Guild|BotDm|PrivateChannel", aliases("p"))]
-pub(super) async fn popular(ctx: Context<'_>, #[description = "A name for its rank, or cat, enemy, stage or audio for a list"] #[rest] request: Option<String>) -> Result<(), Error> {
+pub(super) async fn popular(ctx: Context<'_>, #[description = "A name for its rank, or cat, enemy, stage, or audio for a list"] #[rest] request: Option<String>) -> Result<(), Error> {
     rank(ctx, request.as_deref()).await
 }
 
 #[poise::command(slash_command, prefix_command, install_context = "Guild|User", interaction_context = "Guild|BotDm|PrivateChannel", aliases("f"))]
-pub(super) async fn feed(ctx: Context<'_>, #[description = "set or remove, then website, bot, status, leaks, all, en, jp, kr or tw, then a channel"] #[rest] request: Option<String>) -> Result<(), Error> {
+pub(super) async fn feed(ctx: Context<'_>, #[description = "set or remove, then website, bot, status, leaks, all, en, jp, kr, or tw, then a channel"] #[rest] request: Option<String>) -> Result<(), Error> {
     serve(Voice::Command(ctx), request.as_deref().unwrap_or_default()).await
 }
 

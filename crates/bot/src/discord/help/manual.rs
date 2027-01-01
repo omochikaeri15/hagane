@@ -106,7 +106,7 @@ fn cat() -> Vec<Part> {
         Part::named("versus", "Versus", "Versus (-v)", "Versus Mode: the card against what you name after `--versus`. Hitpoints become what it takes to kill the cat, non-crit hits deal 1 to Metal, and a Sage cuts crowd control unless the cat has Sage Slayer. Outlines: green works, red doesn't or holds the cat back, orange has nothing for that trait, half and half works partly.")
             .flags(&[VERSUS_ON, VERSUS_OFF])
             .keywords(&[
-                ("Traits", "`red`, `black metal`, and so on. `targets` is every trait the cat has something for, and `traits`, `subtraits`, `all`, and `none` work too."),
+                ("Traits", "`red`, `dark metal`, and so on. `targets` is every trait the cat has something for, and `traits`, `subtraits`, `all`, and `none` work too."),
                 ("An enemy", "Anything that is not a trait is looked up as an enemy, like `teacher bear`."),
                 HITS,
                 ("`stats` (`s`)", "`base`, `avg`, or `max` (`b`, `a`, `m`). Avg averages procs in, and Max lands them all plus Strengthen, the kill boost, and Weaken on a targeted foe."),
@@ -115,7 +115,7 @@ fn cat() -> Vec<Part> {
                 ("`orb:` (`o:`)", "Turns on an orb the cat is wearing by its name, like `o:berserker` or `o:cash back`."),
                 ASK,
             ])
-            .examples(&["hg!c 25 -v red", "hg!c 25 -v red relic hits all stats base", "hg!c bahamut cat -v teacher bear", "hg!c 441 -v black strengthen", "hg!c 728 -v c:weaken"]),
+            .examples(&["hg!c 25 -v red", "hg!c 25 -v red relic hits all stats base", "hg!c bahamut cat -v teacher bear", "hg!c 441 -v dark strengthen", "hg!c 728 -v c:weaken"]),
         animation().examples(&["hg!c 25 a", "hg!c jamiera cat a showcase -x webp", "hg!c 008 a walk -e -r 10~120", "hg!c 728 a spirit", "hg!c 204 sn"]),
         Part::named("buttons", "Buttons", "Buttons", "One blue Press to Customize This Card button sits under a card and opens the rest. Three rows: the forms, the pages, and Level, Build, and Versus. Build and Versus open a panel only you can see: Build changes talents and orbs, Versus picks what the card is against. Green is set or shown, gray isn't available, and only you can press them.").flags(&[BUTTONS_ON, BUTTONS_OFF]).examples(&["hg!c 25 -i", "hg!c 25 g -i", "hg!c 25 --interactive-off"]),
     ]

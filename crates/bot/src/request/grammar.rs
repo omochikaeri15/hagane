@@ -126,7 +126,7 @@ impl Request {
     }
 }
 
-const BUTTONS_HINT: &str = "`--interactive` (`-i`) and `--interactive-off` go with a cat, an enemy, a stage or a map, so leave them out here";
+const BUTTONS_HINT: &str = "`--interactive` (`-i`) and `--interactive-off` go with a cat, an enemy, a stage, or a map, so leave them out here";
 const MAX_CLOSENESS: u32 = 100;
 const MAX_CROWNS: u8 = 4;
 const CROWN_HINT: &str = "`--crowns` (`-c`) takes a number from 1 to 4";

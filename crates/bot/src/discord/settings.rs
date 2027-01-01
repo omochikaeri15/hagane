@@ -173,7 +173,12 @@ fn apply(prefs: &mut Prefs, what: &str, value: String) {
 fn listed(choices: &[(String, &str)]) -> String {
     let labels: Vec<&str> = choices.iter().map(|(_, label)| *label).collect();
 
-    labels.split_last().map_or_else(String::new, |(last, rest)| if rest.is_empty() { (*last).to_owned() } else { format!("{} or {last}", rest.join(", ")) })
+    match labels.as_slice() {
+        [] => String::new(),
+        [only] => (*only).to_owned(),
+        [first, last] => format!("{first} or {last}"),
+        [rest @ .., last] => format!("{}, or {last}", rest.join(", ")),
+    }
 }
 
 fn prefix_told(data: &Data, owner: u64, prose: Prose, typed: &str) -> Result<String, String> {
@@ -396,6 +401,6 @@ mod tests {
         assert_eq!(Setting::Language.chosen("JA").map(|(code, _)| code), Some("ja".to_owned()));
         assert_eq!(Setting::Form.chosen("1"), None, "a form goes by its name, a number would be off by one for most people");
         assert_eq!(Setting::Format.chosen("png"), None);
-        assert_eq!(listed(&Setting::Format.choices()), "AVIF, WebP or GIF");
+        assert_eq!(listed(&Setting::Format.choices()), "AVIF, WebP, or GIF");
     }
 }

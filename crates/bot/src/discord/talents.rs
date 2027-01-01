@@ -12,7 +12,7 @@ use super::statblocks::{Sheet, sheet_level, talented};
 pub(super) const ORB_PART: char = 'o';
 const SELECT_ROOM: usize = 25;
 const NO_ORB: &str = "None";
-const TALENT_HINT: &str = "all, standard, ultra, none, 10 10 5 or Attack Buff 5";
+const TALENT_HINT: &str = "all, standard, ultra, none, 10 10 5, or Attack Buff 5";
 
 pub(super) fn orb_page(part: &str) -> usize {
     part.chars().nth(1).and_then(|digit| digit.to_digit(10)).map_or(0, |page| page as usize)

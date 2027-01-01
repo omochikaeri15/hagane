@@ -80,7 +80,7 @@ pub(crate) fn clip_of(token: &str) -> Option<Clip> {
 }
 
 pub(super) fn range_of(tokens: &[&str], at: &mut usize) -> Result<(i32, i32), String> {
-    let first = tokens.get(*at).ok_or("`--range` needs a frame or two, like `12`, `0~30` or `0 30`")?;
+    let first = tokens.get(*at).ok_or("`--range` needs a frame or two, like `12`, `0~30`, or `0 30`")?;
 
     if let Some((from, to)) = first.split_once('~') {
         *at += 1;
@@ -110,7 +110,7 @@ pub(super) fn format_of(value: Option<&&str>) -> Result<Format, String> {
         Some("avif" | "a") => Ok(Format::Avif),
         Some("webp" | "w") => Ok(Format::WebP),
         Some("gif" | "g") => Ok(Format::Gif),
-        _ => Err("`--format` takes `avif` (`a`), `webp` (`w`) or `gif` (`g`)".to_owned()),
+        _ => Err("`--format` takes `avif` (`a`), `webp` (`w`), or `gif` (`g`)".to_owned()),
     }
 }
 

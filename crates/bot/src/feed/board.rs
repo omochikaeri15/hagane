@@ -9,7 +9,7 @@ use tracing::{error, warn};
 
 const FILE: &str = "notices.json";
 const PARTIAL: &str = "notices.json.partial";
-const TOPICS: &str = "`website`, `bot`, `status`, `leaks`, `all`, `en`, `jp`, `kr` or `tw`";
+const TOPICS: &str = "`website`, `bot`, `status`, `leaks`, `all`, `en`, `jp`, `kr`, or `tw`";
 const ID_DIGITS: RangeInclusive<usize> = 17..=20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

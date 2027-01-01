@@ -35,7 +35,7 @@ const TRACK_HINT: &str = "Give me a track's ID, like `5`, its name, or the name 
 const BOSS_HINT: &str = "`--boss` (`-b`) goes with a stage or a map, not a track's ID";
 const SCENERY_HINT: &str = "Give me a background's ID first, like `12`, or the name of a stage or a map";
 const OFFSET_HINT: &str = "`--offset` takes two whole numbers, like `100 50` or `-200,0`";
-const SIZE_HINT: &str = "`--dimensions` takes a width and a height, like `800x600`, `800×600` or `800 600`";
+const SIZE_HINT: &str = "`--dimensions` takes a width and a height, like `800x600`, `800×600`, or `800 600`";
 const PAIR_MARKS: [char; 5] = ['x', 'X', '×', ',', '*'];
 
 pub(crate) fn code_of(named: &[&str], kind: Kind) -> Option<String> {

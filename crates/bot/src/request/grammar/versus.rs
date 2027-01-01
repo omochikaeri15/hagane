@@ -70,7 +70,7 @@ impl Versus {
 }
 
 pub(super) const VERSUS_OFF_HINT: &str = "`--versus-off` takes nothing after it";
-pub(super) const ENEMY_VERSUS_HINT: &str = "An enemy's `--versus` takes `hits`, `stats` and abilities like crit or surge";
+pub(super) const ENEMY_VERSUS_HINT: &str = "An enemy's `--versus` takes `hits`, `stats`, and abilities like crit or surge";
 const EVERY: &str = "all";
 pub(crate) const TARGETS: &str = "targets";
 const OWN: [&str; 3] = [TARGETS, "target", "targeted"];
@@ -88,7 +88,7 @@ const ORB_SPAN: usize = 3;
 const TRAITS: [(Identity, &[&str]); 15] = [
     (Identity::TraitRed, &["red"]),
     (Identity::TraitFloating, &["floating", "float"]),
-    (Identity::TraitDark, &["black", "dark"]),
+    (Identity::TraitDark, &["dark", "black"]),
     (Identity::TraitMetal, &["metal"]),
     (Identity::TraitAngel, &["angel"]),
     (Identity::TraitAlien, &["alien"]),
@@ -103,7 +103,7 @@ const TRAITS: [(Identity, &[&str]); 15] = [
     (Identity::TraitSage, &["sage"]),
 ];
 
-pub(super) const HITS_HINT: &str = "`hits` (`h`) takes 1, 2, 3, avg or all";
+pub(super) const HITS_HINT: &str = "`hits` (`h`) takes 1, 2, 3, avg, or all";
 
 pub(super) fn breaks(token: &str) -> bool {
     is_flag(token)

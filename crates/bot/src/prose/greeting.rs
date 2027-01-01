@@ -7,7 +7,7 @@ pub(crate) const USUAL: &str = "Doges";
 
 const HELLO_HUMAN: [&str; 5] = [
     "Hi! What can I get for you?",
-    "Hello there! Need a cat, an enemy or a stage?",
+    "Hello there! Need a cat, an enemy, or a stage?",
     "Hey! Good to see you",
     "Hey hey! Got a favorite cat yet?",
     "Oh, hi! I was just counting {enemies}",

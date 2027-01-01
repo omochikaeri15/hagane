@@ -278,7 +278,7 @@ pub(super) async fn on_dial(ctx: &serenity::Context, press: &serenity::Component
     }
 
     if part == "e" {
-        let input = serenity::CreateInputText::new(serenity::InputTextStyle::Short, "Name, ID or alias", "enemy").placeholder(ENEMY_HINT).max_length(ENEMY_LIMIT);
+        let input = serenity::CreateInputText::new(serenity::InputTextStyle::Short, "Name, ID, or alias", "enemy").placeholder(ENEMY_HINT).max_length(ENEMY_LIMIT);
         let modal = serenity::CreateModal::new(format!("{DIAL}{key:x}|f"), "Search for Enemy").components(vec![serenity::CreateActionRow::InputText(input)]);
 
         press.create_response(ctx, serenity::CreateInteractionResponse::Modal(modal)).await?;

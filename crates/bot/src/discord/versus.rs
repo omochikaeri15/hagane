@@ -23,7 +23,7 @@ use super::settings::BLANK;
 use super::statblocks::{card_face, card_png, sheet_face, sheet_png};
 use super::voice::{Post, Voice, expiring, touched, waits};
 
-pub(super) const ENEMY_HINT: &str = "teacher bear, 12-e or an alias";
+pub(super) const ENEMY_HINT: &str = "teacher bear, 12-e, or an alias";
 const PANEL_PICKS: usize = 25;
 const SPIRIT_LABEL: &str = "Conjure: ";
 const ORB_LABEL: &str = "Orb: ";
@@ -289,7 +289,7 @@ mod tests {
 
         assert!(picks.len() <= 25 && picks.iter().all(|pick| pick["default"] == true));
         assert_eq!(grammar::versus_picked(&values), every);
-        assert_eq!(rows.as_array().unwrap().len(), 5, "search, traits, hits, stats and the switches");
+        assert_eq!(rows.as_array().unwrap().len(), 5, "search, traits, hits, stats, and the switches");
 
         let ids = ids(&rows);
 

@@ -2,7 +2,7 @@ use foundry::systems::loadout::Format;
 
 use super::grammar::spelled;
 
-const TWO_FORMATS: &str = "Pick one format: `png`, `yaml` or `wikitext`";
+const TWO_FORMATS: &str = "Pick one format: `png`, `yaml`, or `wikitext`";
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Wanted {
@@ -29,7 +29,7 @@ pub(crate) fn parse(text: &str) -> Result<Wanted, String> {
             ("--text" | "-t", _) => wanted.text = true,
             (_, Some(_)) if wanted.format.is_some() => return Err(TWO_FORMATS.to_owned()),
             (_, Some(format)) => wanted.format = Some(format),
-            (_, None) => return Err(format!("`{token}` isn't a format. It's `png`, `yaml` or `wikitext`")),
+            (_, None) => return Err(format!("`{token}` isn't a format. It's `png`, `yaml`, or `wikitext`")),
         }
     }
 
