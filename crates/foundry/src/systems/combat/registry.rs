@@ -1091,7 +1091,7 @@ pub fn get_display_def(identity: Identity) -> AbilityDisplayDef {
             stock: AbilityIcon::None,
             group: DisplayGroup::Body1,
             formatter: |ctx| format!(
-                "{}% Chance to create an {} {} Range",
+                "{}% Chance to create an {}\n{} Range",
                 finite(ctx.value),
                 named(ctx, Identity::Explosion),
                 fmt_spawn_range(ctx.stats.explosion_spawn_anchor, ctx.stats.explosion_spawn_span)
@@ -1202,7 +1202,7 @@ pub fn get_display_def(identity: Identity) -> AbilityDisplayDef {
             fallback: "Drain",
             stock: AbilityIcon::None,
             group: DisplayGroup::Body2,
-            formatter: |ctx| format!("{}% Chance to remove {}% of a Cat's cooldown progress", finite(ctx.value), ctx.stats.drain_percent),
+            formatter: |ctx| format!("{}% Chance to remove {}%\nof a Cat's cooldown progress", finite(ctx.value), ctx.stats.drain_percent),
         },
         Identity::Dodge => AbilityDisplayDef {
             name: "Dodge",
