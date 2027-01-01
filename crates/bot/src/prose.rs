@@ -286,7 +286,8 @@ pub(crate) const HOME_UPDATE: Line = Line::new("What the latest game update brou
 pub(crate) const PAGE_UPDATE: Line = Line::new("Draws a card for everything the latest game update brought, one part at a time. It goes ahead of every other card in the queue. Only my admins and whitelisted users can use it, and only they see this page.", "Draws a card for everything the latest game update brought, one part at a time. It cuts ahead of every other card, so don't hog it! Only my admins and whitelisted users can use it, and only they see this page.");
 pub(crate) const UPDATE_LOCKED: Line = Line::new("Only my admins and whitelisted users can draw an update", "Only my admins and whitelisted users get to draw an update! Nice try!");
 pub(crate) const UPDATE_EMPTY: Line = Line::new("I have no update on record yet. I start one the next time new game data brings something", "I don't have an update on record yet, okay?! I'll start one the next time new game data brings something!");
-pub(crate) const UPDATE_NOTHING: Line = Line::new("{section}: nothing new in the latest update", "{section}: nothing new in the latest update. D-Don't look so disappointed!");
+pub(crate) const UPDATE_EMPTY_REGION: Line = Line::new("I have no {region} update on record yet. I start one the next time new game data brings something for it", "I don't have a {region} update on record yet, okay?! I'll start one the next time new game data brings something for it!");
+pub(crate) const UPDATE_NOTHING: Line = Line::new("{section}: nothing new in the latest {region} update", "{section}: nothing new in the latest {region} update. D-Don't look so disappointed!");
 pub(crate) const UPDATE_UNDRAWN: Line = Line::new("{count} could not be drawn", "{count} couldn't be drawn... it's not my fault, okay?!");
 pub(crate) const NOT_ADMIN: Line = Line::new("Only my admins can change the whitelist", "Only my admins get to touch the whitelist! Nice try!");
 pub(crate) const ROSTER_USAGE: Line = Line::new("{reason}. It's `{prefix}whitelist` with `add`, `remove` or `list` and `server` or `user` in either order, then an ID, a mention or a name", "{reason}! It's `{prefix}whitelist` with `add`, `remove` or `list` and `server` or `user` in either order, then an ID, a mention or a name, geez!");
@@ -325,7 +326,8 @@ pub(crate) const ALIAS_CLEARED: Line = Line::new("Every alias is removed", "They
 pub(crate) const ALIAS_RESET: Line = Line::new("Your aliases are back to the built-in ones", "Your aliases are back to the built-in ones. D-Don't mess them up again!");
 
 #[cfg(test)]
-pub(crate) const LINES: [&Line; 171] = [
+pub(crate) const LINES: [&Line; 172] = [
+    &UPDATE_EMPTY_REGION,
     &HOME_UPDATE,
     &PAGE_UPDATE,
     &UPDATE_LOCKED,

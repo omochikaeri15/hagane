@@ -53,7 +53,7 @@ use crate::store::cache::Cache;
 use crate::store::demand::{Demand, Topic};
 use crate::store::gate::Gate;
 use crate::store::queue::Queue;
-use crate::store::update::{Journal, Roll};
+use crate::store::update::{Journal, Line, Roll};
 
 use encodes::Running;
 use lists::Lists;
@@ -300,14 +300,16 @@ async fn recorded(source: &Arc<str>, catalog: Arc<Catalog>) {
         let roll = Roll::take(&catalog.book(prefs::ENGLISH));
         let versions = library::versions(&link, &catalog.stamp.id);
         let mut journal = Journal::open();
-        let before = journal.record.clone();
+        let before = Line::ALL.map(|line| journal.record(line).clone());
 
         journal.land(roll, versions, at);
 
-        if journal.record != before {
-            let held = &journal.record;
+        for (line, before) in Line::ALL.into_iter().zip(before) {
+            let held = journal.record(line);
 
-            info!(label = held.label, cats = held.cats.len(), forms = held.forms.len(), talents = held.talents.len(), enemies = held.enemies.len(), maps = held.maps.len(), crowned = held.crowned.len(), "The update record changed");
+            if *held != before {
+                info!(region = line.label(), version = held.label, cats = held.cats.len(), forms = held.forms.len(), talents = held.talents.len(), enemies = held.enemies.len(), maps = held.maps.len(), crowned = held.crowned.len(), "The update record changed");
+            }
         }
 
         journal.save()

@@ -224,9 +224,13 @@ pub(super) async fn serve_update(ctx: Context<'_>, text: &str) -> Result<(), Err
         Ok(asked) => asked,
         Err(hint) => return voice.say(hint).await,
     };
-    let plan: Vec<(Section, Tuning)> = match asked {
-        Update::One(section, tuning) => vec![(section, tuning)],
-        Update::Every => Section::ALL.into_iter().map(|section| (section, Tuning::default())).collect(),
+    let (plan, region): (Vec<(Section, Tuning)>, _) = match asked {
+        Update::One(section, tuning) => {
+            let region = tuning.region;
+
+            (vec![(section, tuning)], region)
+        }
+        Update::Every(region) => (Section::ALL.into_iter().map(|section| (section, Tuning::default())).collect(), region),
     };
 
     voice.working().await?;
@@ -234,21 +238,25 @@ pub(super) async fn serve_update(ctx: Context<'_>, text: &str) -> Result<(), Err
     let Some((_guard, library)) = open(voice.data(), &prefs.language).await? else {
         return voice.say(prose::WARMING.said(prefs.prose)).await;
     };
-    let record = task::spawn_blocking(Journal::open).await?.record;
+    let journal = task::spawn_blocking(Journal::open).await?;
+    let Some(line) = region.or_else(|| journal.newest()) else {
+        return voice.say(prose::UPDATE_EMPTY.said(prefs.prose)).await;
+    };
+    let record = journal.record(line);
 
     if record.is_empty() {
-        return voice.say(prose::UPDATE_EMPTY.said(prefs.prose)).await;
+        return voice.say(prose::UPDATE_EMPTY_REGION.filled(prefs.prose, &[("region", line.label())])).await;
     }
 
     let _rush = voice.data().queue.rush();
 
-    info!(user = owner, sections = plan.len(), label = record.label, "An update is being drawn");
+    info!(user = owner, sections = plan.len(), region = line.label(), version = record.label, "An update is being drawn");
 
     for (section, tuning) in plan {
-        let bundles = gathered(&library, &record, section, &tuning, owner);
+        let bundles = gathered(&library, record, section, &tuning, owner);
 
         if bundles.is_empty() {
-            voice.say(prose::UPDATE_NOTHING.filled(prefs.prose, &[("section", section.title())])).await?;
+            voice.say(prose::UPDATE_NOTHING.filled(prefs.prose, &[("section", section.title()), ("region", line.label())])).await?;
             continue;
         }
 

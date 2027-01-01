@@ -5,6 +5,7 @@ use foundry::systems::combat::lens::Lens;
 use crate::export::render::{Clip, Format};
 use crate::request::fuzzy::CLOSENESS;
 use crate::request::grammar::stats::{LEVEL_HINT, MAGNIFICATION_HINT, STATS_HINT};
+use crate::store::update::Line;
 use crate::request::grammar::versus::{Bout, ENEMY_VERSUS_HINT, HITS_HINT, SWITCH_WORDS, switch_of};
 
 use super::*;
@@ -688,9 +689,11 @@ fn an_update_takes_a_part_and_its_own_flags() {
     assert_eq!(one("enemies -m max -p description"), (Section::Enemies, Tuning { magnification: Some(Strength::Peak), page: Some(Page::Details), ..Tuning::default() }));
     assert_eq!(one("e --magnification 400%/200%").1.magnification, Some(Strength::Pair(400, 200)));
     assert_eq!([one("story").1.crown, one("s -c").1.crown, one("s --crown 4").1.crown, one("S -C 1").1.crown], [None, Some(Crown::Newest), Some(Crown::Set(4)), Some(Crown::Set(1))]);
-    assert_eq!((update("all"), update("A")), (Ok(Update::Every), Ok(Update::Every)));
+    assert_eq!((update("all"), update("A")), (Ok(Update::Every(None)), Ok(Update::Every(None))));
+    assert_eq!((update("all -r jp"), update("a --region global")), (Ok(Update::Every(Some(Line::Japan))), Ok(Update::Every(Some(Line::Global)))));
+    assert_eq!([one("c -r japan").1.region, one("e -p d --region en").1.region, one("s -c -r TW").1.region, one("f").1.region], [Some(Line::Japan), Some(Line::Global), Some(Line::Global), None]);
 
-    for text in ["", "dogs", "all -l 50", "cats -t all", "forms -f 3", "talents -m 400", "enemies -l 50", "enemies -p talents", "story -p details", "story -c 5", "story -c 0", "cats -l", "cats -p", "cats 50", "cats -f -l 50"] {
+    for text in ["", "dogs", "all -l 50", "all -r", "cats -r mars", "all -r jp -p d", "cats -t all", "forms -f 3", "talents -m 400", "enemies -l 50", "enemies -p talents", "story -p details", "story -c 5", "story -c 0", "cats -l", "cats -p", "cats 50", "cats -f -l 50"] {
         assert!(update(text).is_err(), "{text}");
     }
 }

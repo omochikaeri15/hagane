@@ -1,3 +1,5 @@
+use crate::store::update::Line;
+
 use super::{Page, crown_flag, form_flag, form_value, is_flag, level_of, lower, magnification_of, spelled};
 use super::stats::MAX;
 
@@ -9,7 +11,8 @@ const ENEMY_PAGE_HINT: &str = "`--page` (`-p`) takes `abilities` (`a`), `graph` 
 const TALENTS_HINT: &str = "`--talents` (`-t`) takes `all` (`a`), `standard` (`s`), `ultra` (`u`) or `none` (`n`)";
 const MAGNIFICATION_HINT: &str = "`--magnification` (`-m`) takes a percentage like `400`, `400%` or `400%/200%`, or `max`";
 const CROWN_HINT: &str = "`--crown` (`-c`) takes 1 to 4, or nothing for the highest new crown";
-const ALL_HINT: &str = "`all` takes no flags";
+const REGION_HINT: &str = "`--region` (`-r`) takes `jp` (`ja`, `japan`) or `global` (`gl`, `en`, `kr`, `tw`)";
+const ALL_HINT: &str = "`all` only takes `--region` (`-r`)";
 const MOST_CROWNS: u8 = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,13 +48,14 @@ impl Section {
     }
 
     fn takes(self, flag: Flag) -> bool {
-        match self {
-            Section::Cats => matches!(flag, Flag::Form | Flag::Level | Flag::Page),
-            Section::Forms => matches!(flag, Flag::Talents | Flag::Level | Flag::Page),
-            Section::Talents => matches!(flag, Flag::Level | Flag::Page),
-            Section::Enemies => matches!(flag, Flag::Magnification | Flag::Page),
-            Section::Story => flag == Flag::Crown,
-        }
+        flag == Flag::Region
+            || match self {
+                Section::Cats => matches!(flag, Flag::Form | Flag::Level | Flag::Page),
+                Section::Forms => matches!(flag, Flag::Talents | Flag::Level | Flag::Page),
+                Section::Talents => matches!(flag, Flag::Level | Flag::Page),
+                Section::Enemies => matches!(flag, Flag::Magnification | Flag::Page),
+                Section::Story => flag == Flag::Crown,
+            }
     }
 }
 
@@ -63,6 +67,7 @@ enum Flag {
     Talents,
     Magnification,
     Crown,
+    Region,
 }
 
 impl Flag {
@@ -72,6 +77,7 @@ impl Flag {
             "--level" | "-l" => Some(Flag::Level),
             "--talents" | "-t" => Some(Flag::Talents),
             "--magnification" | "-m" => Some(Flag::Magnification),
+            "--region" | "-r" => Some(Flag::Region),
             _ if form_flag(token) => Some(Flag::Form),
             _ if crown_flag(token) => Some(Flag::Crown),
             _ => None,
@@ -107,12 +113,13 @@ pub(crate) struct Tuning {
     pub(crate) talents: Option<Gift>,
     pub(crate) magnification: Option<Strength>,
     pub(crate) crown: Option<Crown>,
+    pub(crate) region: Option<Line>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Update {
     One(Section, Tuning),
-    Every,
+    Every(Option<Line>),
 }
 
 fn section_of(token: &str) -> Option<Option<Section>> {
@@ -127,12 +134,20 @@ fn section_of(token: &str) -> Option<Option<Section>> {
     }
 }
 
-fn page_of(token: &str, section: Section) -> Option<Page> {
+fn page_of(token: &str, enemies: bool) -> Option<Page> {
     match lower(token).as_str() {
         "abilities" | "ability" | "stats" | "stat" | "a" | "s" => Some(Page::Stats),
         "graph" | "g" => Some(Page::Graph),
-        "talents" | "talent" | "t" if section != Section::Enemies => Some(Page::Talents),
+        "talents" | "talent" | "t" if !enemies => Some(Page::Talents),
         "details" | "detail" | "description" | "d" => Some(Page::Details),
+        _ => None,
+    }
+}
+
+fn line_of(token: &str) -> Option<Line> {
+    match lower(token).as_str() {
+        "jp" | "ja" | "japan" | "japanese" => Some(Line::Japan),
+        "global" | "gl" | "en" | "kr" | "ko" | "tw" => Some(Line::Global),
         _ => None,
     }
 }
@@ -161,9 +176,6 @@ pub(crate) fn update(text: &str) -> Result<Update, String> {
     let Some(section) = tokens.first().and_then(|token| section_of(token)) else {
         return Err(UPDATE_HINT.to_owned());
     };
-    let Some(section) = section else {
-        return if tokens.len() == 1 { Ok(Update::Every) } else { Err(ALL_HINT.to_owned()) };
-    };
     let mut tuning = Tuning::default();
     let mut at = 1;
 
@@ -172,8 +184,10 @@ pub(crate) fn update(text: &str) -> Result<Update, String> {
 
         let flag = Flag::read(token).ok_or_else(|| format!("I don't understand `{token}`"))?;
 
-        if !section.takes(flag) {
-            return Err(format!("`{token}` doesn't go with `{}`", section.word()));
+        match section {
+            Some(section) if !section.takes(flag) => return Err(format!("`{token}` doesn't go with `{}`", section.word())),
+            None if flag != Flag::Region => return Err(ALL_HINT.to_owned()),
+            _ => {}
         }
 
         let value = tokens.get(at).filter(|next| !is_flag(next));
@@ -181,7 +195,12 @@ pub(crate) fn update(text: &str) -> Result<Update, String> {
         match flag {
             Flag::Form => tuning.form = Some(value.and_then(|next| form_value(next)).ok_or(FORM_HINT)?),
             Flag::Level => tuning.level = Some(value.and_then(|next| level_of(next)).ok_or(LEVEL_HINT)?),
-            Flag::Page => tuning.page = Some(value.and_then(|next| page_of(next, section)).ok_or(if section == Section::Enemies { ENEMY_PAGE_HINT } else { PAGE_HINT })?),
+            Flag::Page => {
+                let enemies = section == Some(Section::Enemies);
+
+                tuning.page = Some(value.and_then(|next| page_of(next, enemies)).ok_or(if enemies { ENEMY_PAGE_HINT } else { PAGE_HINT })?);
+            }
+            Flag::Region => tuning.region = Some(value.and_then(|next| line_of(next)).ok_or(REGION_HINT)?),
             Flag::Talents => tuning.talents = Some(value.and_then(|next| gift_of(next)).ok_or(TALENTS_HINT)?),
             Flag::Magnification => tuning.magnification = Some(value.and_then(|next| strength_of(next)).ok_or(MAGNIFICATION_HINT)?),
             Flag::Crown => {
@@ -195,5 +214,5 @@ pub(crate) fn update(text: &str) -> Result<Update, String> {
         at += usize::from(value.is_some());
     }
 
-    Ok(Update::One(section, tuning))
+    Ok(section.map_or(Update::Every(tuning.region), |section| Update::One(section, tuning)))
 }

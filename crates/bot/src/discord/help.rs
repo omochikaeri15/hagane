@@ -261,16 +261,17 @@ pub(super) fn help_page(page_name: &str, section: &str, prefix: &str, prose: Pro
             .field("`remove` (`r`)", "Stops a notice in a channel. Link the channels, type part of a name, or leave it empty to pick from the channels that get it. `all` after the notice stops it in every channel of the server", false)
             .field("Permissions", "You need Manage Webhooks in the channel. I need View Channel, Send Messages and Embed Links there", false)
             .field("Examples", "`hg!feed`\n`hg!f w #updates`\n`hg!f s b #updates`\n`hg!f set all`\n`hg!f s status bot-status`\n`hg!f leaks #updates`\n`hg!f r kr`\n`hg!f remove all all`", false),
-        ("update", _) if rank.trusted() => Voiced::new(prefix, "hg!update (u)", "`hg!update <cats | forms | talents | enemies | story | all> ...`")
+        ("update", _) if rank.trusted() => Voiced::new(prefix, "hg!update (u)", "`hg!update <cats | forms | talents | enemies | story | all> [--region jp | global] ...`")
             .field("What it does", prose::PAGE_UPDATE.said(prose), false)
             .field("`cats` (`c`)", "Every new cat, in its highest form at a typical level\n`--form` (`-f`): that form, or the next one down\n`--level` (`-l`): `50`, `50+70` or `max`\n`--page` (`-p`): `abilities` (`a`), `graph` (`g`), `talents` (`t`) or `details` (`d`)", false)
             .field("`forms` (`f`)", "Every new True and Ultra form, with all its talents\n`--talents` (`-t`): `all` (`a`), `standard` (`s`), `ultra` (`u`) or `none` (`n`)\n`--level` (`-l`) and `--page` (`-p`) as for cats", false)
             .field("`talents` (`t`)", "The talents page of every unit that gained talents, in its highest form\n`--level` (`-l`) and `--page` (`-p`) as for cats, so `-p abilities` is the statblock with every talent on", false)
             .field("`enemies` (`e`)", "Every new enemy at 100%\n`--magnification` (`-m`): `400`, `400%/200%` or `max`, the strongest a stage sends it at\n`--page` (`-p`): `abilities` (`a`), `graph` (`g`) or `description` (`d`)", false)
             .field("`story` (`s`)", "Every new chapter of Stories of Legend, Uncanny Legends and Zero Legends, one message a chapter with every stage\n`--crown` (`-c`): only the chapters that gained that crown, drawn at it. 2 to 4, or nothing for the highest new one", false)
-            .field("`all` (`a`)", "Every part above in that order with no flags", false)
-            .field("What counts as new", "New to the game data, or named for the first time in English, Japanese, Korean or Taiwanese. A reworded name does not count\nA patch release adds to the update, and the next minor version starts a new one", false)
-            .field("Examples", "`hg!update cats`\n`hg!u c -p details`\n`hg!u f -t none -l max`\n`hg!u t -p abilities`\n`hg!u e -m max`\n`hg!u s -c`\n`hg!u all`", false),
+            .field("`all` (`a`)", "Every part above in that order. It only takes `--region`", false)
+            .field("`--region` (`-r`)", "`jp` (`ja`, `japan`) or `global` (`gl`, `en`, `kr`, `tw`), on any part. Japan and the global version each keep their own update. Without it, the one that began last", false)
+            .field("What counts as new", "Japan: new to the game data, or named in Japanese for the first time\nGlobal: named for the first time in English, Korean or Taiwanese, so a unit Japan already had is new here once it is localized\nA reworded name does not count. New talents and crowns are Japan's, since the game data keeps one copy for every region\nA patch release adds to its region's update, and the next minor version starts a new one", false)
+            .field("Examples", "`hg!update cats`\n`hg!u c -p details`\n`hg!u f -t none -l max`\n`hg!u t -p abilities`\n`hg!u e -m max -r jp`\n`hg!u s -c`\n`hg!u all -r global`", false),
         ("whitelist", _) if rank.admin() => Voiced::new(prefix, "hg!whitelist (wl)", "`hg!whitelist [add | remove | list] [server | user] <ID, mention or name>`")
             .field("What it does", prose::PAGE_WHITELIST.said(prose), false)
             .field("Order", "`add` (`a`), `remove` (`r`) and `server` (`s`), `user` (`u`) go in either order. Leave the verb out and it's `add`; leave the kind out and I work it out: a mention is a user, an ID is a server I'm in or a user Discord knows, and removing looks in both lists", false)

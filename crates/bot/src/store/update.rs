@@ -19,8 +19,6 @@ const PARTIAL: &str = "update.json.partial";
 const TONGUES: [&str; 4] = ["en", "ja", "ko", "tw"];
 const ORIGINAL: &str = "ja";
 const GLOBAL: &str = "en";
-const JAPAN: &str = "Japan";
-const ABROAD: &str = "Global";
 const FORMS: usize = 4;
 pub(crate) const SAGAS: [Category; 3] = [Category::StoriesOfLegend, Category::UncannyLegends, Category::ZeroLegends];
 pub(crate) const LATE_FORMS: [usize; 2] = [2, 3];
@@ -63,13 +61,62 @@ pub(crate) struct Record {
     pub(crate) crowned: BTreeMap<String, (u8, u8)>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Line {
+    Japan,
+    Global,
+}
+
+impl Line {
+    pub(crate) const ALL: [Line; 2] = [Line::Japan, Line::Global];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Line::Japan => "Japan",
+            Line::Global => "Global",
+        }
+    }
+
+    fn tongues(self) -> &'static [&'static str] {
+        match self {
+            Line::Japan => &[ORIGINAL],
+            Line::Global => &[GLOBAL, "ko", "tw"],
+        }
+    }
+
+    fn of(code: &str) -> Self {
+        if code == ORIGINAL { Line::Japan } else { Line::Global }
+    }
+
+    fn tells(self, kept: &Kept, form: Option<usize>) -> bool {
+        self.tongues().iter().filter_map(|code| kept.named.get(*code)).any(|named| form.map_or_else(|| named.contains(&true), |form| named[form]))
+    }
+
+    fn names(self, named: &BTreeSet<String>) -> bool {
+        self.tongues().iter().any(|code| named.contains(*code))
+    }
+
+    fn gained(self, named: &BTreeSet<String>, before: Option<&BTreeSet<String>>) -> bool {
+        let orphan = self == Line::Japan && !Line::ALL.iter().any(|line| line.names(named));
+
+        before.map_or_else(|| self.names(named) || orphan, |before| self.names(named) && !self.names(before))
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+struct Slot {
+    label: String,
+    record: Record,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Journal {
     held: Option<Roll>,
     versions: Versions,
-    label: String,
-    pub(crate) record: Record,
+    japan: Slot,
+    global: Slot,
 }
 
 fn spoken(vfs: &Vfs, name: &str) -> Option<Vec<u8>> {
@@ -146,48 +193,48 @@ impl Roll {
     }
 }
 
-fn spread(named: &BTreeSet<String>, before: Option<&BTreeSet<String>>) -> bool {
-    before.is_none_or(|before| named.iter().any(|code| !before.contains(code)))
-}
-
 impl Record {
-    fn between(before: &Roll, now: &Roll) -> Self {
+    fn between(before: &Roll, now: &Roll, line: Line) -> Self {
         let mut record = Self::default();
+        let shared = line == Line::Japan;
 
         for (id, kept) in &now.cats {
             let held = before.cats.get(id);
-            let voiced = |kept: &Kept, code: &str| kept.named.get(code).is_some_and(|named| named.contains(&true));
-            let arrived = held.is_none_or(|held| kept.named.keys().any(|code| !voiced(held, code)));
+            let nameless = |form: Option<usize>| !Line::ALL.iter().any(|other| other.tells(kept, form));
+            let told = line.tells(kept, None);
+            let arrived = held.map_or_else(|| told || (shared && nameless(None)), |held| told && !line.tells(held, None));
 
             if arrived {
                 record.cats.insert(*id);
             }
 
-            if held.is_none_or(|held| kept.talents.iter().any(|talent| !held.talents.contains(talent))) && !kept.talents.is_empty() {
+            if shared && !kept.talents.is_empty() && held.is_none_or(|held| kept.talents.iter().any(|talent| !held.talents.contains(talent))) {
                 record.talents.insert(*id);
             }
 
             let Some(held) = held.filter(|_| !arrived) else { continue };
 
             for form in LATE_FORMS.into_iter().filter(|form| kept.forms[*form]) {
-                let translated = kept.named.iter().any(|(code, named)| named[form] && held.named.get(code).is_some_and(|before| !before[form]));
+                let named = line.tells(kept, Some(form));
+                let listed = !held.forms[form] && (named || (shared && nameless(Some(form))));
+                let translated = named && !line.tells(held, Some(form)) && line.tells(held, None);
 
-                if !held.forms[form] || translated {
+                if listed || translated {
                     record.forms.insert((*id, form));
                 }
             }
         }
 
-        record.enemies = now.enemies.iter().filter(|(id, named)| spread(named, before.enemies.get(id))).map(|(id, _)| *id).collect();
+        record.enemies = now.enemies.iter().filter(|(id, named)| line.gained(named, before.enemies.get(id))).map(|(id, _)| *id).collect();
 
         for (code, chart) in &now.maps {
             let held = before.maps.get(code);
 
-            if spread(&chart.named, held.map(|held| &held.named)) {
+            if line.gained(&chart.named, held.map(|held| &held.named)) {
                 record.maps.insert(code.clone());
             }
 
-            if let Some(held) = held.filter(|held| chart.crowns > held.crowns) {
+            if let Some(held) = held.filter(|held| shared && chart.crowns > held.crowns) {
                 record.crowned.insert(code.clone(), (held.crowns, chart.crowns));
             }
         }
@@ -218,25 +265,22 @@ fn minor(version: &str) -> Option<(u32, u32)> {
     Some((parts.next()??, parts.next()??))
 }
 
-fn families(versions: &Versions) -> BTreeMap<&'static str, (u32, u32)> {
+fn lines(versions: &Versions) -> BTreeMap<Line, (u32, u32)> {
     let mut held = BTreeMap::new();
 
     for (code, version) in versions {
-        let family = if code == ORIGINAL { JAPAN } else { ABROAD };
-
         if let Some(minor) = minor(version) {
-            held.entry(family).and_modify(|most: &mut (u32, u32)| *most = (*most).max(minor)).or_insert(minor);
+            held.entry(Line::of(code)).and_modify(|most: &mut (u32, u32)| *most = (*most).max(minor)).or_insert(minor);
         }
     }
 
     held
 }
 
-fn risen(before: &Versions, now: &Versions) -> Option<String> {
-    let held = families(before);
-    let rose: Vec<String> = families(now).into_iter().filter(|(family, minor)| held.get(family).is_some_and(|before| minor > before)).map(|(family, (major, minor))| format!("{family} {major}.{minor}")).collect();
+fn risen(before: &Versions, now: &Versions) -> BTreeMap<Line, String> {
+    let held = lines(before);
 
-    (!rose.is_empty()).then(|| rose.join(", "))
+    lines(now).into_iter().filter(|(line, minor)| held.get(line).is_some_and(|before| minor > before)).map(|(line, (major, minor))| (line, format!("{major}.{minor}"))).collect()
 }
 
 impl Journal {
@@ -254,22 +298,45 @@ impl Journal {
         }
     }
 
-    pub(crate) fn land(&mut self, now: Roll, versions: Option<Versions>, at: u64) {
-        if let Some(versions) = versions {
-            if let Some(label) = risen(&self.versions, &versions) {
-                self.label = label;
-            }
+    fn slot(&mut self, line: Line) -> &mut Slot {
+        match line {
+            Line::Japan => &mut self.japan,
+            Line::Global => &mut self.global,
+        }
+    }
 
+    pub(crate) fn record(&self, line: Line) -> &Record {
+        match line {
+            Line::Japan => &self.japan.record,
+            Line::Global => &self.global.record,
+        }
+    }
+
+    pub(crate) fn newest(&self) -> Option<Line> {
+        Line::ALL.into_iter().filter(|line| !self.record(*line).is_empty()).rev().max_by_key(|line| self.record(*line).began)
+    }
+
+    pub(crate) fn land(&mut self, now: Roll, versions: Option<Versions>, at: u64) {
+        let rose = versions.as_ref().map(|versions| risen(&self.versions, versions)).unwrap_or_default();
+
+        if let Some(versions) = versions {
             self.versions = versions;
         }
 
-        let brought = self.held.as_ref().map(|held| Record::between(held, &now)).filter(|brought| !brought.is_empty());
+        for line in Line::ALL {
+            let brought = self.held.as_ref().map(|held| Record::between(held, &now, line)).filter(|brought| !brought.is_empty());
+            let slot = self.slot(line);
 
-        if let Some(brought) = brought {
-            if self.record.label == self.label && !self.record.is_empty() {
-                self.record.absorb(brought);
-            } else {
-                self.record = Record { label: self.label.clone(), began: at, ..brought };
+            if let Some(label) = rose.get(&line) {
+                slot.label.clone_from(label);
+            }
+
+            if let Some(brought) = brought {
+                if slot.record.label == slot.label && !slot.record.is_empty() {
+                    slot.record.absorb(brought);
+                } else {
+                    slot.record = Record { label: slot.label.clone(), began: at, ..brought };
+                }
             }
         }
 
@@ -315,25 +382,27 @@ mod tests {
         let mut journal = Journal::default();
 
         journal.land(base(), versions(&[("ja", "16.0.4"), ("en", "16.0.0")]), 10);
-        assert!(journal.record.is_empty(), "the first sight of the data is a baseline, not an update");
+        assert!(journal.newest().is_none(), "the first sight of the data is a baseline, not an update");
 
         let grown = roll(
-            &[(1, kept(THREE, &[], &[("ja", THREE), ("en", TWO)])), (2, kept(THREE, &[(3, false), (9, true)], &[("ja", THREE)])), (7, kept(TWO, &[], &[("ja", TWO)]))],
-            &[(5, &["ja", "en"]), (6, &["ja"])],
+            &[(1, kept(THREE, &[], &[("ja", THREE), ("en", TWO)])), (2, kept(THREE, &[(3, false), (9, true)], &[("ja", THREE)])), (7, kept(TWO, &[], &[("ja", TWO)])), (8, kept(TWO, &[], &[]))],
+            &[(5, &["ja", "en"]), (6, &["ja"]), (9, &[])],
             &[("N000", 4), ("ND003", 1)],
         );
 
         journal.land(grown, versions(&[("ja", "16.1.0"), ("en", "16.0.0")]), 20);
 
-        let record = &journal.record;
+        let record = journal.record(Line::Japan);
 
-        assert_eq!((record.label.as_str(), record.began), ("Japan 16.1", 20));
-        assert_eq!(record.cats, BTreeSet::from([7]));
+        assert_eq!((record.label.as_str(), record.began), ("16.1", 20));
+        assert_eq!(record.cats, BTreeSet::from([7, 8]), "a unit nobody has named yet is Japan's");
         assert_eq!(record.forms, BTreeSet::from([(1, 2)]));
         assert_eq!(record.talents, BTreeSet::from([2]));
-        assert_eq!(record.enemies, BTreeSet::from([6]));
+        assert_eq!(record.enemies, BTreeSet::from([6, 9]));
         assert_eq!(record.maps, BTreeSet::from(["ND003".to_owned()]));
         assert_eq!(record.crowned, BTreeMap::from([("N000".to_owned(), (1, 4))]));
+        assert!(journal.record(Line::Global).is_empty(), "none of it has reached the global version");
+        assert_eq!(journal.newest(), Some(Line::Japan));
     }
 
     // A hotfix hours later must not wipe the update it fixes, but whatever it brings is added.
@@ -342,17 +411,18 @@ mod tests {
         let mut journal = Journal::default();
         let first = roll(&[(1, kept(TWO, &[], &[("ja", TWO)])), (7, kept(TWO, &[], &[("ja", TWO)]))], &[], &[]);
         let patched = roll(&[(1, kept(TWO, &[], &[("ja", TWO)])), (7, kept(TWO, &[], &[("ja", TWO)])), (8, kept(TWO, &[], &[("ja", TWO)]))], &[], &[]);
+        let seen = |journal: &Journal| (journal.record(Line::Japan).cats.clone(), journal.record(Line::Japan).began);
 
         journal.land(roll(&[(1, kept(TWO, &[], &[("ja", TWO)]))], &[], &[]), versions(&[("ja", "16.0.4")]), 10);
         journal.land(first.clone(), versions(&[("ja", "16.1.0")]), 20);
         journal.land(first, versions(&[("ja", "16.1.1")]), 30);
-        assert_eq!((journal.record.cats.clone(), journal.record.began), (BTreeSet::from([7]), 20), "an empty patch changes nothing");
+        assert_eq!(seen(&journal), (BTreeSet::from([7]), 20), "an empty patch changes nothing");
 
         journal.land(patched.clone(), versions(&[("ja", "16.1.2")]), 40);
-        assert_eq!((journal.record.cats.clone(), journal.record.began), (BTreeSet::from([7, 8]), 20), "a patch with content joins the update");
+        assert_eq!(seen(&journal), (BTreeSet::from([7, 8]), 20), "a patch with content joins the update");
 
         journal.land(patched, None, 50);
-        assert_eq!(journal.record.cats, BTreeSet::from([7, 8]), "not knowing the versions never wipes it either");
+        assert_eq!(seen(&journal), (BTreeSet::from([7, 8]), 20), "not knowing the versions never wipes it either");
     }
 
     // The next minor version starts over, even when its first landing held nothing new.
@@ -366,27 +436,40 @@ mod tests {
         journal.land(one, versions(&[("ja", "16.0.4"), ("en", "16.0.0"), ("tw", "16.0.0")]), 10);
         journal.land(two.clone(), versions(&[("ja", "16.1.0"), ("en", "16.0.0"), ("tw", "16.0.0")]), 20);
         journal.land(two, versions(&[("ja", "16.2.0"), ("en", "16.0.0"), ("tw", "16.0.0")]), 30);
-        assert_eq!(journal.record.cats, BTreeSet::from([7]), "nothing new yet, so the old record still stands");
+        assert_eq!(journal.record(Line::Japan).cats, BTreeSet::from([7]), "nothing new yet, so the old record still stands");
 
         journal.land(three, versions(&[("ja", "16.2.0"), ("en", "16.0.0"), ("tw", "16.0.0")]), 40);
-        assert_eq!((journal.record.cats.clone(), journal.record.label.as_str(), journal.record.began), (BTreeSet::from([8]), "Japan 16.2", 40));
+
+        let record = journal.record(Line::Japan);
+
+        assert_eq!((record.cats.clone(), record.label.as_str(), record.began), (BTreeSet::from([8]), "16.2", 40));
     }
 
-    // A unit the global version catches up on is new to it, and the regions that follow minutes later join the same record.
+    // Each version line keeps its own record: a unit Japan already had is the global version's news only once
+    // that version names it, and a Japanese hotfix landing meanwhile never ends up in the global record.
     #[test]
-    fn a_translation_is_news_and_the_regions_share_a_record() {
+    fn japan_and_the_global_version_keep_separate_records() {
         let mut journal = Journal::default();
         let native = roll(&[(1, kept(THREE, &[], &[("ja", THREE), ("en", TWO)])), (7, kept(TWO, &[], &[("ja", TWO)]))], &[(6, &["ja"])], &[]);
         let english = roll(&[(1, kept(THREE, &[], &[("ja", THREE), ("en", THREE)])), (7, kept(TWO, &[], &[("ja", TWO), ("en", TWO)]))], &[(6, &["ja", "en"])], &[]);
         let taiwanese = roll(&[(1, kept(THREE, &[], &[("ja", THREE), ("en", THREE)])), (7, kept(TWO, &[], &[("ja", TWO), ("en", TWO), ("tw", TWO)]))], &[(6, &["ja", "en"])], &[]);
+        let hotfixed = roll(&[(1, kept(THREE, &[], &[("ja", THREE), ("en", THREE)])), (7, kept(TWO, &[], &[("ja", TWO), ("en", TWO), ("tw", TWO)])), (9, kept(TWO, &[(4, false)], &[("ja", TWO)]))], &[(6, &["ja", "en"])], &[]);
 
         journal.land(native, versions(&[("ja", "16.1.0"), ("en", "16.0.0"), ("tw", "16.0.0")]), 10);
         journal.land(english, versions(&[("ja", "16.1.0"), ("en", "16.1.0"), ("tw", "16.0.0")]), 20);
-        assert_eq!((journal.record.cats.clone(), journal.record.forms.clone(), journal.record.enemies.clone()), (BTreeSet::from([7]), BTreeSet::from([(1, 2)]), BTreeSet::from([6])));
-        assert_eq!(journal.record.label, "Global 16.1");
+
+        let global = journal.record(Line::Global).clone();
+
+        assert_eq!((global.cats.clone(), global.forms.clone(), global.enemies.clone(), global.label.as_str()), (BTreeSet::from([7]), BTreeSet::from([(1, 2)]), BTreeSet::from([6]), "16.1"));
+        assert!(journal.record(Line::Japan).is_empty(), "a translation is no news to Japan");
 
         journal.land(taiwanese, versions(&[("ja", "16.1.0"), ("en", "16.1.0"), ("tw", "16.1.0")]), 30);
-        assert_eq!((journal.record.cats.clone(), journal.record.began), (BTreeSet::from([7]), 20), "the third region did not start a record of its own");
+        assert_eq!(journal.record(Line::Global), &global, "the third region names what the global version already had");
+
+        journal.land(hotfixed, versions(&[("ja", "16.1.1"), ("en", "16.1.0"), ("tw", "16.1.0")]), 40);
+        assert_eq!(journal.record(Line::Global), &global, "Japan's hotfix stays out of the global record");
+        assert_eq!((journal.record(Line::Japan).cats.clone(), journal.record(Line::Japan).talents.clone()), (BTreeSet::from([9]), BTreeSet::from([9])));
+        assert_eq!(journal.newest(), Some(Line::Japan), "with no region asked for, the one that began last");
     }
 
     // A placeholder that repeats the Japanese or English text is not a translation.
