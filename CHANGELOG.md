@@ -1,4 +1,5 @@
 Changes:
+- Changed ability text and widened stat grid cells.
 - Stage drops now list talent orbs.
 
 Bug Fixes:
