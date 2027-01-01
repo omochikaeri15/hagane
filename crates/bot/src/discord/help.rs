@@ -20,14 +20,14 @@ pub(super) async fn explain(ctx: Context<'_>, command: Option<&str>) -> Result<(
     let lowered = asked.map(str::to_lowercase).unwrap_or_default();
     let mut words = lowered.split_whitespace();
     let named = words.next().map(|word| unprefixed(ctx.data(), owner, word));
-    let admin = whitelist::admin(owner);
-    let page = named.map_or(Some(HOME), |named| canonical(named, admin));
+    let rank = Rank::of(owner);
+    let page = named.map_or(Some(HOME), |named| canonical(named, rank));
 
     match page {
         Some(page) => {
             let section = section_of(page, words.next().unwrap_or_default());
 
-            send(ctx, CreateReply::default().embed(help_page(page, section, &prefix, prose_of(ctx), admin)).components(help_rows(owner, page, section))).await?
+            send(ctx, CreateReply::default().embed(help_page(page, section, &prefix, prose_of(ctx), rank)).components(help_rows(owner, page, section))).await?
         }
         None => say(ctx, prose::NO_PAGE.filled(prose_of(ctx), &[("name", asked.unwrap_or_default()), ("prefix", &prefix)])).await?,
     };
@@ -39,6 +39,7 @@ pub(super) const HOME: &str = "home";
 const PAGES: [(&str, &str); 15] = [(HOME, "Home"), ("cat", "Cat"), ("enemy", "Enemy"), ("stage", "Stage"), ("map", "Map"), ("background", "Background"), ("audio", "Audio"), ("transmute", "Transmute"), ("popular", "Popular"), ("settings", "Settings"), ("feed", "Feed"), ("website", "Website"), ("invite", "Invite"), ("legal", "Legal"), ("help", "Help")];
 pub(super) const HELP: &str = "help|";
 const ADMIN_PAGE: (&str, &str) = ("whitelist", "Whitelist");
+const TRUSTED_PAGE: (&str, &str) = ("update", "Update");
 const GENERAL: &str = "general";
 const CAT_SECTIONS: [(&str, &str); 6] = [(GENERAL, "General"), ("unit", "Unit"), ("stats", "Stats"), ("versus", "Versus"), ("animation", "Animation"), ("buttons", "Buttons")];
 const ENEMY_SECTIONS: [(&str, &str); 5] = [(GENERAL, "General"), ("unit", "Unit"), ("stats", "Stats"), ("animation", "Animation"), ("buttons", "Buttons")];
@@ -57,15 +58,41 @@ pub(super) fn section_of(page: &str, asked: &str) -> &'static str {
     held.iter().find(|(key, _)| *key == asked || key.starts_with(asked) && !asked.is_empty()).or(held.first()).map_or("", |(key, _)| key)
 }
 
-fn pages(admin: bool) -> Vec<(&'static str, &'static str)> {
-    let (help, rest) = PAGES.split_last().map_or((None, &PAGES[..]), |(help, rest)| (Some(*help), rest));
-
-    rest.iter().copied().chain(admin.then_some(ADMIN_PAGE)).chain(help).collect()
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Rank {
+    Anyone,
+    Trusted,
+    Admin,
 }
 
-pub(super) fn canonical(asked: &str, admin: bool) -> Option<&'static str> {
+impl Rank {
+    pub(super) fn of(user: u64) -> Self {
+        match (whitelist::admin(user), whitelist::trusts(user)) {
+            (true, _) => Rank::Admin,
+            (false, true) => Rank::Trusted,
+            (false, false) => Rank::Anyone,
+        }
+    }
+
+    fn trusted(self) -> bool {
+        self != Rank::Anyone
+    }
+
+    fn admin(self) -> bool {
+        self == Rank::Admin
+    }
+}
+
+fn pages(rank: Rank) -> Vec<(&'static str, &'static str)> {
+    let (help, rest) = PAGES.split_last().map_or((None, &PAGES[..]), |(help, rest)| (Some(*help), rest));
+
+    rest.iter().copied().chain(rank.trusted().then_some(TRUSTED_PAGE)).chain(rank.admin().then_some(ADMIN_PAGE)).chain(help).collect()
+}
+
+pub(super) fn canonical(asked: &str, rank: Rank) -> Option<&'static str> {
     match asked {
-        "whitelist" | "wl" if admin => Some(ADMIN_PAGE.0),
+        "whitelist" | "wl" if rank.admin() => Some(ADMIN_PAGE.0),
+        "update" | "u" if rank.trusted() => Some(TRUSTED_PAGE.0),
         "home" | "general" => Some(HOME),
         "cat" | "c" => Some("cat"),
         "enemy" | "e" => Some("enemy"),
@@ -94,7 +121,7 @@ pub(super) fn help_rows(owner: u64, current: &str, section: &str) -> Vec<serenit
     let held = sections(current);
     let parts = (!held.is_empty()).then(|| menu(format!("{HELP}{owner}|{current}"), held, section, "Sections"));
 
-    std::iter::once(menu(format!("{HELP}{owner}|"), &pages(whitelist::admin(owner)), current, "Commands")).chain(parts).collect()
+    std::iter::once(menu(format!("{HELP}{owner}|"), &pages(Rank::of(owner)), current, "Commands")).chain(parts).collect()
 }
 
 const CLIPS: &str = "`attack` (`atk`, `a`), `idle` (`i`), `walk` (`w`), `knockback` (`kb`, `k`), `showcase` (`sh`, `sc`), `burrow` (`bur`, `b`), `surface` (`sf`, `rise`, `r`), `dig` (`d`), `spirit` (`sp`, `c`, `conjure`), `soul` (`s`, only a unique soul), `spawn` (`sn`, the unit's own entrance), `summon` (`su`, the effect it enters with), `model` (`m`, a still picture). Attack if none is given";
@@ -135,7 +162,7 @@ fn plate_help(place: &str) -> String {
 const NAMES: &str = "Spaces are fine and close spellings match. A unit with no English name also answers to its Battle Cats Wiki name";
 const SEARCHING: &str = "After a name: the closest matches to pick from, 24 to a page. A number after it, 1 to 100, sets how close a name must be (86 to start, lower finds more)";
 
-pub(super) fn help_page(page_name: &str, section: &str, prefix: &str, prose: Prose, admin: bool) -> serenity::CreateEmbed {
+pub(super) fn help_page(page_name: &str, section: &str, prefix: &str, prose: Prose, rank: Rank) -> serenity::CreateEmbed {
     let voiced = match (page_name, section) {
         ("cat", "unit") => Voiced::new(prefix, "hg!cat (c) • Unit", "What goes where `<unit>` is in `hg!cat <unit> ...`")
             .field("ID", "`25-3`, `25_t` or `25_s`: an ID and a form (1-4, n t u or f c s u)\n`25` or `025`: your default form, or the next one down\nAn ID ending in `-e` is an enemy, so Evolved is `-2` or `-c`", false)
@@ -234,7 +261,17 @@ pub(super) fn help_page(page_name: &str, section: &str, prefix: &str, prose: Pro
             .field("`remove` (`r`)", "Stops a notice in a channel. Link the channels, type part of a name, or leave it empty to pick from the channels that get it. `all` after the notice stops it in every channel of the server", false)
             .field("Permissions", "You need Manage Webhooks in the channel. I need View Channel, Send Messages and Embed Links there", false)
             .field("Examples", "`hg!feed`\n`hg!f w #updates`\n`hg!f s b #updates`\n`hg!f set all`\n`hg!f s status bot-status`\n`hg!f leaks #updates`\n`hg!f r kr`\n`hg!f remove all all`", false),
-        ("whitelist", _) if admin => Voiced::new(prefix, "hg!whitelist (wl)", "`hg!whitelist [add | remove | list] [server | user] <ID, mention or name>`")
+        ("update", _) if rank.trusted() => Voiced::new(prefix, "hg!update (u)", "`hg!update <cats | forms | talents | enemies | story | all> ...`")
+            .field("What it does", prose::PAGE_UPDATE.said(prose), false)
+            .field("`cats` (`c`)", "Every new cat, in its highest form at a typical level\n`--form` (`-f`): that form, or the next one down\n`--level` (`-l`): `50`, `50+70` or `max`\n`--page` (`-p`): `abilities` (`a`), `graph` (`g`), `talents` (`t`) or `details` (`d`)", false)
+            .field("`forms` (`f`)", "Every new True and Ultra form, with all its talents\n`--talents` (`-t`): `all` (`a`), `standard` (`s`), `ultra` (`u`) or `none` (`n`)\n`--level` (`-l`) and `--page` (`-p`) as for cats", false)
+            .field("`talents` (`t`)", "The talents page of every unit that gained talents, in its highest form\n`--level` (`-l`) and `--page` (`-p`) as for cats, so `-p abilities` is the statblock with every talent on", false)
+            .field("`enemies` (`e`)", "Every new enemy at 100%\n`--magnification` (`-m`): `400`, `400%/200%` or `max`, the strongest a stage sends it at\n`--page` (`-p`): `abilities` (`a`), `graph` (`g`) or `description` (`d`)", false)
+            .field("`story` (`s`)", "Every new chapter of Stories of Legend, Uncanny Legends and Zero Legends, one message a chapter with every stage\n`--crown` (`-c`): only the chapters that gained that crown, drawn at it. 2 to 4, or nothing for the highest new one", false)
+            .field("`all` (`a`)", "Every part above in that order with no flags", false)
+            .field("What counts as new", "New to the game data, or named for the first time in English, Japanese, Korean or Taiwanese. A reworded name does not count\nA patch release adds to the update, and the next minor version starts a new one", false)
+            .field("Examples", "`hg!update cats`\n`hg!u c -p details`\n`hg!u f -t none -l max`\n`hg!u t -p abilities`\n`hg!u e -m max`\n`hg!u s -c`\n`hg!u all`", false),
+        ("whitelist", _) if rank.admin() => Voiced::new(prefix, "hg!whitelist (wl)", "`hg!whitelist [add | remove | list] [server | user] <ID, mention or name>`")
             .field("What it does", prose::PAGE_WHITELIST.said(prose), false)
             .field("Order", "`add` (`a`), `remove` (`r`) and `server` (`s`), `user` (`u`) go in either order. Leave the verb out and it's `add`; leave the kind out and I work it out: a mention is a user, an ID is a server I'm in or a user Discord knows, and removing looks in both lists", false)
             .field("`add`", "Takes an ID or a mention. A server I'm not in yet needs `server` said, since I can't look it up", false)
@@ -260,7 +297,8 @@ pub(super) fn help_page(page_name: &str, section: &str, prefix: &str, prose: Pro
                 .field("`hg!website` (`web`, `w`)", prose::HOME_WEBSITE.said(prose), false)
                 .field("`hg!invite` (`inv`, `i`)", prose::HOME_INVITE.said(prose), false)
                 .field("`hg!legal` (`license`, `l`)", prose::HOME_LEGAL.said(prose), false);
-            let home = if admin { home.field("`hg!whitelist` (`wl`)", prose::HOME_WHITELIST.said(prose), false) } else { home };
+            let home = if rank.trusted() { home.field("`hg!update` (`u`)", prose::HOME_UPDATE.said(prose), false) } else { home };
+            let home = if rank.admin() { home.field("`hg!whitelist` (`wl`)", prose::HOME_WHITELIST.said(prose), false) } else { home };
 
             home.field("`hg!help` (`h`)", prose::HOME_HELP.said(prose), false)
         }
@@ -276,10 +314,10 @@ mod tests {
     // Help speaks in the reader's own prefix, and only names hg! where it means the default.
     #[test]
     fn help_uses_the_readers_prefix() {
-        let voiced = |page: &str, section: &str, prefix: &str, prose: Prose| serde_json::to_string(&help_page(page, section, prefix, prose, true)).unwrap();
+        let voiced = |page: &str, section: &str, prefix: &str, prose: Prose| serde_json::to_string(&help_page(page, section, prefix, prose, Rank::Admin)).unwrap();
         let shown = |page: &str, prefix: &str| voiced(page, section_of(page, ""), prefix, Prose::Human);
 
-        for (page, _) in pages(true) {
+        for (page, _) in pages(Rank::Admin) {
             for section in sections(page).iter().map(|(key, _)| *key).chain([""]) {
                 for prose in Prose::ALL {
                     assert!(!voiced(page, section, "hg!", prose).contains(DEFAULT_PREFIX), "{page} {section}");
@@ -325,9 +363,9 @@ mod tests {
         assert_eq!((section_of("cat", ""), section_of("cat", "stats"), section_of("cat", "anim"), section_of("cat", "nonsense"), section_of("enemy", "buttons"), section_of("audio", "unit")), (GENERAL, "stats", "animation", GENERAL, "buttons", ""));
         assert_eq!((section_of("cat", "versus"), section_of("cat", "v"), section_of("enemy", "versus")), ("versus", "versus", GENERAL), "enemies keep Versus on their stats page");
 
-        for (page, _) in pages(true) {
+        for (page, _) in pages(Rank::Admin) {
             for section in sections(page).iter().map(|(key, _)| *key).chain([""]) {
-                let embed = serde_json::to_value(help_page(page, section_of(page, section), "hg!", Prose::Tsundere, true)).unwrap();
+                let embed = serde_json::to_value(help_page(page, section_of(page, section), "hg!", Prose::Tsundere, Rank::Admin)).unwrap();
                 let fields = embed["fields"].as_array().cloned().unwrap_or_default();
 
                 assert!(embed["description"].as_str().is_some_and(|text| !text.is_empty() && text.len() <= 4096), "{page} {section}");
@@ -342,11 +380,21 @@ mod tests {
     fn only_admins_see_the_whitelist_page() {
         let owner = 1360862647578394704;
         let listed = |asker: u64| serde_json::to_string(&help_rows(asker, HOME, "")).unwrap().contains(r#""label":"Whitelist""#);
-        let home = |admin: bool| serde_json::to_string(&help_page(HOME, "", "hg!", Prose::Human, admin)).unwrap().contains("hg!whitelist");
+        let home = |rank: Rank| serde_json::to_string(&help_page(HOME, "", "hg!", Prose::Human, rank)).unwrap().contains("hg!whitelist");
 
-        assert!(listed(owner) && home(true) && canonical("wl", true) == Some("whitelist"));
-        assert!(!listed(1) && !home(false) && canonical("whitelist", false).is_none());
-        assert_eq!(pages(true).last(), Some(&("help", "Help")), "Help stays last");
-        assert_eq!(serde_json::to_string(&help_page("whitelist", "", "hg!", Prose::Human, false)).unwrap(), serde_json::to_string(&help_page(HOME, "", "hg!", Prose::Human, false)).unwrap());
+        assert!(listed(owner) && home(Rank::Admin) && canonical("wl", Rank::Admin) == Some("whitelist"));
+        assert!(!listed(1) && !home(Rank::Trusted) && canonical("whitelist", Rank::Trusted).is_none());
+        assert_eq!(pages(Rank::Admin).last(), Some(&("help", "Help")), "Help stays last");
+        assert_eq!(serde_json::to_string(&help_page("whitelist", "", "hg!", Prose::Human, Rank::Anyone)).unwrap(), serde_json::to_string(&help_page(HOME, "", "hg!", Prose::Human, Rank::Anyone)).unwrap());
+    }
+
+    // The update page is for the people who may draw one: admins and whitelisted users, nobody else.
+    #[test]
+    fn only_trusted_people_see_the_update_page() {
+        let home = |rank: Rank| serde_json::to_string(&help_page(HOME, "", "hg!", Prose::Human, rank)).unwrap().contains("hg!update");
+        let listed = |rank: Rank| pages(rank).contains(&TRUSTED_PAGE);
+
+        assert!([Rank::Trusted, Rank::Admin].into_iter().all(|rank| home(rank) && listed(rank) && canonical("u", rank) == Some("update")));
+        assert!(!home(Rank::Anyone) && !listed(Rank::Anyone) && canonical("update", Rank::Anyone).is_none());
     }
 }

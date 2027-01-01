@@ -246,7 +246,7 @@ pub(super) fn foes<'a>(library: &'a Library, aliases: &'a Aliases) -> impl Fn(Lo
 
 #[cfg(test)]
 mod tests {
-    use crate::discord::statblocks::{CARD_ASK, CARD_PAGE, CARD_VERSUS, Card, Sheet};
+    use crate::discord::statblocks::{CARD_ASK, CARD_PAGE, CARD_VERSUS, Card, Sheet, WHOLE};
     use crate::people::prefs::FORMS;
     use crate::request::grammar::Page;
 
@@ -255,7 +255,7 @@ mod tests {
     // Discord refuses a message whose buttons share an ID, so every button of a panel has its own.
     #[test]
     fn panel_button_ids_never_repeat() {
-        let card = Card { owner: 1, id: 2, page: Page::Stats, magnification: None, lens: Lens::default() };
+        let card = Card { owner: 1, id: 2, page: Page::Stats, magnification: None, crown: WHOLE, lens: Lens::default() };
         let ids = [card.turned(CARD_PAGE, Page::Stats), card.turned(CARD_PAGE, Page::Graph), card.turned(CARD_PAGE, Page::Details), card.turned(CARD_ASK, card.page), card.turned(CARD_VERSUS, card.page)];
 
         for (at, id) in ids.iter().enumerate() {
@@ -303,7 +303,7 @@ mod tests {
     #[test]
     fn the_public_menu_ends_with_done() {
         let sheet = Sheet { owner: 1, id: 25, form: 2, level: None, talents: None, page: Page::Stats, versus: Versus::default(), lens: Lens::default(), orbs: Vec::new() };
-        let card = Card { owner: 1, id: 2, page: Page::Stats, magnification: None, lens: Lens::default() };
+        let card = Card { owner: 1, id: 2, page: Page::Stats, magnification: None, crown: WHOLE, lens: Lens::default() };
         let asked = ids(&serde_json::to_value(versus_rows(7, &Dialed::Sheet(sheet), &Entity::default(), None, &|_| String::new(), Seat::Public(Buttons::Off), &[])).unwrap());
         let enemy = ids(&serde_json::to_value(versus_rows(7, &Dialed::Card(card), &Entity::default(), None, &|_| String::new(), Seat::Public(Buttons::Interactive), &[])).unwrap());
         let parts = |ids: &[String]| ids.iter().map(|id| id.rsplit('|').next().unwrap().to_owned()).collect::<Vec<_>>();

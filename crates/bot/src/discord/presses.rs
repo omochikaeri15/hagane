@@ -1,6 +1,5 @@
 use poise::serenity_prelude as serenity;
 
-use crate::people::whitelist;
 use crate::prose;
 use crate::request::{grammar, talents};
 
@@ -8,7 +7,7 @@ use super::{Data, Error, open};
 use super::admin::{ROSTER, ROSTER_JUMP, on_roster, on_roster_jump};
 use super::aliases::{ALIAS_JUMP, SET_ALIAS, on_alias_add, on_alias_jump};
 use super::encodes::{HALT, on_halt};
-use super::help::{HELP, HOME, canonical, help_page, help_rows, section_of};
+use super::help::{HELP, HOME, Rank, canonical, help_page, help_rows, section_of};
 use super::lists::{SEEK, SEEK_JUMP, list_pages, list_rows, lists, on_seek};
 use super::panels::{Board, DIAL, Dialed, followed, on_dial, open_panel, panels};
 use super::popular::{POPULAR, on_rank};
@@ -17,7 +16,7 @@ use super::search::{FIND, on_found};
 use super::settings::{OPEN_SETTINGS, SETTINGS_PAGES, SET_JUMP, SET_PREFIX, on_prefix, on_setting, settings_view};
 use super::sounds::{THEME_PRESS, on_theme};
 use super::stages::{ATLAS, CHART, CHART_JUMP, CROWN, UNFOLD, chart, chart_pages, on_atlas, on_chart, on_crown, on_unfold};
-use super::statblocks::{CARD_ASK, CARD_OPEN, CARD_SET, CARD_VERSUS, Card, LEVEL_LIMIT, MAGNIFICATION_HINT, SHEET_OPEN, Sheet, card_rows, on_level, percents, recarded, redrawn, sheet_rows};
+use super::statblocks::{CARD_ASK, CARD_OPEN, CARD_SET, CARD_VERSUS, Card, LEVEL_LIMIT, MAGNIFICATION_HINT, SHEET_OPEN, Sheet, WHOLE, card_rows, on_level, percents, recarded, redrawn, sheet_rows};
 use super::talents::{ORB_PART, on_panel_talents};
 use super::versus::on_search;
 use super::voice::touched;
@@ -110,10 +109,10 @@ pub(super) async fn on_press(ctx: &serenity::Context, press: &serenity::Componen
         let serenity::ComponentInteractionDataKind::StringSelect { values } = &press.data.kind else { return Ok(()) };
         let Some(picked) = values.first().map(String::as_str) else { return Ok(()) };
         let (page, section) = if page.is_empty() { (picked, "") } else { (page, picked) };
-        let admin = whitelist::admin(press.user.id.get());
-        let page = canonical(page, admin).unwrap_or(HOME);
+        let rank = Rank::of(press.user.id.get());
+        let page = canonical(page, rank).unwrap_or(HOME);
         let section = section_of(page, section);
-        let turned = serenity::CreateInteractionResponseMessage::new().embed(help_page(page, section, &prefix_of(data, press.user.id.get()), data.book.prose(press.user.id.get()), admin)).components(help_rows(press.user.id.get(), page, section));
+        let turned = serenity::CreateInteractionResponseMessage::new().embed(help_page(page, section, &prefix_of(data, press.user.id.get()), data.book.prose(press.user.id.get()), rank)).components(help_rows(press.user.id.get(), page, section));
 
         press.create_response(ctx, serenity::CreateInteractionResponse::UpdateMessage(turned)).await?;
         return Ok(());
@@ -299,6 +298,7 @@ pub(super) async fn on_modal(ctx: &serenity::Context, form: &serenity::ModalInte
 
         form.create_response(ctx, serenity::CreateInteractionResponse::Acknowledge).await?;
         card.magnification = asked;
+        card.crown = WHOLE;
 
         if let Some(edit) = recarded(data, &card).await? {
             followed(data, form, Dialed::Card(card));

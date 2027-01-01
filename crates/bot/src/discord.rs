@@ -23,6 +23,7 @@ mod stages;
 mod statblocks;
 mod talents;
 mod units;
+mod updates;
 mod versus;
 mod voice;
 mod widgets;
@@ -51,6 +52,8 @@ use crate::store::idle;
 use crate::store::cache::Cache;
 use crate::store::demand::{Demand, Topic};
 use crate::store::gate::Gate;
+use crate::store::queue::Queue;
+use crate::store::update::{Journal, Roll};
 
 use encodes::Running;
 use lists::Lists;
@@ -72,7 +75,7 @@ type Guard = OwnedRwLockReadGuard<Option<Arc<Catalog>>>;
 pub(crate) struct Data {
     shelf: Shelf,
     cache: Arc<Cache>,
-    sheets: Arc<Semaphore>,
+    queue: Arc<Queue>,
     encoder: Arc<Semaphore>,
     gate: Arc<Gate>,
     demand: Arc<Demand>,
@@ -91,12 +94,12 @@ pub(crate) async fn run(config: Config, cache: Cache, demand: Arc<Demand>) -> Re
     let shelf: Shelf = Arc::new(RwLock::new(None));
     let born = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs());
     let stopped = outage::stopped();
-    let commands = vec![commands::cat(), commands::enemy(), commands::stage(), commands::map(), commands::background(), commands::audio(), commands::transmute(), commands::popular(), commands::settings(), commands::feed(), commands::website(), commands::help(), commands::invite(), commands::legal(), commands::whitelist(), commands::donothing(), commands::hi(), commands::bye()];
+    let commands = vec![commands::cat(), commands::enemy(), commands::stage(), commands::map(), commands::background(), commands::audio(), commands::transmute(), commands::popular(), commands::update(), commands::settings(), commands::feed(), commands::website(), commands::help(), commands::invite(), commands::legal(), commands::whitelist(), commands::donothing(), commands::hi(), commands::bye()];
     let (cache, gate) = (Arc::new(cache), Arc::new(Gate::new()));
     let data = Data {
         shelf: Arc::clone(&shelf),
         cache: Arc::clone(&cache),
-        sheets: Arc::new(Semaphore::new(1)),
+        queue: Arc::new(Queue::new()),
         encoder: Arc::new(Semaphore::new(1)),
         gate: Arc::clone(&gate),
         demand: Arc::clone(&demand),
@@ -262,8 +265,12 @@ async fn keep_fresh(source: Arc<str>, shelf: Shelf, wiki: Arc<Wiki>, fetch: Arc<
 
                 match loaded {
                     Ok(Ok(catalog)) => {
-                        *slot = Some(Arc::new(catalog));
+                        let catalog = Arc::new(catalog);
+
+                        *slot = Some(Arc::clone(&catalog));
+                        drop(slot);
                         landed.notify_one();
+                        recorded(&source, catalog).await;
                     }
                     Ok(Err(reason)) => error!("The game data could not be updated: {}", reason),
                     Err(err) => error!("The game data update stopped: {}", err),
@@ -286,6 +293,34 @@ async fn keep_fresh(source: Arc<str>, shelf: Shelf, wiki: Arc<Wiki>, fetch: Arc<
     }
 }
 
+async fn recorded(source: &Arc<str>, catalog: Arc<Catalog>) {
+    let link = Arc::clone(source);
+    let at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs());
+    let settled = task::spawn_blocking(move || {
+        let roll = Roll::take(&catalog.book(prefs::ENGLISH));
+        let versions = library::versions(&link, &catalog.stamp.id);
+        let mut journal = Journal::open();
+        let before = journal.record.clone();
+
+        journal.land(roll, versions, at);
+
+        if journal.record != before {
+            let held = &journal.record;
+
+            info!(label = held.label, cats = held.cats.len(), forms = held.forms.len(), talents = held.talents.len(), enemies = held.enemies.len(), maps = held.maps.len(), crowned = held.crowned.len(), "The update record changed");
+        }
+
+        journal.save()
+    })
+    .await;
+
+    match settled {
+        Ok(Ok(())) => {}
+        Ok(Err(err)) => error!("The update record could not be saved, so the next game data will be compared with older data: {}", err),
+        Err(err) => error!("The update record stopped: {}", err),
+    }
+}
+
 async fn open(data: &Data, language: &str) -> Result<Option<(Guard, Arc<Library>)>, Error> {
     let guard = Arc::clone(&data.shelf).read_owned().await;
     let Some(catalog) = guard.as_ref().map(Arc::clone) else {
@@ -299,7 +334,14 @@ async fn open(data: &Data, language: &str) -> Result<Option<(Guard, Arc<Library>
 
 async fn blocking<T: Send + 'static>(data: &Data, job: impl FnOnce() -> T + Send + 'static) -> Result<T, Error> {
     let _hold = data.gate.hold();
-    let _sheet = Arc::clone(&data.sheets).acquire_owned().await?;
+    let _turn = data.queue.turn(false).await?;
+
+    Ok(task::spawn_blocking(job).await?)
+}
+
+async fn rushed<T: Send + 'static>(data: &Data, job: impl FnOnce() -> T + Send + 'static) -> Result<T, Error> {
+    let _hold = data.gate.hold();
+    let _turn = data.queue.turn(true).await?;
 
     Ok(task::spawn_blocking(job).await?)
 }

@@ -1,17 +1,20 @@
 pub(crate) mod wiki;
 
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Instant;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use codex::chapter::Category;
 use codex::combat::{Faction, get_talent};
 use codex::files::{Localizable, Param};
+use reqwest::blocking::Client;
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 
 use foundry::Vault;
 use foundry::common::system::architecture;
@@ -22,6 +25,7 @@ use foundry::domains::cat::game::stats::seeded_level;
 use foundry::domains::cat::level;
 use foundry::domains::cat::scanner::{self as cat_scanner, CatEntry};
 use foundry::domains::enemy::scanner::{self as enemy_scanner, EnemyEntry};
+use foundry::domains::stage::peaks::Peaks;
 use foundry::domains::stage::scanner::{self as stage_scanner, StageBundle};
 use foundry::domains::stage::{self as stage_domain, GlobalMapId, GlobalStageId, Map, Stage, StageRegistry, navigate};
 use foundry::domains::settings::{Settings, Stamp, lang, source};
@@ -30,12 +34,18 @@ use foundry::systems::treasure::Bonus;
 
 use crate::people::prefs::{ENGLISH, Prefs};
 use crate::request::fuzzy::{self, Query};
+use crate::store::update::Versions;
 
 use wiki::Wiki;
 
 const ICONS: &str = "img015";
 const COINS: &str = "img022";
 const GRAFT_MARK: char = 'i';
+const STATUS: &str = "state/status.json";
+const AGENT: &str = concat!("Hagane/", env!("CARGO_PKG_VERSION"));
+const STATUS_TIMEOUT: Duration = Duration::from_secs(15);
+const STATUS_PAUSE: Duration = Duration::from_secs(15);
+const STATUS_TRIES: u32 = 4;
 
 pub(crate) struct Catalog {
     pub(crate) stamp: Stamp,
@@ -85,6 +95,7 @@ pub(crate) struct Library {
     names: NameBook,
     treasure: Bonus,
     pub(crate) bodies: Bodies,
+    pub(crate) peaks: Peaks,
     wiki: Arc<Wiki>,
 }
 
@@ -462,6 +473,45 @@ pub(crate) fn check(link: &str, held: Option<&Stamp>) -> Result<Remote, String> 
     Ok(Remote::Changed(remote.id))
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Held {
+    version: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Status {
+    manifest: String,
+    regions: BTreeMap<String, Held>,
+}
+
+fn status(client: &Client, link: &str) -> Result<Status, String> {
+    let told = |err: reqwest::Error| err.without_url().to_string();
+    let bytes = client.get(format!("{}/{STATUS}", link.trim_end_matches('/'))).send().and_then(|response| response.error_for_status()).and_then(|response| response.bytes()).map_err(told)?;
+
+    serde_json::from_slice(&bytes).map_err(|err| err.to_string())
+}
+
+pub(crate) fn versions(link: &str, payload: &str) -> Option<Versions> {
+    let client = Client::builder().user_agent(AGENT).timeout(STATUS_TIMEOUT).build().inspect_err(|err| warn!("The game versions cannot be asked for: {}", err)).ok()?;
+
+    for attempt in 0..STATUS_TRIES {
+        if attempt > 0 {
+            thread::sleep(STATUS_PAUSE);
+        }
+
+        match status(&client, link) {
+            Ok(held) if held.manifest == payload => return Some(held.regions.into_iter().map(|(code, held)| (code, held.version)).collect()),
+            Ok(held) => debug!(payload, stated = held.manifest, "The game versions on the source are for another payload"),
+            Err(reason) => debug!("The game versions could not be read: {}", reason),
+        }
+    }
+
+    warn!(payload, "The source never stated the game versions of this payload, so the update record treats it as a patch");
+    None
+}
+
 pub(crate) fn download(link: &str) -> Result<Stamp, String> {
     let started = Instant::now();
     let abort = AtomicBool::new(false);
@@ -508,11 +558,12 @@ fn load(language: &str, wiki: Arc<Wiki>) -> Library {
     let icons = drawn_from(&sheets);
     let coins = formats::sheets(&vault.vfs, COINS);
     let coin_mark = drawn_from(&coins);
+    let peaks = Peaks::survey(&stages.registry);
     let bodies = Bodies::over(cats.iter().flat_map(|cat| cat.stats.iter().flatten()), enemies.iter().map(|enemy| &enemy.stats));
 
     info!(language, cats = cats.len(), enemies = enemies.len(), stages = stages.registry.stages.len(), hidden = hidden.len(), ms = started.elapsed().as_millis(), "Game data loaded");
 
-    Library { language: language.to_owned(), vault, settings, cats, enemies, foes, stages, hosts, filibusters, hidden, concealed, sheets, icons, coins, coin_mark, param, localizable, names, treasure, bodies, wiki }
+    Library { language: language.to_owned(), vault, settings, cats, enemies, foes, stages, hosts, filibusters, hidden, concealed, sheets, icons, coins, coin_mark, param, localizable, names, treasure, bodies, peaks, wiki }
 }
 
 fn drawn_from(sheets: &[SpriteSheet]) -> [u8; 32] {

@@ -27,14 +27,16 @@ pub(crate) struct Stats {
     pub(crate) buttons: Option<Toggle>,
     pub(crate) level: Option<String>,
     pub(crate) magnification: Option<(i32, i32)>,
+    pub(crate) peak: bool,
     pub(crate) talents: Option<Vec<Talent>>,
     pub(crate) versus: Option<Bout>,
     pub(crate) orbs: Vec<OrbAsk>,
 }
 
 pub(super) const STATS_HINT: &str = "`stats` (`s`) takes base, avg or max, or b, a or m";
-pub(super) const LEVEL_HINT: &str = "`--level` (`-l`) takes a level like `50` or `50+70`";
-pub(super) const MAGNIFICATION_HINT: &str = "`--magnification` (`-m`) takes a percentage like `400`, `400%` or `400%/200%`";
+pub(super) const LEVEL_HINT: &str = "`--level` (`-l`) takes a level like `50` or `50+70`, or `max`";
+pub(super) const MAGNIFICATION_HINT: &str = "`--magnification` (`-m`) takes a percentage like `400`, `400%` or `400%/200%`, or `max`";
+pub(crate) const MAX: &str = "max";
 
 fn orb_token(token: &str, next: Option<&&str>) -> Option<(Option<usize>, usize)> {
     match (lower(token).as_str(), next.map(|next| lower(next)).as_deref()) {
@@ -96,6 +98,10 @@ pub(super) fn stats_tell(token: &str, kind: Kind) -> bool {
 }
 
 pub(crate) fn level_of(token: &str) -> Option<String> {
+    if token.eq_ignore_ascii_case(MAX) {
+        return Some(MAX.to_owned());
+    }
+
     token.split('+').all(plain_number).then(|| token.to_owned())
 }
 
@@ -210,7 +216,12 @@ pub(super) fn stats_of(tokens: &[&str], kind: Kind) -> Result<Stats, String> {
                 at += 1;
             }
             "--magnification" | "-m" if kind == Kind::Enemy => {
-                stats.magnification = Some(tokens.get(at).and_then(|next| magnification_of(next)).ok_or(MAGNIFICATION_HINT)?);
+                stats.peak = tokens.get(at).is_some_and(|next| next.eq_ignore_ascii_case(MAX));
+
+                if !stats.peak {
+                    stats.magnification = Some(tokens.get(at).and_then(|next| magnification_of(next)).ok_or(MAGNIFICATION_HINT)?);
+                }
+
                 at += 1;
             }
             _ => return Err(format!("I don't understand `{token}`")),

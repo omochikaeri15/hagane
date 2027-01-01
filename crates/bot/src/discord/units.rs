@@ -18,7 +18,7 @@ use super::encodes::animate;
 use super::lists::offer;
 use super::panels::{Dialed, dialed_spirit, dialed_stats};
 use super::search::{Scope, alias_choices};
-use super::statblocks::{Card, Sheet, send_card, send_sheet, talented};
+use super::statblocks::{Card, Sheet, WHOLE, peak, send_card, send_sheet, talented, top_level};
 use super::versus::{ask_versus, foes};
 use super::voice::Voice;
 
@@ -125,6 +125,7 @@ pub(super) async fn serve_cat(voice: Voice<'_>, request: Request) -> Result<(), 
                     (versus, switches, matched(&matchup), matchup.ask)
                 }
             };
+            let level = stats.level.and_then(|level| if level == grammar::MAX { top_level(cat) } else { Some(level) });
             let (picks, spare) = orbs::sorted(&library, cat, &stats.orbs);
             let spare: Vec<&str> = spare.iter().map(String::as_str).collect();
             let typed = match (stats.talents, spare.is_empty()) {
@@ -146,7 +147,7 @@ pub(super) async fn serve_cat(voice: Voice<'_>, request: Request) -> Result<(), 
             let orbs = if !picks.is_empty() {
                 let caps = cat.unitbuy.level_caps();
                 let levels = talents.as_deref().and_then(talents::decoded);
-                let shown = stats.level.as_deref().map_or_else(|| library.level_for(cat, form, levels.as_ref()), |level| level::capped(level, caps));
+                let shown = level.as_deref().map_or_else(|| library.level_for(cat, form, levels.as_ref()), |level| level::capped(level, caps));
 
                 match orbs::assign(&library, cat, form, level::total(&shown, caps), &picks) {
                     Ok(slots) => slots,
@@ -164,7 +165,7 @@ pub(super) async fn serve_cat(voice: Voice<'_>, request: Request) -> Result<(), 
                 return Ok(());
             }
 
-            let sheet = Sheet { owner, id: cat.id, form, level: stats.level, talents, page: stats.page, versus, lens, orbs };
+            let sheet = Sheet { owner, id: cat.id, form, level, talents, page: stats.page, versus, lens, orbs };
             let dialed = switched(&library, Dialed::Sheet(sheet), &switches);
 
             match (dialed, asking) {
@@ -215,7 +216,8 @@ pub(super) async fn serve_enemy(voice: Voice<'_>, request: Request) -> Result<()
                 Stance::Info => (Switched::default(), Lens::default(), false),
                 Stance::Versus(matchup) => (Switched { own: grammar::switches_of(&matchup.words).unwrap_or_default(), ..Switched::default() }, matched(&matchup), matchup.ask),
             };
-            let card = Card { owner: voice.user().get(), id: enemy.id, page: stats.page, magnification: stats.magnification, lens };
+            let (magnification, crown) = if stats.peak { peak(&library, enemy) } else { (stats.magnification, WHOLE) };
+            let card = Card { owner: voice.user().get(), id: enemy.id, page: stats.page, magnification, crown, lens };
             let dialed = switched(&library, Dialed::Card(card), &switches);
 
             match (dialed, asking) {

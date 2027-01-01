@@ -5,6 +5,7 @@ use tracing::error;
 
 use foundry::domains::cat::level;
 use foundry::domains::cat::scanner::CatEntry;
+use foundry::domains::enemy::scanner::EnemyEntry;
 use foundry::systems::combat::lens::Lens;
 use foundry::systems::combat::registry::Magnification;
 
@@ -32,6 +33,8 @@ pub(super) const CARD_OPEN: &str = "eo";
 pub(super) const SHEET_OPEN: &str = "so";
 pub(super) const BUILD: &str = "Build";
 pub(super) const LEVEL_LIMIT: u16 = 12;
+pub(super) const WHOLE: i32 = 100;
+const CROWNED: char = 'x';
 
 #[derive(Clone)]
 pub(super) struct Sheet {
@@ -78,6 +81,7 @@ pub(super) struct Card {
     pub(super) id: u32,
     pub(super) page: Page,
     pub(super) magnification: Option<(i32, i32)>,
+    pub(super) crown: i32,
     pub(super) lens: Lens,
 }
 
@@ -85,7 +89,9 @@ impl Card {
     const TAGS: [&'static str; 5] = [CARD_PAGE, CARD_ASK, CARD_SET, CARD_VERSUS, CARD_OPEN];
 
     pub(super) fn turned(&self, tag: &str, page: Page) -> String {
-        format!("{tag}|{}|{}|{}|{}|{}", self.owner, self.id, page.tag(), self.magnification.map(percents).unwrap_or_default(), grammar::lens_tag(self.lens))
+        let crowned = if self.crown == WHOLE { String::new() } else { format!("{CROWNED}{}", self.crown) };
+
+        format!("{tag}|{}|{}|{}|{}{crowned}|{}", self.owner, self.id, page.tag(), self.magnification.map(percents).unwrap_or_default(), grammar::lens_tag(self.lens))
     }
 
     pub(super) fn read(custom: &str) -> Option<(&str, Self)> {
@@ -94,10 +100,12 @@ impl Card {
         let owner = parts.next()?.parse().ok()?;
         let id = parts.next()?.parse().ok()?;
         let page = Page::tagged(parts.next()?)?;
-        let magnification = grammar::magnification_of(parts.next()?);
+        let strength = parts.next()?;
+        let (percents, crown) = strength.split_once(CROWNED).map_or((strength, WHOLE), |(percents, crown)| (percents, crown.parse().unwrap_or(WHOLE)));
+        let magnification = grammar::magnification_of(percents);
         let lens = grammar::lens_tagged(parts.next()?)?;
 
-        Some((tag, Self { owner, id, page, magnification, lens }))
+        Some((tag, Self { owner, id, page, magnification, crown, lens }))
     }
 }
 
@@ -111,6 +119,18 @@ pub(super) fn sheet_level(library: &Library, cat: &CatEntry, sheet: &Sheet) -> i
     let shown = sheet.level.as_deref().map_or_else(|| library.level_for(cat, sheet.form, levels.as_ref()), |level| level::capped(level, caps));
 
     level::total(&shown, caps)
+}
+
+pub(super) fn top_level(cat: &CatEntry) -> Option<String> {
+    cat.unitbuy.level_caps().map(|(top, extra)| if extra == 0 { top.to_string() } else { format!("{top}+{extra}") })
+}
+
+pub(super) fn peak(library: &Library, enemy: &EnemyEntry) -> (Option<(i32, i32)>, i32) {
+    library.peaks.of(enemy.id).map_or((None, WHOLE), |peak| {
+        let folded = peak.folded(&enemy.stats);
+
+        (Some((folded.hitpoints, folded.attack)), folded.crown)
+    })
 }
 
 pub(super) fn talented(cat: &CatEntry, form: usize) -> bool {
@@ -145,7 +165,7 @@ pub(super) fn card_png(library: &Library, cache: &Cache, card: &Card) -> Result<
 
     let plain = Magnification::default();
     let (hitpoints, attack) = card.magnification.unwrap_or((plain.hitpoints, plain.attack));
-    let magnification = Magnification::pair(hitpoints, attack);
+    let magnification = Magnification { hitpoints, attack, crown: card.crown };
 
     match card.page {
         Page::Details => Ok((statblock::enemy_details(library, cache, enemy)?, format!("{id}.details.png"))),
@@ -346,7 +366,7 @@ mod tests {
 
             rows.as_array().unwrap().iter().flat_map(|row| row["components"].as_array().unwrap().clone()).map(|button| (button["custom_id"].as_str().unwrap().to_owned(), button["style"].as_u64().unwrap())).collect()
         };
-        let card = Card { owner: 7, id: 763, page: Page::Details, magnification: Some((400, 200)), lens: Lens::default() };
+        let card = Card { owner: 7, id: 763, page: Page::Details, magnification: Some((400, 200)), crown: WHOLE, lens: Lens::default() };
         let folded = ids(card_face(&card, Buttons::Dormant));
 
         assert_eq!(folded.len(), 1, "one button, not two rows");
@@ -368,13 +388,16 @@ mod tests {
 
     #[test]
     fn a_card_survives_its_button_id() {
-        let card = Card { owner: u64::MAX, id: 763, page: Page::Details, magnification: Some((400, 200)), lens: Lens { mode: Gauge::Base, hits: Hits::All, ..Lens::default() } };
+        let card = Card { owner: u64::MAX, id: 763, page: Page::Details, magnification: Some((400, 200)), crown: WHOLE, lens: Lens { mode: Gauge::Base, hits: Hits::All, ..Lens::default() } };
         let custom = card.turned(CARD_SET, Page::Stats);
         let (tag, read) = Card::read(&custom).unwrap();
 
         assert_eq!((tag, read.owner, read.id, read.page, read.magnification, read.lens), (CARD_SET, u64::MAX, 763, Page::Stats, Some((400, 200)), card.lens));
         assert!(custom.len() <= 100);
         assert_eq!(Card::read(&Card { magnification: None, ..card }.turned(CARD_PAGE, Page::Details)).map(|(_, read)| read.magnification), Some(None));
+        let crowned = Card { crown: 150, ..card.clone() };
+
+        assert_eq!(Card::read(&crowned.turned(CARD_SET, Page::Stats)).map(|(_, read)| (read.magnification, read.crown)), Some((Some((400, 200)), 150)), "a peak that does not fold keeps its crown");
         assert!(Card::read("sb|1|25|2|50|-|s").is_none(), "a cat's button is never read as an enemy's");
         assert!(Sheet::read(&custom).is_none(), "and an enemy's is never read as a cat's");
     }

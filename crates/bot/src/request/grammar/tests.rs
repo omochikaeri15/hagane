@@ -672,3 +672,40 @@ fn loop_takes_its_settings_and_a_window() {
     assert!(parse("25 a knockback -e", Kind::Cat).is_err());
     assert!(parse("25 a walk -e -r 50~10", Kind::Cat).is_err());
 }
+
+// hg!update reads one part and only the flags that part takes, each with its short form.
+#[test]
+fn an_update_takes_a_part_and_its_own_flags() {
+    let one = |text: &str| match update(text) {
+        Ok(Update::One(section, tuning)) => (section, tuning),
+        other => panic!("{text}: {other:?}"),
+    };
+
+    assert_eq!(one("cats"), (Section::Cats, Tuning::default()));
+    assert_eq!(one("c -f true -l max -p details"), (Section::Cats, Tuning { form: Some(2), level: Some("max".to_owned()), page: Some(Page::Details), ..Tuning::default() }));
+    assert_eq!(one("forms --talents none --level 50+70 --page abilities"), (Section::Forms, Tuning { talents: Some(Gift::None), level: Some("50+70".to_owned()), page: Some(Page::Stats), ..Tuning::default() }));
+    assert_eq!(one("t -p a"), (Section::Talents, Tuning { page: Some(Page::Stats), ..Tuning::default() }));
+    assert_eq!(one("enemies -m max -p description"), (Section::Enemies, Tuning { magnification: Some(Strength::Peak), page: Some(Page::Details), ..Tuning::default() }));
+    assert_eq!(one("e --magnification 400%/200%").1.magnification, Some(Strength::Pair(400, 200)));
+    assert_eq!([one("story").1.crown, one("s -c").1.crown, one("s --crown 4").1.crown, one("S -C 1").1.crown], [None, Some(Crown::Newest), Some(Crown::Set(4)), Some(Crown::Set(1))]);
+    assert_eq!((update("all"), update("A")), (Ok(Update::Every), Ok(Update::Every)));
+
+    for text in ["", "dogs", "all -l 50", "cats -t all", "forms -f 3", "talents -m 400", "enemies -l 50", "enemies -p talents", "story -p details", "story -c 5", "story -c 0", "cats -l", "cats -p", "cats 50", "cats -f -l 50"] {
+        assert!(update(text).is_err(), "{text}");
+    }
+}
+
+#[test]
+fn a_level_and_a_magnification_can_be_the_most_there_is() {
+    assert_eq!(stats("25 -l max").level.as_deref(), Some("max"));
+    assert_eq!(stats("25 -L MAX").level.as_deref(), Some("max"));
+
+    let peak = |text: &str| parse(text, Kind::Enemy).map(|request| match request.want {
+        Want::Stats(stats) => (stats.peak, stats.magnification),
+        Want::Motion(_) => (false, None),
+    });
+
+    assert_eq!(peak("akaza -m max"), Ok((true, None)));
+    assert_eq!(peak("akaza -m 400"), Ok((false, Some((400, 400)))));
+    assert!(parse("akaza -m most", Kind::Enemy).is_err());
+}

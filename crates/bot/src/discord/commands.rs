@@ -14,6 +14,7 @@ use super::popular::rank;
 use super::prefix::unasked;
 use super::search::{Scope, asked};
 use super::settings::{OPEN_SETTINGS, change, settings_view};
+use super::updates::serve_update;
 use super::voice::{Voice, file, say, send};
 
 const LICENSES: &str = concat!(
@@ -35,6 +36,11 @@ pub(super) async fn website(ctx: Context<'_>) -> Result<(), Error> {
 #[poise::command(prefix_command, aliases("wl"))]
 pub(super) async fn whitelist(ctx: Context<'_>, #[rest] request: Option<String>) -> Result<(), Error> {
     manage(ctx, request.as_deref().unwrap_or_default()).await
+}
+
+#[poise::command(prefix_command, aliases("u"))]
+pub(super) async fn update(ctx: Context<'_>, #[rest] request: Option<String>) -> Result<(), Error> {
+    serve_update(ctx, request.as_deref().unwrap_or_default()).await
 }
 
 #[poise::command(prefix_command)]
