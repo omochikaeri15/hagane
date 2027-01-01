@@ -24,6 +24,7 @@ const LICENSES: &str = concat!(
 );
 
 const LEGAL: &str = "Not affiliated with PONOS Corp.";
+const INVITE_LINK: &str = "https://discord.com/oauth2/authorize?client_id=1573934721933508639";
 
 #[poise::command(slash_command, prefix_command, install_context = "Guild|User", interaction_context = "Guild|BotDm|PrivateChannel", aliases("web", "w"))]
 pub(super) async fn website(ctx: Context<'_>) -> Result<(), Error> {
@@ -63,7 +64,7 @@ async fn counting(data: &Data) -> Result<String, Error> {
 
 #[poise::command(slash_command, prefix_command, install_context = "Guild|User", interaction_context = "Guild|BotDm|PrivateChannel", aliases("inv", "i"))]
 pub(super) async fn invite(ctx: Context<'_>) -> Result<(), Error> {
-    say(ctx, prose::INVITE.said(prose_of(ctx))).await?;
+    say(ctx, prose::INVITE.filled(prose_of(ctx), &[("link", INVITE_LINK)])).await?;
     Ok(())
 }
 
