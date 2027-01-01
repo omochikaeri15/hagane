@@ -172,10 +172,6 @@ pub(crate) const NO_TUNE: Line = Line::new("Unable to find Track, Stage or Map!"
 pub(crate) const NO_MAP: Line = Line::new("Unable to find Map!", "There's no map like that, dummy! Are you lost already?!");
 pub(crate) const EMPTY_MAP: Line = Line::new("{map} has no stages", "{map} doesn't even have any stages! What did you expect to find?!");
 pub(crate) const MAP_CHOOSE: Line = Line::new("Choose a stage for **{map}**", "Choose a stage for **{map}** already! I'm not picking for you!");
-pub(crate) const HOME_MAP: Line = Line::new("A map by name, to pick one of its stages", "A map by name, to pick one of its stages. Try not to get lost");
-pub(crate) const PAGE_MAP: Line = Line::new("Finds a map and lists its stages for you to pick from. The stage you pick comes the way `hg!stage` sends it.", "Finds a map and lists its stages for you to pick from. The stage you pick comes the way `hg!stage` sends it. I-It's not like I drew the map for you!");
-pub(crate) const HOME_STAGE: Line = Line::new("A stage's details by name, as a card", "A stage's details by name, as a card. Don't blame me when you lose it anyway");
-pub(crate) const PAGE_STAGE: Line = Line::new("The stage's page as a card: its information, drops and every enemy it sends. A long one comes as several cards, with the enemies after the first.", "The stage's page as a card: its information, drops and every enemy it sends. A long one comes as several cards, with the enemies after the first. I-It's not like I counted them all for you!");
 pub(crate) const BUSY: Line = Line::new("Sorry! But I am busy encoding at the moment; check back later maybe?", "Can't you see I'm busy encoding?! Come back later... n-not that I'll be waiting for you or anything!");
 pub(crate) const WARMING: Line = Line::new("Still loading the game data, try again in a few minutes", "I'm still loading the game data, okay?! Give me a few minutes, geez!");
 pub(crate) const INVITE: Line = Line::new("If you want to invite me to a server, ask my creator to whitelist your server ID! Once it is listed, use this [invite link](<{link}>)", "You want me in your server? Hmph... ask my creator to whitelist your server ID, then use this [invite link](<{link}>). I-It's not like I want to go or anything!");
@@ -234,27 +230,8 @@ pub(crate) const NO_SETTING: Line = Line::new("`{word}` isn't a setting. See `{p
 pub(crate) const ALIAS_USAGE: Line = Line::new("It's `{prefix}settings alias add <alias> = <what it goes to>`, `remove <alias>` or `show`", "It's `{prefix}settings alias add <alias> = <what it goes to>`, `remove <alias>` or `show`, geez!");
 pub(crate) const ALIAS_LONG: Line = Line::new("An alias can be {limit} characters at most, and what it goes to {reach}", "An alias can be {limit} characters at most, and what it goes to {reach}! I'm not memorizing a whole speech!");
 pub(crate) const ALIAS_UNHELD: Line = Line::new("You have no alias called `{alias}`", "You don't even have an alias called `{alias}`, dummy!");
-pub(crate) const HELP_HOME: Line = Line::new("Use `hg!`, mention me, reply to me, DM me, or use `/`.\nLeave out the command and I look through cats, enemies, stages and maps: `hg!bahamut`, `hg!cyclone a walk`.\nThe list below opens each command, or use `hg!help <command>`.", "Use `hg!`, mention me, reply to me, DM me, or use `/`. I-It's not like I'm happy when you do!\nLeave out the command and I'll look through cats, enemies, stages and maps, like `hg!bahamut` or `hg!cyclone a walk`. Honestly, how lazy can you get?!\nThe list below opens each command, or use `hg!help <command>`. Don't make me explain it twice!");
-pub(crate) const HOME_CAT: Line = Line::new("A cat's card or animation, by ID or name", "A cat's card or animation, by ID or name. Fine, I'll fetch it");
-pub(crate) const HOME_ENEMY: Line = Line::new("An enemy's card or animation, by ID or name", "An enemy's card or animation, by ID or name. Don't blame me if it's scary");
-pub(crate) const HOME_BACKGROUND: Line = Line::new("A background by ID, or a stage's by its name, as a picture or an animation if it moves", "A background by ID, or a stage's by its name, as a picture or an animation if it moves. It's just scenery, don't get excited");
-pub(crate) const HOME_AUDIO: Line = Line::new("A music track or sound effect by ID or name, or a stage's theme by its name", "A music track or sound effect by ID or name, or a stage's theme by its name. D-Don't play it too loud!");
-pub(crate) const PAGE_BACKGROUND: Line = Line::new("The background with that ID, as the game shows it on a 960 by 640 screen. One that moves comes as an animation, and one that doesn't comes as a single picture.", "The background with that ID, as the game shows it on a 960 by 640 screen. One that moves comes as an animation, and one that doesn't comes as a single picture. D-Don't just sit there staring at it!");
-pub(crate) const PAGE_AUDIO: Line = Line::new("The music track or sound effect with that ID or name, or the theme of the stage with that name. A map's name lists its stages to pick one from.", "The music track or sound effect with that ID or name, or the theme of the stage with that name. A map's name lists its stages to pick one from. I-It's not like I was humming along!");
 pub(crate) const NOT_POPULAR: Line = Line::new("Nothing to show here!", "Nothing to show here! W-What, did you want me to make something up?!");
 pub(crate) const NOT_RANKED: Line = Line::new("Unable to find a Cat, Enemy, Stage or Map like that! For a track, use `{prefix}popular audio 5`", "There's no cat, enemy, stage or map like that, dummy! If you want a track, use `{prefix}popular audio 5`!");
-pub(crate) const HOME_POPULAR: Line = Line::new("What people ask for the most, or one thing's rank", "What people ask for the most, or one thing's rank. N-Not that I'm keeping score!");
-pub(crate) const PAGE_POPULAR: Line = Line::new("The top 10 cats, enemies, stages and tracks right now. The rank goes by how many people asked lately: each person counts once every 12 hours, and old requests slowly stop counting. The small numbers are every request so far.", "The top 10 cats, enemies, stages and tracks right now. The rank goes by how many people asked lately: each person counts once every 12 hours, and old requests slowly stop counting. So don't even try to cheat, dummy! The small numbers are every request so far. N-Not that I counted them all for you!");
-pub(crate) const HOME_SETTINGS: Line = Line::new("Your language, image format, default form, prefix and aliases", "Your language, image format, default form, prefix and aliases. Have it your way, see if I care");
-pub(crate) const HOME_WEBSITE: Line = Line::new("A link to the Hagane website", "A link to the Hagane website, if you really must");
-pub(crate) const HOME_INVITE: Line = Line::new("How to get me into a server", "How to get me into a server... n-not that I want to be invited!");
-pub(crate) const HOME_LEGAL: Line = Line::new("Licenses, and who I'm not affiliated with", "Licenses, and who I'm not affiliated with. The boring part");
-pub(crate) const HOME_HELP: Line = Line::new("This list, or one command's page", "This list, or one command's page. You're already reading it, dummy");
-pub(crate) const PAGE_SETTINGS: Line = Line::new("Your own defaults, changed with buttons or from chat. `/settings` opens them just for you; `hg!settings` gives a button that opens yours privately.", "Your own defaults, changed with buttons or from chat. `/settings` opens them just for you; `hg!settings` gives a button that opens yours privately. I-It's not like I care what you pick!");
-pub(crate) const PAGE_WEBSITE: Line = Line::new("A link to the Hagane website.", "A link to the Hagane website. Go on, click it already!");
-pub(crate) const PAGE_INVITE: Line = Line::new("How to get me into another server.", "How to get me into another server... as if I'd be lonely here!");
-pub(crate) const PAGE_LEGAL: Line = Line::new("The licenses for everything I'm built from, and who I'm not affiliated with.", "The licenses for everything I'm built from, and who I'm not affiliated with. D-Don't go reading all of it!");
-pub(crate) const PAGE_HELP: Line = Line::new("`hg!help` lists every command. `hg!help <command>` opens one, aliases included, like `hg!help c`. The list below switches between them.", "`hg!help` lists every command. `hg!help <command>` opens one, aliases included, like `hg!help c`. The list below switches between them, since you clearly need the help!");
 pub(crate) const PICK_LAPSED: Line = Line::new("Nothing was picked for {minutes} minutes, so I've dropped that request", "{minutes} whole minutes and you still couldn't pick?! Fine, I've dropped it... n-not that I was waiting on you or anything!");
 pub(crate) const NOTICE_SERVER: Line = Line::new("Notices are set up from inside a server I'm a member of", "Notices only work in a server I'm actually in, dummy! Ask me there!");
 pub(crate) const NOTICE_DENIED: Line = Line::new("There's no channel here that I can see and that you have Manage Webhooks in", "There's no channel here that I can see and that you have Manage Webhooks in! Who do you think you are?!");
@@ -271,10 +248,6 @@ pub(crate) const NOTICE_WHICH: Line = Line::new("Pick a channel to stop {what} n
 pub(crate) const NO_CHANNEL: Line = Line::new("I couldn't find a channel like `{name}` for that", "There's no channel like `{name}` for that, dummy! Check its name!");
 pub(crate) const NOTICES_HERE: Line = Line::new("Notices in this server:", "Here's every notice I send in this server. D-Don't say I never tell you anything!");
 pub(crate) const NOTICES_NONE: Line = Line::new("No notices are set up in this server. See `{prefix}help feed`", "Nobody has set up any notices in this server! Go read `{prefix}help feed` if you want some, geez!");
-pub(crate) const HOME_FEED: Line = Line::new("Update and status notices, posted in a channel of your server", "Update and status notices, posted in a channel of your server. I-It's not like I want to keep you posted!");
-pub(crate) const PAGE_FEED: Line = Line::new("Posts in a channel when the website gets new game data, when I've loaded it too, when a new game version shows up in the store, when the Japanese game server gets enemies or maps ahead of an update, or when I'm back after a minute or more offline. `hg!feed` on its own lists what this server gets.", "Posts in a channel when the website gets new game data, when I've loaded it too, when a new game version shows up in the store, when the Japanese game server gets enemies or maps ahead of an update, or when I'm back after a minute or more offline. `hg!feed` on its own lists what this server gets. I-It's not like I watch the store all day for you!");
-pub(crate) const HOME_WHITELIST: Line = Line::new("Which servers and users I work for. Only my admins see this", "Which servers and users I work for. Only my admins see this, so don't go bragging!");
-pub(crate) const PAGE_WHITELIST: Line = Line::new("The servers I stay in, and the users who get new encodes in DMs and their own installs. Only my admins can use it, and only they see this page.", "The servers I stay in, and the users who get new encodes in DMs and their own installs. Only my admins can use it, and only they see this page. I-It's not like I'd let just anyone decide!");
 pub(crate) const WHITELIST_DOWN: Line = Line::new("I can't read my whitelist right now, so I'm not answering in any server. Try again in a bit", "I can't read my whitelist right now, so I'm not answering anyone! Try again in a bit!");
 pub(crate) const ROSTER_BROKEN: Line = Line::new("I can't read whitelist.json ({reason}), so I won't write over it. Fix the file and I'll pick it up within a few seconds", "I can't even read whitelist.json ({reason}), so I'm not writing over it! Fix the file and I'll notice in a few seconds!");
 pub(crate) const ROSTER_UNKNOWN: Line = Line::new("I can't tell whether `{id}` is a server or a user, so say `server` or `user` with it", "I can't even tell if `{id}` is a server or a user! Say `server` or `user` with it, geez!");
@@ -282,8 +255,6 @@ pub(crate) const ROSTER_PICK: Line = Line::new("Pick a {what} to remove it", "Pi
 pub(crate) const ROSTER_EMPTY: Line = Line::new("There's no {what} on the whitelist", "There isn't a single {what} on the whitelist, dummy!");
 pub(crate) const ROSTER_UNNAMED: Line = Line::new("Nothing on the whitelist is called `{name}`. `{prefix}whitelist list` shows what is", "Nothing on the whitelist is called `{name}`! Check `{prefix}whitelist list`, dummy!");
 pub(crate) const ROSTER_TWINS: Line = Line::new("More than one is called `{name}`, so remove it by ID: {ids}", "More than one is called `{name}`, so use an ID already: {ids}");
-pub(crate) const HOME_UPDATE: Line = Line::new("What the latest game update brought, as cards. Only my admins and whitelisted users see this", "What the latest game update brought, as cards. Only my admins and whitelisted users see this, so keep it to yourself!");
-pub(crate) const PAGE_UPDATE: Line = Line::new("Draws a card for everything the latest game update brought, one part at a time. It goes ahead of every other card in the queue. Only my admins and whitelisted users can use it, and only they see this page.", "Draws a card for everything the latest game update brought, one part at a time. It cuts ahead of every other card, so don't hog it! Only my admins and whitelisted users can use it, and only they see this page.");
 pub(crate) const UPDATE_LOCKED: Line = Line::new("Only my admins and whitelisted users can draw an update", "Only my admins and whitelisted users get to draw an update! Nice try!");
 pub(crate) const UPDATE_EMPTY: Line = Line::new("I have no update on record yet. I start one the next time new game data brings something", "I don't have an update on record yet, okay?! I'll start one the next time new game data brings something!");
 pub(crate) const UPDATE_EMPTY_REGION: Line = Line::new("I have no {region} update on record yet. I start one the next time new game data brings something for it", "I don't have a {region} update on record yet, okay?! I'll start one the next time new game data brings something for it!");
@@ -296,8 +267,6 @@ pub(crate) const ROSTER_HAD: Line = Line::new("{who} is already on the whitelist
 pub(crate) const ROSTER_REMOVED: Line = Line::new("Removed {who} from the whitelist", "{who} is off the whitelist. Good riddance!");
 pub(crate) const ROSTER_LEFT: Line = Line::new("Removed {who} from the whitelist and left it", "{who} is off the whitelist, and I'm out of there!");
 pub(crate) const ROSTER_LACKED: Line = Line::new("{who} isn't on the whitelist", "{who} isn't even on the whitelist! What did you want me to remove?!");
-pub(crate) const HOME_TRANSMUTE: Line = Line::new("A lineup file turned into a PNG, YAML or WikiText", "A lineup file turned into a PNG, YAML or WikiText. I-It's not like I enjoy alchemy or anything!");
-pub(crate) const PAGE_TRANSMUTE: Line = Line::new("A lineup file from Hagane, sent back as a PNG, YAML or WikiText file.", "A lineup file from Hagane, sent back as a PNG, YAML or WikiText file. D-Don't expect gold out of it!");
 pub(crate) const LINEUP_NO_FILE: Line = Line::new("Attach a lineup file, or reply to a message that has one. See `{prefix}help transmute`", "There's no file here, dummy! Attach a lineup file, or reply to a message that has one. Go read `{prefix}help transmute`!");
 pub(crate) const LINEUP_TOO_BIG: Line = Line::new("That file is over {limit} MB, too big to be a lineup", "That file is over {limit} MB! No lineup is that big, dummy!");
 pub(crate) const LINEUP_BARE: Line = Line::new("That picture carries no lineup. Only the PNG file Hagane exported does, not a screenshot", "That picture carries no lineup, dummy! Only the PNG file Hagane exported does, not a screenshot!");
@@ -326,16 +295,12 @@ pub(crate) const ALIAS_CLEARED: Line = Line::new("Every alias is removed", "They
 pub(crate) const ALIAS_RESET: Line = Line::new("Your aliases are back to the built-in ones", "Your aliases are back to the built-in ones. D-Don't mess them up again!");
 
 #[cfg(test)]
-pub(crate) const LINES: [&Line; 172] = [
+pub(crate) const LINES: [&Line; 141] = [
     &UPDATE_EMPTY_REGION,
-    &HOME_UPDATE,
-    &PAGE_UPDATE,
     &UPDATE_LOCKED,
     &UPDATE_EMPTY,
     &UPDATE_NOTHING,
     &UPDATE_UNDRAWN,
-    &HOME_TRANSMUTE,
-    &PAGE_TRANSMUTE,
     &LINEUP_NO_FILE,
     &LINEUP_TOO_BIG,
     &LINEUP_BARE,
@@ -349,8 +314,6 @@ pub(crate) const LINES: [&Line; 172] = [
     &ROSTER_EMPTY,
     &ROSTER_UNNAMED,
     &ROSTER_TWINS,
-    &HOME_WHITELIST,
-    &PAGE_WHITELIST,
     &NOT_ADMIN,
     &ROSTER_USAGE,
     &ROSTER_ADDED,
@@ -373,12 +336,8 @@ pub(crate) const LINES: [&Line; 172] = [
     &NO_CHANNEL,
     &NOTICES_HERE,
     &NOTICES_NONE,
-    &HOME_FEED,
-    &PAGE_FEED,
     &NOT_RANKED,
     &NOT_POPULAR,
-    &HOME_POPULAR,
-    &PAGE_POPULAR,
     &NOT_A_TRAIT,
     &ALIAS_TITLE,
     &ALIAS_NONE,
@@ -417,8 +376,6 @@ pub(crate) const LINES: [&Line; 172] = [
     &NO_MAP,
     &EMPTY_MAP,
     &MAP_CHOOSE,
-    &HOME_MAP,
-    &PAGE_MAP,
     &NO_BOSS_THEME,
     &NO_CROWN,
     &LOCKED_CROWN,
@@ -426,13 +383,7 @@ pub(crate) const LINES: [&Line; 172] = [
     &STAGE_TOO_BIG,
     &PLATE_BARE,
     &PLATE_UNDRAWN,
-    &HOME_STAGE,
-    &PAGE_STAGE,
     &BAD_SIZE,
-    &HOME_BACKGROUND,
-    &HOME_AUDIO,
-    &PAGE_BACKGROUND,
-    &PAGE_AUDIO,
     &NO_BACKGROUND,
     &NO_AUDIO,
     &STILL,
@@ -485,19 +436,6 @@ pub(crate) const LINES: [&Line; 172] = [
     &ALIAS_USAGE,
     &ALIAS_LONG,
     &ALIAS_UNHELD,
-    &HELP_HOME,
-    &HOME_CAT,
-    &HOME_ENEMY,
-    &HOME_SETTINGS,
-    &HOME_WEBSITE,
-    &HOME_INVITE,
-    &HOME_LEGAL,
-    &HOME_HELP,
-    &PAGE_SETTINGS,
-    &PAGE_WEBSITE,
-    &PAGE_INVITE,
-    &PAGE_LEGAL,
-    &PAGE_HELP,
     &DO_NOTHING,
 ];
 

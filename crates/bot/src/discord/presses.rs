@@ -112,7 +112,7 @@ pub(super) async fn on_press(ctx: &serenity::Context, press: &serenity::Componen
         let rank = Rank::of(press.user.id.get());
         let page = canonical(page, rank).unwrap_or(HOME);
         let section = section_of(page, section);
-        let turned = serenity::CreateInteractionResponseMessage::new().embed(help_page(page, section, &prefix_of(data, press.user.id.get()), data.book.prose(press.user.id.get()), rank)).components(help_rows(press.user.id.get(), page, section));
+        let turned = serenity::CreateInteractionResponseMessage::new().embed(help_page(page, section, &prefix_of(data, press.user.id.get()), rank)).components(help_rows(press.user.id.get(), page, section));
 
         press.create_response(ctx, serenity::CreateInteractionResponse::UpdateMessage(turned)).await?;
         return Ok(());

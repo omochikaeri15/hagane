@@ -198,6 +198,19 @@ mod tests {
 
     use super::*;
 
+    // The help page's examples for one list each name a kind, and the ones for a rank name something.
+    #[test]
+    fn the_help_pages_examples_are_what_the_command_reads() {
+        for (part, example) in crate::discord::help::examples("popular") {
+            let words: Vec<&str> = example.split_whitespace().skip(1).collect();
+
+            match part {
+                "list" => assert!(words.len() <= 1 && scope_in(words.first().copied().unwrap_or_default()).is_some(), "{example}"),
+                _ => assert!(!words.is_empty(), "{example}"),
+            }
+        }
+    }
+
     // A pick for a rank goes through the same menu as every other pick, so its mark may never open one of theirs, and what is left of it has to read as a normal pick.
     #[test]
     fn a_ranked_pick_is_never_taken_for_another() {

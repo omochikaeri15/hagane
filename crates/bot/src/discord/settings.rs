@@ -298,6 +298,24 @@ mod tests {
 
     // Every settings page is the same height, and the arrows stop at the ends.
     #[test]
+    fn the_help_pages_examples_are_what_chat_reads() {
+        for (part, example) in crate::discord::help::examples("settings") {
+            let words: Vec<&str> = example.split_whitespace().skip(1).collect();
+            let Some((word, value)) = words.split_first() else { continue };
+            let setting = Setting::named(word).unwrap_or_else(|| panic!("{example} names no setting"));
+            let value = value.join(" ");
+
+            assert!(part == "general" || setting.label().eq_ignore_ascii_case(part), "{example} is on the wrong page");
+
+            match setting {
+                Setting::Alias => assert!(value.split_whitespace().next().is_some_and(|act| ["add", "remove", "show"].contains(&act)), "{example}"),
+                Setting::Prefix => assert!(value.is_empty() || prefs::prefix_from(&value).is_ok(), "{example}"),
+                _ => assert!(value.is_empty() || setting.chosen(&value).is_some(), "{example}"),
+            }
+        }
+    }
+
+    #[test]
     fn settings_pages_keep_their_shape() {
         let rows = |page: usize| serde_json::to_value(settings_view(1, &Prefs::default(), page).1).unwrap();
         let ids = |rows: &serde_json::Value| -> Vec<String> { rows.as_array().unwrap().iter().flat_map(|row| row["components"].as_array().unwrap().iter().map(|part| part["custom_id"].as_str().unwrap().to_owned())).collect() };

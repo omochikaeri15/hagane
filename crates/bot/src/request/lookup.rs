@@ -195,6 +195,11 @@ fn leveled(cat: &CatEntry, form: usize, request: &Request) -> usize {
     let Want::Stats(Stats { level: Some(typed), .. }) = &request.want else {
         return form;
     };
+
+    if typed == grammar::MAX {
+        return form;
+    }
+
     let caps = cat.unitbuy.level_caps();
     let total = u32::try_from(level::total(&level::capped(typed, caps), caps)).unwrap_or(0);
 

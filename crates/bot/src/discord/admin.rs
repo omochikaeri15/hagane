@@ -391,6 +391,21 @@ mod tests {
 
     use super::*;
 
+    // Each example on the help page has to be read as the order its own part describes.
+    #[test]
+    fn the_help_pages_examples_are_read_as_their_own_order() {
+        for (part, example) in crate::discord::help::examples("whitelist") {
+            let rest = example.split_once(' ').map_or("", |(_, rest)| rest);
+            let read = match order(rest) {
+                Order::List => "list",
+                Order::Add(..) => "add",
+                Order::Remove(..) => "remove",
+            };
+
+            assert_eq!(read, part, "{example}");
+        }
+    }
+
     // The verb and the kind come in either order and either may be left out: no verb is add, and no kind is worked out from who it is.
     #[test]
     fn orders_are_read_forgivingly() {
