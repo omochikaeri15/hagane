@@ -68,10 +68,12 @@ pub(crate) fn clip_of(token: &str) -> Option<Clip> {
         "walk" | "w" => Some(Clip::Walk),
         "showcase" | "sh" | "sc" => Some(Clip::Showcase),
         "burrow" | "bur" | "b" => Some(Clip::Burrow),
-        "surface" | "su" | "sf" | "rise" | "r" => Some(Clip::Surface),
+        "surface" | "sf" | "rise" | "r" => Some(Clip::Surface),
         "dig" | "d" => Some(Clip::Dig),
         "spirit" | "conjure" | "sp" | "c" => Some(Clip::Spirit),
         "soul" | "s" => Some(Clip::Soul),
+        "spawn" | "sn" => Some(Clip::Spawn),
+        "summon" | "su" => Some(Clip::Summon),
         "model" | "m" => Some(Clip::Model),
         _ => None,
     }

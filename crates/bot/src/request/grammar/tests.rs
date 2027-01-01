@@ -464,6 +464,16 @@ fn clip_aliases_and_flags() {
     assert_eq!(motion("25 a r").clip, Clip::Surface);
 }
 
+// su moved from surface to summon when the entrance clips arrived; surface keeps sf, rise and r.
+#[test]
+fn entrance_clips_have_their_own_words() {
+    assert_eq!([motion("25 summon").clip, motion("25 su").clip, motion("25 a su -x gif").clip], [Clip::Summon; 3]);
+    assert_eq!([motion("25 spawn").clip, motion("25 sn").clip, motion("bahamut cat sn -r 0~10").clip], [Clip::Spawn; 3]);
+    assert_eq!([motion("25 sf").clip, motion("25 surface").clip], [Clip::Surface; 2]);
+    assert_eq!(parse("spawn of doom", Kind::Enemy).map(|request| request.unit), Ok(Unit::Name("spawn of doom".to_owned())), "the word stays in a name");
+    assert!(parse("25 su -e", Kind::Cat).is_err(), "only walk and idle loop");
+}
+
 // From an audit of every name in every language: "a" is also an ordinary word.
 #[test]
 fn a_word_that_doubles_as_a_keyword_stays_in_a_name() {

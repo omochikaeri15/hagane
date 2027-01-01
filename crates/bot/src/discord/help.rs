@@ -97,7 +97,7 @@ pub(super) fn help_rows(owner: u64, current: &str, section: &str) -> Vec<serenit
     std::iter::once(menu(format!("{HELP}{owner}|"), &pages(whitelist::admin(owner)), current, "Commands")).chain(parts).collect()
 }
 
-const CLIPS: &str = "`attack` (`atk`, `a`), `idle` (`i`), `walk` (`w`), `knockback` (`kb`, `k`), `showcase` (`sh`, `sc`), `burrow` (`bur`, `b`), `surface` (`su`, `sf`, `rise`, `r`), `dig` (`d`), `spirit` (`sp`, `c`, `conjure`), `soul` (`s`, only a unique soul), `model` (`m`, a still picture). Attack if none is given";
+const CLIPS: &str = "`attack` (`atk`, `a`), `idle` (`i`), `walk` (`w`), `knockback` (`kb`, `k`), `showcase` (`sh`, `sc`), `burrow` (`bur`, `b`), `surface` (`sf`, `rise`, `r`), `dig` (`d`), `spirit` (`sp`, `c`, `conjure`), `soul` (`s`, only a unique soul), `spawn` (`sn`, the unit's own entrance), `summon` (`su`, the effect it enters with), `model` (`m`, a still picture). Attack if none is given";
 
 const MOTION_FLAGS: &str = "`--range 0~30` (`-r`): frames to export, wrapping the loop; one number is one frame (not showcases or models)
 `--loop` (`-e`): walk and idle only, finds a perfect loop; `min 15`, `max 200` and `diff 30` tune it

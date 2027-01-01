@@ -50,6 +50,8 @@ pub(crate) enum Clip {
     Dig,
     Spirit,
     Soul,
+    Spawn,
+    Summon,
     Model,
 }
 
@@ -66,6 +68,8 @@ impl Clip {
             Clip::Dig => "Dig",
             Clip::Spirit => "Spirit",
             Clip::Soul => "Soul",
+            Clip::Spawn => "Spawn",
+            Clip::Summon => "Summon",
             Clip::Model => "Model",
         }
     }
@@ -82,6 +86,8 @@ impl Clip {
             Clip::Dig => "dig",
             Clip::Spirit => "spirit",
             Clip::Soul => "soul",
+            Clip::Spawn => "spawn",
+            Clip::Summon => "summon",
             Clip::Model => "model",
         }
     }
@@ -509,7 +515,7 @@ impl Job {
         let height = (bottom - sprite.min_y).round() as u32;
 
         if width == 0 || height == 0 {
-            return Err(Trouble::Other("the animation has no visible area".to_owned()));
+            return Err(Trouble::NoBounds);
         }
 
         let scratch: PathBuf = if progress.idle() { cache.idle_scratch(&self.key, self.format.extension()) } else { cache.scratch(&self.key, self.format.extension()) };
