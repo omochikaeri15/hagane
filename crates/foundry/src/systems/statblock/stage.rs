@@ -12,7 +12,7 @@ use crate::Source;
 #[cfg(feature = "disk")]
 use crate::common::assets;
 use crate::common::gfx::{autocrop, open_image};
-use crate::common::layout::ruler::LEAD;
+use crate::common::layout::{self, ruler::LEAD};
 
 use super::board::{RULER, back, face, px};
 use super::draw::{CellShape, draw_bordered_rect_mut, draw_centered_text, line_offset, wrap_text};
@@ -60,7 +60,7 @@ const NOTE_TITLE: f32 = 14.0;
 const NOTE_GAP: f32 = 10.0;
 const NOTE_LINE_GAP: f32 = 2.0;
 
-const CELL_WIDTH: f32 = 82.0;
+const CELL_WIDTH: f32 = layout::CELL_WIDTH;
 const CELL_HEIGHT: f32 = 28.0;
 const CELL_GAP: f32 = 4.0;
 const CELL_TEXT: f32 = 13.0;

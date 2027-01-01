@@ -53,11 +53,16 @@ pub const CROWN_HEIGHT: f32 = 30.0;
 pub const CROWN_GAP: f32 = 5.0;
 pub const CROWN_TEXT_SIZE: f32 = 14.0;
 
-pub const CELL_WIDTH: f32 = 82.0;
+pub const CELL_WIDTH: f32 = 84.0;
 pub const CELL_HEIGHT: f32 = 28.0;
 pub const CELL_GAP: f32 = 4.0;
 pub const CELL_BORDER: f32 = 2.0;
 pub const CELL_TEXT_SIZE: f32 = 13.0;
+
+pub const STAT_COLUMNS: usize = 5;
+pub const ABILITY_RUN: usize = 10;
+pub const ABILITY_ICON: f32 = 40.0;
+pub const ABILITY_GAP: f32 = 4.0;
 
 pub const PLAYER_WIDTH: f32 = 560.0;
 pub const PLAYER_HEIGHT: f32 = 32.0;
@@ -129,3 +134,19 @@ pub const RAISED_ALPHA: f32 = 0.7;
 
 pub const TABLE_LEAD: f32 = 11.0;
 pub const TABLE_GAP: f32 = 13.0;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Ten ability icons are exactly as wide as the five stat columns above them, so a full row never
+    // widens an exported image and never wraps under the grid.
+    #[test]
+    fn a_full_icon_row_is_as_wide_as_the_stat_grid() {
+        let icons = ABILITY_RUN as f32 * ABILITY_ICON + (ABILITY_RUN - 1) as f32 * ABILITY_GAP;
+        let grid = STAT_COLUMNS as f32 * CELL_WIDTH + (STAT_COLUMNS - 1) as f32 * CELL_GAP;
+
+        assert_eq!(icons, grid);
+        assert_eq!((ABILITY_ICON.fract(), ABILITY_GAP.fract()), (0.0, 0.0), "both land on whole pixels");
+    }
+}

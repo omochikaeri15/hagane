@@ -30,12 +30,12 @@ const CELL_GAP: f32 = layout::CELL_GAP;
 const CELL_TEXT_SIZE: f32 = 11.8 * GROWN;
 const CELL_BORDER_WIDTH: f32 = layout::CELL_BORDER;
 
-const ABILITY_ICON_SIZE: f32 = 40.0;
+const ABILITY_ICON_SIZE: f32 = layout::ABILITY_ICON;
 const ABILITY_TEXT_SIZE: f32 = 13.0 * GROWN;
 const ABILITY_TEXT_GAP: f32 = 8.0;
 const ABILITY_LINE_GAP: f32 = -2.0;
 const ABILITY_OVERFLOW_PADDING: f32 = 4.5;
-const ICON_GAP_X: f32 = 3.2;
+const ICON_GAP_X: f32 = layout::ABILITY_GAP;
 const ICON_GAP_Y: f32 = 5.5;
 const ICON_TRAIT_GAP_Y: f32 = 7.0;
 

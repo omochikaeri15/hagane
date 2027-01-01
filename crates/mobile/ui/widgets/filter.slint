@@ -19,16 +19,16 @@ export component FilterIconsWrap inherits VerticalLayout {
     callback toggled(int);
     spacing: 5px;
     for row in [0, 1, 2, 3, 4, 5, 6, 7]: HorizontalLayout {
-        spacing: 3px;
+        spacing: Theme.ability-gap;
         alignment: start;
         visible: row * root.per-row < root.items.length;
-        height: row * root.per-row < root.items.length ? 40px : 0px;
+        height: row * root.per-row < root.items.length ? Theme.ability-icon : 0px;
         for col in [0, 1, 2, 3, 4, 5, 6]: Rectangle {
             property <int> at: row * root.per-row + col;
             visible: self.at < root.items.length && col < root.per-row;
-            width: self.at < root.items.length && col < root.per-row ? 40px : 0px;
-            height: 40px;
-            if self.at < root.items.length: IconBox { icon: root.items[parent.at].icon; size: 40px; opacity: root.items[parent.at].active ? 1.0 : 0.4; }
+            width: self.at < root.items.length && col < root.per-row ? Theme.ability-icon : 0px;
+            height: Theme.ability-icon;
+            if self.at < root.items.length: IconBox { icon: root.items[parent.at].icon; size: Theme.ability-icon; opacity: root.items[parent.at].active ? 1.0 : 0.4; }
             if self.at < root.items.length: Ring { tone: root.items[parent.at].tone; }
             if self.at < root.items.length: Tap { enabled: !Shell.swiping; tapped => { root.toggled(root.items[parent.at].id); } }
         }
@@ -74,8 +74,8 @@ export component FilterLabeledList inherits VerticalLayout {
                 spacing: 10px;
                 alignment: start;
                 Rectangle {
-                    width: 40px; height: 40px;
-                    IconBox { icon: item.icon; size: 40px; opacity: item.active ? 1.0 : 0.4; }
+                    width: Theme.ability-icon; height: Theme.ability-icon;
+                    IconBox { icon: item.icon; size: Theme.ability-icon; opacity: item.active ? 1.0 : 0.4; }
                     Ring { tone: item.tone; }
                     Tap { enabled: !Shell.swiping; tapped => { root.toggled(item.id); } }
                 }

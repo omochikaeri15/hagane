@@ -4,6 +4,7 @@ use dioxus::prelude::*;
 
 use codex::combat::{Foe, Identity, Mode, Switches};
 use foundry::common::context::GlobalContext;
+use foundry::common::layout;
 use foundry::domains::cat::game::stats::get_final_stats;
 use foundry::domains::cat::orbs as orb;
 use foundry::domains::cat::versus::{self, Felt};
@@ -24,7 +25,7 @@ use super::icons::{self, ICON_SIZE, IMG015};
 use super::{Picked, state};
 
 pub(crate) const DESCRIPTION_TEXT_SIZE: f32 = 13.0;
-const STAT_COLUMNS: usize = 5;
+const STAT_COLUMNS: usize = layout::STAT_COLUMNS;
 
 #[component]
 pub(crate) fn Abilities(selected: Picked, globals: Shared) -> Element {

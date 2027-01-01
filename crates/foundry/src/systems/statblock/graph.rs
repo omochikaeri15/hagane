@@ -4,6 +4,7 @@ use image::{Rgba, RgbaImage, imageops};
 use codex::combat::range_of;
 
 use crate::common::files::formats::SpriteSheet;
+use crate::common::layout;
 use crate::common::text::decimal::trimmed;
 use crate::systems::combat::graph::Curve;
 use crate::systems::combat::{AbilityItem, CustomIcon, TRAITS_PER_ROW};
@@ -34,8 +35,8 @@ const STROKE: f32 = 2.0;
 const DASH: f32 = 3.0;
 const FINE: i32 = 3;
 
-const ICON_SIZE: f32 = 40.0;
-const ICON_GAP_X: f32 = 3.2;
+const ICON_SIZE: f32 = layout::ABILITY_ICON;
+const ICON_GAP_X: f32 = layout::ABILITY_GAP;
 const ICON_GAP_Y: f32 = 5.5;
 const ROW_GAP: f32 = 7.0;
 const SPLIT_GAP: f32 = 6.0;

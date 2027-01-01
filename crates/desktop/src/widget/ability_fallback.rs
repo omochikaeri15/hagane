@@ -2,9 +2,11 @@ use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{container, text};
 use iced::{border, Background, Color, Element, Length, Theme};
 
+use foundry::common::layout;
+
 use crate::app::theme;
 
-pub const ICON_SIZE: f32 = 40.0;
+pub const ICON_SIZE: f32 = layout::ABILITY_ICON;
 
 const LABEL_SIZE: f32 = 10.0;
 const BORDER_WIDTH: f32 = 1.5;

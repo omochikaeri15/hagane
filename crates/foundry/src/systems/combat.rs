@@ -14,12 +14,13 @@ use codex::combat::{range_of, AttrUnit, AttrValue, Body, Entity, Faction, Identi
 use serde::{Deserialize, Serialize};
 
 use crate::common::context::GlobalContext;
+use crate::common::layout;
 use crate::systems::combat::registry::Magnification;
 
-pub const ABILITY_X: f32 = 3.0;
+pub const ABILITY_X: f32 = layout::ABILITY_GAP;
 pub const ABILITY_Y: f32 = 5.0;
 pub const TRAIT_Y: f32 = 7.0;
-pub const TRAITS_PER_ROW: usize = 10;
+pub const TRAITS_PER_ROW: usize = layout::ABILITY_RUN;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
 pub enum CustomIcon {

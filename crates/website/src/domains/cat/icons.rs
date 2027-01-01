@@ -3,6 +3,7 @@ use std::rc::Rc;
 use dioxus::prelude::*;
 
 use foundry::common::assets;
+use foundry::common::layout;
 use foundry::common::files::formats::SpriteSheet;
 use foundry::systems::combat::registry::{AbilityIcon, get_display_def};
 use foundry::systems::combat::{AbilityItem, CustomIcon};
@@ -10,8 +11,9 @@ use foundry::systems::combat::{AbilityItem, CustomIcon};
 use crate::systems::context::Shared;
 use crate::systems::images::Pictures;
 use crate::systems::picture::Pic;
+use crate::theme;
 
-pub(crate) const ICON_SIZE: f32 = 40.0;
+pub(crate) const ICON_SIZE: f32 = theme::px(layout::ABILITY_ICON);
 pub(crate) const IMG015: &str = "img015";
 pub(crate) const IMG022: &str = "img022";
 

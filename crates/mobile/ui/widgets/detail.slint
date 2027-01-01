@@ -98,7 +98,7 @@ export component Lines inherits VerticalLayout {
 
 export component IconBox inherits Rectangle {
     in property <AbilityIcon> icon;
-    in property <length> size: 40px;
+    in property <length> size: Theme.ability-icon;
     width: root.size;
     height: root.size;
     if root.icon.has-icon: Image {
@@ -139,7 +139,7 @@ export component IconBox inherits Rectangle {
 
 export component TipIcon inherits Rectangle {
     in property <AbilityIcon> icon;
-    in property <length> size: 40px;
+    in property <length> size: Theme.ability-icon;
     in-out property <bool> open;
     callback tapped;
     width: root.size;
@@ -155,6 +155,8 @@ export component AbilityRows inherits VerticalLayout {
     in property <bool> conjure-open;
     in property <length> text-size: 13px;
     in property <bool> picking;
+    in property <length> avail: Shell.app-width - 20px;
+    property <length> icon: min(Theme.ability-icon, (root.avail - Theme.ability-gap * (Theme.traits-per-row - 1)) / Theme.traits-per-row);
     callback conjure-toggled;
     callback switched(int);
     spacing: 5px;
@@ -165,7 +167,7 @@ export component AbilityRows inherits VerticalLayout {
             height: parent.height;
             spacing: 8px;
             alignment: start;
-            IconBox { icon: item.icon; size: 40px; y: (parent.height - self.height) / 2; }
+            IconBox { icon: item.icon; size: root.icon; y: (parent.height - self.height) / 2; }
             Lines { lines: item.lines; size: root.text-size; vertical-stretch: 0; y: (parent.height - self.height) / 2; }
             if item.conjure: Rectangle {
                 width: 70px;
@@ -191,15 +193,15 @@ export component AbilityRows inherits VerticalLayout {
 
 export component IconRow inherits Rectangle {
     in property <[AbilityIcon]> items;
-    in property <length> size: 40px;
     in property <bool> picking;
     in property <int> most;
     in property <length> avail: Shell.app-width - 20px;
     in-out property <int> open: -1;
     callback picked(int);
-    property <length> gap: 3px;
+    property <length> gap: Theme.ability-gap;
+    property <length> size: min(Theme.ability-icon, (root.avail - root.gap * (Theme.traits-per-row - 1)) / Theme.traits-per-row);
     property <length> row-gap: 5px;
-    property <int> fits: max(1, floor((root.avail + root.gap) / (root.size + root.gap)));
+    property <int> fits: max(1, floor((root.avail + root.gap) / (root.size + root.gap) + 0.001));
     property <int> per-row: root.most > 0 ? min(root.most, root.fits) : root.fits;
     property <int> rows: ceil(root.items.length / root.per-row);
     height: root.rows * root.size + max(0, root.rows - 1) * root.row-gap;
